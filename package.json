@@ -25,9 +25,12 @@
     "desktop:prepare": "pnpm --filter @aria/desktop... build && pnpm --filter @aria/web typecheck && node apps/desktop/prepare-runtime.mjs",
     "registry:publish": "pnpm --filter @aria/registry... build && node apps/registry/dist/publish.js",
     "registry": "pnpm --filter @aria/registry... build && pnpm --filter @aria/registry start",
-    "test:standalone": "pnpm build && node apps/desktop/prepare-runtime.mjs && cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored && cd ../../.. && ARIA_TEST_STANDALONE=1 node apps/desktop/test-chat.mjs"
+    "test:standalone": "pnpm build && node apps/desktop/prepare-runtime.mjs && cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored && cd ../../.. && ARIA_TEST_STANDALONE=1 node apps/desktop/test-chat.mjs",
+    "changeset": "changeset",
+    "version:packages": "changeset version"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.2.0",
     "@playwright/test": "^1.56.1",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^24.19.5",

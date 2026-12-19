@@ -22,3 +22,5 @@ apps/desktop/.runtime-cache/
 apps/desktop/src-tauri/runtime/
 apps/desktop/ui/assistant/
 .aria-registry/
+
+.openidea/
