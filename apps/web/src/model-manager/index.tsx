@@ -1,0 +1,482 @@
+import { useEffect, useRef, useState } from 'react'
+import { Cloud, Laptop, SlidersHorizontal } from 'lucide-react'
+import type {
+  ConversationModel,
+  ModelDraft,
+  ModelEntry,
+  ModelPanel,
+  ModelChange,
+  SessionInfo,
+  ReasoningEffort,
+} from '@aria/contracts'
+import { api, ApiError, localCore, message, session } from '../api'
+import { checkDraft, listDrafts, removeDraft, saveDraft, type LocalDraft } from '../model-drafts'
+import { httpWarning, isLocal, localId, localProblem, localSelection, testLocal } from '../local-model'
+import { defaultLabel } from '../new-chat-model'
+import { modelName } from '../local-response'
+import { nativeCodex } from '../native-model'
+import '../models.css'
+import { assistantName, draftOf, formatLabel, probeError, type PendingChange } from './shared'
+import { Routing } from './Routing'
+import { ModelConfirm } from './ModelConfirm'
+import { ModelEditor } from './ModelEditor'
+import { LocalModels } from './LocalModels'
+import { ModelHistory, ServerModels } from './ServerModels'
+
+export { probeError } from './shared'
+
+const sections = [
+  { id: 'local', name: '本机模型', Icon: Laptop },
+  { id: 'server', name: '服务端模型', Icon: Cloud },
+  { id: 'defaults', name: '默认设置', Icon: SlidersHorizontal },
+] as const
+type Section = (typeof sections)[number]['id']
+
+export function ModelManager({
+  onSession,
+  currentModel,
+  defaultBinding,
+  codex,
+  chooseModel,
+  localChanged,
+  info,
+  children,
+}: {
+  onSession: (s: SessionInfo) => void
+  currentModel: ConversationModel | undefined
+  defaultBinding: string | null
+  codex: boolean
+  chooseModel: (id?: string) => void
+  localChanged: () => void
+  info: SessionInfo
+  children: React.ReactNode
+}) {
+  const [section, setSection] = useState<Section>('local')
+  const switchTo = (next: Section) => {
+    setSection(next)
+    reset()
+    scroll()
+  }
+  const [panel, setPanel] = useState<ModelPanel>()
+  const [draft, setDraft] = useState<ModelDraft>()
+  const [drafts, setDrafts] = useState<LocalDraft[]>([])
+  const [editing, setEditing] = useState<LocalDraft>()
+  const [efforts, setEfforts] = useState(new Map<string, ReasoningEffort>())
+  const [models, setModels] = useState<string[]>([])
+  const [pending, setPending] = useState<PendingChange>()
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const top = useRef<HTMLDivElement>(null)
+  const scroll = () => requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'start' }))
+  const reset = () => {
+    setEditing(undefined)
+    setEfforts(new Map())
+    setModels([])
+    setDraft(undefined)
+    setPending(undefined)
+    setStatus('')
+    setError('')
+  }
+  async function load() {
+    setBusy(true)
+    reset()
+    setPanel(undefined)
+    setDrafts([])
+    try {
+      const next = await api<ModelPanel>('models')
+      try {
+        setDrafts(await listDrafts())
+      } finally {
+        setPanel(next)
+      }
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    void load()
+    const refresh = () =>
+      void listDrafts()
+        .then(setDrafts)
+        .catch((e) => setError(message(e)))
+    window.addEventListener('aria-drafts-changed', refresh)
+    return () => window.removeEventListener('aria-drafts-changed', refresh)
+  }, [])
+  const current = panel?.profiles.find((p) => p.id === draft?.id)
+  const original = editing?.profile
+  const sameProxy = !!original && original.proxy === draft?.proxy
+  const localKey =
+    sameProxy && original.format === draft?.format && original.baseUrl === draft?.baseUrl ? original.apiKey : undefined
+  const localAuth = sameProxy ? original.proxyAuth : undefined
+  const savedOrigin = original && URL.parse(original.baseUrl)?.origin
+  const canTryResponses =
+    (original?.format === 'openai' || original?.format === 'openai-responses') &&
+    (draft?.format === 'openai-responses' || (draft?.format === 'codex' && nativeCodex)) &&
+    (original.format !== draft.format || original.baseUrl !== draft.baseUrl) &&
+    !original.proxy &&
+    !draft.proxy &&
+    !!original.apiKey &&
+    !!savedOrigin &&
+    URL.parse(draft.baseUrl)?.origin === savedOrigin
+  const canPrepareResponses =
+    (original?.format === 'openai' || original?.format === 'openai-responses') &&
+    draft?.format === original.format &&
+    !!original.apiKey &&
+    !original.proxy &&
+    !draft.proxy &&
+    original.baseUrl === draft.baseUrl &&
+    !!savedOrigin
+  function prepareResponses(format: 'openai-responses' | 'codex') {
+    if (!canPrepareResponses || !draft) return
+    const base = draft.baseUrl.replace(/\/+$/, '')
+    patch({ format, baseUrl: base.endsWith('/v1') ? base : base + '/v1', apiKey: '' })
+  }
+  async function tryResponses() {
+    const apiKey = draft?.apiKey || editing?.profile.apiKey
+    if (!editing || !draft || !canTryResponses || !apiKey) return
+    setBusy(true)
+    setError('')
+    setStatus('正在从本机测试 ' + formatLabel(draft.format) + '…')
+    try {
+      const { reasoningEffort: _, ...trial } = draft
+      const reasoningEffort = efforts.get(draft.model.trim())
+      await testLocal(editing, { ...trial, apiKey, ...(reasoningEffort ? { reasoningEffort } : {}) })
+      setStatus(formatLabel(draft.format) + ' · 本机直连正常，编辑未保存')
+    } catch (e) {
+      setStatus('')
+      setError(message(e))
+    } finally {
+      scroll()
+      setBusy(false)
+    }
+  }
+  const ask = (action: PendingChange) => {
+    setPending(action)
+    setStatus('')
+    setError('')
+    scroll()
+  }
+  async function saveLocal(profile: ModelDraft, config: ModelPanel) {
+    setBusy(true)
+    setError('')
+    try {
+      const clean = {
+        ...profile,
+        apiKey: profile.apiKey || localKey || '',
+        proxyAuth: profile.proxyAuth === null ? null : profile.proxyAuth || localAuth || '',
+        name: profile.name.trim(),
+        model: profile.model.trim(),
+        baseUrl: profile.baseUrl.trim(),
+        proxy: profile.proxy.trim(),
+      }
+      if (!clean.name || !modelName(clean.model)) throw Error('请填写有效的入口和模型名称。')
+      for (const address of [clean.baseUrl, clean.proxy].filter(Boolean)) {
+        if (!URL.canParse(address)) throw Error('请填写完整的 HTTP 或 HTTPS 地址。')
+        const url = new URL(address)
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+          throw Error('地址只支持 HTTP 或 HTTPS，请移除认证信息、查询参数和片段。')
+      }
+      if (drafts.some((d) => d.localId !== editing?.localId && d.profile.name === clean.name))
+        throw Error('本机已有同名模型，请换一个名称。')
+      const effort = efforts.get(clean.model)
+      if (effort) clean.reasoningEffort = effort
+      else delete clean.reasoningEffort
+      const item = await saveDraft(clean, config.revision, editing, { models, efforts })
+      setDrafts([item, ...drafts.filter((d) => d.localId !== item.localId)])
+      reset()
+      setSection('local')
+      if (editing && localSelection(editing, currentModel?.id)) localChanged()
+      setStatus(localProblem(clean) ? '已保存到本地。' + localProblem(clean) : '已保存到本地，可直接用于会话。')
+      scroll()
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function confirm(action: PendingChange, config: ModelPanel) {
+    setBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      if (action.kind === 'discard') {
+        await removeDraft(action.item)
+        setDrafts(drafts.filter((d) => d.localId !== action.item.localId))
+        reset()
+        if (localSelection(action.item, currentModel?.id)) localChanged()
+        setStatus('本机配置已删除。')
+        return
+      }
+      let change: ModelChange
+      if (action.kind === 'publish') {
+        await checkDraft(action.item)
+        change = { kind: 'save', profile: action.item.profile, revision: config.revision, confirm: true }
+      } else change = action
+      const saved = await api<ModelPanel>('models', change)
+      setPanel(saved)
+      reset()
+      if (action.kind === 'publish') {
+        const published = saved.profiles.find((p) => p.source === 'saved' && p.name === action.item.profile.name)
+        setSection('server')
+        setStatus('「' + action.item.profile.name + '」已发布。使用范围未改变，可用于当前会话，或前往默认设置。')
+        try {
+          if (!published) throw Error('NOT_FOUND')
+          const copy = await saveDraft({ ...action.item.profile, id: published.id }, saved.revision, action.item, {
+            published: true,
+          })
+          setDrafts(drafts.map((d) => (d.localId === copy.localId ? copy : d)))
+        } catch {
+          setError('发布成功，本机副本已变化或无法更新。请重新打开模型管理核对。')
+        }
+      } else setStatus(change.kind === 'delete' ? '模型已删除' : '配置已生效')
+      try {
+        onSession(await session())
+      } catch {
+        setError('服务端已保存，请刷新页面获取最新配置。')
+      }
+    } catch (e) {
+      setPending(undefined)
+      if (e instanceof ApiError && e.code === 'STALE_REVISION') await load()
+      setError(message(e))
+    } finally {
+      scroll()
+      setBusy(false)
+    }
+  }
+  function patch(delta: Partial<ModelDraft>) {
+    if (
+      draft &&
+      ((delta.baseUrl !== undefined && delta.baseUrl !== draft.baseUrl) ||
+        (delta.format && (draft.format === 'anthropic') !== (delta.format === 'anthropic')))
+    )
+      setModels([])
+    if (delta.format && delta.format !== draft?.format) setEfforts(new Map())
+    if (draft) setDraft({ ...draft, ...delta })
+    setStatus('')
+    setError('')
+  }
+  async function probeLocal(item: LocalDraft) {
+    setBusy(true)
+    setError('')
+    setStatus('正在从本机测试连接…')
+    try {
+      await testLocal(item)
+      setStatus(item.profile.name + ' · 本机直连正常')
+    } catch (e) {
+      setStatus('')
+      setError(message(e))
+    } finally {
+      scroll()
+      setBusy(false)
+    }
+  }
+  async function test(p: ModelEntry, revision: number) {
+    setStatus('正在测试…')
+    setError('')
+    setBusy(true)
+    try {
+      const r = await api<{ ok: true } | { ok: false; code: string }>('models/probe', { id: p.id, revision })
+      setStatus(p.name + ' · ' + (r.ok ? '连接正常' : probeError(r.code)))
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      scroll()
+      setBusy(false)
+    }
+  }
+  function edit(p?: ModelEntry, local?: LocalDraft) {
+    reset()
+    setEditing(local)
+    const saved = new Map<string, ReasoningEffort>()
+    for (const m of local ? [local.profile, ...(local.models ?? [])] : p ? [p] : [])
+      if (m.reasoningEffort) saved.set(m.model, m.reasoningEffort)
+    setEfforts(saved)
+    setModels(local?.models?.map((m) => m.model) ?? [])
+    if (local?.profile.id && !panel?.profiles.some((p) => p.id === local.profile.id)) {
+      const { id, ...copy } = local.profile
+      setDraft({ ...copy, apiKey: '', proxyAuth: copy.proxyAuth === null ? null : '' })
+      setStatus('原服务端入口已删除，保存后可作为新入口发布。')
+    } else
+      setDraft(
+        local ? { ...local.profile, apiKey: '', proxyAuth: local.profile.proxyAuth === null ? null : '' } : draftOf(p),
+      )
+    scroll()
+  }
+  function importLegacy() {
+    const bridge = (
+      window as unknown as Window & { __TAURI__: { core: { invoke: (cmd: string) => Promise<void> } } }
+    ).__TAURI__.core
+    void bridge.invoke('open_migration').catch((e) => setError(String(e)))
+  }
+  const feedback = (
+    <>
+      {error && <p role="alert">{error}</p>}
+      {status && <p role="status">{status}</p>}
+    </>
+  )
+  return (
+    <div className="model-manager" ref={top}>
+      {!panel ? (
+        <>
+          {feedback}
+          {busy ? <p>正在加载…</p> : <button onClick={() => void load()}>重新加载</button>}
+        </>
+      ) : pending ? (
+        <ModelConfirm
+          pending={pending}
+          panel={panel}
+          busy={busy}
+          currentModel={currentModel}
+          confirm={confirm}
+          cancel={() => setPending(undefined)}
+          update={setPending}
+        />
+      ) : draft ? (
+        <ModelEditor
+          draft={draft}
+          editing={editing}
+          current={current}
+          original={original}
+          localKey={localKey}
+          localAuth={localAuth}
+          panel={panel}
+          busy={busy}
+          feedback={feedback}
+          efforts={efforts}
+          setEfforts={setEfforts}
+          models={models}
+          setModels={setModels}
+          patch={patch}
+          saveLocal={saveLocal}
+          tryResponses={tryResponses}
+          prepareResponses={prepareResponses}
+          cancel={() => {
+            reset()
+            scroll()
+          }}
+          canTryResponses={canTryResponses}
+          canPrepareResponses={canPrepareResponses}
+          currentModel={currentModel}
+        />
+      ) : (
+        <>
+          {codex ? (
+            <p>
+              当前使用 Codex。点输入框下方的模型名称可调整 Codex 模型。选择这里的模型会打开原有模型的新对话，Codex
+              历史保留在原会话中。
+            </p>
+          ) : (
+            <div className="model-overview">
+              <div>
+                <small>
+                  当前会话 ·{' '}
+                  {currentModel?.profile === 'unavailable'
+                    ? '不可用'
+                    : currentModel?.id
+                      ? isLocal(currentModel.id)
+                        ? '本机直连'
+                        : localCore
+                          ? '不可用'
+                          : '指定服务端模型'
+                      : info.model
+                        ? '跟随助手'
+                        : '未选择'}
+                </small>
+                <strong>{(currentModel?.model ?? info.model) || '未选择模型'}</strong>
+              </div>
+              {!localCore && (
+                <div>
+                  <small>
+                    {assistantName} · {panel.assistant.main ? '独立配置' : '跟随服务端'}
+                  </small>
+                  <strong>{info.model || '未配置'}</strong>
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            className="new-chat-setting"
+            type="button"
+            aria-label="设置新对话默认模型"
+            disabled={busy}
+            onClick={() => chooseModel()}
+          >
+            <SlidersHorizontal />
+            新对话默认模型
+            <span>{defaultLabel(panel, drafts, defaultBinding)}</span>
+          </button>
+          <nav className="model-tabs" aria-label="模型设置分类">
+            {sections
+              .filter((s) => !localCore || s.id === 'local')
+              .map(({ id, name, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={busy}
+                  aria-current={section === id ? 'page' : undefined}
+                  onClick={() => switchTo(id)}
+                >
+                  <Icon />
+                  {name}
+                </button>
+              ))}
+            {localCore && (
+              <button type="button" onClick={() => window.dispatchEvent(new Event('aria-open-workspace'))}>
+                <Cloud />
+                账号与服务器
+              </button>
+            )}
+          </nav>
+          {feedback}
+          {section === 'local' && (
+            <LocalModels
+              drafts={drafts}
+              panel={panel}
+              busy={busy}
+              codex={codex}
+              currentModel={currentModel}
+              add={() => edit()}
+              probe={(item) => void probeLocal(item)}
+              use={chooseModel}
+              publish={(item) => ask({ kind: 'publish', item })}
+              edit={(item) => edit(undefined, item)}
+              remove={(item) => ask({ kind: 'discard', item })}
+              importLegacy={importLegacy}
+            />
+          )}
+          {!localCore && section === 'server' && (
+            <ServerModels
+              panel={panel}
+              busy={busy}
+              currentModel={currentModel}
+              drafts={drafts}
+              use={chooseModel}
+              test={(p, revision) => void test(p, revision)}
+              edit={edit}
+              remove={(p) => ask({ kind: 'delete', id: p.id, revision: panel.revision, confirm: true })}
+              defaults={() => switchTo('defaults')}
+            />
+          )}
+          {!localCore && section === 'defaults' && (
+            <>
+              <p className="defaults-tip">
+                新对话优先使用此浏览器设置的默认模型。清除后，新对话会跟随助手配置和服务端默认。已有对话指定的模型保持不变。
+              </p>
+              {(['assistant', 'default'] as const).map((kind) => (
+                <Routing key={kind + panel.revision} kind={kind} config={panel} busy={busy} ask={ask} />
+              ))}
+              <div className="model-list-heading">
+                <strong>{assistantName}正在使用的服务端入口</strong>
+              </div>
+              {children}
+            </>
+          )}
+          {!localCore && section === 'server' && <ModelHistory history={panel.history} />}
+        </>
+      )}
+    </div>
+  )
+}

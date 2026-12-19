@@ -1,0 +1,338 @@
+import type { ComponentProps, RefObject } from 'react'
+import {
+  ArrowUp,
+  ChevronRight,
+  FoldVertical,
+  LoaderCircle,
+  Square,
+  X,
+} from 'lucide-react'
+import type {
+  ChatSnapshot,
+  ConversationModel,
+  ConversationModelChange,
+  FileScopeChange,
+  PluginPanel,
+  ReasoningEffort,
+  Workspace,
+} from '@aria/contracts'
+import { DirectoryPicker, FilePluginNotice } from '../DirectoryPicker'
+import { EffortSelect } from '../EffortSelect'
+import { ModelPicker } from '../ModelPicker'
+import { SkillSuggestions } from '../CodexSkills'
+import { MemoryBadge, type Personal } from '../plugins/memory'
+import type { SpacePage } from '../space'
+
+type Task = NonNullable<ChatSnapshot['task']>
+type DirectoryPlugins = ComponentProps<typeof DirectoryPicker>['plugins']
+
+export function ChatComposer({
+  error,
+  clearError,
+  canRetry,
+  sending,
+  send,
+  deviceWaiting,
+  choices,
+  remote,
+  directoryVersion,
+  panel,
+  running,
+  write,
+  card,
+  enableFileSetting,
+  regular,
+  text,
+  setText,
+  personal,
+  field,
+  loading,
+  locked,
+  desktop,
+  waiting,
+  writing,
+  clock,
+  available,
+  weather,
+  page,
+  id,
+  noModel,
+  conversationModel,
+  demo,
+  fallback,
+  modelRouteId,
+  snapshot,
+  offline,
+  selectModel,
+  requestedModel,
+  clearRequest,
+  openModels,
+  openDevices,
+  profile,
+  effort,
+  savedEffort,
+  setTemporary,
+  directoryPicker,
+  filePlugins,
+  selectDirectory,
+  destinations,
+  defaultBinding,
+  saveDefault,
+  localCore,
+  needsModel,
+}: {
+  error: string
+  clearError: () => void
+  canRetry: boolean
+  sending: boolean
+  send: (value: string) => Promise<void>
+  deviceWaiting: boolean
+  choices: boolean
+  remote: Workspace | null
+  directoryVersion: number | undefined
+  panel: PluginPanel | undefined
+  running: boolean
+  write: Task['write']
+  card: Task['permission']
+  enableFileSetting: (id: string, onError?: (message: string) => void) => Promise<void>
+  regular: (value: string) => boolean
+  text: string
+  setText: (value: string) => void
+  personal: Personal
+  field: RefObject<HTMLTextAreaElement | null>
+  loading: boolean
+  locked: boolean
+  desktop: boolean
+  waiting: boolean
+  writing: boolean | undefined
+  clock: boolean | undefined
+  available: (id: string) => boolean | undefined
+  weather: boolean | undefined
+  page: SpacePage | null
+  id: string
+  noModel: boolean
+  conversationModel: ConversationModel | undefined
+  demo: boolean
+  fallback: string
+  modelRouteId: string | undefined
+  snapshot: ChatSnapshot | undefined
+  offline: boolean
+  selectModel: (change: ConversationModelChange) => Promise<void>
+  requestedModel: { id: string | undefined } | null
+  clearRequest: () => void
+  openModels: () => void
+  openDevices: () => void
+  profile: string
+  effort: ReasoningEffort | undefined
+  savedEffort: ReasoningEffort | undefined
+  setTemporary: (value: ReasoningEffort | undefined) => void
+  directoryPicker: RefObject<{ open: () => void } | null>
+  filePlugins: DirectoryPlugins
+  selectDirectory: (change: FileScopeChange) => Promise<void>
+  destinations: string[]
+  defaultBinding: string | null
+  saveDefault: (binding: string | null) => void
+  localCore: boolean
+  needsModel: (input: string) => boolean
+}) {
+  return (
+    <div className="dock">
+      {error && (
+        <div className="error" role="alert">
+          {error}
+          <button onClick={clearError}>
+            <X />
+          </button>
+        </div>
+      )}
+      {canRetry && (
+        <div className="retry-actions">
+          <button disabled={sending} onClick={() => void send('/retry')}>
+            {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
+          </button>
+          <button disabled={sending} onClick={() => void send('/stop')}>
+            结束任务
+          </button>
+        </div>
+      )}
+      {!remote && directoryVersion !== undefined && panel && (
+        <FilePluginNotice
+          panel={panel}
+          disabled={sending || running || deviceWaiting || !!write || !!card}
+          enable={enableFileSetting}
+        />
+      )}
+      <div className="composer">
+        {regular(text) && <MemoryBadge personal={personal} disabled={sending} />}
+        <textarea
+          ref={field}
+          autoFocus={desktop}
+          aria-label="发送消息"
+          disabled={locked}
+          readOnly={loading}
+          aria-busy={loading}
+          maxLength={32000}
+          value={text}
+          rows={2}
+          placeholder={
+            choices
+              ? '输入 grep 关键词，或从上方选择文件…'
+              : waiting
+                ? '补充信息，继续刚才的任务…'
+                : remote
+                  ? '输入消息，或输入 / 查看命令'
+                  : '输入消息，/ 查看命令，$ 选择技能'
+          }
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void send(text)
+            }
+          }}
+        />
+        {!remote && /^\$[a-z0-9-]*$/i.test(text) && (
+          <SkillSuggestions
+            query={text.slice(1).toLowerCase()}
+            select={(name) => {
+              setText('$' + name + ' ')
+              field.current?.focus()
+            }}
+          />
+        )}
+        {text === '/' && (
+          <div className="commands">
+            {[
+              ['/new', '结束当前任务'],
+              ['/compact', '压缩历史'],
+              ...(writing ? [['/skill writing.polish', '指定邮件润色']] : []),
+              ...(clock ? [['/skill clock.city', '指定世界时钟']] : []),
+              ...(available('files')
+                ? [
+                    ['/skill files.lookup', '指定文件检索'],
+                    ['count *', '统计授权目录中的文件数'],
+                  ]
+                : []),
+              ...(available('reports') ? [['/skill reports.weekly', '指定周报摘要']] : []),
+              ...(available('calendar') ? [['/skill calendar.schedule', '指定日程安排']] : []),
+              ...(weather ? [['/skill weather.city', '指定实时天气']] : []),
+              ...(canRetry ? [['/retry', '重试当前步骤']] : []),
+              ['/stop', '停止处理'],
+            ].map(([cmd, label]) => (
+              <button key={cmd} onClick={() => setText(cmd!)}>
+                {cmd}
+                <span>{label}</span>
+                <ChevronRight />
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="controls">
+          {!page && (
+            <ModelPicker
+              key={id}
+              current={conversationModel}
+              defaultBinding={defaultBinding}
+              saveDefault={saveDefault}
+              fallback={loading ? '读取默认模型…' : demo ? '本地演示' : fallback}
+              routeId={modelRouteId}
+              disabled={sending || loading || (!!id && !snapshot)}
+              active={running || waiting || deviceWaiting || !!write || !!card}
+              offline={offline}
+              select={selectModel}
+              requested={requestedModel}
+              clearRequest={clearRequest}
+              manage={openModels}
+            />
+          )}
+          {!page && !remote && (
+            <EffortSelect
+              temporary
+              format={profile}
+              value={effort}
+              saved={savedEffort}
+              disabled={sending || running || waiting || deviceWaiting || !!write || !!card || (!!id && !snapshot)}
+              change={(v) => setTemporary(v)}
+            />
+          )}
+          {!page && !remote && (
+            <DirectoryPicker
+              ref={directoryPicker}
+              plugins={filePlugins}
+              key={'dir-' + id}
+              current={snapshot?.fileScope}
+              defaultAllowed={conversationModel?.deviceAllowed !== false}
+              disabled={sending || loading || (!id && profile === 'unavailable') || (!!id && !snapshot)}
+              active={running || waiting || deviceWaiting || !!write || !!card}
+              stop={canRetry && !write && !card ? () => send('/stop') : undefined}
+              select={selectDirectory}
+              manage={openDevices}
+            />
+          )}
+          <span className={running || card || write || deviceWaiting || waiting ? 'task-hint' : 'key-hint'}>
+            {write
+              ? write.phase === 'prepared'
+                ? '等待确认'
+                : write.phase === 'reconciling'
+                  ? '待核对'
+                  : '等待回执'
+              : card
+                ? '等待授权'
+                : deviceWaiting
+                  ? '等待电脑上线'
+                  : waiting
+                    ? '等待补充'
+                    : running
+                      ? '正在处理'
+                      : 'Shift + Enter 换行'}
+          </span>
+          {id && !noModel && !write && !running && !card && !deviceWaiting && (
+            <button
+              aria-label="压缩上下文"
+              title="压缩上下文"
+              className="compact-action"
+              disabled={sending}
+              onClick={() => void send('/compact')}
+            >
+              <FoldVertical />
+              <span className="label">压缩上下文</span>
+            </button>
+          )}
+          {running && !locked && (
+            <button className="stop" disabled={sending} onClick={() => void send('/stop')}>
+              <Square />
+              停止
+            </button>
+          )}
+          <button
+            className="send"
+            aria-label="发送"
+            disabled={sending || loading || locked || (!!id && !snapshot) || !text.trim() || needsModel(text)}
+            onClick={() => void send(text)}
+          >
+            {sending ? <LoaderCircle className="spin" /> : <ArrowUp />}
+          </button>
+        </div>
+      </div>
+      <div className="note">
+        {remote && (
+          <>
+            远端 · {remote.username} · {remote.origin}　
+          </>
+        )}
+        {loading
+          ? '正在核对新对话默认模型…'
+          : profile === 'unconfigured'
+            ? localCore && !remote
+              ? '未选择模型，可用 count * 统计会话目录文件。'
+              : '未选择模型，消息不会发送。'
+            : conversationModel?.profile === 'unavailable'
+              ? '当前模型不可用，请重新选择。'
+              : destinations.length
+                ? '对话或摘要将发送至 ' + destinations.join('、') + '。'
+                : '本地演示不会调用外部模型。'}
+        {weather ? '天气查询会向 Open-Meteo 发送城市坐标。' : ''}
+      </div>
+    </div>
+  )
+}

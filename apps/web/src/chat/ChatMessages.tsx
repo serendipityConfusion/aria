@@ -1,0 +1,110 @@
+import type { RefObject } from 'react'
+import { LoaderCircle } from 'lucide-react'
+import type { ChatSnapshot } from '@aria/contracts'
+import { Answer } from '../Answer'
+import { CalendarCard } from '../CalendarCard'
+import { Approval, FilePicker, FileRecovery } from '../Devices'
+import { Timeline } from '../Progress'
+import type { Personal } from '../plugins/memory'
+
+type Task = NonNullable<ChatSnapshot['task']>
+
+export function ChatMessages({
+  id,
+  snapshot,
+  error,
+  personal,
+  title,
+  draft,
+  write,
+  card,
+  choices,
+  running,
+  deviceWaiting,
+  waiting,
+  canRetry,
+  sending,
+  hasSettings,
+  send,
+  openDirectory,
+  openDevices,
+  bottom,
+}: {
+  id: string
+  snapshot: ChatSnapshot | undefined
+  error: string
+  personal: Personal
+  title: string
+  draft: string | null
+  write: Task['write']
+  card: Task['permission']
+  choices: Task['fileChoices']
+  running: boolean
+  deviceWaiting: boolean
+  waiting: boolean
+  canRetry: boolean
+  sending: boolean
+  hasSettings: boolean
+  send: (value: string) => Promise<void>
+  openDirectory: () => void
+  openDevices: () => void
+  bottom: RefObject<HTMLDivElement | null>
+}) {
+  const messages = new Map(snapshot?.messages.map((m) => [m.seq, m]))
+  return (
+    <>
+      {id && !snapshot && !error && <LoaderCircle className="spin loading" />}
+      {snapshot && (
+        <article aria-live="polite">
+          <Timeline
+            key={id}
+            events={snapshot.events}
+            renderMessage={(seq) => {
+              const m = messages.get(seq)
+              return !m ? null : m.role === 'user' ? (
+                <div className="user">
+                  <p>{m.content}</p>
+                </div>
+              ) : (
+                <Answer
+                  text={m.content}
+                  remember={
+                    personal.enabled
+                      ? () =>
+                          personal.capture(m.content, {
+                            engine: 'chat',
+                            conversation: id,
+                            message: String(seq),
+                            title,
+                          })
+                      : undefined
+                  }
+                />
+              )
+            }}
+          />
+          {draft && <Answer text={draft} streaming />}
+          {!draft && !card && !write && (running || deviceWaiting) && (
+            <span className="agent-state" role="status">
+              <LoaderCircle className="spin" />
+              {deviceWaiting ? '等待电脑上线' : '正在处理'}
+            </span>
+          )}
+          {choices && <FilePicker key={choices.callId} choices={choices} send={send} sending={sending} />}
+          {waiting && canRetry && hasSettings && !choices && (
+            <FileRecovery
+              openDirectory={openDirectory}
+              send={send}
+              sending={sending}
+              events={snapshot.events}
+              openDevices={openDevices}
+            />
+          )}
+          {write && <CalendarCard key={write.callId} card={write} id={id} />}
+          {card && <Approval key={card.requestId} card={card} id={id} />}
+          <div ref={bottom} />
+        </article>
+      )}
+    </>
+  )
+}

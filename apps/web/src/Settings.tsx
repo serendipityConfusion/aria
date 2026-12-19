@@ -16,7 +16,7 @@ import {
 import { PersonalPage, type Personal } from './plugins/memory'
 import { WorkspaceSettings } from './WorkspaceSettings'
 import { PluginResources } from './PluginResources'
-import { ModelManager, probeError } from './ModelManager'
+import { ModelManager, probeError } from './model-manager'
 import { desktopManagement, DeviceWindow, openDevicePage } from './Desktop'
 import { Devices } from './Devices'
 import { PluginManager } from './PluginManager'
