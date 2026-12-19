@@ -85,6 +85,7 @@ Codex 不经过 Agent 的上下文组装，宿主在 [host.ts](../../../apps/des
 - `createRuntime` 把对话插件的 `manifest` 以 `kind: 'conversation'` 加入 `PluginPanel.plugins`（无技能、无工具）。Web 的「插件管理 → 已安装插件」复用现有开关、版本校验和审计记录，不新增接口。
 - 停用后 `PluginPanel` 中 `enabled: false`；Web 侧 `useMemoryPlugin` 按 `panel.plugins` 或启动设置 `settings.plugins` 决定是否渲染入口、书签、待办和「个人记忆」页面（[space.ts](../../../apps/web/src/space.ts) 的 `personal` 页只在 `localCore` 下可达）。
 - 插件自己的界面放在 `apps/web/src/plugins/<name>/`，状态放在同目录的 hook 中；宿主页面只保留挂载点和通用 `personal` 选择字段。
+- 记忆与知识库检索由 `@aria/contracts/personal` 的 `searchPersonal` / `relatedPersonal` 在界面侧完成：条目已在内存中解密，排序不发起网络或模型请求。输入框的「相关记忆」建议只做引用一次，不会自动加入 `personal` 选择。
 
 ## 4. 安全与隔离
 

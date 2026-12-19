@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Bookmark, Circle, CircleCheck, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import type { ChatSnapshot, CodexSnapshot, PersonalItem, PersonalKind, PersonalSource } from '@aria/contracts'
 import { api, ApiError, assistant, message } from '../../api'
 import { ref, type Editor, type Personal } from './useMemoryPlugin'
 import './personal.css'
 
-import { personalKinds as kinds, personalMaxChars } from '@aria/contracts/personal'
+import { personalKinds as kinds, personalMaxChars, relatedPersonal, searchPersonal } from '@aria/contracts/personal'
 const categories = Object.keys(kinds) as PersonalKind[]
 const name = assistant === 'life' ? '生活助手' : '工作助手'
 const empty = (kind: PersonalKind): Editor => ({ draft: { kind, text: '', pinned: false } })
@@ -194,35 +194,83 @@ function MemoryEditor({ data, personal }: { data: Editor; personal: Personal }) 
   )
 }
 
-export function MemoryBadge({ personal, disabled }: { personal: Personal; disabled: boolean }) {
+export function MemoryBadge({
+  personal,
+  disabled,
+  text = '',
+}: {
+  personal: Personal
+  disabled: boolean
+  text?: string
+}) {
   const { selected, setPreview } = personal
+  const [notice, setNotice] = useState('')
+  const excludedKey = [...selected.map((item) => item.id), ...personal.excluded].join(',')
+  const suggestions = useMemo(
+    () =>
+      personal.enabled && personal.loaded && text.trim().length >= 4
+        ? relatedPersonal(personal.items, text, {
+            exclude: excludedKey ? excludedKey.split(',') : [],
+            limit: 3,
+          }).map((hit) => hit.item)
+        : [],
+    [personal.enabled, personal.loaded, personal.items, excludedKey, text],
+  )
   if (personal.enabled && personal.failure)
     return (
       <button className="memory-reload" disabled={disabled} onClick={() => void personal.refresh()}>
         记忆加载失败，点击重试
       </button>
     )
-  if (!personal.enabled || (!selected.length && !personal.policy.enabled)) return null
+  if (!personal.enabled || (!selected.length && !personal.policy.enabled && !suggestions.length)) return null
+  const active = selected.length > 0 || personal.policy.enabled
   return (
     <div className="memory-badge">
-      <button disabled={disabled} onClick={() => setPreview(true)}>
-        <Bookmark />
-        {personal.policy.enabled && (personal.paused ? '本次不记' : '自动记忆')}
-        {personal.policy.enabled && selected.length > 0 ? ' · ' : ''}
-        {selected.length > 0 && '附带 ' + selected.length + ' 条个人记忆'}
-      </button>
-      <button
-        aria-label="本次全部移除"
-        hidden={!selected.length}
-        title="本次全部移除"
-        disabled={disabled}
-        onClick={() => {
-          for (const item of selected) personal.skip(item)
-          setPreview(false)
-        }}
-      >
-        <X />
-      </button>
+      {active && (
+        <button disabled={disabled} onClick={() => setPreview(true)}>
+          <Bookmark />
+          {personal.policy.enabled && (personal.paused ? '本次不记' : '自动记忆')}
+          {personal.policy.enabled && selected.length > 0 ? ' · ' : ''}
+          {selected.length > 0 && '附带 ' + selected.length + ' 条个人记忆'}
+        </button>
+      )}
+      {active && (
+        <button
+          aria-label="本次全部移除"
+          hidden={!selected.length}
+          title="本次全部移除"
+          disabled={disabled}
+          onClick={() => {
+            for (const item of selected) personal.skip(item)
+            setPreview(false)
+          }}
+        >
+          <X />
+        </button>
+      )}
+      {suggestions.length > 0 && (
+        <div className="memory-suggest" role="group" aria-label="相关记忆">
+          <span>相关记忆</span>
+          {suggestions.map((item) => (
+            <button
+              key={item.id}
+              disabled={disabled}
+              title={item.text}
+              onClick={() => {
+                try {
+                  personal.attach(item)
+                  setNotice('')
+                } catch (e) {
+                  setNotice(message(e))
+                }
+              }}
+            >
+              {kinds[item.kind]} · {item.text.length > 18 ? item.text.slice(0, 18) + '…' : item.text}
+            </button>
+          ))}
+        </div>
+      )}
+      {notice && <p role="alert">{notice}</p>}
       {personal.preview && (
         <Sheet title="本次个人记忆" close={() => setPreview(false)}>
           {personal.policy.enabled && (
@@ -281,7 +329,6 @@ const date = (time: number) =>
     hour: '2-digit',
     minute: '2-digit',
   })
-const normalized = (s: string) => s.normalize('NFKC').toLowerCase()
 export function PersonalPage({ personal: p, back }: { personal: Personal; back: () => void }) {
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
@@ -292,13 +339,7 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
   useEffect(() => {
     void p.refresh()
   }, [p.refresh])
-  const words = normalized(query).trim().split(/\s+/)
-  const matches = p.items
-    .filter((i) => {
-      const text = normalized([i.text, i.source?.title, kinds[i.kind]].join(' '))
-      return (p.filter === 'all' || p.filter === i.kind) && words.every((w) => text.includes(w))
-    })
-    .sort((a, b) => Number(a.done) - Number(b.done))
+  const matches = searchPersonal(p.items, query, { kind: p.filter }).map((hit) => hit.item)
   async function act(work: () => Promise<void>) {
     if (busy) return
     setBusy(true)

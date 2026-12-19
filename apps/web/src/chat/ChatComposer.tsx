@@ -163,7 +163,7 @@ export function ChatComposer({
         />
       )}
       <div className="composer">
-        {regular(text) && <MemoryBadge personal={personal} disabled={sending} />}
+        {regular(text) && <MemoryBadge personal={personal} disabled={sending} text={text} />}
         <textarea
           ref={field}
           autoFocus={desktop}

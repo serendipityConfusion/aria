@@ -786,7 +786,7 @@ export function CodexAgent({
               />
             )}
             <div className="composer">
-              {!running && <MemoryBadge personal={personal} disabled={busy} />}
+              {!running && <MemoryBadge personal={personal} disabled={busy} text={text} />}
               <input
                 ref={imagePicker}
                 hidden

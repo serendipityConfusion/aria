@@ -364,3 +364,37 @@ button.memory-primary:hover:not(:disabled) {
 .memory-badge button[hidden] {
   display: none;
 }
+
+.memory-badge {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.memory-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex-basis: 100%;
+  padding: 0 6px 6px;
+  font-size: 12px;
+}
+.memory-suggest > span {
+  color: #8a7e70;
+  margin-right: 2px;
+}
+.memory-suggest button {
+  border: 1px solid #e4ded2;
+  border-radius: 7px;
+  background: #fffefa;
+  padding: 4px 7px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.memory-badge > p[role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0 8px 6px;
+  font-size: 12px;
+}
