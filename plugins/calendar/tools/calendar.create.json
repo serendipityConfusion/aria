@@ -1,0 +1,47 @@
+{
+  "description": "预检所选日历空档，提交需用户确认的创建提案",
+  "permissionReason": "允许预检空档和提交日程，创建前仍需逐次确认",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "start",
+      "duration",
+      "title"
+    ],
+    "properties": {
+      "start": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d$"
+      },
+      "duration": {
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 480
+      },
+      "until": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d$"
+      },
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "pattern": "^[^\\p{Cc}\\p{Cf}]+$"
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "receiptId"
+    ],
+    "properties": {
+      "receiptId": {
+        "type": "string",
+        "maxLength": 128
+      }
+    }
+  }
+}

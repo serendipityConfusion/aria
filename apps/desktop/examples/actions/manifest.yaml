@@ -1,0 +1,10 @@
+schemaVersion: 1
+id: actions
+version: "1.0.0"
+skills:
+  - id: actions.extract
+    name: 行动清单
+    description: 从用户提供的材料中整理行动项、负责人和截止时间
+    instructions: skills/extract.md
+    keywords: [行动清单, 行动项]
+    examples: [把这段讨论整理成行动清单]

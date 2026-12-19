@@ -1,0 +1,14 @@
+{
+  "name": "@aria/contracts",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./reasoning": "./reasoning.js",
+    "./personal": "./personal.js",
+    "./file-count": "./file-count.js",
+    ".": {
+      "types": "./index.d.ts"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+schemaVersion: 1
+id: weather
+version: "1.0.0"
+skills:
+  - id: weather.city
+    name: 实时天气
+    description: 查询指定城市当前气温和天气状况
+    instructions: skills/city.md
+    keywords: [天气, 气温, 下雨, 温度]
+    examples: ["北京今天天气怎么样"]
+    tools: [weather.query]
+tools:
+  - id: weather.query
+    target: server
+    effect: read
+    permission: weather.query
+    egress: { kind: third_party, hosts: [api.open-meteo.com] }

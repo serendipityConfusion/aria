@@ -1,0 +1,20 @@
+schemaVersion: 1
+id: calendar
+version: "1.0.0"
+skills:
+  - id: calendar.schedule
+    name: 日程安排
+    description: 在配对的 Mac 上查询所选日历的空档，逐次确认后创建日程
+    keywords: [日历, 日程, 空闲, 预约, 安排会议, 帮我安排, 日历空档, 有空, 空档, 约个会, 留一段时间, 安排一小时, 预留时间, 留一小时, 留半小时, 安排一个, 预留一小时]
+    examples: ["明天下午帮我留一段时间写周报", "看看明天什么时候有空"]
+    instructions: skills/schedule.md
+    tools: [calendar.free_busy, calendar.create]
+tools:
+  - id: calendar.free_busy
+    target: device
+    effect: read
+    permission: calendar.read_free_busy
+  - id: calendar.create
+    target: device
+    effect: write
+    permission: calendar.write

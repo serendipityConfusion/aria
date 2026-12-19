@@ -1,0 +1,191 @@
+import { Stream } from '@anthropic-ai/sdk/core/streaming'
+import type Anthropic from '@anthropic-ai/sdk'
+import type OpenAI from 'openai'
+
+type Preview = (text: string) => void
+function invalid(): never {
+  throw Error('INVALID_RESPONSE')
+}
+
+// Only the first string in {"text":"…"} of a reserved answer action is public.
+// Decode complete JSON escapes once, keeping split escapes and surrogate pairs pending.
+class Arguments {
+  raw = ''
+  private start = 0
+  private text = ''
+  private done = false
+  constructor(private preview: Preview) {}
+  add(part: string, name: string) {
+    if (typeof part !== 'string' || this.raw.length + part.length > 256 * 1024) invalid()
+    this.raw += part
+    if (this.done || (name !== 'aria_finish' && name !== 'aria_ask')) return
+    if (!this.start) {
+      const prefix = /^\s*\{\s*"text"\s*:\s*"/.exec(this.raw)
+      if (!prefix) return
+      this.start = prefix[0].length
+    }
+    let i = this.start
+    while (i < this.raw.length) {
+      if (this.raw[i] === '"') {
+        this.done = true
+        break
+      }
+      if (this.raw[i] === '\\') {
+        const size = this.raw[i + 1] === 'u' ? 6 : 2
+        if (i + size > this.raw.length) break
+        i += size
+      } else i++
+    }
+    if (i === this.start) return
+    try {
+      this.text += JSON.parse('"' + this.raw.slice(this.start, i) + '"')
+    } catch {
+      invalid()
+    }
+    this.start = i
+    if (this.text.includes('\0') || this.text.length > (name === 'aria_ask' ? 4000 : 32000)) invalid()
+    if (this.text && this.text.isWellFormed()) this.preview(this.text)
+  }
+}
+
+// The SDK's raw SSE decoder handles UTF-8, split lines and multi-line events. Neither
+// provider's reasoning blocks, free text nor ordinary tool arguments enter the preview.
+export async function readDecision(
+  response: Response,
+  format: 'openai' | 'anthropic',
+  preview: Preview,
+  signal: AbortSignal,
+) {
+  if (!response.body) invalid()
+  const args = new Arguments(preview)
+  let name = '',
+    id = '',
+    block: number | undefined,
+    closed = false,
+    finished = false,
+    stopped = false
+  let input: number | undefined, output: number | undefined
+  const bounded = new Response(response.body.pipeThrough(new TransformStream(), { signal }))
+  for await (const event of Stream.rawEvents(bounded)) {
+    signal.throwIfAborted()
+    if (!event.data || event.event === 'ping') continue
+    if (event.event === 'error') throw Error('UNAVAILABLE')
+    if (format === 'openai' && event.data === '[DONE]') break
+    let value
+    try {
+      value = JSON.parse(event.data)
+    } catch {
+      invalid()
+    }
+    if (!value || typeof value !== 'object') invalid()
+    if (value.error) throw Error('UNAVAILABLE')
+    if (format === 'openai') {
+      const chunk = value as OpenAI.ChatCompletionChunk
+      if (chunk.usage) {
+        input = chunk.usage.prompt_tokens
+        output = chunk.usage.completion_tokens
+      }
+      if (!Array.isArray(chunk.choices)) invalid()
+      if (!chunk.choices.length && chunk.usage) continue
+      const choice = chunk.choices[0]
+      if (finished || chunk.choices.length !== 1 || !choice || choice.index !== 0) invalid()
+      for (const call of choice.delta?.tool_calls ?? []) {
+        if (call.index !== 0 || (call.type && call.type !== 'function')) invalid()
+        if (call.id) {
+          if (id && id !== call.id) invalid()
+          id = call.id
+        }
+        if (call.function?.name) {
+          if (name && name !== call.function.name) invalid()
+          name = call.function.name
+        }
+        if (call.function?.arguments) args.add(call.function.arguments, name)
+      }
+      if (choice.finish_reason) {
+        if (choice.finish_reason !== 'tool_calls') invalid()
+        finished = true
+      }
+    } else {
+      const chunk = value as Anthropic.RawMessageStreamEvent
+      if (chunk.type === 'message_start') input = chunk.message.usage?.input_tokens
+      if (chunk.type === 'content_block_start' && chunk.content_block.type === 'tool_use') {
+        if (block !== undefined || finished) invalid()
+        block = chunk.index
+        id = chunk.content_block.id
+        name = chunk.content_block.name
+      }
+      if (chunk.type === 'content_block_delta' && chunk.delta.type === 'input_json_delta') {
+        if (block === undefined || chunk.index !== block || closed) invalid()
+        args.add(chunk.delta.partial_json, name)
+      }
+      if (chunk.type === 'content_block_stop' && chunk.index === block) closed = true
+      if (chunk.type === 'message_delta') {
+        output = chunk.usage?.output_tokens
+        if (chunk.delta.stop_reason) {
+          if (!closed || chunk.delta.stop_reason !== 'tool_use') invalid()
+          finished = true
+        }
+      }
+      if (chunk.type === 'message_stop') {
+        stopped = true
+        break
+      }
+    }
+  }
+  signal.throwIfAborted()
+  if (!finished || !name || (format === 'anthropic' && !stopped)) invalid()
+  const usage =
+    input !== undefined &&
+    output !== undefined &&
+    Number.isSafeInteger(input) &&
+    Number.isSafeInteger(output) &&
+    input >= 0 &&
+    output >= 0
+      ? { prompt_tokens: input, completion_tokens: output }
+      : undefined
+  return { name, id, args: args.raw, usage }
+}
+
+export async function readResponses(
+  response: Response,
+  signal: AbortSignal,
+  preview?: Preview,
+): Promise<OpenAI.Responses.Response> {
+  if (!response.body) invalid()
+  const bounded = new Response(response.body.pipeThrough(new TransformStream(), { signal }))
+  let chosen: { id: string; name: string; args: Arguments } | undefined
+  let completed: OpenAI.Responses.Response | undefined
+  for await (const event of Stream.rawEvents(bounded)) {
+    signal.throwIfAborted()
+    if (!event.data || event.data === '[DONE]') continue
+    let chunk: OpenAI.Responses.ResponseStreamEvent
+    try {
+      chunk = JSON.parse(event.data)
+    } catch {
+      invalid()
+    }
+    if (!chunk || typeof chunk !== 'object') invalid()
+    switch (chunk.type) {
+      case 'error':
+      case 'response.failed':
+        throw Error('UNAVAILABLE')
+      case 'response.incomplete':
+        invalid()
+      case 'response.completed':
+        if (completed || !chunk.response) invalid()
+        completed = chunk.response
+        break
+      case 'response.output_item.added':
+        if (preview && chunk.item?.type === 'function_call') {
+          if (chosen) invalid()
+          chosen = { id: chunk.item.id!, name: chunk.item.name, args: new Arguments(preview) }
+        }
+        break
+      case 'response.function_call_arguments.delta':
+        if (chosen?.id && chunk.item_id === chosen.id) chosen.args.add(chunk.delta, chosen.name)
+        break
+    }
+  }
+  signal.throwIfAborted()
+  return completed ?? invalid()
+}

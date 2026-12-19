@@ -1,0 +1,17 @@
+schemaVersion: 1
+id: clock
+version: "1.0.0"
+skills:
+  - id: clock.city
+    name: 世界时钟
+    description: 查询指定城市当前的当地日期和时间
+    instructions: skills/city.md
+    keywords: [几点, 当地时间, 现在时间, 当前时间, 几点钟, 时区]
+    examples: ["上海现在几点"]
+    tools: [clock.now]
+tools:
+  - id: clock.now
+    target: server
+    effect: read
+    permission: clock.now
+    egress: { kind: none }

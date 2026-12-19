@@ -1,0 +1,4 @@
+interface:
+  display_name: "项目简报审阅"
+policy:
+  allow_implicit_invocation: true

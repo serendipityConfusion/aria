@@ -1,0 +1,79 @@
+{
+  "description": "在绑定目录内使用 ripgrep 实时检索 Markdown 相对路径和正文，只返回相对路径与修改时间",
+  "permissionReason": "在 Mac 上检索绑定目录和子目录，按条件匹配文件名及正文。仅返回命中路径和修改时间，传输正文需另行授权",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["rootId", "filter"],
+    "properties": {
+      "rootId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "filter": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["keyword", "week", "year"],
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[^\\p{Cc}\\p{Cf}]*$"
+          },
+          "week": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 53
+          },
+          "year": {
+            "anyOf": [
+              {
+                "const": 0
+              },
+              {
+                "type": "integer",
+                "minimum": 2000,
+                "maximum": 2099
+              }
+            ]
+          },
+          "allowUndated": {
+            "const": true
+          }
+        }
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["files", "truncated"],
+    "properties": {
+      "truncated": {
+        "type": "boolean"
+      },
+      "files": {
+        "type": "array",
+        "maxItems": 64,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "modified"],
+          "properties": {
+            "path": {
+              "type": "string",
+              "maxLength": 512,
+              "pattern": "^.+\\.md$"
+            },
+            "modified": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8640000000000000
+            }
+          }
+        }
+      }
+    }
+  }
+}

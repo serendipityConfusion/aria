@@ -1,0 +1,589 @@
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowLeft, Check, ChevronRight, Folder, FolderOpen, FolderPlus, FolderX, Settings2, X } from 'lucide-react'
+import type {
+  ConversationFiles,
+  DeviceStatus,
+  DirectoryPage,
+  FileScopeChange,
+  PluginPanel,
+  RootInfo,
+} from '@aria/contracts'
+import { api, ApiError, assistant, localCore, message } from './api'
+import { useAnchoredPicker } from './useAnchoredPicker'
+
+export type FilePlugins = {
+  panel: PluginPanel | undefined
+  refresh: () => Promise<void>
+  enable: (id: string, onError?: (message: string) => void) => Promise<void>
+}
+
+type Props = {
+  plugins: FilePlugins
+  ref?: Ref<{ open: () => void }>
+  current: ConversationFiles | undefined
+  defaultAllowed: boolean
+  codexDestination?: string
+  disabled: boolean
+  active: boolean
+  stop: (() => Promise<void>) | undefined
+  select: (change: FileScopeChange) => Promise<void>
+  manage: () => void
+}
+type Choice = NonNullable<ConversationFiles['directories']>[number]
+const display = (d: Choice) => [d.alias, d.path].filter(Boolean).join('/')
+const target = ({ rootId, path, identity }: Choice) => ({ rootId, path, identity })
+type Location = { root: RootInfo; path: string }
+
+function filePluginIssue(panel: PluginPanel) {
+  const plugin = panel.plugins.find((p) => p.id === 'files')
+  const read = plugin?.tools.find((t) => t.id === 'files.read')
+  const search = plugin?.tools.find((t) => t.id === 'files.search')
+  // Each click changes only the named switch. Re-enabling a plugin preserves tool opt-outs.
+  if (plugin && !plugin.enabled && (read?.bound || search?.bound))
+    return { id: plugin.id, label: '文件检索', reason: '「文件检索」插件已停用，无法读取文件。' }
+  if (read?.bound && !read.enabled)
+    return { id: read.id, label: '文件读取', reason: '文件读取已关闭，模型无法查看文件内容。' }
+  if (search?.bound && !search.enabled)
+    return { id: search.id, label: '文件搜索', reason: '文件搜索已关闭，模型无法浏览目录。' }
+  if (!read?.bound) return { reason: '未配置文件读取工具。' }
+  if (!search?.bound) return { reason: '未配置文件搜索工具。' }
+}
+
+export function FilePluginNotice({
+  panel,
+  disabled,
+  enable,
+  inPicker = false,
+}: {
+  inPicker?: boolean
+  panel: PluginPanel
+  disabled: boolean
+  enable: (id: string) => Promise<void>
+}) {
+  const issue = filePluginIssue(panel)
+  if (!issue) return null
+  const { id, label, reason } = issue
+  return (
+    <div className="file-plugin-notice">
+      <div role="status">
+        {!inPicker && '目录已授权，但'}
+        {reason}
+        {id && (
+          <small>
+            启用后对{panel.assistantId === 'life' ? '生活助手' : '工作助手'}的所有对话生效，不会扩大目录范围。
+          </small>
+        )}
+      </div>
+      {id && (
+        <button type="button" disabled={disabled} onClick={() => void enable(id)}>
+          启用{label}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function DirectoryPicker({
+  plugins,
+  ref,
+  current,
+  defaultAllowed,
+  disabled,
+  active,
+  stop,
+  select,
+  manage,
+  codexDestination,
+}: Props) {
+  const [open, setOpen] = useState(false)
+  const { trigger, dialog } = useAnchoredPicker(open)
+  useImperativeHandle(ref, () => ({ open: () => trigger.current?.click() }), [trigger])
+  const [selected, setSelected] = useState<Choice[]>([])
+  const [version, setVersion] = useState(0)
+  const [status, setStatus] = useState<DeviceStatus>()
+  const [location, setLocation] = useState<Location>()
+  const [page, setPage] = useState<DirectoryPage>()
+  const [loading, setLoading] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const request = useRef(0)
+  const saved = current?.directories ?? []
+  const changed = selected.length !== saved.length || selected.some((d, i) => d.identity !== saved[i]?.identity)
+  const multi = status?.multipleDirectoriesSupported
+  const candidate =
+    location && page
+      ? { rootId: location.root.id, alias: location.root.alias, path: location.path, identity: page.identity }
+      : undefined
+  const included = candidate && selected.some((d) => d.identity === candidate.identity)
+  const overlaps =
+    candidate &&
+    selected.some(
+      (d) =>
+        d.rootId === candidate.rootId &&
+        (!d.path ||
+          !candidate.path ||
+          d.path === candidate.path ||
+          d.path.startsWith(candidate.path + '/') ||
+          candidate.path.startsWith(d.path + '/')),
+    )
+  const next = candidate && !included ? [...selected, candidate] : selected
+  const limit = next.length > 16
+  const label =
+    saved.length > 1
+      ? saved.length + ' 个目录'
+      : current?.state === 'disabled'
+        ? '不读文件'
+        : current?.state === 'revoked'
+          ? '目录失效'
+          : current?.path?.split('/').at(-1) || current?.root?.alias || (codexDestination ? '授权目录' : '读取目录')
+  const summary = saved.length
+    ? saved.map(display).join('、')
+    : current?.root
+      ? [current.root.alias, current.path].filter(Boolean).join(' / ')
+      : label
+  const direct = status?.conversationDirectoriesSupported
+  const roots = status?.roots?.filter((r) => direct || r.bound) ?? []
+  const scopedOnly = location && !status?.roots.some((r) => r.id === location.root.id && r.bound)
+  // Read the switch and confirmation revision from the same policy snapshot.
+  const adding = next.some((d) => !saved.some((s) => s.identity === d.identity))
+  const enableWithGrant =
+    status?.filePluginDisabled &&
+    (status.fileReadEnabled || status.fileSearchEnabled) &&
+    (!saved.length || adding || (location && !changed))
+  function grantLabel(count: number) {
+    if (saving) return '保存中…'
+    if (enableWithGrant) return count > 1 ? '授权 ' + count + ' 个目录并启用文件检索' : '授权并启用文件检索'
+    if (!location || count > 1) return '授权 ' + count + ' 个目录'
+    return scopedOnly ? '仅授权本会话' : '确认使用此目录'
+  }
+  const online = status?.device?.online && status.directoriesSupported
+  const hint = !status
+    ? '正在获取目录…'
+    : !status.roots
+      ? '请重启新版 Aria 服务。'
+      : !status.device
+        ? localCore
+          ? '本机工具正在启动，请稍后重试。'
+          : '请先在「设备与权限」中配对 Mac。'
+        : !status.available
+          ? localCore
+            ? '请在插件管理中启用文件工具。'
+            : '请先在服务端启用文件工具。'
+          : !status.device.online
+            ? localCore
+              ? '本机工具离线，请重开 Aria 后重试。'
+              : 'Mac 离线，连接后可添加或浏览目录。'
+            : !direct
+              ? '更新 Mac 客户端和服务后，可在此添加并授权目录。'
+              : ''
+  const { refresh } = plugins
+  useEffect(() => {
+    if (!open) return
+    void refresh()
+    let disposed = false
+    api<DeviceStatus>('devices')
+      .then((s) => {
+        if (!disposed) setStatus(s)
+      })
+      .catch((e) => {
+        if (!disposed) setError(message(e))
+      })
+    return () => {
+      disposed = true
+      request.current++
+    }
+  }, [open, refresh])
+  async function reloadPolicy() {
+    try {
+      const next = await api<DeviceStatus>('devices')
+      if (next.device?.id !== status?.device?.id) throw Error('配对已变化，请重新打开目录选择。')
+      setStatus(next)
+    } catch (e) {
+      setStatus(undefined)
+      setError(message(e))
+    }
+  }
+  async function enablePlugin(id: string) {
+    if (saving || active || choosing || loading || disabled || !status) return
+    setSaving(true)
+    setError('')
+    try {
+      await plugins.enable(id, setError)
+      await reloadPolicy()
+    } finally {
+      setSaving(false)
+    }
+  }
+  async function choose() {
+    if (!status?.device || choosing || active || saving) return
+    const key = ++request.current
+    setChoosing(true)
+    setError('')
+    try {
+      const { rootId } = await api<{ rootId: string | null }>('devices/choose-directory', { revision: status.revision })
+      if (!rootId) return
+      // A new local choice reconnects with an authenticated inventory. Never
+      // infer a selection from list order, an alias, or a different Mac.
+      for (let i = 0; i < 32 && key === request.current; i++) {
+        const next = await api<DeviceStatus>('devices')
+        if (key !== request.current) return
+        if (next.device?.id !== status.device.id) throw Error('配对已变化，请重新打开目录选择。')
+        const root = next.roots.find((r) => r.id === rootId)
+        if (next.device.online && next.conversationDirectoriesSupported && root) {
+          setStatus(next)
+          setChoosing(false)
+          await browse({ root, path: '' }, false, next)
+          return
+        }
+        await new Promise((resolve) => setTimeout(resolve, 350))
+      }
+      if (key === request.current) throw Error('Mac 还未同步所选目录，请稍后重新打开。')
+    } catch (e) {
+      if (key === request.current) setError(message(e))
+    } finally {
+      if (key === request.current) setChoosing(false)
+    }
+  }
+  async function browse(next?: Location, more = false, device = status) {
+    const key = ++request.current
+    setError('')
+    setLocation(next)
+    if (!more) setPage(undefined)
+    setLoading(!!next)
+    if (!next || !device) return
+    try {
+      const result = await api<DirectoryPage>('devices/directories', {
+        rootId: next.root.id,
+        path: next.path,
+        revision: device.revision,
+        ...(device.conversationDirectoriesSupported ? { forConversation: true } : {}),
+        ...(more ? { after: page?.names.at(-1) } : {}),
+      })
+      if (key !== request.current) return
+      if (more && page && result.identity !== page.identity) {
+        setPage(undefined)
+        throw Error('目录已替换，请返回上级重新进入。')
+      }
+      setPage(more && page ? { ...result, names: [...page.names, ...result.names] } : result)
+    } catch (e) {
+      if (key === request.current) setError(message(e))
+    } finally {
+      if (key === request.current) setLoading(false)
+    }
+  }
+  async function apply(choices: Choice[]) {
+    const [first, ...additional] = choices.map(target)
+    const directory = first ?? null
+    if (!status || saving || active || disabled) return
+    setError('')
+    setSaving(true)
+    try {
+      await select({
+        directory,
+        ...(directory && enableWithGrant ? { enableFilePlugin: true } : {}),
+        ...(additional.length ? { additional } : {}),
+        ...(directory && direct ? { forConversation: true } : {}),
+        confirm: true,
+        revision: status.revision,
+        version,
+      })
+      setOpen(false)
+    } catch (e) {
+      setError(message(e))
+      if (e instanceof ApiError && e.code === 'STALE_REVISION') await Promise.all([refresh(), reloadPolicy()])
+    } finally {
+      setSaving(false)
+    }
+  }
+  function back() {
+    if (!location) return
+    void browse(
+      location.path ? { root: location.root, path: location.path.split('/').slice(0, -1).join('/') } : undefined,
+    )
+  }
+  return (
+    <>
+      <button
+        ref={trigger}
+        className="directory-trigger"
+        disabled={disabled}
+        title={summary}
+        aria-label={'会话读取目录 · ' + summary}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        data-state={current?.state}
+        onClick={() => {
+          setSelected(saved)
+          setVersion(current?.version ?? 0)
+          setStatus(undefined)
+          setError('')
+          setLocation(undefined)
+          setPage(undefined)
+          setLoading(false)
+          setChoosing(false)
+          setOpen(true)
+        }}
+      >
+        {current?.state === 'selected' ? <FolderOpen /> : current ? <FolderX /> : <Folder />}
+        <span>
+          {!current && !codexDestination ? (
+            <>
+              <span className="directory-verb">读取</span>目录
+            </>
+          ) : (
+            label
+          )}
+        </span>
+      </button>
+      {open &&
+        createPortal(
+          <dialog
+            ref={dialog}
+            className="model-picker directory-picker"
+            aria-label="会话读取目录"
+            onCancel={(e) => {
+              e.preventDefault()
+              if (!saving) setOpen(false)
+            }}
+            onClick={(e) => {
+              if (saving || e.target !== dialog.current) return
+              const b = e.currentTarget.getBoundingClientRect()
+              if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) setOpen(false)
+            }}
+          >
+            <div className="picker-heading">
+              {location && (
+                <button aria-label="返回上级目录" disabled={saving} onClick={back}>
+                  <ArrowLeft />
+                </button>
+              )}
+              <strong>
+                {location ? [location.root.alias, location.path].filter(Boolean).join(' / ') : '会话读取目录'}
+              </strong>
+              <button aria-label="关闭目录选择" disabled={saving} onClick={() => setOpen(false)}>
+                <X />
+              </button>
+            </div>
+            {enableWithGrant ? (
+              <div className="file-plugin-notice" role="status">
+                <div>
+                  授权时将启用「文件检索」。
+                  <small>
+                    插件对{assistant === 'life' ? '生活助手' : '工作助手'}
+                    的所有对话生效。目录仅授权本对话，读取和搜索开关保持原设置。
+                  </small>
+                </div>
+              </div>
+            ) : (
+              status &&
+              plugins.panel && (
+                <FilePluginNotice
+                  inPicker
+                  panel={plugins.panel}
+                  disabled={disabled || active || saving || loading || choosing}
+                  enable={enablePlugin}
+                />
+              )
+            )}
+            {!location && !selected.length && !changed && (
+              <p>
+                {current?.root
+                  ? '当前范围 · ' + summary
+                  : current?.state === 'disabled'
+                    ? '当前会话已关闭文件访问。'
+                    : current?.state === 'revoked'
+                      ? '原目录已失效，请重新选择。'
+                      : defaultAllowed && status?.bound && status.device?.root
+                        ? '默认范围 · ' + status.device.root.alias
+                        : roots.length
+                          ? multi
+                            ? '选择目录或子目录，可同时授权多个。'
+                            : '选择一个目录，或进入它的子目录。'
+                          : '尚未设置本会话的读取范围。'}
+              </p>
+            )}
+            {!!selected.length && (
+              <section className="directory-selections" aria-label="已选目录">
+                <p>
+                  {changed ? '待保存' : '已选'} · {selected.length} 个目录
+                </p>
+                <div>
+                  {selected.map((d) => (
+                    <button
+                      type="button"
+                      key={d.identity}
+                      aria-label={'移除 ' + display(d)}
+                      title={display(d)}
+                      disabled={disabled || saving || choosing || active}
+                      onClick={() => {
+                        setSelected(selected.filter((item) => item.identity !== d.identity))
+                        setError('')
+                      }}
+                    >
+                      <span>{display(d)}</span>
+                      <X />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            {hint && !error && <p>{hint}</p>}
+            {!location && direct && online && status?.available && (
+              <>
+                <button
+                  className="add-directory"
+                  disabled={disabled || active || saving || choosing}
+                  onClick={() => void choose()}
+                >
+                  <FolderPlus />
+                  {choosing ? '等待 Mac 选择…' : '从 Mac 添加目录'}
+                </button>
+                <p role="status">
+                  {localCore
+                    ? choosing
+                      ? '请在本机选择目录，回到这里确认。'
+                      : '目录列表保存在本机。只有为本会话确认的目录才会告知模型。'
+                    : choosing
+                      ? '请在配对的 Mac 上选择或取消。选好后回到这里确认。'
+                      : '目录名和浏览的子目录名会同步到服务端，绝对路径留在 Mac。添加后仍需确认才能读取。'}
+                </p>
+              </>
+            )}
+            <div className="picker-list directory-list" key={location?.root.id + ':' + location?.path}>
+              {!location ? (
+                roots.map((root) => (
+                  <button
+                    key={root.id}
+                    disabled={!online || saving || choosing || !status?.available}
+                    onClick={() => void browse({ root, path: '' })}
+                  >
+                    <Folder />
+                    <span>{root.alias}</span>
+                    {!root.bound && <small aria-hidden="true">按会话授权</small>}
+                    {selected.some((d) => d.rootId === root.id) && <Check />}
+                    <ChevronRight />
+                  </button>
+                ))
+              ) : (
+                <>
+                  {page?.names.map((name) => {
+                    const path = [location.path, name].filter(Boolean).join('/')
+                    return (
+                      <button key={name} disabled={saving} onClick={() => void browse({ root: location.root, path })}>
+                        <Folder />
+                        <span title={name}>{name}</span>
+                        {selected.some((d) => d.rootId === location.root.id && d.path === path) && <Check />}
+                        <ChevronRight />
+                      </button>
+                    )
+                  })}
+                  {page && !page.names.length && <p>没有可浏览的子目录，可直接选择当前目录。</p>}
+                  {page?.more && (
+                    <button disabled={loading || saving} onClick={() => void browse(location, true)}>
+                      加载更多目录
+                    </button>
+                  )}
+                  {loading && <p role="status">正在读取子目录…</p>}
+                </>
+              )}
+            </div>
+            {active ? (
+              <div className="picker-impact">
+                <p>请先完成或停止当前任务，再修改读取范围。</p>
+                {stop && (
+                  <button className="add-directory" disabled={disabled} onClick={() => void stop()}>
+                    结束任务并继续选择
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="picker-impact">
+                <p>
+                  {codexDestination ? (
+                    <>
+                      授权仅限当前对话。{codexDestination}{' '}
+                      可按需获取相对路径、文件属性和正文。写入前会展示预览并请你确认。移除授权不会清除已有对话内容，也不影响已关联项目的权限。
+                    </>
+                  ) : location || (changed && selected.length) ? (
+                    '确认后，即使未读文件，本会话的模型也会收到所选目录名和相对子路径。绝对路径留在 Mac。可在授权范围内浏览、检索、统计和选读，写入须逐次预览确认。文件路径、属性、内容和对话可能发给后续选用的模型及压缩模型。'
+                  ) : (
+                    '切换模型后沿用授权，所选目录名和相对子路径会随对话发给模型。更改或关闭读取不会清除已有对话内容。'
+                  )}
+                </p>
+              </div>
+            )}
+            {overlaps && !included && (
+              <p role="status">已选范围与此目录重叠。可先移除上方的重叠项，或继续进入子目录。</p>
+            )}
+            {limit && <p role="status">每个会话最多选择 16 个目录。</p>}
+            {error && <p role="alert">{error}</p>}
+            <div className="picker-actions">
+              {location && multi ? (
+                <button
+                  disabled={disabled || active || saving || loading || !candidate || limit || !!overlaps}
+                  onClick={() => {
+                    setSelected(next)
+                    void browse()
+                  }}
+                >
+                  {included ? '已在列表中' : '加入并继续'}
+                </button>
+              ) : hint && status ? (
+                <button
+                  disabled={saving}
+                  onClick={() => {
+                    setOpen(false)
+                    manage()
+                  }}
+                >
+                  <Settings2 />
+                  设备与权限
+                </button>
+              ) : (
+                <button disabled={saving} onClick={() => setOpen(false)}>
+                  取消
+                </button>
+              )}
+              {location ? (
+                <button
+                  className="apply-model"
+                  disabled={
+                    disabled ||
+                    active ||
+                    saving ||
+                    !online ||
+                    !page ||
+                    loading ||
+                    limit ||
+                    (!!overlaps && !included) ||
+                    (next.length > 1 && !multi)
+                  }
+                  onClick={() => void apply(next)}
+                >
+                  {grantLabel(next.length)}
+                </button>
+              ) : changed && selected.length ? (
+                <button
+                  className="apply-model"
+                  disabled={disabled || active || saving || choosing || !online || (selected.length > 1 && !multi)}
+                  onClick={() => void apply(selected)}
+                >
+                  {grantLabel(selected.length)}
+                </button>
+              ) : (
+                <button
+                  disabled={disabled || active || saving || choosing || !status?.roots || current?.state === 'disabled'}
+                  onClick={() => void apply([])}
+                >
+                  不读取文件
+                </button>
+              )}
+            </div>
+          </dialog>,
+          document.body,
+        )}
+    </>
+  )
+}

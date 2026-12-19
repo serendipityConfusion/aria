@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Aria",
+  "version": "0.2.28",
+  "identifier": "local.aria.desktop",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "resources": { "runtime/": "runtime/" },
+    "macOS": { "minimumSystemVersion": "13.5", "signingIdentity": "-", "entitlements": "Entitlements.plist" },
+    "icon": ["icons/icon.icns", "icons/icon.png"],
+    "targets": ["app"]
+  }
+}

@@ -1,0 +1,49 @@
+// Dedicated worker. Never send model credentials to the Aria HTTP API, follow
+// redirects, include browser cookies, or let the server choose a destination.
+import type { ModelDraft } from '@aria/contracts'
+
+import { ModelResponseError, readModelResponse, responseFailure, type LocalRequest } from './local-response'
+
+self.onmessage = async (event: MessageEvent<{ profile: ModelDraft; request: LocalRequest }>) => {
+  const { profile: p, request } = event.data
+  const list = request.operation === 'list'
+  const report = (status: number, data = '', done = true, stream = false) =>
+    self.postMessage({ status, data, done, stream })
+  try {
+    const anthropic = p.format === 'anthropic'
+    const url = new URL(
+      p.baseUrl.replace(/\/+$/, '') +
+        (list
+          ? '/models'
+          : anthropic
+            ? '/messages'
+            : p.format === 'openai-responses'
+              ? '/responses'
+              : '/chat/completions'),
+    )
+    const headers: Record<string, string> = list ? {} : { 'content-type': 'application/json' }
+    if (anthropic) {
+      headers['anthropic-version'] = p.anthropicVersion || '2023-06-01'
+      headers['anthropic-dangerous-direct-browser-access'] = 'true'
+      if (p.apiKey) headers['x-api-key'] = p.apiKey.trim()
+    } else if (p.apiKey) headers.authorization = 'Bearer ' + p.apiKey.trim()
+    const res = await fetch(url, {
+      ...(list ? { method: 'GET' } : { method: 'POST', body: JSON.stringify({ ...request.body, model: p.model }) }),
+      headers,
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(list ? 15000 : 42000),
+    })
+    if (!res.ok || !res.body) return report(res.status >= 400 ? res.status : 502)
+    await readModelResponse(
+      res.body,
+      !!res.headers.get('content-type')?.includes('text/event-stream'),
+      list ? 'models' : p.format,
+      report,
+    )
+  } catch (error) {
+    self.postMessage({ failure: error instanceof ModelResponseError ? error.failure : responseFailure(error) })
+  }
+}

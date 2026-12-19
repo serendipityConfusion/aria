@@ -1,0 +1,66 @@
+{
+  "description": "查询指定城市当前的当地日期和时间",
+  "permissionReason": "只读取服务器时钟并转换时区",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "city": {
+        "type": "string",
+        "enum": [
+          "北京",
+          "上海",
+          "广州",
+          "深圳",
+          "香港",
+          "东京",
+          "新加坡",
+          "伦敦",
+          "巴黎",
+          "纽约",
+          "洛杉矶",
+          "悉尼",
+          "柏林",
+          "多伦多",
+          "迪拜"
+        ]
+      }
+    },
+    "required": ["city"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "city": {
+        "type": "string",
+        "enum": [
+          "北京",
+          "上海",
+          "广州",
+          "深圳",
+          "香港",
+          "东京",
+          "新加坡",
+          "伦敦",
+          "巴黎",
+          "纽约",
+          "洛杉矶",
+          "悉尼",
+          "柏林",
+          "多伦多",
+          "迪拜"
+        ]
+      },
+      "time": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$"
+      },
+      "zone": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "required": ["city", "time", "zone"],
+    "additionalProperties": false
+  }
+}

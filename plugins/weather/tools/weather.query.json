@@ -1,0 +1,71 @@
+{
+  "description": "查询指定城市当前气温和天气状况",
+  "permissionReason": "将所选城市的固定经纬度发送至 Open-Meteo 查询当前天气",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "city": {
+        "type": "string",
+        "enum": [
+          "北京",
+          "上海",
+          "广州",
+          "深圳",
+          "香港",
+          "东京",
+          "新加坡",
+          "伦敦",
+          "巴黎",
+          "纽约",
+          "洛杉矶",
+          "悉尼",
+          "柏林",
+          "多伦多",
+          "迪拜"
+        ]
+      }
+    },
+    "required": ["city"],
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "city": {
+        "type": "string",
+        "enum": [
+          "北京",
+          "上海",
+          "广州",
+          "深圳",
+          "香港",
+          "东京",
+          "新加坡",
+          "伦敦",
+          "巴黎",
+          "纽约",
+          "洛杉矶",
+          "悉尼",
+          "柏林",
+          "多伦多",
+          "迪拜"
+        ]
+      },
+      "temperature": {
+        "type": "number",
+        "minimum": -100,
+        "maximum": 80
+      },
+      "time": {
+        "type": "string",
+        "maxLength": 32
+      },
+      "condition": {
+        "type": "string",
+        "maxLength": 32
+      }
+    },
+    "required": ["city", "temperature", "time", "condition"],
+    "additionalProperties": false
+  }
+}

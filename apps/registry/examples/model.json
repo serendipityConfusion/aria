@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "openai-example",
+  "version": "1.0.0",
+  "name": "OpenAI 兼容示例",
+  "format": "openai",
+  "candidates": [
+    { "name": "model-a", "contextWindow": 32768, "maxOutputTokens": 4096 },
+    { "name": "model-b", "contextWindow": 16384, "maxOutputTokens": 2048 }
+  ]
+}

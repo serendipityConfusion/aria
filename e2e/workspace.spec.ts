@@ -1,0 +1,154 @@
+import { expect, test } from '@playwright/test'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+
+test('账号使用服务端启动模型，重启延续登录，更改密码保留历史并撤销旧登录', async () => {
+  test.setTimeout(120000)
+  const dir = await mkdtemp(join(tmpdir(), 'aria-remote-'))
+  const requests: string[] = []
+  const gateway = createServer(async (req, res) => {
+    let raw = ''
+    for await (const part of req) raw += part
+    const body = JSON.parse(raw)
+    requests.push(body.model)
+    if (req.headers.authorization !== 'Bearer service-only') return res.writeHead(401).end()
+    const fn =
+      body.tools?.[0]?.function?.name === 'aria_intent'
+        ? { name: 'aria_intent', arguments: JSON.stringify({ keywords: [], relation: 'new' }) }
+        : { name: 'aria_finish', arguments: JSON.stringify({ text: '远端模型回答' }) }
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        choices: [
+          { message: { tool_calls: [{ type: 'function', id: 'c', function: fn }] }, finish_reason: 'tool_calls' },
+        ],
+      }),
+    )
+  })
+  async function listen(server: typeof gateway) {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw Error('port')
+    return addr.port
+  }
+  const endpoint = 'http://127.0.0.1:' + (await listen(gateway))
+  const probe = createServer()
+  const port = String(await listen(probe))
+  await new Promise<void>((done) => probe.close(() => done()))
+  const origin = 'http://localhost:' + port
+  const server = {
+    PATH: process.env.PATH,
+    ARIA_PORT: port,
+    ARIA_DATA_DIR: dir,
+  }
+  const env = {
+    ...server,
+    ARIA_ALLOWED_PRIVATE_ORIGINS: endpoint,
+    ARIA_DEFAULT_MODEL: 'openai',
+    ARIA_OPENAI_MODEL: 'account-gpt',
+    ARIA_OPENAI_API_KEY: 'service-only',
+    ARIA_OPENAI_BASE_URL: endpoint + '/v1',
+  }
+  const setPassword = (password: string) =>
+    execFileSync(process.execPath, ['apps/server/user-set.mjs', 'user1'], { env, input: password + '\n' })
+  let proc: ReturnType<typeof spawn> | undefined
+  async function start(config: NodeJS.ProcessEnv = env) {
+    proc = spawn(process.execPath, ['apps/server/dist/main.js'], { env: config, stdio: ['ignore', 'pipe', 'inherit'] })
+    for await (const line of createInterface({ input: proc.stdout! })) if (line.startsWith('ARIA_READY ')) return
+    throw Error('server failed to start')
+  }
+  async function stop() {
+    if (proc && proc.signalCode === null && proc.exitCode === null) {
+      const done = once(proc, 'exit')
+      proc.kill('SIGTERM')
+      await done
+    }
+  }
+  function post(action: string, body: object, token?: string) {
+    return fetch(origin + '/api/workspace/v1/' + action, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-aria-client': 'workspace-v1',
+        ...(token ? { authorization: 'Bearer ' + token } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+  }
+  async function login(password: string) {
+    const response = await post('login', { username: 'user1', password })
+    expect(response.status).toBe(200)
+    return (await response.json()).token as string
+  }
+  try {
+    setPassword('temporary-pass-one')
+    await start()
+    let token = await login('temporary-pass-one')
+    const command = async (url: string, body?: object, modelRouteId?: string) => {
+      const response = await post(
+        'request',
+        { url, assistant: 'main', method: body ? 'POST' : 'GET', body, modelRouteId },
+        token,
+      )
+      expect(response.status).toBe(200)
+      const raw = await response.text()
+      expect(raw).not.toContain('service-only')
+      return JSON.parse(raw).data
+    }
+    const session = await command('session')
+    expect(session).toMatchObject({ authMode: 'account', profile: 'openai', model: 'account-gpt' })
+    expect((await command('models')).profiles.map((p: { model: string }) => p.model)).toEqual(['account-gpt'])
+    const path = 'conversations/' + (await command('conversations', {})).conversationId
+    await command(path + '/messages', { text: '问个问题', clientMessageId: 'first' }, session.modelRouteId)
+    await expect
+      .poll(async () => JSON.stringify((await command(path)).messages), { timeout: 18000 })
+      .toContain('远端模型回答')
+    expect(requests).toEqual(['account-gpt', 'account-gpt'])
+    expect(await (await fetch(origin + '/api/conversations')).json()).toEqual([])
+    await stop()
+    await start()
+    expect(JSON.stringify((await command(path)).messages)).toContain('远端模型回答')
+    await stop()
+    setPassword('temporary-pass-two')
+    await start()
+    expect((await post('request', { url: 'session', assistant: 'main', method: 'GET' }, token)).status).toBe(401)
+    expect((await post('login', { username: 'user1', password: 'temporary-pass-one' })).status).toBe(401)
+    token = await login('temporary-pass-two')
+    expect(JSON.stringify((await command(path)).messages)).toContain('远端模型回答')
+    await stop()
+    // An account can still open its own history after the server removes its last model.
+    await start(server)
+    token = await login('temporary-pass-two')
+    const empty = await command('session')
+    expect(empty).toMatchObject({ authMode: 'account', profile: 'unconfigured', model: '' })
+    expect(await command('models')).toMatchObject({ localModels: false, profiles: [] })
+    const history = (await command(path)).messages
+    expect(JSON.stringify(history)).toContain('远端模型回答')
+    const blocked = await post(
+      'request',
+      {
+        url: path + '/messages',
+        assistant: 'main',
+        method: 'POST',
+        modelRouteId: empty.modelRouteId,
+        body: { clientMessageId: 'no-model', text: '这条消息不应发出' },
+      },
+      token,
+    )
+    expect(blocked.status).toBe(409)
+    expect(await blocked.json()).toMatchObject({ code: 'MODEL_REQUIRED' })
+    expect((await command(path)).messages).toEqual(history)
+    expect(requests).toHaveLength(2)
+  } finally {
+    await stop()
+    gateway.closeAllConnections()
+    gateway.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

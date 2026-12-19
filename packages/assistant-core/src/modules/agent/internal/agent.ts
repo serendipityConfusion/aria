@@ -1,0 +1,1614 @@
+import type { ReasoningEffort } from '@aria/contracts'
+import { effortsFor } from '@aria/contracts/reasoning'
+import { countExtension } from '@aria/contracts/file-count'
+import type { CalendarTools, CalendarUpdate } from '../../tools/contract/index.js'
+import type { WriteAction } from '@aria/contracts'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { ToolExecution, ToolUpdate, ToolContext, PriorRead } from '../../tools/contract/index.js'
+import { EventEmitter } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import type { ChatSnapshot, Principal, Submission, TimelineEvent } from '@aria/contracts'
+import type { Database } from '../../../platform/db.js'
+import { fingerprint } from '../../../platform/hash.js'
+import { isId, type Scope } from '../../../platform/scope.js'
+import type { DeletionAudit } from '../../audit/contract/index.js'
+import type { PermissionAction } from '@aria/contracts'
+import type { PermissionLifecycle, AccessPolicy } from '../../access/contract/index.js'
+import type { ContextManager, CompactionReport } from '../../context/contract/index.js'
+import type { ConversationLog, RecordEvent } from '../../conversations/contract/index.js'
+import type { ModelPort, ModelTool, Decision } from '../../models/contract/index.js'
+import type { LoadedSkill, SkillCatalog, ConversationPlugin, ReplyHook } from '../../plugins/contract/index.js'
+import type { TaskAction, TaskManager, TaskSnapshot } from '../../tasks/contract/index.js'
+import type { AgentCommands, AgentQueries } from '../contract/index.js'
+import { Queue, type State } from './queue.js'
+import { Previews } from './previews.js'
+import { Worker } from './worker.js'
+
+function scriptSchema(schema: Readonly<Record<string, unknown>>, paths: unknown[]) {
+  const { files, ...other } = schema.properties as Record<string, object>
+  return {
+    ...schema,
+    properties: paths.length ? { ...other, files: { ...files, items: { type: 'string', enum: paths } } } : other,
+  }
+}
+type Frame = {
+  replyHook?: ReplyHook
+  reasoningEffort?: ReasoningEffort
+  calendarOrigin?: string
+  excerpted?: boolean
+  scope: Scope
+  token: string
+  epoch: number
+  stepId: string
+  task: TaskSnapshot
+  seq: number
+  forced: string | null
+  signal: AbortSignal
+}
+type Transition<T = Exclude<TaskAction, { kind: 'start' }>> = T extends TaskAction
+  ? Omit<T, 'taskId' | 'actionId' | 'scope' | 'expectedRevision'>
+  : never
+
+function answerText(text: string, excerpted = false) {
+  return text && excerpted ? ('以下回答基于文件摘录，未覆盖全文。\n\n' + text).slice(0, 32000).toWellFormed() : text
+}
+
+export class Agent implements AgentCommands, AgentQueries {
+  private readonly previews = new Previews()
+  readonly subscribePreview = this.previews.subscribe.bind(this.previews)
+  private readonly bus = new EventEmitter()
+  private readonly queue: Queue
+  readonly worker: Worker
+  constructor(
+    private db: Database,
+    private conversations: ConversationLog,
+    private tasks: TaskManager,
+    private context: ContextManager,
+    private access: AccessPolicy & PermissionLifecycle,
+    private resync: () => Promise<void>,
+    private models: ModelPort,
+    private catalog: SkillCatalog,
+    private tools: ToolExecution,
+    private calendar: CalendarTools,
+    private audit: DeletionAudit,
+    private conversationPlugin?: ConversationPlugin,
+  ) {
+    this.queue = new Queue(db)
+    this.worker = new Worker(this.queue, (scope, token, signal) => this.step(scope, token, signal))
+  }
+  async create(owner: Principal) {
+    const scope = { ...owner, conversationId: randomUUID() }
+    await this.db.transaction(() => this.initialize(scope))
+    return scope.conversationId
+  }
+  private async initialize(scope: Scope) {
+    const result = await this.conversations.create(scope)
+    if (!result.ok) throw new Error(result.code)
+    if (result.created) await this.queue.init(scope)
+  }
+  // A private task scope shares the device worker, approvals, audit and recovery. It
+  // contains operation names only. User text and Codex replies stay in the native thread.
+  async startDevice(scope: Scope, toolId: string, params: Record<string, unknown>, turn: string) {
+    if (!scope.conversationId.startsWith('codex:') || !isId(turn)) throw Error('INVALID_MESSAGE')
+    const calendar = toolId === 'calendar.create' || toolId === 'calendar.free_busy'
+    if (!calendar && (await this.access.fileScope(scope))?.state !== 'selected') throw Error('DIRECTORY_REQUIRED')
+    await this.db.transaction(() => this.initialize(scope))
+    const result = await this.commit(scope, async (s) => {
+      this.worker.checkActive(scope)
+      if (s.pending_seq || s.permission || (await this.calendar.card(scope))) throw Error('WRITE_PENDING')
+      let task = await this.tasks.current(scope)
+      if (task && (calendar || task.skill || task.status !== 'running' || s.device_call?.turn !== turn)) {
+        await this.transition(task, { kind: 'cancel' })
+        task = null
+      }
+      if (!task) {
+        const m = await this.conversations.append({
+          scope,
+          role: 'user',
+          clientMessageId: randomUUID(),
+          content: toolId,
+        })
+        if (!m.ok) throw Error(m.code)
+        task = await this.apply({ kind: 'start', scope, actionId: randomUUID(), goal: toolId, messageSeq: m.seq })
+        task = await this.transition(task, {
+          kind: 'select_skill',
+          skill: calendar ? { id: 'calendar.schedule', version: '1.0.0' } : null,
+        })
+        s.task_id = task.taskId
+        s.through_seq = m.seq
+        s.epoch++
+      }
+      s.offline = false
+      s.retry_seq = null
+      s.pending_seq = s.through_seq
+      s.recipient = this.models.profile(scope).recipient
+      const stepId = (s.step_id = randomUUID())
+      const input = {
+        scope,
+        taskId: task.taskId,
+        seq: s.through_seq,
+        epoch: s.epoch,
+        stepId,
+        revision: task.revision,
+        skillId: task.skill?.id ?? '',
+        version: task.skill?.version ?? '',
+        toolId,
+        params,
+        providerCallId: randomUUID(),
+      }
+      const update = calendar ? await this.calendar.plan(input) : await this.tools.plan(input, '', 'session')
+      if (update.final) {
+        // Keep the denial audit in the transaction even when no device call was scheduled.
+        await this.notices(scope, update)
+        await this.endStep(scope, s, update.final)
+        await this.transition(task, { kind: 'fail', code: update.final })
+        s.pending_seq = null
+        s.device_call = null
+        return { error: update.final }
+      }
+      const callId = update.notices.find((n) => n.type === 'tool.call')?.data.callId
+      if (typeof callId !== 'string') throw Error('INVALID_INPUT')
+      s.device_call = { callId, tool: toolId, turn, stepId }
+      await this.applyTool(scope, s, update)
+      return { callId }
+    })
+    if (result.error !== undefined) throw Error(result.error)
+    this.worker.wake(scope)
+    return result.callId
+  }
+  async deviceStatus(scope: Scope, resultFor?: string) {
+    return this.db.transaction(async () => {
+      const s = await this.queue.lock(scope)
+      const call = s.device_call
+      const write = await this.calendar.card(scope)
+      const permission = s.permission ? await this.tools.writePreview(scope, s.permission) : null
+      const detail = call
+        ? ((await this.calendar.detail(scope, call.callId)) ?? (await this.tools.detail(scope, call.callId)))
+        : null
+      let output: unknown
+      if (call && resultFor === call.callId && detail?.status === 'succeeded') {
+        const allowed = await this.access.check({
+          scope,
+          profileId: this.models.profile(scope).profileId,
+          operation: 'model_input',
+        })
+        if (allowed.decision !== 'allow') throw Error('PERMISSION_DENIED')
+        if (call.tool.startsWith('files.')) {
+          const task = await this.tasks.current(scope)
+          if (!task || task.taskId !== s.task_id) throw Error('STALE_REVISION')
+          const results = await this.tools.results({
+            scope,
+            taskId: task.taskId,
+            seq: s.through_seq,
+            epoch: s.epoch,
+            stepId: call.stepId,
+            revision: task.revision,
+            skillId: '',
+            version: '',
+          })
+          const row = results.find((r) => r.callId === call.callId)
+          if (!row) throw Error('RECEIPT_UNAVAILABLE')
+          output = JSON.parse(row.content)
+        } else {
+          // Keep the device label, private calendar name and receipt identifier on the Mac.
+          output = {
+            start: detail.params?.start,
+            end: detail.params?.end,
+            timeZone: 'Asia/Shanghai',
+            ...(call.tool === 'calendar.create'
+              ? { created: true, manual: detail.result?.manual === true }
+              : { free: true }),
+          }
+        }
+      }
+      return { call, detail, output, write, permission, offline: s.offline }
+    })
+  }
+  async finishDevice(scope: Scope) {
+    // Never cancel a write already sent to the Mac. The worker owns reconciliation.
+    await this.commit(scope, async (s) => {
+      if (s.device_call) s.device_call.closed = true
+      const task = await this.tasks.current(scope)
+      if (!task) return
+      const card = await this.calendar.card(scope)
+      if (card && ['confirmed', 'dispatching', 'reconciling'].includes(card.phase)) return
+      if (s.permission) await this.discardCard(scope, s, 'CANCELLED')
+      else {
+        const cancelled = await this.calendar.cancel(scope, 'CANCELLED')
+        if (cancelled) return this.calendarResult(scope, s, cancelled)
+        const read = await this.tools.next(scope, s.epoch, true)
+        if (read) await this.notices(scope, read)
+      }
+      if (task.status === 'running' && !s.step_id && !s.pending_seq) {
+        const m = await this.conversations.append({
+          scope,
+          role: 'assistant',
+          clientMessageId: randomUUID(),
+          content: '工具执行完成',
+        })
+        if (!m.ok) throw Error(m.code)
+        await this.transition(task, { kind: 'complete', answerMessageSeq: m.seq })
+      } else await this.transition(task, { kind: 'cancel' })
+      s.pending_seq = s.step_id = s.retry_seq = null
+      s.offline = false
+      s.epoch++
+    })
+  }
+  async recoverDeviceTurns() {
+    for (const scope of await this.queue.deviceScopes()) await this.finishDevice(scope)
+  }
+  async configure(scope: Scope, create: boolean, write: () => Promise<void>, swap?: () => void) {
+    await this.worker.configure(scope, async () => {
+      await this.db.transaction(async () => {
+        if (create) await this.initialize(scope)
+        const state = await this.queue.lock(scope)
+        if (
+          state.pending_seq ||
+          state.compact ||
+          state.permission ||
+          state.offline ||
+          (await this.tasks.current(scope))
+        )
+          throw Error('MODEL_BUSY')
+        await write()
+      })
+      swap?.()
+    })
+  }
+  async remove(scope: Scope) {
+    // 先校验归属，再中断执行。等待结束时不占用数据库连接。
+    await this.db.transaction(async () => {
+      await this.queue.lock(scope)
+      const card = await this.calendar.card(scope)
+      if (card?.phase === 'dispatching' || card?.phase === 'reconciling') throw Error('WRITE_PENDING')
+    })
+    await this.worker.remove(scope, () =>
+      this.db.transaction(async () => {
+        const state = await this.queue.lock(scope)
+        await this.calendar.cancel(scope, 'DELETED')
+        await this.tools.next(scope, state.epoch, true)
+        await this.access.clear(scope)
+        await this.audit.recordDeletion(scope)
+        await this.tasks.removeConversation(scope)
+        await this.context.removeConversation(scope)
+        await this.models.removeConversation(scope)
+        await this.queue.remove(scope)
+        await this.conversations.remove(scope)
+      }),
+    )
+    this.bus.emit('events:' + scope.conversationId)
+  }
+  async toolCall(scope: Scope, callId: string) {
+    if (!isId(callId)) throw Error('NOT_FOUND')
+    return this.db.transaction(async () => {
+      await this.queue.lock(scope)
+      return (await this.calendar.detail(scope, callId)) ?? this.tools.detail(scope, callId)
+    })
+  }
+  list(owner: Principal) {
+    return this.conversations.list(owner)
+  }
+  async snapshot(scope: Scope): Promise<ChatSnapshot> {
+    return this.db.transaction(async () => {
+      const state = await this.queue.lock(scope)
+      const snapshot = await this.conversations.snapshot(scope)
+      if (!snapshot) throw new Error('NOT_FOUND')
+      const task = state.task_id ? await this.tasks.get(scope, state.task_id) : null
+      const write = task?.skill ? await this.calendar.card(scope) : null
+      const fileScope = await this.access.fileScope(scope)
+      const fileChoices =
+        state.search_call && !state.search_call.mode && task?.status === 'waiting_input'
+          ? await this.tools.candidates(scope, task.taskId, state.search_call.callId)
+          : null
+      const events: TimelineEvent[] = []
+      while (events.length < snapshot.lastEventSeq) {
+        const page = await this.events(scope, events.length)
+        if (!page.length) throw new Error('EVENT_GAP')
+        events.push(...page)
+      }
+      return {
+        ...(fileScope ? { fileScope } : {}),
+        messages: snapshot.messages,
+        lastEventSeq: snapshot.lastEventSeq,
+        events,
+        task: task
+          ? {
+              taskId: task.taskId,
+              ...(state.step_id ? { stepId: state.step_id } : {}),
+              retryAvailable: !!state.retry_seq,
+              ...(write ? { write } : {}),
+              status: write
+                ? write.phase === 'prepared'
+                  ? 'waiting_confirmation'
+                  : write.phase === 'reconciling'
+                    ? 'reconciling'
+                    : 'running'
+                : state.permission
+                  ? 'waiting_permission'
+                  : state.offline
+                    ? 'waiting_device'
+                    : task.status,
+              ...(state.permission ? { permission: await this.tools.writePreview(scope, state.permission) } : {}),
+              ...(fileChoices ? { fileChoices } : {}),
+              mode: task.mode,
+              skill: task.skill,
+            }
+          : null,
+      }
+    })
+  }
+  async events(scope: Scope, after: number) {
+    const result = await this.conversations.events(scope, after, 500)
+    if (!result.ok) throw new Error(result.code)
+    return result.events
+  }
+  subscribe(scope: Scope, notify: () => void) {
+    const name = 'events:' + scope.conversationId
+    this.bus.on(name, notify)
+    return () => {
+      this.bus.off(name, notify)
+    }
+  }
+  private async commit<T>(scope: Scope, work: (s: State) => Promise<T>) {
+    const result = await this.db.transaction(async () => {
+      const s = await this.queue.lock(scope)
+      const result = await work(s)
+      await this.queue.save(scope, s)
+      return result
+    })
+    this.bus.emit('events:' + scope.conversationId)
+    return result
+  }
+  private async event(
+    scope: Scope,
+    type: RecordEvent['type'],
+    data: Record<string, unknown>,
+    taskId?: string | null,
+    stepId?: string | null,
+  ) {
+    const r = await this.conversations.record({
+      scope,
+      type,
+      data,
+      ...(taskId ? { taskId } : {}),
+      ...(stepId ? { stepId } : {}),
+    })
+    if (!r.ok) throw new Error(r.code)
+  }
+  private async apply(action: TaskAction) {
+    const r = await this.tasks.apply(action)
+    if (!r.ok) throw new Error(r.code)
+    return r.snapshot
+  }
+  private async transition(task: TaskSnapshot, action: Transition) {
+    const next = await this.apply({
+      ...action,
+      actionId: randomUUID(),
+      taskId: task.taskId,
+      scope: task.scope,
+      expectedRevision: task.revision,
+    })
+    if (['cancelled', 'completed', 'failed'].includes(next.status)) {
+      await this.access.clear(task.scope, task.taskId)
+      await this.tools.redact(task.scope, task.taskId)
+    }
+    return next
+  }
+  private async endStep(scope: Scope, state: State, reason: string) {
+    if (state.step_id) await this.event(scope, 'step.failed', { reason }, state.task_id, state.step_id)
+    state.step_id = null
+    if (reason !== 'SUPERSEDED' && state.steps > 0) {
+      await this.event(scope, 'turn.ended', { reason }, state.task_id)
+      state.steps = 0
+    }
+  }
+  private async discardCard(scope: Scope, s: State, reason: string) {
+    const card = s.permission
+    if (!card) return
+    if (card.toolId.startsWith('calendar.')) await this.calendar.cancel(scope, reason)
+    const cancelled = await this.tools.next(scope, s.epoch, true)
+    if (cancelled) await this.notices(scope, cancelled)
+    await this.access.recordSkipped(scope, 'cancelled', card.callId)
+    await this.event(scope, 'permission.cancelled', { reason, callId: card.callId }, s.task_id, s.step_id)
+    await this.endStep(scope, s, reason)
+    s.permission = null
+    s.search_call = null
+    s.retry_seq = s.through_seq
+    await this.event(scope, 'task.waiting_input', { reason, retry: true }, s.task_id)
+  }
+  leave(assistantId: string) {
+    return this.invalidate(assistantId)
+  }
+  async invalidate(assistantId?: string) {
+    for (const scope of await this.calendar.outstanding('confirmation')) {
+      if (assistantId && scope.assistantId !== assistantId) continue
+      await this.commit(scope, async (s) => {
+        const card = await this.calendar.card(scope)
+        if (!card || !['prepared', 'confirmed'].includes(card.phase)) return
+        if (!assistantId && !(await this.calendar.expired(scope))) return
+        const u = await this.calendar.cancel(scope, assistantId ? 'ASSISTANT_CHANGED' : 'STALE_REVISION')
+        if (u) await this.calendarResult(scope, s, u)
+      })
+    }
+    const { revision } = await this.access.revision()
+    for (const scope of await this.queue.waiting(revision)) {
+      if (assistantId && scope.assistantId !== assistantId) continue
+      await this.commit(scope, async (s) => {
+        const current = await this.access.revision()
+        if (s.search_call && !s.search_call.mode && current.revision !== s.search_call.policyRevision) {
+          s.search_call = null
+          await this.event(scope, 'task.waiting_input', { reason: 'SEARCH_EXPIRED', retry: true }, s.task_id)
+        }
+        if (!s.permission) return
+        if (assistantId || current.revision !== s.permission.policyRevision || Date.now() >= s.permission.expiresAt) {
+          await this.discardCard(
+            scope,
+            s,
+            assistantId
+              ? 'ASSISTANT_CHANGED'
+              : Date.now() >= s.permission.expiresAt
+                ? 'PERMISSION_EXPIRED'
+                : 'POLICY_CHANGED',
+          )
+        }
+      }).catch((e) => {
+        if (e.message !== 'NOT_FOUND') throw e
+      })
+    }
+  }
+  async decide(scope: Scope, action: PermissionAction) {
+    if (
+      !action ||
+      !isId(action.actionId) ||
+      !isId(action.requestId) ||
+      !Number.isSafeInteger(action.revision) ||
+      !['once', 'task', 'always', 'deny'].includes(action.choice) ||
+      Object.keys(action).length !== (action.writeDigest === undefined ? 4 : 5) ||
+      (action.writeDigest !== undefined &&
+        (typeof action.writeDigest !== 'string' || !/^[a-f0-9]{64}$/.test(action.writeDigest)))
+    )
+      throw Error('INVALID_MESSAGE')
+    const digest = fingerprint(action)
+    const result = await this.commit(scope, async (s) => {
+      this.worker.checkActive(scope)
+      if (await this.queue.prior(scope, action.actionId, digest)) {
+        await this.access.recordSkipped(scope, 'replayed', action.requestId)
+        await this.event(scope, 'permission.replayed', {})
+        return 'replayed'
+      }
+      const task = await this.tasks.current(scope)
+      const card = s.permission
+      const policy = await this.access.revision()
+      if (
+        (!policy.enabled && !card?.onceOnly) ||
+        !card ||
+        !task ||
+        task.status !== 'waiting_input' ||
+        task.revision !== action.revision ||
+        action.requestId !== card.requestId ||
+        card.revision !== action.revision ||
+        card.policyRevision !== policy.revision ||
+        Date.now() >= card.expiresAt
+      ) {
+        await this.access.recordSkipped(scope, 'rejected', action.requestId)
+        await this.event(scope, 'permission.rejected', {})
+        return policy.enabled ? 'STALE_REVISION' : 'PERMISSIONS_DISABLED'
+      }
+      const denied = action.choice === 'deny'
+      // Older clients can dismiss a write but cannot approve it without preview support.
+      if ((card.scriptRequest || card.toolId === 'files.write') && !denied) {
+        if (action.choice !== 'once' || !card.writeDigest || action.writeDigest !== card.writeDigest)
+          throw Error('INVALID_MESSAGE')
+      } else if (action.writeDigest !== undefined) throw Error('INVALID_MESSAGE')
+      const next = denied ? task : await this.transition(task, { kind: 'resume' })
+      const update = await (card.toolId.startsWith('calendar.') ? this.calendar : this.tools).review(
+        scope,
+        card,
+        action.choice,
+        next.revision,
+      )
+      await this.event(
+        scope,
+        'permission.decided',
+        { choice: action.choice, callId: card.callId },
+        task.taskId,
+        s.step_id,
+      )
+      s.permission = null
+      if (denied) s.search_call = null
+      else if (s.search_call?.mode === 'read' && update.approvedRevision)
+        s.search_call.policyRevision = update.approvedRevision
+      await this.notices(scope, update)
+      if (denied) {
+        await this.endStep(scope, s, 'PERMISSION_DENIED')
+        await this.event(scope, 'task.waiting_input', { reason: 'PERMISSION_DENIED' }, task.taskId)
+      } else s.pending_seq = s.through_seq
+      await this.queue.remember(scope, action.actionId, digest, { taskId: task.taskId, messageSeq: null })
+      return denied ? 'denied' : 'approved'
+    })
+    if (result === 'PERMISSIONS_DISABLED' || result === 'STALE_REVISION') throw Error(result)
+    if (result === 'approved') {
+      await this.resync()
+      this.worker.wake(scope)
+    }
+  }
+  async submit(
+    scope: Scope,
+    id: string,
+    text: string,
+    modelRouteId?: string,
+    fileVersion = 0,
+    reasoningEffort?: ReasoningEffort,
+    selection?: unknown,
+  ): Promise<Submission> {
+    if (!isId(id) || typeof text !== 'string' || !text.trim() || text.length > 32000 || text.includes('\0'))
+      throw new Error('INVALID_MESSAGE')
+    const digest = fingerprint(
+      selection !== undefined
+        ? [text, reasoningEffort ?? null, selection]
+        : reasoningEffort === undefined
+          ? text
+          : [text, reasoningEffort],
+    )
+    const command = /^\/(stop|new|retry|compact|skill\s+[\w.]+|choose [a-f0-9-]{36} \d{1,3})$/.exec(text.trim())?.[1]
+    if (selection !== undefined && (!this.conversationPlugin || command || !modelRouteId))
+      throw Error('INVALID_MESSAGE')
+    if (text.trim().startsWith('/choose') && !command) throw Error('INVALID_MESSAGE')
+    let interrupt = false
+    let superseded: string | null = null
+    const receipt = await this.commit(scope, async (state) => {
+      this.worker.checkActive(scope)
+      const prior = await this.queue.prior(scope, id, digest)
+      if (prior) return prior
+      if (reasoningEffort !== undefined && !effortsFor(this.models.profile(scope).profileId).includes(reasoningEffort))
+        throw Error('INVALID_MESSAGE')
+      if (!command && text.includes('$')) {
+        const mentions = [
+          ...text
+            .trim()
+            .matchAll(
+              /(?:^|[\s，。：、\p{Script=Han}])\$([a-z0-9]+(?:-[a-z0-9]+)*)(?=$|[\s:：，,。！!?？\p{Script=Han}])/gu,
+            ),
+        ]
+        const skills = await this.catalog.codex(scope)
+        for (const m of mentions) {
+          const target = skills.find((skill) => skill.name === m[1])
+          if (target) {
+            state.forced_skill = target.id
+            break
+          }
+          if (m.index === 0 && m[0].startsWith('$') && !/^\d+$/.test(m[1]!)) throw Error('SKILL_UNAVAILABLE')
+        }
+      }
+      const countOnly = !state.forced_skill && countExtension(text) !== null
+      if (
+        !countOnly &&
+        command !== 'stop' &&
+        command !== 'new' &&
+        this.models.profile(scope).profileId === 'unconfigured'
+      )
+        throw Error('MODEL_REQUIRED')
+      if (command !== 'stop' && command !== 'new' && this.models.profile(scope).profileId === 'unavailable')
+        throw Error('MODEL_UNAVAILABLE')
+      if (
+        modelRouteId !== undefined &&
+        command !== 'stop' &&
+        command !== 'new' &&
+        modelRouteId !== this.models.profile(scope).recipient
+      )
+        throw Error('PROFILE_CHANGED')
+      if (
+        command !== 'stop' &&
+        command !== 'new' &&
+        fileVersion !== ((await this.access.fileScope(scope))?.version ?? 0)
+      )
+        throw Error('DIRECTORY_CHANGED')
+      if (command !== 'compact') superseded = state.step_id
+      let task = await this.tasks.current(scope)
+      let messageSeq = null
+      if (task?.skill) {
+        const card = await this.calendar.card(scope)
+        if (card && (card.phase === 'dispatching' || card.phase === 'reconciling')) throw Error('WRITE_PENDING')
+        if (command === 'compact' && card) throw Error('RETRY_UNAVAILABLE')
+        if (command !== 'compact' && !state.permission) {
+          const old = await this.calendar.cancel(
+            scope,
+            command === 'stop' || command === 'new' ? 'CANCELLED' : 'SUPERSEDED',
+          )
+          if (old) {
+            await this.event(scope, 'write.invalidated', { callId: old.callId }, old.taskId, old.stepId)
+            await this.endStep(scope, state, old.code!)
+          }
+        }
+      }
+      if (command?.startsWith('choose ')) {
+        const [, callId, index] = command.split(' ')
+        if (
+          !task ||
+          task.status !== 'waiting_input' ||
+          !state.retry_seq ||
+          !callId ||
+          state.search_call?.callId !== callId ||
+          state.search_call.mode ||
+          state.recipient !== this.models.profile(scope).recipient
+        )
+          throw Error('STALE_REVISION')
+        task = await this.transition(task, { kind: 'resume' })
+        state.pending_seq = state.retry_seq
+        state.retry_seq = null
+        state.search_call = null
+        await this.startSelected(scope, state, task, callId, Number(index))
+        const result = { taskId: task.taskId, messageSeq: null }
+        await this.queue.remember(scope, id, digest, result)
+        return result
+      }
+      // 普通消息是新请求。仅显式点选或重试可以继续上一轮检索，避免沿用旧技能和候选。
+      if (!command && state.search_call && !state.search_call.mode && task?.status === 'waiting_input') {
+        await this.transition(task, { kind: 'cancel' })
+        await this.event(scope, 'task.cancelled', {}, task.taskId)
+        task = null
+      }
+      if (command !== 'compact' && !(command === 'retry' && state.offline && state.step_id)) state.search_call = null
+      if (state.permission) {
+        if (command === 'compact' || command === 'retry') throw Error('RETRY_UNAVAILABLE')
+        await this.discardCard(scope, state, 'SUPERSEDED')
+      }
+      const frozenDevice = state.offline && !!state.step_id
+      if (frozenDevice && command === 'compact') throw Error('RETRY_UNAVAILABLE')
+      if (frozenDevice && command?.startsWith('skill ')) {
+        const cancelled = await this.tools.next(scope, state.epoch, true)
+        if (cancelled) await this.notices(scope, cancelled)
+        await this.endStep(scope, state, 'SUPERSEDED')
+      }
+      if (command !== 'compact') state.offline = false
+      if (command) {
+        const [name, skillId] = command.split(/\s+/)
+        if (name === 'retry') {
+          if (!state.retry_seq || state.pending_seq || !task || task.status !== 'waiting_input')
+            throw Error('RETRY_UNAVAILABLE')
+          task = await this.transition(task, { kind: 'resume' })
+          state.pending_seq = state.retry_seq
+          state.retry_seq = null
+          if (frozenDevice) await this.tools.resumeDevice(scope, task.taskId, task.revision)
+          else state.epoch++
+          state.recipient = this.models.profile(scope).recipient
+        } else if (name === 'stop' || name === 'new') {
+          const cancelled = await this.tools.next(scope, state.epoch, true)
+          if (cancelled) await this.notices(scope, cancelled)
+          state.retry_seq = null
+          if (task) {
+            task = await this.transition(task, { kind: 'cancel' })
+            await this.event(scope, 'task.cancelled', {}, task.taskId)
+          }
+          await this.endStep(scope, state, 'CANCELLED')
+          state.pending_seq = null
+          state.compact = false
+          state.forced_skill = null
+          state.epoch++
+          interrupt = true
+        } else if (name === 'compact') {
+          state.compact = true
+          if (!state.pending_seq) state.recipient = this.models.profile(scope).recipient
+        } else if (skillId) {
+          const result = await this.catalog.load({ assistant: scope, skillId })
+          if (!result.ok) throw new Error('SKILL_UNAVAILABLE')
+          state.forced_skill = skillId
+          state.epoch++
+        }
+        await this.event(scope, 'command.executed', { command: name, ...(skillId ? { skillId } : {}) }, task?.taskId)
+      } else {
+        state.reasoning_effort = reasoningEffort ?? null
+        const m = await this.conversations.append({ scope, clientMessageId: id, role: 'user', content: text })
+        if (!m.ok) throw new Error(m.code)
+        messageSeq = m.seq
+        await this.conversationPlugin?.bind(scope, m.seq, this.models.profile(scope).recipient, selection)
+        task ??= await this.apply({
+          kind: 'start',
+          scope,
+          actionId: randomUUID(),
+          goal: text.trim().slice(0, 4000),
+          messageSeq,
+        })
+        state.task_id = task.taskId
+        state.recipient = this.models.profile(scope).recipient
+        state.retry_seq = null
+        state.pending_seq = state.through_seq = m.seq
+        state.epoch++
+        await this.event(scope, 'message.created', { messageSeq, role: 'user' }, task.taskId)
+      }
+      const result = { taskId: task?.taskId ?? null, messageSeq }
+      await this.queue.remember(scope, id, digest, result)
+      return result
+    })
+    if (superseded) this.previews.clear(scope, superseded)
+    if (interrupt) this.worker.interrupt(scope)
+    this.worker.wake(scope)
+    return receipt
+  }
+
+  private async compactEvent(scope: Scope, report: CompactionReport) {
+    await this.event(scope, report.status === 'failed' ? 'compact.failed' : 'compact.completed', {
+      status: report.status,
+      before: report.beforeTokens,
+      after: report.afterTokens,
+      ...(report.reason ? { reason: report.reason.split(':')[0] } : {}),
+      ...(report.coveredThroughSeq ? { through: report.coveredThroughSeq } : {}),
+    })
+  }
+  private async notices(scope: Scope, update: ToolUpdate) {
+    for (const notice of update.notices) await this.event(scope, notice.type, notice.data, update.taskId, update.stepId)
+  }
+  private async pause(scope: Scope, s: State, task: TaskSnapshot, code: string) {
+    s.search_call = null
+    s.offline = code === 'DEVICE_OFFLINE'
+    if (task.status === 'running')
+      await this.transition(task, { kind: 'ask', question: '处理暂停，请重试、补充信息或结束任务。', fields: [] })
+    await this.event(scope, 'task.waiting_input', { reason: code, retry: true }, task.taskId)
+    await this.endStep(scope, s, code)
+    s.retry_seq = s.pending_seq
+    s.pending_seq = null
+  }
+  private async startSelected(scope: Scope, s: State, task: TaskSnapshot, callId: string, index: number) {
+    const stepId = randomUUID()
+    const next = await this.tools.choose(
+      scope,
+      task.taskId,
+      callId,
+      index,
+      task.revision,
+      stepId,
+      s.search_call?.policyRevision,
+    )
+    // 手动点选会开始新一轮。自动选读只消耗本次检索的未读候选，不占普通对话步数。
+    if (s.steps === 0) {
+      s.steps = 1
+      await this.event(scope, 'turn.started', { through: s.pending_seq }, task.taskId)
+    }
+    s.step_id = stepId
+    await this.event(scope, 'step.started', { phase: 'selection' }, task.taskId, stepId)
+    await this.applyTool(scope, s, next)
+  }
+  private async applyTool(scope: Scope, s: State, update: ToolUpdate): Promise<void> {
+    await this.notices(scope, update)
+    if (update.permission) {
+      const task = await this.tasks.current(scope)
+      if (!task || task.taskId !== update.taskId) throw Error('STALE_REVISION')
+      const waiting = await this.transition(task, { kind: 'ask', question: '此操作需要用户授权。', fields: [] })
+      if (waiting.revision !== update.permission.revision) throw Error('STALE_REVISION')
+      s.permission = update.permission
+      s.pending_seq = null
+      await this.event(
+        scope,
+        'permission.requested',
+        {
+          callId: update.permission.callId,
+          toolId: update.permission.operationId ?? update.permission.toolId,
+          policyRevision: update.permission.policyRevision,
+        },
+        s.task_id,
+        s.step_id,
+      )
+      return
+    }
+    if (!update.final || s.step_id !== update.stepId) return
+    if (update.final === 'OK') {
+      if (s.device_call) {
+        await this.event(scope, 'step.completed', { action: 'call' }, update.taskId, update.stepId)
+        s.step_id = null
+        s.pending_seq = null
+        return
+      }
+      if (update.countAnswer) {
+        const task = await this.tasks.current(scope)
+        if (!task || task.taskId !== update.taskId || !s.pending_seq) throw Error('STALE_REVISION')
+        return this.saveAnswer(scope, s, task, update.stepId, { kind: 'finish', text: update.countAnswer })
+      }
+      await this.event(scope, 'step.completed', { action: 'call' }, update.taskId, update.stepId)
+      s.step_id = null
+      if (update.search) {
+        const task = await this.tasks.current(scope)
+        if (!task || task.taskId !== update.taskId || !s.pending_seq) throw Error('STALE_REVISION')
+        const { callId, auto, select, policyRevision } = update.search
+        if (auto) return this.startSelected(scope, s, task, callId, 0)
+        if (select) {
+          s.search_call = { callId, policyRevision, mode: 'select' }
+          return
+        }
+        await this.waitForChoice(scope, s, task, callId, policyRevision)
+      } else if (s.search_call?.mode === 'read') {
+        const { callId, policyRevision, more, remaining } = s.search_call
+        const index = remaining?.shift()
+        if (index === undefined) {
+          s.search_call = more ? { callId, policyRevision, mode: 'select' } : null
+          return
+        }
+        const task = await this.tasks.current(scope)
+        if (!task || task.taskId !== update.taskId || !s.pending_seq) throw Error('STALE_REVISION')
+        await this.startSelected(scope, s, task, callId, index)
+      }
+    } else if (update.final === 'CANCELLED') {
+      await this.endStep(scope, s, 'SUPERSEDED')
+    } else {
+      const task = await this.tasks.current(scope)
+      if (task) await this.pause(scope, s, task, update.final)
+    }
+  }
+  private async waitForChoice(scope: Scope, s: State, task: TaskSnapshot, callId: string, policyRevision: number) {
+    await this.transition(task, { kind: 'ask', question: '可更换检索条件或选择文件。', fields: [] })
+    s.search_call = { callId, policyRevision }
+    s.retry_seq = s.pending_seq
+    s.pending_seq = null
+    s.steps = 0
+    await this.event(scope, 'task.waiting_input', { reason: 'FILE_SELECTION', callId }, task.taskId)
+    await this.event(scope, 'turn.ended', {}, task.taskId)
+  }
+  private async selectFiles(f: Frame, search: NonNullable<State['search_call']>) {
+    const { scope, task, stepId } = f
+    const { callId, policyRevision } = search
+    const query = (await this.conversations.snapshot(scope))?.messages.find(
+      (m) => m.seq === f.seq && m.role === 'user',
+    )?.content
+    if (!query) throw Error('NOT_FOUND')
+    let input: Awaited<ReturnType<ToolExecution['selection']>> | undefined
+    let directories: readonly string[] | undefined
+    const profile = this.models.profile(scope)
+    await this.checkpoint(f, async (s) => {
+      if (s.search_call?.callId !== callId || s.search_call.mode !== 'select') throw Error('SEARCH_EXPIRED')
+      const access = await this.access.check({ scope, operation: 'model_input', profileId: profile.profileId })
+      if (access.decision !== 'allow' || access.policyRevision !== policyRevision) throw Error('SEARCH_EXPIRED')
+      directories = access.modelDirectories
+      input = await this.tools.selection(this.toolContext(f), callId, policyRevision)
+    })
+    if (!input) return
+    const { files, read, attempt } = input
+    let indices: number[] = []
+    let reason: string | undefined
+    try {
+      indices = await this.models.selectFiles({
+        ref: { ...scope, profileId: profile.profileId },
+        ...(f.reasoningEffort ? { reasoningEffort: f.reasoningEffort } : {}),
+        signal: f.signal,
+        taskId: task.taskId,
+        stepId,
+        seq: f.seq,
+        query,
+        ...(directories ? { directories } : {}),
+        search: { callId, attempt },
+        files,
+        read,
+      })
+    } catch (error) {
+      if (f.signal.aborted) return
+      if (
+        !(error instanceof Error) ||
+        ![
+          'INVALID_RESPONSE',
+          'UNAVAILABLE',
+          'TIMEOUT',
+          'AUTH_FAILED',
+          'PROXY_UNAVAILABLE',
+          'RATE_LIMITED',
+          'CONTEXT_TOO_LONG',
+          'BUDGET_EXCEEDED',
+        ].includes(error.message)
+      )
+        throw error
+      reason = error.message
+    }
+    await this.checkpoint(f, async (s) => {
+      if (
+        s.search_call?.callId !== callId ||
+        s.search_call.mode !== 'select' ||
+        (await this.access.revision()).revision !== policyRevision
+      )
+        throw Error('SEARCH_EXPIRED')
+      await this.event(
+        scope,
+        reason ? 'step.failed' : 'step.completed',
+        {
+          action: 'selection',
+          read: read.length,
+          candidates: files.length,
+          count: indices.length,
+          ...(reason ? { reason } : {}),
+        },
+        task.taskId,
+        stepId,
+      )
+      s.step_id = null
+      const [index, ...remaining] = indices
+      if (index === undefined) {
+        if (!read.length) return this.waitForChoice(scope, s, task, callId, policyRevision)
+        // 已有回执时，空选择或续读判断失败都停止读取，下一步仅汇总已读文件。
+        s.search_call = null
+        return
+      }
+      s.search_call = { callId, policyRevision, mode: 'read', remaining, more: indices.length < files.length }
+      await this.startSelected(scope, s, task, callId, index)
+    })
+  }
+  private async step(scope: Scope, token: string, signal: AbortSignal): Promise<boolean> {
+    try {
+      return await this.runStep(scope, token, signal)
+    } catch (error) {
+      if (!(error instanceof Error && error.message === 'AUDIT_FAILED')) throw error
+      await this.commit(scope, async (s) => {
+        if (s.lease !== token) return
+        const blocked = await this.calendar.blockOnAuditFailure(scope)
+        if (blocked) return this.calendarResult(scope, s, blocked)
+        const rejected = await this.tools.blockOnAuditFailure(scope)
+        if (rejected) await this.applyTool(scope, s, rejected)
+      })
+      return false
+    }
+  }
+  private async runStep(scope: Scope, token: string, signal: AbortSignal): Promise<boolean> {
+    const job = await this.commit(scope, async (s) => {
+      if (s.lease !== token || signal.aborted || s.permission || (s.offline && s.step_id)) return null
+      if (s.pending_seq && s.task_id) {
+        const task = await this.tasks.current(scope)
+        if (task?.skill) {
+          const work = await this.calendar.claim(scope, task.taskId, task.revision)
+          if (work) {
+            if (!('run' in work)) {
+              await this.calendarResult(scope, s, work)
+              return null
+            }
+            if (work.mode === 'create')
+              await this.event(
+                scope,
+                'tool.attempt',
+                { callId: work.callId, toolId: 'calendar.create', target: 'device', attempt: 1 },
+                task.taskId,
+                s.step_id,
+              )
+            return { kind: 'calendar' as const, work }
+          }
+        }
+      }
+      const changed = s.recipient !== this.models.profile(scope).recipient
+      const read = await this.tools.next(scope, s.epoch, changed)
+      if (read) {
+        if (changed) await this.notices(scope, read)
+        else if (read.offline) {
+          const task = await this.tasks.current(scope)
+          if (!task || task.taskId !== read.taskId || !s.pending_seq) throw Error('STALE_REVISION')
+          await this.transition(task, { kind: 'ask', question: '电脑上线并完成策略同步后，请继续。', fields: [] })
+          s.offline = true
+          s.retry_seq = s.pending_seq
+          s.pending_seq = null
+          if (s.compact) {
+            s.compact = false
+            await this.event(scope, 'compact.failed', { reason: 'DEVICE_OFFLINE' })
+          }
+          await this.event(scope, 'device.waiting', {}, task.taskId, read.stepId)
+          return null
+        } else {
+          await this.applyTool(scope, s, read)
+          return { kind: 'read' as const, read }
+        }
+      }
+      // Dynamic tools return directly to the active Codex turn. Never run the dialogue model,
+      // even if a stale worker lease wakes after the client disconnected.
+      if (scope.conversationId.startsWith('codex:')) {
+        s.pending_seq = null
+        return null
+      }
+      // 自动恢复不能把旧输入转交给新接收方。后续主动发送的消息绑定新入口。
+      if ((s.pending_seq || s.compact) && changed) {
+        if (s.compact) await this.event(scope, 'compact.failed', { reason: 'PROFILE_CHANGED' })
+        if (s.pending_seq) {
+          const task = await this.tasks.current(scope)
+          if (task?.status === 'running') {
+            await this.transition(task, { kind: 'ask', question: '模型入口已变更，是否继续处理？', fields: [] })
+          }
+          await this.endStep(scope, s, 'PROFILE_CHANGED')
+          await this.event(scope, 'task.waiting_input', { reason: 'PROFILE_CHANGED' }, s.task_id)
+        }
+        s.compact = false
+        s.retry_seq = null
+        s.pending_seq = null
+        return null
+      }
+      if (s.compact) {
+        await this.event(scope, 'compact.started', {})
+        return { kind: 'compact' as const, seq: s.through_seq }
+      }
+      if (!s.pending_seq) return null
+      const task = await this.tasks.current(scope)
+      if (!task || task.taskId !== s.task_id) throw new Error('TASK_INCONSISTENT')
+      if (s.step_id) {
+        await this.event(scope, 'step.failed', { reason: 'INTERRUPTED' }, task.taskId, s.step_id)
+        s.step_id = null
+      }
+      const search = s.search_call?.mode === 'select' ? s.search_call : null
+      if (!search && s.steps >= 8 && (s.steps >= 32 || (await this.access.fileScope(scope))?.state !== 'selected')) {
+        await this.transition(task, { kind: 'fail', code: 'STEP_LIMIT' })
+        await this.event(scope, 'task.failed', { code: 'STEP_LIMIT' }, task.taskId)
+        await this.endStep(scope, s, 'STEP_LIMIT')
+        s.pending_seq = null
+        s.forced_skill = null
+        return null
+      }
+      const stepId = (s.step_id = randomUUID())
+      if (!search && s.steps++ === 0) await this.event(scope, 'turn.started', { through: s.pending_seq }, task.taskId)
+      await this.event(scope, 'step.started', { phase: search ? 'file_selection' : 'intent' }, task.taskId, stepId)
+      return {
+        kind: 'dialog' as const,
+        search,
+        scope,
+        token,
+        signal,
+        epoch: s.epoch,
+        stepId,
+        task,
+        seq: s.pending_seq,
+        ...(s.reasoning_effort ? { reasoningEffort: s.reasoning_effort } : {}),
+        forced: s.forced_skill,
+      }
+    })
+    if (!job) return false
+    if (job.kind === 'calendar') {
+      const result = await job.work.run(signal)
+      await this.commit(scope, async (s) => {
+        if (s.lease !== token) return
+        const u = await this.calendar.settle(scope, job.work, result)
+        if (u?.phase === 'reconciling' && job.work.mode === 'lookup' && !job.work.recovered) {
+          s.pending_seq = null
+          return
+        }
+        if (u) await this.calendarResult(scope, s, u)
+      })
+      return !signal.aborted
+    }
+    if (job.kind === 'read') {
+      const { ticket, wait } = job.read
+      if (wait) await delay(Math.min(wait, 1000), undefined, { signal }).catch(() => {})
+      if (ticket) {
+        const outcome = await this.tools.execute(scope, ticket, signal, async () => {
+          await this.commit(scope, async (s) => {
+            if (signal.aborted || s.lease !== token || s.step_id !== job.read.stepId || s.task_id !== job.read.taskId)
+              return
+            const { callId, attempt } = ticket
+            await this.event(scope, 'device.accepted', { callId, attempt }, job.read.taskId, job.read.stepId)
+          })
+        })
+        if (signal.aborted) return false
+        const committed = await this.commit(scope, async (s) => {
+          if (s.lease !== token) return false
+          const query = ticket.searchSeq
+            ? (await this.conversations.snapshot(scope))?.messages.find(
+                (m) => m.seq === ticket.searchSeq && m.role === 'user',
+              )?.content
+            : undefined
+          const update = await this.tools.record(scope, ticket, outcome, s.epoch, query)
+          if (!update) return false
+          await this.applyTool(scope, s, update)
+          return true
+        })
+        if (committed) this.tools.acknowledge(ticket)
+      }
+      return !signal.aborted
+    }
+    if (job.kind === 'compact') {
+      const report = await this.context.compact({
+        scope,
+        signal,
+        budget: this.models.profile(scope),
+        throughMessageSeq: job.seq,
+      })
+      await this.commit(scope, async (s) => {
+        if (s.lease === token && s.compact) {
+          s.compact = false
+          await this.compactEvent(scope, report)
+        }
+      })
+      return true
+    }
+    try {
+      if (job.search) await this.selectFiles(job, job.search)
+      else await this.runDialog(job)
+    } catch (error) {
+      if (signal.aborted) return false
+      const code = error instanceof Error && /^[A-Z_]{1,48}$/.test(error.message) ? error.message : 'INTERNAL_ERROR'
+      await this.checkpoint(job, async (s) => {
+        if (
+          (code === 'INVALID_RESPONSE' &&
+            job.task.status === 'running' &&
+            (await this.tools.results(this.toolContext(job))).length > 0) ||
+          [
+            'AUTH_FAILED',
+            'UNAVAILABLE',
+            'TIMEOUT',
+            'RATE_LIMITED',
+            'PROXY_UNAVAILABLE',
+            'CONTEXT_TOO_LONG',
+            'BUDGET_EXCEEDED',
+            'WRITE_NEEDS_FULL_TEXT',
+            'AUDIT_FAILED',
+            'PERMISSION_DENIED',
+            'SEARCH_EXPIRED',
+            'SKILL_UNAVAILABLE',
+            'PROFILE_CHANGED',
+          ].includes(code)
+        ) {
+          await this.pause(scope, s, job.task, code)
+          return
+        }
+        await this.transition(job.task, { kind: 'fail', code })
+        await this.event(scope, 'task.failed', { code }, s.task_id)
+        await this.endStep(scope, s, code)
+        s.pending_seq = null
+        s.forced_skill = null
+      })
+    } finally {
+      this.previews.clear(scope, job.stepId)
+    }
+    return !signal.aborted
+  }
+  // 网络请求在事务外。只有仍持有租约，且没有新输入的步骤能提交结果。
+  private checkpoint(frame: Frame, work: (s: State) => Promise<void>) {
+    return this.commit(frame.scope, async (s) => {
+      if (s.lease !== frame.token || frame.signal.aborted || s.step_id !== frame.stepId) return false
+      if (s.epoch !== frame.epoch) {
+        await this.endStep(frame.scope, s, 'SUPERSEDED')
+        return false
+      }
+      await work(s)
+      return true
+    })
+  }
+  private toolContext(f: Frame): ToolContext {
+    const { scope, task, epoch, stepId, seq } = f
+    return {
+      scope,
+      taskId: task.taskId,
+      revision: task.revision,
+      epoch,
+      stepId,
+      seq,
+      skillId: task.skill?.id ?? '',
+      version: task.skill?.version ?? '',
+    }
+  }
+  private async input(
+    f: Frame,
+    purpose: 'intent' | 'decision',
+    skill?: LoadedSkill,
+    results: PriorRead[] = [],
+    skipCompact = false,
+    fileTools: readonly ModelTool[] = [],
+  ) {
+    const { scope, task, stepId, signal } = f
+    const budget = this.models.profile(scope)
+    const fileInputs = [
+      ...new Set(results.filter((r) => r.sessionFile && r.toolId === 'files.read').map((r) => r.params.relativePath)),
+    ]
+    const tools: ModelTool[] =
+      skill?.tools.map(({ id, description, inputSchema, implementation }) => ({
+        id,
+        version: skill.toolVersions?.[id] ?? skill.version,
+        description,
+        inputSchema: implementation?.kind === 'codex' ? scriptSchema(inputSchema, fileInputs) : inputSchema,
+      })) ?? []
+    tools.push(...fileTools)
+    const codex =
+      purpose === 'intent'
+        ? (await this.catalog.codex(scope, task.goal))
+            .filter((c) => c.implicit)
+            .slice(0, 24)
+            .map(({ name, description }) => ({ name, description: description.slice(0, 256).toWellFormed() }))
+        : []
+    const reference = await this.conversationPlugin?.context(scope, f.seq, budget.recipient)
+    const prepared = await this.context.prepare({
+      ...(reference && { reference }),
+      ...(f.replyHook && { replyInstruction: f.replyHook.instruction }),
+      codex,
+      scope,
+      purpose,
+      budget,
+      throughMessageSeq: f.seq,
+      tools,
+      results,
+      skipCompact,
+      signal,
+      onCompactStart: async () => {
+        await this.checkpoint(f, async () => this.event(scope, 'compact.started', {}, task.taskId))
+      },
+      task: {
+        taskId: task.taskId,
+        revision: task.revision,
+        goal: task.goal,
+        facts: task.facts,
+        ...(f.calendarOrigin ? { calendarOrigin: f.calendarOrigin } : {}),
+        ...(task.pendingQuestion ? { pendingQuestion: task.pendingQuestion.text } : {}),
+      },
+      ...(skill ? { skill } : {}),
+      runtime: { now: new Date().toISOString(), timeZone: 'Asia/Shanghai' },
+    })
+    if (prepared.compaction) await this.checkpoint(f, async () => this.compactEvent(scope, prepared.compaction!))
+    if (!prepared.ok) throw new Error(prepared.code)
+    f.excerpted = !!prepared.excerpted
+    const access = await this.access.check({ scope, operation: 'model_input', profileId: budget.profileId })
+    if (access.decision !== 'allow' || access.policyRevision !== prepared.policyRevision)
+      throw new Error('ACCESS_DENIED')
+    signal.throwIfAborted()
+    return {
+      ref: { ...scope, profileId: budget.profileId },
+      tools,
+      messages: prepared.messages,
+      ...(f.reasoningEffort ? { reasoningEffort: f.reasoningEffort } : {}),
+      manifest: prepared.manifest,
+      maxOutputTokens: budget.maxOutputTokens,
+      stepId,
+      taskId: task.taskId,
+      signal,
+    }
+  }
+  private async withBudget<T>(f: Frame, run: (skipCompact: boolean) => Promise<T>) {
+    try {
+      return await run(false)
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'CONTEXT_TOO_LONG') throw error
+      if (!(await this.checkpoint(f, async () => this.event(f.scope, 'compact.started', {}, f.task.taskId))))
+        throw error
+      const report = await this.context.compact({
+        scope: f.scope,
+        budget: this.models.profile(f.scope),
+        throughMessageSeq: f.seq,
+        urgent: true,
+        signal: f.signal,
+      })
+      const active = await this.checkpoint(f, async () => this.compactEvent(f.scope, report))
+      if (!active || report.status !== 'completed') throw error
+      return run(true)
+    }
+  }
+  private async runDialog(f: Frame) {
+    const { scope, stepId } = f
+    const results = !f.forced ? await this.tools.results(this.toolContext(f)) : []
+    const history = await this.conversations.snapshot(scope)
+    const query = history?.messages.find((m) => m.seq === f.seq)?.content
+    if (!query) throw new Error('NOT_FOUND')
+    const scoped = (await this.access.fileScope(scope))?.state === 'selected'
+    const explicit = f.forced?.startsWith('cx_')
+    const direct = results.length || explicit ? undefined : this.tools.directSkill(query, scoped)
+    const intent =
+      results.length || direct || explicit
+        ? { relation: 'continue', keywords: [] }
+        : await this.withBudget(f, async (skip) =>
+            this.models.interpret(await this.input(f, 'intent', undefined, [], skip)),
+          )
+    if (!(await this.checkpoint(f, async () => {}))) return
+    if (intent.relation === 'cancel') {
+      await this.checkpoint(f, async (s) => {
+        await this.transition(f.task, { kind: 'cancel' })
+        await this.event(scope, 'task.cancelled', {}, s.task_id)
+        await this.endStep(scope, s, 'CANCELLED')
+        s.pending_seq = null
+        s.forced_skill = null
+      })
+      return
+    }
+    const replace =
+      (intent.relation === 'new' ||
+        (explicit && f.task.skill?.id !== f.forced) ||
+        (direct && f.task.skill?.id !== direct)) &&
+      f.task.status === 'waiting_input'
+    const saved = replace ? null : f.task.skill
+    let skillId = f.forced ?? direct ?? saved?.id
+    if (!skillId && !results.length) {
+      const combined = replace || f.task.originMessageSeq === f.seq ? query : f.task.goal + ' ' + query
+      const result = await this.catalog.search({ assistant: scope, query: combined, keywords: intent.keywords })
+      if (!result.ok) throw new Error(result.code)
+      if (!result.ambiguous) skillId = result.hits[0]?.id
+    }
+    let skill: LoadedSkill | undefined
+    if (skillId) {
+      const result = await this.catalog.load({
+        assistant: scope,
+        skillId,
+        ...(saved && !f.forced ? { version: saved.version } : {}),
+      })
+      if (!result.ok) throw new Error('SKILL_UNAVAILABLE')
+      skill = result.skill
+    }
+    if (
+      !(await this.checkpoint(f, async (s) => {
+        if (replace) {
+          await this.transition(f.task, { kind: 'cancel' })
+          await this.event(scope, 'task.cancelled', {}, s.task_id)
+          f.task = await this.apply({
+            kind: 'start',
+            actionId: randomUUID(),
+            scope,
+            goal: query.trim().slice(0, 4000),
+            messageSeq: f.seq,
+          })
+          s.task_id = f.task.taskId
+          await this.queue.reassign(scope, f.seq, f.task.taskId)
+        } else if (f.task.status === 'waiting_input') f.task = await this.transition(f.task, { kind: 'resume' })
+        if (!results.length)
+          f.task = await this.transition(f.task, {
+            kind: 'select_skill',
+            skill: skill
+              ? { id: skill.id, version: skill.version, ...(skill.facts ? { facts: skill.facts } : {}) }
+              : null,
+          })
+        s.forced_skill = null
+        await this.event(
+          scope,
+          'step.started',
+          {
+            phase: 'decision',
+            mode: f.task.mode,
+            skill: skill?.name ?? null,
+            relation: results.length ? 'result' : direct || explicit ? 'direct' : intent.relation,
+          },
+          s.task_id,
+          stepId,
+        )
+      }))
+    )
+      return
+    const ctx = this.toolContext(f)
+    // A selected conversation can use file tools independently of skill retrieval.
+    // Keep explicit commands, host-selected reads, calendar and external calls separate.
+    const sessionFiles =
+      scoped &&
+      !direct &&
+      !results.some((r) => r.toolId.startsWith('files.') && !r.sessionFile) &&
+      !skill?.tools.some(
+        (t) =>
+          t.id.startsWith('calendar.') ||
+          t.id.startsWith('reports.') ||
+          t.effect === 'write' ||
+          t.egress.kind !== 'none' ||
+          t.implementation?.kind === 'https',
+      )
+    const fileTools = sessionFiles ? await this.tools.sessionFiles(scope, query) : []
+    if (results.some((r) => r.sessionFile && !fileTools.some((t) => t.id === r.toolId)))
+      throw Error('PERMISSION_DENIED')
+    let readRoots: ReadonlyMap<string, string> | undefined
+    if (skill?.tools.length) {
+      let ids: string[] = []
+      let searching = false
+      let schemas: Record<string, Record<string, unknown>> = {}
+      const active = await this.checkpoint(f, async (s) => {
+        const available = await this.tools.available(ctx, query, results.length > 0, sessionFiles)
+        if (available.search) {
+          await this.applyTool(scope, s, available.search)
+          searching = true
+          return
+        }
+        ids = available.ids
+        schemas = available.schemas
+        readRoots = available.readRoots
+        await this.notices(scope, { taskId: ctx.taskId, stepId, notices: available.notices })
+      })
+      if (!active || searching) return
+      if (!ids.length && !sessionFiles) throw Error('PERMISSION_DENIED')
+      skill = {
+        ...skill,
+        tools: skill.tools
+          .filter((t) => ids.includes(t.id))
+          .map((t) => ({ ...t, inputSchema: schemas[t.id] ?? t.inputSchema })),
+      }
+    }
+    const calendarSkill = skill?.tools.some((t) => t.id.startsWith('calendar.'))
+    if (calendarSkill) {
+      const first = history?.messages.find((m) => m.seq === f.task.originMessageSeq)
+      if (first) f.calendarOrigin = new Date(first.time).toISOString()
+    }
+    if (!calendarSkill && !results.length && !f.forced && this.conversationPlugin) {
+      const hook = await this.conversationPlugin.forReply(scope, f.seq, this.models.profile(scope).recipient, query)
+      if (hook) f.replyHook = hook
+    }
+    const decision = await this.withBudget(f, async (skip) => {
+      const input = await this.input(f, 'decision', skill, results, skip, fileTools)
+      // Calendar answers are derived from verified receipts, never from model drafts.
+      if (calendarSkill) return this.models.decide(input)
+      if (!(await this.checkpoint(f, async () => {}))) throw Error('SUPERSEDED')
+      const publish = this.previews.begin(scope, stepId, f.task.taskId, f.seq, f.signal)
+      const proposal = await this.models.decide({
+        ...input,
+        onPreview: (text) => publish(answerText(f.replyHook?.visible(text, true) ?? text, f.excerpted)),
+      })
+      // Only block a replacement if this target was shortened in the actual model input.
+      if (
+        f.excerpted &&
+        proposal.kind === 'call' &&
+        proposal.toolId === 'files.write' &&
+        proposal.params.mode === 'replace' &&
+        input.messages.some(
+          (message) =>
+            message.role === 'tool' &&
+            message.toolId === 'files.read' &&
+            message.params.relativePath === proposal.params.relativePath &&
+            JSON.parse(message.content).excerpt === true,
+        )
+      )
+        throw Error('WRITE_NEEDS_FULL_TEXT')
+      return proposal
+    })
+    if (decision.kind === 'call') {
+      await this.checkpoint(f, async (s) => {
+        if (
+          results.some(
+            (r) =>
+              r.providerCallId === decision.providerCallId ||
+              (r.toolId === decision.toolId && fingerprint(r.params) === fingerprint(decision.params)),
+          )
+        )
+          throw Error('INVALID_RESPONSE')
+        const sessionFile = fileTools.some((t) => t.id === decision.toolId)
+        const offered = skill?.tools.some((t) => t.id === decision.toolId)
+        if (calendarSkill && offered) {
+          const update = await this.calendar.plan({
+            ...ctx,
+            toolId: decision.toolId,
+            params: decision.params,
+            providerCallId: decision.providerCallId,
+          })
+          return this.applyTool(scope, s, update)
+        }
+        const update = await this.tools.plan(
+          {
+            ...ctx,
+            toolId: decision.toolId,
+            params: decision.params,
+            providerCallId: decision.providerCallId,
+          },
+          query,
+          sessionFile ? 'session' : offered ? 'skill' : 'unavailable',
+          readRoots?.get(decision.toolId),
+        )
+        await this.applyTool(scope, s, update)
+      })
+      return
+    }
+    if (calendarSkill && decision.kind === 'finish')
+      return this.finish(f, {
+        kind: 'ask',
+        text: '尚未执行日历操作。请提供日期、时段、时长和日程标题，或说明要查询的空档。',
+      })
+    await this.finish(f, decision)
+  }
+  private async finish(f: Frame, decision: Exclude<Decision, { kind: 'call' }>) {
+    const { scope, stepId, task } = f
+    const text = f.replyHook?.visible(decision.text) ?? decision.text
+    if (!text.trim()) throw Error('INVALID_RESPONSE')
+    const committed = await this.checkpoint(f, (s) =>
+      this.saveAnswer(scope, s, task, stepId, { ...decision, text }, !!f.excerpted),
+    )
+    // Only run the hook after a successful commit. The optional
+    // follow-up must not roll back the answer if the plugin fails.
+    if (committed && f.replyHook && decision.kind === 'finish') await f.replyHook.save(decision.text).catch(() => {})
+  }
+  private async saveAnswer(
+    scope: Scope,
+    s: State,
+    task: TaskSnapshot,
+    stepId: string,
+    decision: Exclude<Decision, { kind: 'call' }>,
+    excerpted = false,
+  ) {
+    const msg = await this.conversations.append({
+      scope,
+      role: 'assistant',
+      clientMessageId: randomUUID(),
+      content: answerText(decision.text, excerpted),
+    })
+    if (!msg.ok) throw new Error(msg.code)
+    const asking = decision.kind === 'ask'
+    await this.transition(
+      task,
+      asking ? { kind: 'ask', question: decision.text, fields: [] } : { kind: 'complete', answerMessageSeq: msg.seq },
+    )
+    await this.event(scope, 'step.completed', { action: decision.kind }, s.task_id, stepId)
+    await this.event(scope, 'message.created', { messageSeq: msg.seq, role: 'assistant' }, s.task_id)
+    await this.event(scope, asking ? 'task.waiting_input' : 'task.completed', {}, s.task_id)
+    await this.event(scope, 'turn.ended', {}, s.task_id)
+    s.steps = 0
+    s.through_seq = msg.seq
+    s.step_id = null
+    s.pending_seq = null
+    s.forced_skill = null
+  }
+  async act(scope: Scope, a: WriteAction) {
+    if (
+      !a ||
+      !isId(a.actionId) ||
+      !isId(a.callId) ||
+      !Number.isSafeInteger(a.revision) ||
+      !['confirm', 'cancel', 'edit', 'reconcile', 'succeeded', 'not_executed'].includes(a.choice) ||
+      Object.keys(a).some((k) => !['callId', 'actionId', 'revision', 'choice'].includes(k) && k !== 'receiptId') ||
+      ('receiptId' in a && (a.choice !== 'succeeded' || !isId(a.receiptId)))
+    )
+      throw Error('INVALID_MESSAGE')
+    const result = await this.commit(scope, async (s) => {
+      this.worker.checkActive(scope)
+      const digest = fingerprint({ write: a })
+      const prior = await this.queue.prior(scope, a.actionId, digest)
+      if (prior) {
+        await this.calendar.replay(scope, a.callId)
+        return 'duplicate'
+      }
+      const task = await this.tasks.current(scope)
+      const u = await this.calendar.act(scope, a, task?.taskId ?? null, task?.revision ?? 0)
+      if (u === 'stale') return 'stale'
+      if (u === 'lookup') s.pending_seq = s.through_seq
+      else if (u !== 'duplicate') await this.calendarResult(scope, s, u)
+      if (typeof u !== 'string' && u.code === 'STALE_REVISION') return 'stale'
+      await this.queue.remember(scope, a.actionId, digest, { taskId: s.task_id, messageSeq: null })
+      return 'ok'
+    })
+    if (result === 'stale') throw Error('STALE_REVISION')
+    if (result === 'ok') this.worker.wake(scope)
+  }
+  async recoverCalendar() {
+    for (const scope of await this.calendar.outstanding('reconciliation')) {
+      const wake = await this.commit(scope, async (s) => {
+        if (s.pending_seq) return false
+        const card = await this.calendar.card(scope)
+        if (card?.phase !== 'reconciling') return false
+        s.pending_seq = s.through_seq
+        return true
+      })
+      if (wake) this.worker.wake(scope)
+    }
+  }
+  private async calendarResult(scope: Scope, s: State, u: CalendarUpdate) {
+    let task = await this.tasks.current(scope)
+    const { callId, taskId, stepId, phase, code, tool } = u
+    if (!task || task.taskId !== taskId || s.step_id !== stepId) throw Error('STALE_REVISION')
+    s.pending_seq = null
+    s.retry_seq = null
+    if (phase === 'prepared') {
+      await this.transition(task, { kind: 'ask', question: '请核对日程并在对话中确认。', fields: [] })
+      await this.event(scope, 'write.prepared', { callId }, taskId, stepId)
+      return
+    }
+    if (phase === 'confirmed') {
+      await this.event(scope, 'write.confirmed', { callId }, taskId, stepId)
+      s.pending_seq = s.through_seq
+      return
+    }
+    if (phase === 'reconciling') {
+      await this.event(scope, 'write.reconciling', { callId }, taskId, stepId)
+      return
+    }
+    if (u.reconciled) await this.event(scope, 'write.reconciled', { callId, manual: !!u.manual }, taskId, stepId)
+    if (phase === 'cancelled') await this.event(scope, 'write.invalidated', { callId, reason: code }, taskId, stepId)
+    await this.event(
+      scope,
+      'tool.result',
+      {
+        callId,
+        toolId: tool,
+        status: phase,
+        code,
+        summary: phase === 'succeeded' ? (tool === 'calendar.create' ? '已创建日程' : '找到空档') : code,
+      },
+      taskId,
+      stepId,
+    )
+    if (phase === 'succeeded' && u.answer) {
+      if (task.status === 'waiting_input') task = await this.transition(task, { kind: 'resume' })
+      return this.saveAnswer(scope, s, task, stepId, { kind: 'finish', text: s.device_call ? tool : u.answer })
+    }
+    if (code === 'CANCELLED') {
+      await this.transition(task, { kind: 'cancel' })
+      await this.event(scope, 'task.cancelled', {}, taskId)
+    } else if (code === 'NOT_EXECUTED') {
+      await this.transition(task, { kind: 'fail', code })
+      await this.event(scope, 'task.failed', { code }, taskId)
+    } else {
+      if (task.status === 'running')
+        await this.transition(task, { kind: 'ask', question: '请调整日程或重新提交。', fields: [] })
+      await this.event(scope, 'task.waiting_input', { reason: code }, taskId)
+      if (code === 'DEVICE_OFFLINE' || code?.startsWith('CALENDAR_')) s.retry_seq = s.through_seq
+    }
+    await this.endStep(scope, s, code ?? 'CANCELLED')
+  }
+}

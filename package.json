@@ -1,0 +1,37 @@
+{
+  "name": "aria",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.3.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.test.json",
+    "build": "pnpm -r build",
+    "desktop": "pnpm desktop:prepare && cd apps/desktop/src-tauri && cargo run --locked",
+    "desktop:build": "node apps/desktop/build-desktop.mjs",
+    "desktop:test": "pnpm desktop:prepare && node apps/desktop/test-native.mjs && cd apps/desktop/src-tauri && cargo test --locked",
+    "test:desktop": "pnpm desktop:prepare && node apps/desktop/test-integration.mjs",
+    "test:desktop:agent": "pnpm desktop:prepare && ARIA_TEST_CODEX_BIN=$(command -v codex) pnpm --filter @aria/desktop exec vitest run src/codex/ src/host.test.ts && node apps/desktop/test-codex-agent.mjs",
+    "test:desktop:chat": "pnpm build && node apps/desktop/prepare-runtime.mjs && node apps/desktop/test-chat.mjs",
+    "start": "pnpm --filter @aria/server start",
+    "dev": "pnpm build && pnpm start",
+    "user:set": "node --env-file-if-exists=.env apps/server/user-set.mjs",
+    "test:e2e": "pnpm build && playwright test",
+    "pretest": "pnpm --filter @aria/assistant-core build",
+    "pretypecheck": "pnpm --filter @aria/assistant-core build",
+    "desktop:prepare": "pnpm --filter @aria/desktop... build && pnpm --filter @aria/web typecheck && node apps/desktop/prepare-runtime.mjs",
+    "registry:publish": "pnpm --filter @aria/registry... build && node apps/registry/dist/publish.js",
+    "registry": "pnpm --filter @aria/registry... build && pnpm --filter @aria/registry start",
+    "test:standalone": "pnpm build && node apps/desktop/prepare-runtime.mjs && cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored && cd ../../.. && ARIA_TEST_STANDALONE=1 node apps/desktop/test-chat.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^24.19.5",
+    "prettier": "^3.10.2",
+    "typescript": "~5.8.3"
+  }
+}

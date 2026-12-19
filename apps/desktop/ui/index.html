@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="management.css" />
+    <script defer src="main.js"></script>
+    <title>Aria · 本机管理</title>
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="laptop-icon" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="16" height="13" rx="2" />
+        <path d="m4 17-2 3h20l-2-3" />
+      </symbol>
+      <symbol id="grid-icon" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1.5" />
+        <rect x="14" y="3" width="7" height="7" rx="1.5" />
+        <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      </symbol>
+      <symbol id="model-icon" viewBox="0 0 24 24">
+        <path d="M4 7h6m4 0h6M4 17h10m4 0h2" />
+        <circle cx="12" cy="7" r="2" />
+        <circle cx="16" cy="17" r="2" />
+      </symbol>
+      <symbol id="folder-icon" viewBox="0 0 24 24">
+        <path d="M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" />
+        <path d="M2 10h20" />
+      </symbol>
+      <symbol id="history-icon" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h6m3-4v5l3 2" /></symbol>
+      <symbol id="chevron-icon" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+      <symbol id="open-icon" viewBox="0 0 24 24">
+        <path d="M14 3h7v7M21 3 10 14M11 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
+      </symbol>
+      <symbol id="shield-icon" viewBox="0 0 24 24">
+        <path d="M12 2c3 2 5 3 8 3v7q0 6-8 10-8-4-8-10V5c3 0 5-1 8-3Z" />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol id="close-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="copy-icon" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="13" height="13" rx="2" />
+        <path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1" />
+      </symbol>
+    </svg>
+    <div id="workspace">
+      <div class="management-head">
+        <div class="management-bar">
+          <button class="return-chat management-back" id="back">
+            <svg><use href="#chevron-icon" /></svg>返回对话
+          </button>
+          <div class="management-identity"><img src="aria.svg" alt="" />本机管理</div>
+          <button class="management-action" id="open-web" aria-label="打开网页版" title="打开网页版" disabled>
+            <svg><use href="#open-icon" /></svg>
+          </button>
+        </div>
+        <nav class="management-tabs" aria-label="本机管理">
+          <button data-view="overview" aria-current="page">
+            <svg><use href="#grid-icon" /></svg>连接概览
+          </button>
+          <button data-view="files">
+            <svg><use href="#folder-icon" /></svg>文件目录
+          </button>
+          <button data-view="activity">
+            <svg><use href="#history-icon" /></svg>设备活动
+          </button>
+          <button class="open-models">
+            <svg><use href="#model-icon" /></svg>模型管理
+          </button>
+        </nav>
+      </div>
+      <main>
+        <div class="content">
+          <header>
+            <h1 id="view-title" tabindex="-1">连接概览</h1>
+            <span class="status" id="status" role="status" hidden></span>
+          </header>
+          <p id="startup" role="status">正在读取本机状态…</p>
+          <p id="notice" role="status" hidden></p>
+          <div id="tool-source" hidden>
+            <button class="secondary" id="open-workspace">账号与服务器</button>
+            <label>工具范围
+              <select id="tool-mode"><option value="local">本机对话</option><option value="web">共享给 Web 的工具</option></select>
+            </label>
+            <p id="sharing-help">目录、授权与活动均保存在这台 Mac。登录服务器后使用独立的远端工作区。</p>
+            <button id="sharing" class="secondary" hidden></button>
+          </div>
+          <section id="overview">
+            <div id="setup" hidden>
+              <form id="pair">
+                <h2>连接个人电脑</h2>
+                <p>在网页版的「个人空间 → 设备与权限」生成配对码。仅共享本页管理的工具，不影响本机对话。</p>
+                <label
+                  >服务地址<input id="url" value="ws://127.0.0.1:3210/api/device" required spellcheck="false"
+                /></label>
+                <label>电脑名称<input id="name" value="个人 Mac" required maxlength="32" /></label>
+                <label>
+                  配对码<input
+                    id="code"
+                    inputmode="numeric"
+                    pattern="[0-9]{8}"
+                    maxlength="8"
+                    placeholder="8 位数字"
+                    autocomplete="off"
+                    required
+                  />
+                </label>
+                <button class="primary">请求配对</button>
+                <p id="pair-note" role="status"></p>
+              </form>
+              <section id="pending" hidden>
+                <h2 id="pair-status"></h2>
+                <p id="pair-help"></p>
+                <div class="panel">
+                  <strong id="pending-name"></strong>
+                  <p id="pending-url"></p>
+                  <small>本机指纹</small><code id="pair-fingerprint"></code>
+                </div>
+                <button id="cancel-pair" class="secondary">取消配对</button>
+              </section>
+            </div>
+            <div id="connected" hidden>
+              <div class="panel device">
+                <div class="row">
+                  <div class="emblem">
+                    <svg><use href="#laptop-icon" /></svg>
+                  </div>
+                  <div class="grow">
+                    <h2 id="device-name"></h2>
+                    <p id="address"></p>
+                  </div>
+                  <button class="link" id="details">
+                    连接详情<svg><use href="#chevron-icon" /></svg>
+                  </button>
+                </div>
+                <dl class="metrics">
+                  <div>
+                    <dt>在线时长</dt>
+                    <dd id="uptime"></dd>
+                  </div>
+                  <div>
+                    <dt>最近通信</dt>
+                    <dd id="received"></dd>
+                  </div>
+                  <div>
+                    <dt>策略版本</dt>
+                    <dd id="revision"></dd>
+                  </div>
+                  <div>
+                    <dt>助手级授权</dt>
+                    <dd id="permissions"></dd>
+                  </div>
+                </dl>
+              </div>
+              <h2 class="section-title">本机资源</h2>
+              <div class="resources">
+                <button class="panel resource" data-view="files">
+                  <span class="row"
+                    ><svg><use href="#folder-icon" /></svg>文件目录<svg><use href="#chevron-icon" /></svg
+                  ></span>
+                  <span class="row"><span id="folder-name"></span><small id="folder-status"></small></span>
+                </button>
+              </div>
+              <div class="row section-title">
+                <h2>最近设备活动</h2>
+                <button class="link" data-view="activity">
+                  查看全部<svg><use href="#chevron-icon" /></svg>
+                </button>
+              </div>
+              <ol id="recent" class="events"></ol>
+              <p id="version" class="device-version"></p>
+            </div>
+          </section>
+          <section id="files" hidden>
+            <p id="files-unpaired" hidden>连接个人电脑后可管理文件目录。</p>
+            <div id="files-paired" hidden>
+              <div class="panel">
+                <div class="row">
+                  <svg><use href="#folder-icon" /></svg>
+                  <h2 id="alias"></h2>
+                  <small id="folder-binding"></small>
+                </div>
+                <p id="folder-access"></p>
+                <div id="folder-list"></div>
+              </div>
+              <h2 class="section-title" id="folder-action">选择目录</h2>
+              <form id="folder">
+                <label>目录别名<input id="label" value="我的文件" maxlength="32" required /></label>
+                <label>排除的子目录名<input id="exclude" placeholder="私人, 草稿" /></label>
+                <p>
+                  多个名称用逗号分隔。绝对路径保留在这台 Mac。每个目录请使用不同别名，添加后可在聊天输入框旁按会话授权。
+                </p>
+                <button class="primary" id="choose">选择目录…</button>
+              </form>
+            </div>
+          </section>
+          <section id="activity" hidden>
+            <p>
+              本机仅保留最近 50
+              条连接、配对和策略记录，退出或断开配对后清空。工具调用请在对话右上角的「会话活动」中查看。
+            </p>
+            <div class="filters" role="group" aria-label="筛选活动">
+              <button data-filter="all" aria-pressed="true">全部</button>
+              <button data-filter="connection" aria-pressed="false">连接</button>
+              <button data-filter="policy" aria-pressed="false">策略</button>
+            </div>
+            <ol id="history" class="events"></ol>
+          </section>
+        </div>
+      </main>
+    </div>
+    <dialog id="info" aria-labelledby="info-title">
+      <header>
+        <h2 id="info-title">连接详情</h2>
+        <button id="close" aria-label="关闭">
+          <svg><use href="#close-icon" /></svg>
+        </button>
+      </header>
+      <dl class="fields">
+        <dt>服务地址</dt>
+        <dd>
+          <code id="endpoint"></code
+          ><button data-copy="endpoint" aria-label="复制服务地址">
+            <svg><use href="#copy-icon" /></svg>
+          </button>
+        </dd>
+        <dt>传输方式</dt>
+        <dd id="transport"></dd>
+        <dt>设备 ID</dt>
+        <dd>
+          <code id="device-id"></code
+          ><button data-copy="device-id" aria-label="复制设备 ID">
+            <svg><use href="#copy-icon" /></svg>
+          </button>
+        </dd>
+        <dt>本机指纹</dt>
+        <dd>
+          <code id="fingerprint"></code
+          ><button data-copy="fingerprint" aria-label="复制本机指纹">
+            <svg><use href="#copy-icon" /></svg>
+          </button>
+        </dd>
+        <dt>本次上线</dt>
+        <dd id="since"></dd>
+        <dt>最近通信</dt>
+        <dd id="last-message"></dd>
+        <dt>策略同步</dt>
+        <dd id="sync"></dd>
+      </dl>
+      <div class="row">
+        <p id="copy-result" role="status"></p>
+        <button id="disconnect" class="danger">断开配对</button>
+      </div>
+    </dialog>
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title"></h2>
+      <p id="consequence"></p>
+      <div class="actions">
+        <button id="cancel" class="secondary" autofocus>取消</button><button id="proceed" class="primary">确认</button>
+      </div>
+    </dialog>
+    <p id="error" role="alert"></p>
+  </body>
+</html>

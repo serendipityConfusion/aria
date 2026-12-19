@@ -1,0 +1,98 @@
+.management-head {
+  flex: none;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+  padding: 8px clamp(12px, 3vw, 30px);
+}
+.management-bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  max-width: 940px;
+  margin: 0 auto 5px;
+}
+.management-back {
+  justify-self: start;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #55554f;
+}
+.management-identity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.management-identity img {
+  width: 24px;
+  height: 24px;
+}
+.management-action {
+  justify-self: end;
+  color: #55554f;
+}
+.management-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  max-width: 500px;
+  margin: 0 auto;
+}
+.management-tabs button {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 4px;
+  gap: 5px;
+  color: #55554f;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.management-tabs button[aria-current='page'] {
+  background: #fffefa;
+  color: #a33d24;
+  box-shadow: 0 1px 3px #302c2615;
+  font-weight: 600;
+}
+.management-head svg {
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 365px) {
+  .management-tabs svg {
+    display: none;
+  }
+}
+#tool-source {
+  margin: 4px 0 22px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+#tool-source label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  gap: 10px;
+}
+#tool-mode {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  font: inherit;
+  color: inherit;
+  padding: 6px;
+}
+#sharing-help {
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 9px 0 2px;
+}
+#sharing {
+  margin-top: 8px;
+}

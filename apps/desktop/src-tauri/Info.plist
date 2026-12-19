@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- Allow user-configured HTTP model hostnames in WKWebView. Keep native ATS enabled. -->
+<key>NSAppTransportSecurity</key>
+<dict>
+  <key>NSAllowsArbitraryLoadsInWebContent</key>
+  <true/>
+</dict>
+<key>NSCalendarsFullAccessUsageDescription</key>
+<string>Aria 需要查询日历空档，并在你逐次确认后创建日程。</string>
+<key>NSCalendarsUsageDescription</key>
+<string>Aria 需要查询日历空档，并在你逐次确认后创建日程。</string>
+</dict></plist>

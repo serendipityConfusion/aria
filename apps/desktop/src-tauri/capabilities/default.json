@@ -1,0 +1,17 @@
+{
+  "identifier": "device-local",
+  "webviews": ["device"],
+  "permissions": [
+    "allow-show-chat",
+    "allow-show-models",
+    "allow-show-workspace",
+    "allow-status",
+    "allow-share-web",
+    "allow-pair",
+    "allow-cancel-pair",
+    "allow-open-web",
+    "allow-choose",
+    "allow-unbind",
+    "allow-disconnect"
+  ]
+}

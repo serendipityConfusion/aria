@@ -1,0 +1,9 @@
+{
+  "files": [
+    {
+      "path": "manifest.yaml",
+      "text": "schemaVersion: 1\nid: minutes\nversion: \"1.0.0\"\nskills:\n  - id: minutes.record\n    name: 会议纪要\n    description: 提取会议结论和待办\n    instructions: skills/record.md\n    keywords: [会议纪要, 会议记录]"
+    },
+    { "path": "skills/record.md", "text": "按结论和待办整理会议记录。仅使用用户提供的内容。没有明确负责人的待办标记为待确认。" }
+  ]
+}

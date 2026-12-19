@@ -1,0 +1,795 @@
+// Only the native host can construct device frames. UI requests are always
+// wrapped in a separate envelope, even when the payload itself contains "type".
+use crate::{
+    client::{self, Local, Pipe, Shared},
+    store::{Result, Store},
+};
+use ed25519_dalek::SigningKey;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tokio::sync::oneshot;
+const OFFLINE: &str = "LOCAL_CORE_UNAVAILABLE";
+type Answer = oneshot::Sender<Result<Value>>;
+struct State {
+    input: Option<mpsc::SyncSender<Value>>,
+    requests: HashMap<u64, Answer>,
+    device: Option<(u64, mpsc::Sender<String>)>,
+}
+impl State {
+    fn write(&mut self, value: Value) -> Result<()> {
+        // Never block the response reader or the UI on the child's stdin.
+        self.input
+            .as_ref()
+            .ok_or(OFFLINE)?
+            .try_send(value)
+            .map_err(|e| match e {
+                mpsc::TrySendError::Full(_) => "RATE_LIMITED",
+                mpsc::TrySendError::Disconnected(_) => OFFLINE,
+            })
+    }
+    fn close(&mut self) {
+        self.input.take();
+        self.device.take();
+        self.requests.clear();
+    }
+}
+#[derive(Clone)]
+pub struct Assistant {
+    state: Arc<Mutex<State>>,
+    child: Arc<Mutex<Child>>,
+    next: Arc<AtomicU64>,
+    pub local: Shared,
+    _lock: Arc<File>,
+}
+fn derive(key: [u8; 32], purpose: &[u8]) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(b"aria.desktop.v2/")
+        .chain_update(purpose)
+        .chain_update(key)
+        .finalize()
+        .into()
+}
+impl Assistant {
+    pub fn launch(runtime: &Path, dir: &Path, seed: [u8; 32]) -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|_| OFFLINE)?;
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("runtime.lock"))
+            .map_err(|_| OFFLINE)?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| "本机助手已在运行")?;
+        let identity = derive(seed, b"device");
+        let local = Local::new(
+            Store::open(&dir.join("device.sqlite3"), derive(seed, b"store"))?,
+            identity,
+        )?;
+        let mut cmd = Command::new(runtime.join("node"));
+        cmd.arg(runtime.join("dist/main.js"))
+            .arg(dir)
+            .current_dir(runtime)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LANG", "en_US.UTF-8")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Some(zone) = std::env::var_os("TZ") {
+            cmd.env("TZ", zone);
+        }
+        let mut child = cmd.spawn().map_err(|_| OFFLINE)?;
+        let reader = BufReader::new(child.stdout.take().ok_or(OFFLINE)?);
+        let mut stdin = child.stdin.take().ok_or(OFFLINE)?;
+        let (input, outgoing) = mpsc::sync_channel::<Value>(160);
+        thread::spawn(move || {
+            for frame in outgoing {
+                if writeln!(stdin, "{frame}").is_err() {
+                    break;
+                }
+            }
+        });
+        let mut state = State {
+            input: Some(input),
+            requests: HashMap::new(),
+            device: None,
+        };
+        // Only trusted startup frames can select the executable and the user's Codex profile.
+        let codex = crate::model_http::codex_binary()
+            .zip(crate::skill_home())
+            .map(|(binary, home)| {
+                let profile = std::env::var_os("CODEX_HOME")
+                    .map(std::path::PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .unwrap_or_else(|| home.join(".codex"));
+                json!({"binary":binary, "home":home, "codexHome":profile, "version":env!("CARGO_PKG_VERSION")})
+            });
+        state.write(json!({"type":"start","publicKey":hex::encode(SigningKey::from_bytes(&identity).verifying_key().as_bytes()),"key":hex::encode(derive(seed,b"core")), "codex":codex}))?;
+        let host = Self {
+            state: Arc::new(Mutex::new(state)),
+            child: Arc::new(Mutex::new(child)),
+            next: Arc::new(AtomicU64::new(1)),
+            local,
+            _lock: Arc::new(lock),
+        };
+        let handler = host.clone();
+        thread::spawn(move || {
+            for line in reader.lines().map_while(std::result::Result::ok) {
+                let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+                    break;
+                };
+                if handler.receive(frame).is_err() {
+                    break;
+                }
+            }
+            if let Ok(mut state) = handler.state.lock() {
+                state.close();
+            }
+        });
+        Ok(host)
+    }
+    fn receive(&self, mut frame: Value) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| OFFLINE)?;
+        match frame["type"].as_str() {
+            Some("ready") => {
+                let host = self.clone();
+                thread::spawn(move || client::run_private(host.local.clone(), || host.device()));
+            }
+            Some("response") => {
+                let id = frame["id"].as_u64().ok_or(OFFLINE)?;
+                if let Some(tx) = state.requests.remove(&id) {
+                    let _ = tx.send(Ok(frame));
+                }
+            }
+            Some("device" | "device.close") => {
+                if let Some((id, tx)) = &state.device {
+                    if Some(*id) == frame["generation"].as_u64() {
+                        if let Value::String(data) = frame["data"].take() {
+                            let _ = tx.send(data);
+                        } else {
+                            state.device = None;
+                        }
+                    }
+                }
+            }
+            _ => return Err(OFFLINE),
+        }
+        Ok(())
+    }
+    fn device(&self) -> Option<Pipe> {
+        let mut state = self.state.lock().ok()?;
+        let generation = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, input) = mpsc::channel();
+        state.device = Some((generation, tx));
+        state
+            .write(json!({"type":"device.open","generation":generation}))
+            .ok()?;
+        let writer = self.state.clone();
+        Some(Pipe {
+            input,
+            output: Box::new(move |data| {
+                writer
+                    .lock()
+                    .map_err(|_| OFFLINE)?
+                    .write(json!({"type":"device","generation":generation,"data":data}))
+            }),
+        })
+    }
+    pub async fn request(&self, payload: Value) -> Result<Value> {
+        self.dispatch(payload, None).await
+    }
+    async fn dispatch(&self, payload: Value, project: Option<std::path::PathBuf>) -> Result<Value> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut state = self.state.lock().map_err(|_| OFFLINE)?;
+            if state.requests.len() >= 128 {
+                return Err("RATE_LIMITED");
+            }
+            state.write(json!({"type":"request","id":id,"payload":payload,"project":project}))?;
+            state.requests.insert(id, tx);
+        }
+        match tokio::time::timeout(Duration::from_secs(135), rx).await {
+            Ok(Ok(reply)) => reply,
+            _ => {
+                self.state.lock().map_err(|_| OFFLINE)?.requests.remove(&id);
+                Err(OFFLINE)
+            }
+        }
+    }
+    pub fn stop(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            let _ = state.write(json!({"type":"stop"}));
+            state.close();
+        }
+        if let Ok(mut child) = self.child.lock() {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < deadline {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(40));
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn assistant_request(
+    view: tauri::Webview,
+    app: tauri::AppHandle,
+    host: tauri::State<'_, Assistant>,
+    models: tauri::State<'_, crate::model_http::ModelHttp>,
+    payload: serde_json::Value,
+) -> Result<serde_json::Value> {
+    if crate::windows::model_home(&app, &view)?.as_str() != crate::windows::LOCAL_HOME {
+        return Err("FORBIDDEN");
+    }
+    // Every custom Agent turn is pinned to this exact origin again in the Node host.
+    // Only the foreground local workspace can ask for a native model connection.
+    if payload["url"]
+        .as_str()
+        .is_some_and(|url| url.starts_with("agent/"))
+        && !payload["body"]["gatewayOrigin"].is_null()
+    {
+        if !payload["workspaceId"].is_null() || payload["method"] != "POST" {
+            return Err("FORBIDDEN");
+        }
+        let origin = payload["body"]["gatewayOrigin"]
+            .as_str()
+            .ok_or("FORBIDDEN")?;
+        let url = url::Url::parse(origin).map_err(|_| "FORBIDDEN")?;
+        if !matches!(url.scheme(), "https" | "http") || url.origin().ascii_serialization() != origin
+        {
+            return Err("FORBIDDEN");
+        }
+        let home = crate::windows::model_home(&app, &view)?;
+        if crate::model_http::approve(&app, &view, &models, &home, &url)
+            .await
+            .is_err()
+        {
+            return Ok(json!({"error":"CODEX_GATEWAY_DENIED"}));
+        }
+    }
+    if payload["url"] == "agent/project" {
+        if !payload["workspaceId"].is_null() || payload["method"] != "POST" {
+            return Ok(json!({"error":"FORBIDDEN"}));
+        }
+        let status = host
+            .request(json!({"url":"workspace","assistant":payload["assistant"],"method":"GET"}))
+            .await?;
+        if !status["data"]["remote"].is_null() || !status["error"].is_null() {
+            return Ok(json!({"error":"FORBIDDEN"}));
+        }
+        let Some(folder) = crate::pick_agent_project().await else {
+            return Ok(json!({"data":null}));
+        };
+        if crate::windows::model_home(&app, &view)?.as_str() != crate::windows::LOCAL_HOME {
+            return Err("FORBIDDEN");
+        }
+        // The path is outside the renderer-controlled payload.
+        return host.dispatch(payload, Some(folder)).await;
+    }
+    if payload["url"] == "library/codex" {
+        if !payload["workspaceId"].is_null() || payload["method"] != "GET" {
+            return Err("FORBIDDEN");
+        }
+        let status = host
+            .request(json!({"url":"workspace","assistant":payload["assistant"],"method":"GET"}))
+            .await?;
+        if !status["data"]["remote"].is_null() || !status["error"].is_null() {
+            return Err("FORBIDDEN");
+        }
+        let home = crate::skill_home().ok_or(OFFLINE)?;
+        let list =
+            tauri::async_runtime::spawn_blocking(move || crate::plugin_package::discover(&home))
+                .await
+                .map_err(|_| OFFLINE)?;
+        if crate::windows::model_home(&app, &view)?.as_str() != crate::windows::LOCAL_HOME {
+            return Err("FORBIDDEN");
+        }
+        return Ok(json!({"data":list}));
+    }
+    if payload["url"] == "library/preview" {
+        if !payload["workspaceId"].is_null() || payload["method"] != "POST" {
+            return Ok(json!({"error":"FORBIDDEN"}));
+        }
+        let raw = match payload["body"]["kind"].as_str() {
+            Some("codex") => {
+                let home = crate::skill_home().ok_or(OFFLINE)?;
+                let source = payload["body"]["source"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let folder = payload["body"]["folder"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                tauri::async_runtime::spawn_blocking(move || {
+                    crate::plugin_package::existing(&home, &source, &folder)
+                })
+                .await
+            }
+            Some(kind @ ("file" | "folder")) => {
+                let directory = kind == "folder";
+                let Some(path) = crate::pick_plugin(directory).await else {
+                    return Ok(json!({"data":null}));
+                };
+                tauri::async_runtime::spawn_blocking(move || {
+                    crate::plugin_package::snapshot(&path, directory)
+                })
+                .await
+            }
+            _ => return Ok(json!({"error":"INVALID_MESSAGE"})),
+        }
+        .map_err(|_| OFFLINE)?;
+        let raw = match raw {
+            Ok(text) => text,
+            Err(code) => return Ok(json!({"error": code})),
+        };
+        if crate::windows::model_home(&app, &view)?.as_str() != crate::windows::LOCAL_HOME {
+            return Err("FORBIDDEN");
+        }
+        return host.request(json!({"url":"library/preview","assistant":payload["assistant"],"method":"POST","body":{"raw":raw,"batch":payload["body"]["batch"]}})).await;
+    }
+    host.request(payload).await
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::lock;
+    use crate::folder::Folder;
+    async fn call(host: &Assistant, url: &str, body: Value) -> Value {
+        let frame=host.request(json!({"assistant":"main","url":url,"method":if body.is_null(){"GET"}else{"POST"},"body":body,"modelRouteId":"unconfigured","fileVersion":1})).await.unwrap();
+        assert_eq!(frame["error"], Value::Null, "{url} {frame}");
+        frame["data"].clone()
+    }
+    async fn online(host: &Assistant, roots: usize) -> Value {
+        for _ in 0..80 {
+            let status = call(host, "devices", Value::Null).await;
+            if status["device"]["online"] == true
+                && status["roots"].as_array().unwrap().len() == roots
+            {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!(
+            "private device did not sync: {}",
+            lock(&host.local).unwrap().state()
+        )
+    }
+    #[test]
+    #[ignore = "requires the prepared portable runtime"]
+    fn standalone() {
+        tauri::async_runtime::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = std::env::var_os("ARIA_TEST_RUNTIME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime"));
+            let data = dir.path().join("data");
+            let key = rand::random();
+            let host = Assistant::launch(&runtime, &data, key).unwrap();
+            assert!(Assistant::launch(&runtime, &data, key).is_err());
+            assert_eq!(call(&host, "conversations", Value::Null).await, json!([]));
+            online(&host, 0).await;
+            let raw = crate::plugin_package::snapshot(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/actions"),
+                true,
+            )
+            .unwrap();
+            let preview = call(&host, "library/preview", json!({"raw": raw})).await;
+            assert_eq!(preview["id"], "actions");
+            let digest = preview["digest"].clone();
+            let installed = call(
+                &host,
+                "library/confirm",
+                json!({"digest":digest, "confirm":true}),
+            )
+            .await;
+            assert_eq!(installed["installed"][0]["active"], false);
+            call(&host, "library", json!({"kind":"enable","digest":digest})).await;
+            let raw = crate::plugin_package::snapshot(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/estimate"),
+                true,
+            )
+            .unwrap();
+            let preview = call(&host, "library/preview", json!({"raw":raw})).await;
+            assert_eq!(preview["tools"][0]["implementation"]["kind"], "script");
+            let script_digest = preview["digest"].clone();
+            call(
+                &host,
+                "library/confirm",
+                json!({"digest":script_digest,"confirm":true}),
+            )
+            .await;
+            call(
+                &host,
+                "library",
+                json!({"kind":"enable","digest":script_digest}),
+            )
+            .await;
+            let raw = crate::plugin_package::snapshot(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/brief-review"),
+                true,
+            )
+            .unwrap();
+            let preview = call(&host, "library/preview", json!({"raw":raw})).await;
+            assert_eq!(preview["codex"]["name"], "brief-review");
+            assert_eq!(
+                preview["codex"]["references"],
+                json!(["references/risk.md"])
+            );
+            assert_eq!(preview["tools"], json!([]));
+            let skill_digest = preview["digest"].clone();
+            let panel = call(
+                &host,
+                "library/confirm",
+                json!({"digest":skill_digest,"confirm":true}),
+            )
+            .await;
+            assert_eq!(panel["installed"][2]["active"], false);
+            call(
+                &host,
+                "library",
+                json!({"kind":"enable","digest":skill_digest}),
+            )
+            .await;
+            for name in ["甲", "乙"] {
+                let root = dir.path().join(name);
+                std::fs::create_dir(&root).unwrap();
+                std::fs::write(
+                    root.join(format!("{name}.txt")),
+                    format!("龙井茶 资料{name}"),
+                )
+                .unwrap();
+                lock(&host.local)
+                    .unwrap()
+                    .add_folder(Folder::bind(&root, name, vec![]).unwrap())
+                    .unwrap();
+            }
+            let status = online(&host, 2).await;
+            let mut dirs = vec![];
+            for root in status["roots"].as_array().unwrap() {
+                let page=call(&host,"devices/directories",json!({"rootId":root["id"],"path":"","revision":status["revision"],"forConversation":true})).await;
+                dirs.push(json!({"rootId":root["id"],"path":"","identity":page["identity"]}));
+            }
+            let created=call(&host,"conversations/directory",json!({"directory":dirs[0],"additional":[dirs[1]],"version":0,"revision":status["revision"],"forConversation":true,"confirm":true})).await;
+            let path = format!(
+                "conversations/{}",
+                created["conversationId"].as_str().unwrap()
+            );
+            let id = "local:12345678-0000-4000-8000-012345678901";
+            let empty = call(&host, "models", Value::Null).await;
+            assert_eq!(empty["profiles"], json!([]));
+            let offline_count=host.request(json!({
+                "assistant":"main","url":format!("{path}/messages"),"method":"POST","modelRouteId":"unconfigured","fileVersion":1,
+                "body":{"clientMessageId":"offline-count","text":"count *.txt"}
+            })).await.unwrap();
+            assert!(offline_count["error"].is_null(), "{offline_count}");
+            for _ in 0..80 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let state = call(&host, &path, Value::Null).await;
+                if state["messages"]
+                    .to_string()
+                    .contains("共有 2 个 .txt 文件")
+                {
+                    break;
+                }
+            }
+            assert!(call(&host, &path, Value::Null).await["messages"]
+                .to_string()
+                .contains("共有 2 个 .txt 文件"));
+            let chosen=call(&host,&format!("{path}/model"),json!({"revision":0,"modelRouteId":"unconfigured","confirm":true,"id":id,"local":{"format":"openai","contextWindow":32768,"maxOutputTokens":4096}})).await;
+            let recipient = chosen["modelRouteId"].clone();
+            for n in 0..75 {
+                std::fs::write(dir.path().join("甲").join(format!("file{n}.bin")), [255]).unwrap();
+            }
+            let counted=host.request(json!({
+                "assistant":"main","url":format!("{path}/messages"),"method":"POST","modelRouteId":recipient,"fileVersion":1,
+                "body":{"clientMessageId":"count-test","text":"当前授权目录一共有多少个文件？"}
+            })).await.unwrap();
+            assert!(counted["error"].is_null(), "{counted}");
+            let mut complete = false;
+            for _ in 0..80 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let state = call(&host, &path, Value::Null).await;
+                if state["task"]["status"] == "completed" {
+                    assert!(state["messages"].to_string().contains("共有 77 个普通文件"));
+                    assert!(state["task"]["fileChoices"].is_null());
+                    complete = true;
+                    break;
+                }
+            }
+            assert!(complete, "count did not complete");
+            let nested = dir.path().join("乙").join("文档");
+            std::fs::create_dir(&nested).unwrap();
+            std::fs::write(nested.join("说明.ts"), "export const ver = 25").unwrap();
+            let mut snapshot = Value::Null;
+            for (request_id, query) in [
+                ("estimate-test", "工时估价，7小时，每小时6元"),
+                ("project-test", "帮我分析这个项目的结构"),
+                ("write-test", "在乙的文档目录中新建一份变更记录"),
+                ("standalone-test", "grep 龙井茶"),
+            ] {
+                let sent=host.request(json!({
+                "assistant":"main","url":format!("{path}/messages"),"method":"POST","modelRouteId":recipient,"fileVersion":1,
+                "body":{"clientMessageId":request_id,"text":query}
+            })).await.unwrap();
+                assert!(sent["error"].is_null(), "{sent}");
+                for _ in 0..120 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    // Simulate an OpenAI-compatible client through the local claim/result channel.
+                    let batch =
+                        call(&host, &format!("{path}/poll"), json!({"after":0,"mark":""})).await;
+                    for notice in batch["notices"].as_array().unwrap() {
+                        let job = format!("{path}/local/{}", notice["requestId"].as_str().unwrap());
+                        let claimed =
+                            call(&host, &format!("{job}/claim"), json!({"routeId":id})).await;
+                        let body = &claimed["body"];
+                        assert!(!body.to_string().contains("rootId"));
+                        assert!(!body.to_string().contains(dir.path().to_str().unwrap()));
+                        let selection = body["tools"][0]["function"]["name"] == "aria_select_files";
+                        let messages = body["messages"].as_array().unwrap();
+                        let context = messages
+                            .iter()
+                            .find(|m| {
+                                m["role"] == if selection { "user" } else { "system" }
+                                    && m["content"].as_str().unwrap().contains("\"directories\"")
+                            })
+                            .expect("missing authorized directories");
+                        let payload: Value = serde_json::from_str(
+                            context["content"].as_str().unwrap().lines().last().unwrap(),
+                        )
+                        .unwrap();
+                        let expected: Vec<_> = status["roots"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|r| &r["alias"])
+                            .collect();
+                        assert_eq!(payload["directories"], json!(expected));
+                        let (name, args) = match body["tools"][0]["function"]["name"]
+                            .as_str()
+                            .unwrap()
+                        {
+                            "aria_intent" => {
+                                ("aria_intent", json!({"keywords":[],"relation":"new"}))
+                            }
+                            "aria_select_files" => {
+                                let content = body["messages"].as_array().unwrap().last().unwrap()
+                                    ["content"]
+                                    .as_str()
+                                    .unwrap();
+                                let files: Value = serde_json::from_str(content).unwrap();
+                                let indices: Vec<_> = files["files"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|f| &f["index"])
+                                    .collect();
+                                ("aria_select_files", json!({"indices":indices}))
+                            }
+                            _ if request_id == "write-test" => {
+                                let tools = body["tools"].as_array().unwrap();
+                                let write = tools
+                                    .iter()
+                                    .find(|t| {
+                                        t["function"]["description"]
+                                            .as_str()
+                                            .is_some_and(|s| s.starts_with("files.write"))
+                                    })
+                                    .expect("missing files.write");
+                                let last = body["messages"].as_array().unwrap().last().unwrap();
+                                if last["role"] == "tool" {
+                                    let result: Value =
+                                        serde_json::from_str(last["content"].as_str().unwrap())
+                                            .unwrap();
+                                    assert_eq!(result["written"], true);
+                                    assert_eq!(result["bytes"], 12);
+                                    ("aria_finish", json!({"text":"已写入乙的变更记录"}))
+                                } else {
+                                    (
+                                        write["function"]["name"].as_str().unwrap(),
+                                        json!({"mode":"create","relativePath":"乙/文档/变更记录.md","content":"版本更新"}),
+                                    )
+                                }
+                            }
+                            _ if request_id == "project-test" => {
+                                let action = |id: &str| {
+                                    body["tools"]
+                                        .as_array()
+                                        .unwrap()
+                                        .iter()
+                                        .find(|tool| {
+                                            tool["function"]["description"]
+                                                .as_str()
+                                                .is_some_and(|s| s.starts_with(id))
+                                        })
+                                        .unwrap_or_else(|| {
+                                            panic!("missing {id}: {}", body["tools"])
+                                        })["function"]["name"]
+                                        .as_str()
+                                        .unwrap()
+                                };
+                                let results: Vec<Value> = body["messages"]
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .filter(|m| m["role"] == "tool")
+                                    .map(|m| {
+                                        serde_json::from_str(m["content"].as_str().unwrap())
+                                            .unwrap()
+                                    })
+                                    .collect();
+                                let previous = results.last().unwrap_or(&Value::Null);
+                                match results.len() {
+                                    0 => (action("files.list"), json!({})),
+                                    1 | 2 => {
+                                        assert_eq!(previous["files"].as_array().unwrap().len(), 32);
+                                        assert!(previous["next"].is_string());
+                                        (action("files.list"), json!({"after":previous["next"]}))
+                                    }
+                                    3 => {
+                                        assert!(previous["next"].is_null());
+                                        let all = results
+                                            .iter()
+                                            .flat_map(|p| p["files"].as_array().unwrap())
+                                            .collect::<Vec<_>>();
+                                        assert_eq!(all.len(), 78);
+                                        assert!(all
+                                            .iter()
+                                            .any(|f| f["path"] == "乙/文档"
+                                                && f["kind"] == "directory"));
+                                        (action("files.list"), json!({"path":"乙/文档"}))
+                                    }
+                                    4 => {
+                                        assert_eq!(previous["files"][0]["path"], "乙/文档/说明.ts");
+                                        (
+                                            action("files.stat"),
+                                            json!({"relativePath":"乙/文档/说明.ts"}),
+                                        )
+                                    }
+                                    5 => {
+                                        assert_eq!(previous["files"][0]["kind"], "file");
+                                        assert_eq!(previous["files"][0]["size"], 21);
+                                        (
+                                            action("files.search"),
+                                            json!({"keyword":"export const","extension":".ts","mode":"any"}),
+                                        )
+                                    }
+                                    6 => {
+                                        assert_eq!(previous["files"][0]["path"], "乙/文档/说明.ts");
+                                        (
+                                            action("files.read"),
+                                            json!({"relativePath":previous["files"][0]["path"]}),
+                                        )
+                                    }
+                                    7 => {
+                                        assert_eq!(previous["text"], "export const ver = 25");
+                                        (action("files.count"), json!({}))
+                                    }
+                                    8 => {
+                                        assert_eq!(previous["count"], 78);
+                                        assert_eq!(previous["directories"], 1);
+                                        (
+                                            "aria_finish",
+                                            json!({"text":"项目共 78 个文件，乙/文档/说明.ts 中的版本是 25。"}),
+                                        )
+                                    }
+                                    _ => panic!("unexpected extra tool call"),
+                                }
+                            }
+                            _ if request_id == "estimate-test" => {
+                                let messages = body["messages"].as_array().unwrap();
+                                assert!(!body.to_string().contains("function run("));
+                                if messages.last().unwrap()["role"] == "tool" {
+                                    let result: Value = serde_json::from_str(
+                                        messages.last().unwrap()["content"].as_str().unwrap(),
+                                    )
+                                    .unwrap();
+                                    assert_eq!(result["total"], 42);
+                                    ("aria_finish", json!({"text":"总费用为42元"}))
+                                } else {
+                                    assert!(body["tools"].to_string().contains("计算总费用"));
+                                    ("tool_1", json!({"hours":7,"rate":6}))
+                                }
+                            }
+                            _ => {
+                                let messages = body["messages"].to_string();
+                                assert!(
+                                    messages.contains("资料甲") && messages.contains("资料乙"),
+                                    "{messages}"
+                                );
+                                ("aria_finish", json!({"text":"已读资料甲和资料乙"}))
+                            }
+                        };
+                        let data=json!({"choices":[{"message":{"tool_calls":[{"type":"function","id":notice["requestId"],"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]}).to_string();
+                        call(&host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
+                    }
+                    snapshot = call(&host, &path, Value::Null).await;
+                    if request_id == "write-test"
+                        && snapshot["task"]["status"] == "waiting_permission"
+                    {
+                        let card = &snapshot["task"]["permission"];
+                        assert_eq!(card["onceOnly"], true);
+                        assert_eq!(card["writePreview"]["after"], "版本更新");
+                        assert!(!nested.join("变更记录.md").exists());
+                        let confirm = json!({"requestId":card["requestId"],"actionId":"write-once","writeDigest":card["writeDigest"],"revision":card["revision"],"choice":"once"});
+                        call(&host, &format!("{path}/permission"), confirm.clone()).await;
+                        call(&host, &format!("{path}/permission"), confirm).await;
+                    }
+                    if snapshot["task"]["status"] == "completed"
+                        && snapshot["messages"].to_string().contains(query)
+                    {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    snapshot["task"]["status"], "completed",
+                    "{} {}",
+                    request_id, snapshot["task"]
+                );
+                assert!(snapshot["messages"].to_string().contains("总费用为42元"));
+                if request_id == "project-test" {
+                    assert!(snapshot["messages"].to_string().contains("版本是 25"));
+                    assert!(snapshot["task"]["fileChoices"].is_null());
+                }
+            }
+            assert_eq!(
+                std::fs::read_to_string(nested.join("变更记录.md")).unwrap(),
+                "版本更新"
+            );
+            assert!(!snapshot["events"].to_string().contains("版本更新"));
+            let text = snapshot["messages"].to_string();
+            assert!(
+                text.contains("资料甲") && text.contains("资料乙"),
+                "{} {}",
+                text,
+                snapshot["task"]
+            );
+            assert_eq!(
+                snapshot["fileScope"]["directories"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            host.stop();
+            drop(host);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let reopened = Assistant::launch(&runtime, &data, key).unwrap();
+            online(&reopened, 2).await;
+            let library = call(&reopened, "library", Value::Null).await;
+            assert_eq!(library["installed"][0]["active"], true);
+            assert_eq!(library["installed"][0]["digest"], digest);
+            assert_eq!(library["installed"][2]["digest"], skill_digest);
+            assert_eq!(library["installed"][2]["active"], true);
+            assert_eq!(
+                call(&reopened, &path, Value::Null).await["messages"],
+                snapshot["messages"]
+            );
+            reopened.stop();
+        })
+    }
+}

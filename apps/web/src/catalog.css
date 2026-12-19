@@ -1,0 +1,71 @@
+.model-catalog {
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  min-width: 0;
+}
+.catalog-heading,
+.catalog-edit,
+.catalog-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.catalog-heading,
+.catalog-edit {
+  flex-wrap: wrap;
+}
+.catalog-heading strong {
+  margin-right: auto;
+  font-weight: 550;
+}
+.model-catalog button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  font-size: 13px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.model-catalog button:disabled {
+  opacity: 0.55;
+}
+.model-catalog svg {
+  width: 14px;
+  height: 14px;
+}
+.model-catalog :is(input, select) {
+  display: block;
+  font: inherit;
+  color: inherit;
+  background: #fcfbf8;
+  border: 1px solid #dcd9cf;
+  border-radius: 8px;
+  padding: 0 8px;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  margin: 6px 0;
+  text-overflow: ellipsis;
+}
+.catalog-input input {
+  flex: 1;
+}
+.catalog-input button {
+  padding: 7px 10px;
+  background: var(--accent);
+  color: white;
+}
+.model-picker .model-catalog p,
+.model-manager .model-editor .model-catalog p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 400;
+}
+.model-picker .model-catalog [role='status'] {
+  color: #397057;
+}

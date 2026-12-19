@@ -1,0 +1,41 @@
+{
+  "name": "@aria/assistant-core",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/composition/runtime.js",
+    "./workspace": "./dist/composition/workspace.js",
+    "./platform/*": "./dist/platform/*.js",
+    "./contracts/*": "./dist/modules/*/contract/index.js",
+    "./providers": "./dist/modules/models/internal/provider.js",
+    "./config": "./dist/modules/models/internal/config.js",
+    "./distribution/*": "./dist/distribution/*.js",
+    "./manifest": "./dist/modules/plugins/internal/manifest.js"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json && cp src/modules/plugins/internal/manifest.schema.json dist/modules/plugins/internal/"
+  },
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0",
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@electric-sql/pglite": "^0.6.3",
+    "ajv": "^8.20.0",
+    "ipaddr.js": "^2.5.0",
+    "openai": "^7.74.0",
+    "pg": "^8.23.1",
+    "undici": "^7.30.5",
+    "yaml": "^2.9.1",
+    "@aria/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.4.0",
+    "@types/pg": "^8",
+    "typescript": "~5.8.3",
+    "vitest": "^5.1.2"
+  }
+}

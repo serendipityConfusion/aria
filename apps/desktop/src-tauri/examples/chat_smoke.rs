@@ -1,0 +1,1609 @@
+// Run via pnpm test:desktop:chat. Use real WKWebViews without the Keychain,
+// device SQLite, native tools, or the user's server.
+#[allow(dead_code)]
+#[path = "../src/assistant.rs"]
+mod assistant;
+#[allow(dead_code)]
+#[path = "../src/calendar.rs"]
+mod calendar;
+#[allow(dead_code)]
+#[path = "../src/client.rs"]
+mod client;
+#[allow(dead_code)]
+#[path = "../src/connection.rs"]
+mod connection;
+#[allow(dead_code)]
+#[path = "../src/folder.rs"]
+mod folder;
+#[allow(dead_code)]
+#[path = "../src/migration.rs"]
+mod migration;
+#[path = "../src/plugin_package.rs"]
+mod plugin_package;
+
+static SKILL_HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+fn skill_home() -> Option<std::path::PathBuf> {
+    SKILL_HOME.get().cloned()
+}
+
+// Substitute only the OS selection, exercising the real package reader and private runtime.
+async fn pick_agent_project() -> Option<std::path::PathBuf> {
+    let project = skill_home()?.join("agent-project");
+    std::fs::create_dir_all(&project).ok()?;
+    std::fs::write(project.join("fixture.txt"), "WK_GATEWAY_FILE_PROOF").ok()?;
+    Some(project)
+}
+async fn pick_plugin(directory: bool) -> Option<std::path::PathBuf> {
+    if directory {
+        return Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/estimate"));
+    }
+    Some(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../registry/examples/minutes.json"),
+    )
+}
+#[path = "../src/model_http.rs"]
+mod model_http;
+#[allow(dead_code)]
+#[path = "../src/protocol.rs"]
+mod protocol;
+#[allow(dead_code)]
+#[path = "../src/store.rs"]
+mod store;
+#[path = "../src/windows.rs"]
+mod windows;
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, LogicalSize, Manager, Webview};
+use url::Url;
+
+#[tauri::command]
+fn status() -> serde_json::Value {
+    serde_json::json!({"paired":false,"fingerprint":"00000000","status":"未配对","connection":{"phase":"unpaired"}})
+}
+
+fn eval(window: &Webview, script: &str) -> String {
+    let (tx, rx) = mpsc::channel();
+    window
+        .eval_with_callback(script, move |value| {
+            let _ = tx.send(value);
+        })
+        .unwrap();
+    // Wry queues scripts before the first document loads and drops their callback.
+    rx.recv_timeout(Duration::from_secs(4)).unwrap_or_default()
+}
+
+fn expect(window: &Webview, expression: &str) {
+    expect_within(window, expression, Duration::from_secs(12))
+}
+
+fn expect_within(window: &Webview, expression: &str, timeout: Duration) {
+    // A background WKWebView may delay or drop callbacks. Bound the wait by
+    // wall time so a stalled check reports its selector before the test timeout.
+    let started = Instant::now();
+    let mut diagnostic = String::new();
+    while started.elapsed() < timeout {
+        let result = eval(window, &format!("Boolean({expression}) || JSON.stringify({{ title: document.title, state: document.visibilityState, saving: document.querySelector('.model-editor fieldset')?.disabled, probe: window.ariaProbeResult?.map?.(event => [event.kind, event.status]) ?? window.ariaProbeResult, status: document.querySelector('.model-manager [role=status]')?.innerText, err: window.smokeError, detail: document.querySelector('.model-manager [role=alert]')?.innerText || document.querySelector('.model-editor :invalid')?.validationMessage || document.body.innerText.slice(0,180) }})"));
+        if result == "true" {
+            return;
+        }
+        if !result.is_empty() {
+            diagnostic = result;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("{expression} failed at {:?} ({})", window.url(), diagnostic);
+}
+
+fn visible(view: &Webview, wanted: bool) {
+    for _ in 0..50 {
+        let (tx, rx) = mpsc::channel();
+        view.with_webview(move |native| {
+            let hidden: bool = unsafe {
+                let object = &*native.inner().cast::<objc2::runtime::AnyObject>();
+                objc2::msg_send![object, isHidden]
+            };
+            let _ = tx.send(hidden);
+        })
+        .unwrap();
+        if rx.recv_timeout(Duration::from_secs(2)).unwrap() != wanted {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("{} visibility did not change to {}", view.label(), wanted);
+}
+
+fn check_published_model(chat: &Webview) {
+    expect(
+        chat,
+        r#"document.querySelector('[aria-label="删除 临时模型"]:enabled') && !document.querySelector('.local-draft')"#,
+    );
+    chat.eval(r#"document.querySelector('[aria-label="删除 临时模型"]').click()"#)
+        .unwrap();
+    expect(chat, "document.querySelector('.model-confirm .model-save')?.innerText === '确认删除模型' && !document.querySelector('.model-confirm select')");
+    chat.eval("document.querySelector('.model-confirm .model-save').click()")
+        .unwrap();
+    expect(
+        chat,
+        r#"document.querySelector('.model-manager [role=status]')?.innerText.includes('已删除') && !document.querySelector('[aria-label="删除 临时模型"]')"#,
+    );
+    eprintln!("WKWebView 已验证确认删除已发布模型。");
+}
+
+// Exercise the real rfd sheet against the isolated fake gateway.
+fn respond_to_model_sheet(view: &Webview, accept: bool) {
+    respond_to_sheet(view, if accept { "允许" } else { "取消" })
+}
+fn respond_to_sheet(view: &Webview, title: &'static str) {
+    use objc2::{msg_send, runtime::AnyObject};
+    unsafe fn click_button(node: &AnyObject, title: &str) -> bool {
+        let target = objc2::class!(NSButton);
+        let is_button: bool = msg_send![node, isKindOfClass: target];
+        if is_button {
+            let label: *const AnyObject = msg_send![node, title];
+            let value: *const std::ffi::c_char = msg_send![label, UTF8String];
+            if !value.is_null() && std::ffi::CStr::from_ptr(value).to_bytes() == title.as_bytes() {
+                let _: () = msg_send![node, performClick: std::ptr::null::<AnyObject>()];
+                return true;
+            }
+        }
+        let children: *const AnyObject = msg_send![node, subviews];
+        let count: usize = msg_send![children, count];
+        (0..count).any(|index| {
+            let child: *const AnyObject = msg_send![children, objectAtIndex: index];
+            !child.is_null() && click_button(&*child, title)
+        })
+    }
+
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        let (tx, rx) = mpsc::channel();
+        view.with_webview(move |native| {
+            let answered = unsafe {
+                let window = native.ns_window().cast::<AnyObject>();
+                let sheet: *const AnyObject = msg_send![window, attachedSheet];
+                if sheet.is_null() {
+                    false
+                } else {
+                    let content: *const AnyObject = msg_send![sheet, contentView];
+                    !content.is_null() && click_button(&*content, title)
+                }
+            };
+            let _ = tx.send(answered);
+        })
+        .unwrap();
+        if rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false) {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("Mac 模型授权未显示在 Aria 窗口中");
+}
+
+fn check_first_model_approval(app: &AppHandle, chat: &Webview) {
+    let host: std::net::Ipv4Addr = std::env::var("ARIA_TEST_MODEL_HOST")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let port: u16 = std::env::var("ARIA_TEST_MODEL_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    expect(chat, "location.search.includes('page=models')");
+    let codex = std::env::var("ARIA_TEST_MODEL_FORMAT").as_deref() == Ok("codex");
+    let model = "mock-model";
+    let (format, path, body) = if codex {
+        (
+            "codex",
+            "/coding/v1",
+            serde_json::json!({
+                "input":[{"type":"message","role":"user","content":"请回复 OK"}],
+                "max_output_tokens":128,
+                "tools":[{"type":"function","name":"aria_finish","description":"Reply","parameters":{"type":"object"}}]
+            }),
+        )
+    } else {
+        (
+            "openai",
+            "/v1",
+            serde_json::json!({"messages":[{"role":"user","content":"请回复 OK"}]}),
+        )
+    };
+    let probe = format!(
+        r#"(() => {{
+        delete window.ariaProbeResult
+        const core = window.__TAURI__.core
+        const events = []
+        core.invoke('model_http', {{
+            id: crypto.randomUUID(),
+            profile: {{baseUrl:'http://{host}:{port}{path}', model:'{model}', format:'{format}', apiKey:'wk-native-key'}},
+            body: {body},
+            output: new core.Channel(event => events.push(event)),
+        }}).then(() => window.ariaProbeResult = events, error => window.ariaProbeResult = error)
+    }})()"#
+    );
+    // Use the actual IPC command and sheet without depending on IndexedDB setup.
+    chat.eval(&probe).unwrap();
+    windows::restore(app);
+    respond_to_model_sheet(chat, false);
+    expect(
+        chat,
+        "location.search.includes('page=models') && window.ariaProbeResult === 'native-denied'",
+    );
+    chat.eval(&probe).unwrap();
+    respond_to_model_sheet(chat, true);
+    expect(chat, "location.search.includes('page=models') && window.ariaProbeResult?.some?.(event => event.kind === 'response' && event.status === 200) && window.ariaProbeResult?.some?.(event => event.kind === 'end')");
+    if codex {
+        expect(
+            chat,
+            r#"(() => {
+            const bytes = window.ariaProbeResult.flatMap(event => event.kind === 'data'
+                ? Array.from(atob(event.bytes), byte => byte.charCodeAt(0)) : [])
+            const events = new TextDecoder().decode(new Uint8Array(bytes)).split('\n\n')
+                .filter(frame => frame.startsWith('data: ')).map(frame => JSON.parse(frame.slice(6)))
+            const item = events.find(event => event.type === 'response.completed')?.response?.output?.[0]
+            return events.some(event => event.type === 'response.function_call_arguments.delta')
+                && item?.type === 'function_call' && item.name === 'aria_finish'
+                && JSON.parse(item.arguments).text === 'Mac 本机直连成功'
+        })()"#,
+        );
+    }
+    eprintln!("WKWebView 已验证首次授权取消与允许，模型管理页未关闭。");
+}
+
+fn check_local_model(chat: &Webview) {
+    let host: std::net::Ipv4Addr = std::env::var("ARIA_TEST_MODEL_HOST")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let port: u16 = std::env::var("ARIA_TEST_MODEL_PORT")
+        .unwrap()
+        .parse()
+        .unwrap();
+    chat.eval(r#"document.querySelector('[aria-label="编辑本机模型 本机测试草稿"]').click()"#)
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.model-editor input[type=url]')",
+    );
+    let format = std::env::var("ARIA_TEST_MODEL_FORMAT").unwrap_or_default();
+    let supported = matches!(format.as_str(), "openai-responses" | "codex");
+    if supported {
+        chat.eval(format!(
+            r#"{{
+          const input = document.querySelector('.model-editor select[aria-label="接口格式"]')
+          input.value = '{format}'
+          input.dispatchEvent(new Event('change',{{bubbles:true}}))
+        }}"#,
+        ))
+        .unwrap();
+        expect(
+            chat,
+            &format!("document.querySelector('.model-editor select').value === '{format}'"),
+        );
+    }
+    let path = if supported { "/coding/v1" } else { "/v1" };
+    chat.eval(format!(r#"{{
+      const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set
+      for (const [selector,value] of [['input[type=url]','http://{host}:{port}{path}'],['input[type=password]','wk-native-key']]) {{
+        const input=document.querySelector('.model-editor '+selector)
+        set.call(input,value)
+        input.dispatchEvent(new Event('input',{{bubbles:true}}))
+      }}
+      if ('{format}' === 'codex') {{
+        const input = [...document.querySelectorAll('.model-editor label')]
+          .find(label => label.textContent.trim() === '模型名称').querySelector('input')
+        set.call(input, 'gpt-6.3-astra')
+        input.dispatchEvent(new Event('input', {{bubbles:true}}))
+      }}
+    }}"#)).unwrap();
+    if std::env::var_os("ARIA_TEST_STANDALONE").is_some() {
+        expect(chat, r#"document.querySelector('[aria-label="Model reasoning effort"]:enabled')"#);
+        chat.eval(r#"{ const effort=document.querySelector('[aria-label="Model reasoning effort"]'); effort.value='low'; effort.dispatchEvent(new Event('change',{bubbles:true})) }"#).unwrap();
+    }
+    chat.eval("document.querySelector('.model-editor .model-save:enabled')?.click()")
+        .unwrap();
+    expect(
+        chat,
+        r#"document.querySelector('[aria-label="本机使用 本机测试草稿"]:enabled')"#,
+    );
+    chat.eval(r#"document.querySelector('[aria-label="本机测试 本机测试草稿"]').click()"#)
+        .unwrap();
+    expect(chat, "document.querySelector('.model-manager [role=status]')?.innerText.includes('本机直连正常')");
+    chat.eval(r#"document.querySelector('[aria-label="本机使用 本机测试草稿"]').click()"#)
+        .unwrap();
+    expect(chat, "document.querySelector('.apply-model:enabled')");
+    if host.is_private() {
+        expect(
+            chat,
+            "document.querySelector('.picker-impact')?.innerText.includes('HTTP 明文')",
+        );
+    }
+    chat.eval("document.querySelector('.catalog-heading button').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelectorAll('.picker-list button:enabled').length === (window.__ARIA_LOCAL_CORE__ ? 2 : 3)",
+    );
+    chat.eval("[...document.querySelectorAll('.picker-list button')].find(b => b.innerText.includes('aria-test-model')).click()").unwrap();
+    expect(
+        chat,
+        "document.querySelector('.picker-impact strong')?.innerText === 'aria-test-model'",
+    );
+    if std::env::var_os("ARIA_TEST_STANDALONE").is_some() {
+        chat.eval("document.querySelector('.picker-mode button:last-child').click()")
+            .unwrap();
+        expect(
+            chat,
+            "document.querySelector('.picker-mode button:last-child[aria-pressed=true]')",
+        );
+        chat.eval("[...document.querySelectorAll('.picker-list button')].find(b => b.innerText.includes('aria-test-model')).click()").unwrap();
+        expect(
+            chat,
+            "document.querySelector('.apply-model:enabled')?.innerText.includes('保存默认模型')",
+        );
+    }
+    chat.eval("document.querySelector('.apply-model').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.model-trigger:enabled')?.innerText.includes('本机 · aria-test-model')",
+    );
+    if std::env::var_os("ARIA_TEST_STANDALONE").is_some() {
+        expect(chat, "!location.search.includes('chat=') && !document.querySelector('.conversation-row') && document.querySelector('.composer textarea').value==='未选模型'");
+        chat.eval("location.reload()").unwrap();
+        expect(chat, "document.querySelector('.model-trigger:enabled')?.innerText.includes('本机 · aria-test-model') && document.querySelector('.composer textarea')?.value===''");
+        // The saved low effort belongs to the original model, not aria-test-model.
+        expect(chat, "document.querySelector('.chat-effort:enabled')?.value==='' && document.querySelector('.chat-effort option:checked')?.text==='Default'");
+        chat.eval(" { const effort=document.querySelector('.chat-effort'); effort.value='high'; effort.dispatchEvent(new Event('change',{bubbles:true})) }").unwrap();
+        expect(chat, "document.querySelector('.chat-effort')?.value==='high' && document.querySelector('.chat-effort option:checked')?.text==='high'");
+        eprintln!("WKWebView 已验证保存默认模型不创建对话，刷新后保留选择，临时强度可调整。");
+    }
+    chat.eval(r#"{
+        const input = document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input,window.__ARIA_LOCAL_CORE__ ? '我习惯先看结论。请整理会议纪要' : '免发布使用')
+        input.dispatchEvent(new Event('input', {bubbles:true}))
+    }"#).unwrap();
+    expect(chat, "document.querySelector('.send:enabled')");
+    chat.eval("document.querySelector('.send').click()")
+        .unwrap();
+    expect(chat, "document.body.innerText.includes('Mac 本机直连成功')");
+    if std::env::var_os("ARIA_TEST_STANDALONE").is_some() {
+        undo_automatic_memory(chat);
+        check_saved_reply(chat, "Mac 本机直连成功");
+        eprintln!("WKWebView 已验证本机模型免发布直连。");
+        return;
+    }
+    chat.eval("document.querySelector('.model-trigger').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.picker-list button:first-child:enabled')",
+    );
+    chat.eval("document.querySelector('.picker-list button:first-child').click()")
+        .unwrap();
+    expect(chat, "document.querySelector('.apply-model:enabled')");
+    chat.eval("document.querySelector('.apply-model').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.model-trigger:enabled')?.innerText.includes('本地演示')",
+    );
+    chat.eval("document.querySelector('.model-trigger').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.picker-actions button:enabled')",
+    );
+    chat.eval("document.querySelector('.picker-actions button').click()")
+        .unwrap();
+    eprintln!("WKWebView 已验证本机模型免发布直连和恢复助手默认。");
+}
+
+fn create_local_draft(chat: &Webview) {
+    chat.eval("document.querySelector('.model-tabs button:first-child').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.model-list-heading button')?.innerText.includes('新增模型')",
+    );
+    chat.eval("document.querySelector('.model-list-heading button').click()")
+        .unwrap();
+    expect(
+        chat,
+        r#"document.querySelector('.model-editor input[type=password]') && document.querySelector('[aria-label="接口格式"]')"#,
+    );
+    chat.eval(r#"{
+      const name = document.querySelector('.model-editor input')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(name, '本机测试草稿')
+      name.dispatchEvent(new Event('input',{bubbles:true}))
+    }"#).unwrap();
+    expect(chat, "document.querySelector('.model-editor input')?.value === '本机测试草稿' && document.querySelector('.model-editor .model-save:enabled')");
+    chat.eval("document.querySelector('.model-editor .model-save:enabled')?.click()")
+        .unwrap();
+    // The first IndexedDB write may wait for WebKit to initialize its encrypted key store.
+    expect_within(
+        chat,
+        "document.querySelector('.local-draft') && !document.querySelector('.model-editor')",
+        Duration::from_secs(40),
+    );
+    eprintln!("WKWebView 已创建模型草稿。");
+}
+
+fn exercise(app: &AppHandle, home: Url) {
+    let chat = app.get_webview("chat").unwrap();
+    let device = app.get_webview("device").unwrap();
+    let window = app.get_window("aria").unwrap();
+    assert_eq!(app.windows().len(), 1);
+    assert_eq!(chat.window().label(), window.label());
+    assert_eq!(device.window().label(), window.label());
+    visible(&chat, true);
+    visible(&device, false);
+    expect(
+        &chat,
+        "window.__ARIA_DESKTOP__ && document.querySelector('.composer textarea')",
+    );
+    assert_eq!(chat.url().unwrap(), home);
+    if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_some() {
+        expect(&chat, "document.querySelector('.model-trigger:enabled')");
+        windows::show_models(app.clone()).unwrap();
+        check_first_model_approval(app, &chat);
+        return;
+    }
+    let model_only = std::env::var_os("ARIA_TEST_MODEL_ONLY").is_some();
+    let management_only = std::env::var_os("ARIA_TEST_MANAGEMENT_ONLY").is_some();
+    // Initialize the temporary encrypted store while the chat view is active.
+    // Model calls and the management window transitions are tested separately.
+    if model_only || !management_only {
+        // Wait for the SPA to attach its desktop event listeners before opening management.
+        expect(&chat, "document.querySelector('.model-trigger:enabled')");
+        windows::open_device(app);
+        visible(&device, true);
+        expect(
+            &device,
+            "document.querySelector('.management-tabs .open-models')?.offsetWidth",
+        );
+        device
+            .eval("document.querySelector('.management-tabs .open-models').click()")
+            .unwrap();
+        visible(&chat, true);
+        expect(
+            &chat,
+            "document.querySelector('.model-tabs button:first-child:enabled')",
+        );
+        create_local_draft(&chat);
+        if model_only {
+            check_local_model(&chat);
+            return;
+        }
+        chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
+            .unwrap();
+        expect(
+            &chat,
+            "!document.querySelector('.space') && document.querySelector('.prompts button')",
+        );
+    }
+    chat.eval("document.querySelector('.prompts button').click()")
+        .unwrap();
+    expect(&chat, "document.body.innerText.includes('伦敦当地时间为')");
+    expect(&chat, "!document.querySelector('article .tool-details,article .progress')");
+    chat.eval(r#"document.querySelector('[aria-label="会话活动"]').click()"#)
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('dialog[open] .tool-details button')",
+    );
+    chat.eval("document.querySelector('dialog[open] .tool-details button').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('dialog[open] .tool-details section')?.innerText.includes('Europe/London')");
+    chat.eval(r#"document.querySelector('[aria-label="关闭会话活动"]').click()"#)
+        .unwrap();
+    expect(&chat, "!document.querySelector('dialog.activity-panel')");
+    eprintln!("WKWebView 已验证会话活动和本次调用的参数、结果。");
+    chat.eval(r#"document.querySelector('[aria-label="个人空间"]').click()"#)
+        .unwrap();
+    expect(
+        &chat,
+        "location.search.includes('page=devices') && document.querySelector('.workspace').hidden",
+    );
+    chat.eval(r#"document.querySelector('.space a[href*="page=devices"]').click()"#)
+        .unwrap();
+    expect(&chat, "document.querySelector('.devices .device-shortcut')");
+    chat.eval(r#"document.querySelector('.space a[href*="page=plugins"]').click()"#)
+        .unwrap();
+    expect(
+        &chat,
+        r#"document.querySelector('[aria-label="插件 clock"][aria-checked="true"]:enabled')"#,
+    );
+    chat.eval(r#"document.querySelector('[aria-label="插件 clock"]').click()"#)
+        .unwrap();
+    expect(
+        &chat,
+        r#"document.querySelector('[aria-label="插件 clock"][aria-checked="false"]')"#,
+    );
+    chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
+        .unwrap();
+    expect(
+        &chat,
+        "!document.querySelector('.space') && !document.querySelector('.workspace').hidden",
+    );
+    assert!(chat.url().unwrap().query().unwrap().contains("chat="));
+    eprintln!("WKWebView 已验证个人空间、设备与权限、独立插件管理和返回原对话。");
+    let conversation = chat.url().unwrap();
+    chat.eval(r#"{
+        const input = document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input,'切换设置时保留')
+        input.dispatchEvent(new Event('input', {bubbles:true}))
+    }"#).unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.composer textarea')?.value === '切换设置时保留'",
+    );
+    chat.eval("document.querySelector('.device-window').click()")
+        .unwrap();
+    visible(&device, true);
+    visible(&chat, false);
+    window.set_size(LogicalSize::new(450., 520.)).unwrap();
+    expect(&device, "innerWidth === 450 && document.querySelectorAll('.management-tabs button').length === 4 && document.documentElement.scrollWidth === innerWidth");
+    expect(
+        &device,
+        "document.querySelector('.management-tabs .open-models')?.offsetWidth",
+    );
+    device
+        .eval("document.querySelector('.management-tabs .open-models').click()")
+        .unwrap();
+    visible(&device, false);
+    visible(&chat, true);
+    expect(&chat, "innerWidth === 450 && document.querySelector('.management-tabs button[aria-current=page]')?.innerText.includes('模型管理')");
+    chat.eval("document.querySelector('.management-tabs button:nth-child(2)').click()")
+        .unwrap();
+    visible(&device, true);
+    visible(&chat, false);
+    expect(&device, "document.querySelector('.management-tabs button[aria-current=page]')?.dataset.view === 'files' && !document.querySelector('#files').hidden");
+    device
+        .eval("document.querySelector('.management-tabs .open-models').click()")
+        .unwrap();
+    visible(&chat, true);
+    visible(&device, false);
+    window.set_size(LogicalSize::new(1080., 760.)).unwrap();
+    expect(
+        &chat,
+        "innerWidth === 1080 && document.querySelectorAll('.management-tabs button').length === 4",
+    );
+    chat.eval("document.querySelector('.management-back').click()")
+        .unwrap();
+    expect(&chat, "!document.querySelector('.space') && document.querySelector('.composer textarea')?.value === '切换设置时保留'");
+    assert_eq!(chat.url().unwrap(), conversation);
+    eprintln!("WKWebView 已验证单窗内切换管理页，缩放后标签顺序与选中状态保持，返回对话保留草稿。");
+    if std::env::var_os("ARIA_TEST_MANAGEMENT_ONLY").is_some() {
+        return;
+    }
+    windows::open_device(app);
+    visible(&device, true);
+    device
+        .eval("document.querySelector('.management-tabs .open-models').click()")
+        .unwrap();
+    visible(&chat, true);
+    expect(
+        &chat,
+        "document.querySelector('.model-tabs button:last-child:enabled')",
+    );
+    chat.eval("document.querySelector('.model-tabs button:last-child').click()")
+        .unwrap();
+    expect(
+        &chat,
+        r#"location.search.includes('page=models') && document.querySelector('[aria-label="服务端默认模型"]') && document.querySelector('[aria-label="工作助手对话模型"]')"#,
+    );
+    chat.eval("document.querySelector('.model-tabs button:nth-child(2)').click()")
+        .unwrap();
+    check_published_model(&chat);
+    chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
+        .unwrap();
+    expect(&chat, "document.querySelector('.model-trigger:enabled')");
+    chat.eval("document.querySelector('.model-trigger').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.picker-list button') && !document.querySelector('.picker-list').innerText.includes('本机测试草稿')");
+    chat.eval("document.querySelector('.picker-list button:last-child').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.apply-model:enabled')");
+    chat.eval("document.querySelector('.apply-model').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.model-trigger:enabled')?.title.startsWith('本地演示') && !document.querySelector('.model-picker')");
+    chat.eval("document.querySelector('.model-trigger').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.picker-list button:last-child')?.getAttribute('aria-pressed') === 'true'");
+    eprintln!("WKWebView 已确认会话选择不会使用缺少凭据的外部模型，并可重新读取指定的模型。");
+    chat.eval("document.querySelector('.picker-actions button').click()")
+        .unwrap();
+    expect(
+        &chat,
+        r#"document.querySelector('[aria-label="删除本机模型 本机测试草稿"]:enabled')"#,
+    );
+    check_local_model(&chat);
+    expect(
+        &chat,
+        r#"document.querySelector('[aria-label="删除本机模型 本机测试草稿"]:enabled')"#,
+    );
+    chat.eval(r#"document.querySelector('[aria-label="删除本机模型 本机测试草稿"]').click()"#)
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.model-confirm .model-save')",
+    );
+    chat.eval("document.querySelector('.model-confirm .model-save').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.model-list-heading') && !document.querySelector('.local-draft')",
+    );
+    eprintln!("WKWebView 已验证模型管理、服务端默认、助手选择和本地草稿保存、重读、删除。");
+    chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
+        .unwrap();
+    expect(&chat, "!document.querySelector('.space')");
+    let markdown = r#"{
+        const input = document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input,'演示 Markdown')
+        input.dispatchEvent(new Event('input', {bubbles:true}))
+    }"#;
+    for stop in [true, false] {
+        chat.eval(markdown).unwrap();
+        expect(&chat, "document.querySelector('.send:enabled')");
+        chat.eval("document.querySelector('.send').click()")
+            .unwrap();
+        expect(&chat, "document.querySelector('.answer.streaming')");
+        if stop {
+            chat.eval("document.querySelector('.stop').click()")
+                .unwrap();
+            expect(&chat, "document.body.innerText.includes('已执行 /stop') && !document.querySelector('.answer.streaming')");
+        } else {
+            expect(&chat, "document.querySelector('.answer:not(.streaming) table') && document.querySelector('.answer:not(.streaming) pre code')");
+        }
+    }
+    eprintln!("WKWebView 已验证插件切换、生成预览、停止和 Markdown 表格与代码块。");
+    let conversation = chat.url().unwrap();
+    assert!(conversation.query().unwrap().contains("chat="));
+    chat.eval(r#"{
+        const input = document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input,'草稿')
+        input.dispatchEvent(new Event('input', {bubbles:true}))
+    }"#).unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.composer textarea')?.value === '草稿'",
+    );
+    windows::open_device(app);
+    visible(&device, true);
+    device
+        .eval("document.querySelector('.management-tabs [data-view=overview]').click()")
+        .unwrap();
+    expect(&device, "document.querySelector('#pair')?.offsetWidth");
+    visible(&chat, false);
+    windows::change_service(app, home.clone());
+    device
+        .eval("document.querySelector('.management-back').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.composer textarea')?.value === '草稿'",
+    );
+    visible(&chat, true);
+    assert_eq!(chat.url().unwrap(), conversation);
+    eprintln!("WKWebView 已验证对话、工具明细、本机管理和返回后的草稿。");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    windows::change_service(
+        app,
+        Url::parse(&format!("http://localhost:{port}/")).unwrap(),
+    );
+    expect(&chat, "document.querySelector('#retry')?.hidden === false");
+    windows::change_service(app, home.clone());
+    expect(
+        &chat,
+        "document.querySelector('.composer textarea')?.value === ''",
+    );
+    assert_eq!(chat.url().unwrap(), home);
+    eprintln!("WKWebView 已验证离线提示和切换服务时重置对话。");
+    expect(&chat, "document.querySelector('.conversation-row')");
+    chat.eval("document.querySelector('.conversation-row button').click()")
+        .unwrap();
+    expect(&chat, "document.body.innerText.includes('伦敦当地时间为')");
+    chat.eval("document.querySelector('.delete-conversation').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.delete-dialog[open]')");
+    chat.eval("document.querySelector('.delete-dialog .primary').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.prompts') && !document.querySelector('.conversation-row')",
+    );
+    eprintln!("WKWebView 已验证历史回放和删除确认。");
+}
+
+fn open_quick_menu(chat: &Webview, trigger: &str) {
+    expect(chat, &format!("document.querySelector('{trigger}:enabled') && !document.querySelector('.quick-menu')"));
+    chat.eval(format!("document.querySelector('{trigger}').click()")).unwrap();
+    expect(chat, "document.querySelector('.quick-menu:modal') && document.querySelector('.quick-menu').getBoundingClientRect().right <= innerWidth && document.querySelector('.quick-menu').getBoundingClientRect().top>=0");
+}
+
+fn open_memories(chat: &Webview) {
+    chat.eval("document.querySelector('[aria-label=展开侧栏]')?.click()").unwrap();
+    open_quick_menu(chat, ".sidebar-settings");
+    expect(chat, "document.querySelector('.memory-link')");
+    chat.eval("document.querySelector('.memory-link').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-page .memory-primary:enabled')");
+}
+
+fn check_memories(chat: &Webview) {
+    open_memories(chat);
+    expect(chat, "document.querySelector('.memory-empty') && !document.querySelector('.memory-row')");
+    expect(chat, "document.querySelector('.memory-auto [aria-checked=false]:enabled')");
+    chat.eval("document.querySelector('.memory-auto button').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-sheet:modal')?.innerText.includes('开启自动记忆')");
+    chat.eval("document.querySelector('.memory-sheet footer button').click()").unwrap();
+    expect(chat, "!document.querySelector('.memory-sheet') && document.querySelector('.memory-auto [aria-checked=false]')");
+    chat.eval("document.querySelector('.memory-auto button').click()").unwrap();
+    expect(chat,"document.querySelector('.memory-sheet:modal .memory-primary')");
+    chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
+    expect(chat,"!document.querySelector('.memory-sheet') && document.querySelector('.memory-auto [aria-checked=true]:enabled')");
+    chat.eval(r#"window.fillMemory=(selector,value)=>{
+        const node=document.querySelector(selector)
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node),'value').set.call(node,value)
+        node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input',{bubbles:true}))
+    }"#).unwrap();
+    for (kind, value) in [("todo","WK_PRIVATE_TODO"),("knowledge","WK_PRIVATE_NOTE"),("preference","WK_PERSONAL_PIN")] {
+        chat.eval("document.querySelector('.memory-tools button').click()").unwrap();
+        expect(chat, "document.querySelector('.memory-sheet:modal textarea') && !document.querySelector('.memory-check input:checked')");
+        chat.eval(format!("fillMemory('.memory-kind select','{kind}');fillMemory('.memory-sheet textarea','{value}')")).unwrap();
+        expect(chat, &format!("document.querySelector('.memory-kind select').value==='{kind}' && document.querySelector('.memory-sheet .memory-primary:enabled')"));
+        if kind == "preference" {
+            chat.eval("document.querySelector('.memory-check input').click()").unwrap();
+            expect(chat, "document.querySelector('.memory-check input:checked')");
+        }
+        chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
+        expect(chat, &format!("!document.querySelector('.memory-sheet') && document.querySelector('.memory-row').innerText.includes('{value}')"));
+    }
+    chat.eval("fillMemory('.memory-tools input','private todo')").unwrap();
+    expect(chat, "document.querySelectorAll('.memory-row').length===1 && document.querySelector('[aria-label=完成待办]')");
+    chat.eval("document.querySelector('[aria-label=完成待办]').click()").unwrap();
+    expect(chat, "document.querySelector('[aria-label=重新打开待办]:enabled')");
+    chat.eval("document.querySelector('[aria-label=重新打开待办]').click()").unwrap();
+    expect(chat, "document.querySelector('[aria-label=完成待办]:enabled')");
+    chat.eval("fillMemory('.memory-tools input','private note')").unwrap();
+    expect(chat, "document.querySelector('.memory-row').innerText.includes('WK_PRIVATE_NOTE')");
+    chat.eval("document.querySelector('.memory-actions button').click()").unwrap();
+    expect(chat, "!document.querySelector('.space') && document.querySelector('.memory-badge')?.innerText.includes('2 条') && document.querySelector('.memory-pending')?.innerText.includes('1 项')");
+    chat.eval("document.querySelector('.memory-badge button').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-sheet:modal')?.innerText.includes('WK_PRIVATE_NOTE')");
+    expect(chat, "document.querySelector('.memory-sheet .memory-check input:checked')");
+    chat.eval("document.querySelector('.memory-sheet .memory-check input').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-badge button').innerText.includes('本次不记')");
+    chat.eval("document.querySelector('.memory-sheet .memory-check input').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-badge button').innerText.includes('自动记忆')");
+    chat.eval("[...document.querySelectorAll('.memory-preview')].find(x=>x.innerText.includes('WK_PRIVATE_NOTE')).querySelector('button').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.memory-preview').length===1 && document.querySelector('.memory-sheet').innerText.includes('WK_PERSONAL_PIN')");
+    chat.eval("document.querySelector('.memory-sheet header button').click()").unwrap();
+    expect(chat, "!document.querySelector('.memory-sheet') && document.querySelector('.memory-badge')?.innerText.includes('1 条')");
+    eprintln!("WKWebView 已验证个人记忆分类、待办、检索、引用及本次移除。");
+}
+
+fn undo_automatic_memory(chat: &Webview) {
+    expect(chat, "document.querySelector('.memory-undo')?.innerText.includes('我习惯先看结论') && document.querySelector('.memory-badge')?.innerText.includes('2 条') && !document.querySelector('article').innerText.includes('<!--aria-')");
+    chat.eval("document.querySelector('.memory-undo button').click()").unwrap();
+    expect(chat, "!document.querySelector('.memory-undo') && document.querySelector('.memory-badge')?.innerText.includes('1 条')");
+    open_memories(chat);
+    expect(chat, "document.querySelector('.memory-auto [aria-checked=true]:enabled') && !document.querySelector('.memory-source')");
+    chat.eval("document.querySelector('.memory-auto button').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-auto [aria-checked=false]:enabled')");
+    chat.eval("document.querySelector('[aria-label=返回对话]').click()").unwrap();
+    expect(chat, "!document.querySelector('.space') && document.querySelector('.memory-badge')?.innerText.includes('1 条') && !document.querySelector('.memory-badge').innerText.includes('自动记忆')");
+    eprintln!("WKWebView 已验证自动保存、撤销、关闭和保留手动引用。");
+    for (before, after) in [("true", "false"), ("false", "true")] {
+        open_quick_menu(chat, ".sidebar-settings");
+        expect(chat, &format!("Boolean(document.querySelector('.memory-link'))==={before}"));
+        chat.eval("document.querySelector('.plugins-shortcut').click()").unwrap();
+        let selector = r#"[aria-label="插件 aria-memory"]"#;
+        expect(chat, &format!("document.querySelector('{selector}[aria-checked={before}]:enabled')"));
+        chat.eval(format!("document.querySelector('{selector}').click()")).unwrap();
+        expect(chat, &format!("document.querySelector('{selector}[aria-checked={after}]:enabled') && Boolean(document.querySelector('.space-side a[href*=personal]'))==={after}"));
+        chat.eval("document.querySelector('[aria-label=返回对话]').click()").unwrap();
+        expect(chat, &format!("!document.querySelector('.space') && Boolean(document.querySelector('.memory-save'))==={after} && Boolean(document.querySelector('.memory-badge'))==={after}"));
+    }
+    expect(chat, "document.querySelector('.memory-badge').innerText.includes('1 条') && !document.querySelector('.memory-badge').innerText.includes('自动记忆')");
+    eprintln!("WKWebView 已验证插件停用、隐藏入口、重启用和手动记忆恢复。");
+}
+
+fn check_saved_reply(chat: &Webview, text: &str) {
+    expect(chat, "document.querySelector('.memory-save')");
+    chat.eval("document.querySelector('.memory-save').click()").unwrap();
+    expect(chat, &format!("document.querySelector('.memory-sheet:modal textarea')?.value.includes('{text}') && !document.querySelector('.memory-check input:checked')"));
+    chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
+    expect(chat, "!document.querySelector('.memory-sheet')");
+    open_memories(chat);
+    expect(chat, "document.querySelector('.memory-source')");
+    chat.eval("document.querySelector('.memory-source').click()").unwrap();
+    expect(chat, &format!("document.querySelector('.memory-original')?.innerText.includes('{text}')"));
+    chat.eval("document.querySelector('.memory-sheet header button').click()").unwrap();
+    expect(chat, "!document.querySelector('.memory-sheet') && document.querySelector('[aria-label=删除记忆]:enabled')");
+    chat.eval("document.querySelector('[aria-label=删除记忆]').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-sheet:modal .memory-primary')");
+    chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
+    expect(chat, "!document.querySelector('.memory-sheet,.memory-source') && document.querySelectorAll('.memory-row').length===3");
+    chat.eval("document.querySelector('[aria-label=返回对话]').click()").unwrap();
+    expect(chat, &format!("!document.querySelector('.space') && document.querySelector('.answer')?.innerText.includes('{text}')"));
+}
+
+fn codex_agent(chat: &Webview, port: u16) {
+    expect(chat, "!document.querySelector('.agent-mode') && document.querySelector('.agent-room .note')?.innerText.includes('可写入临时工作区') && document.querySelector('.controls > .agent-options:enabled') && document.querySelector('.controls > .directory-trigger:enabled')?.innerText.includes('授权目录') && document.querySelector('.sidebar-settings:enabled') && !document.querySelector('.agent-new,.conversation-row,.prompts,.chat-source,.agent-folder,.agent-skills,.plugins-shortcut,.device-window') && document.querySelector('.chat-start .composer').getBoundingClientRect().bottom < innerHeight-50");
+    expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra') && !document.querySelector('.codex-row,.agent-resources')");
+    expect(chat, r#"(() => {
+        const hero=document.querySelector('.chat-start .welcome img')
+        const file=document.querySelector('.composer input[type=file]')
+        return hero?.naturalWidth > 0 && file && !file.getClientRects().length
+            && hero.getBoundingClientRect().bottom <= document.querySelector('.composer').getBoundingClientRect().top
+    })()"#);
+    let draft = |text: &str| {
+        chat.eval(&format!(r#"{{
+            const input=document.querySelector('.agent-room textarea')
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'{text}')
+            input.dispatchEvent(new Event('input',{{bubbles:true}}))
+        }}"#)).unwrap();
+        expect(chat, &format!("document.querySelector('.agent-room .send:enabled') && document.querySelector('.agent-room textarea').value==='{text}' && !document.querySelector('.agent-room .note').innerText.includes('自动判断') && !document.querySelector('.agent-override')"));
+    };
+    expect(chat, "document.querySelector('.agent-options')?.title.includes('请求档位为 xhigh')");
+    draft("帮我改下 README");
+    draft("先讨论这个问题");
+    check_memories(chat);
+    open_memories(chat);
+    chat.eval("fillMemory('.memory-tools input','private note')").unwrap();
+    expect(chat,"document.querySelectorAll('.memory-row').length===1 && document.querySelector('.memory-row').innerText.includes('WK_PRIVATE_NOTE')");
+    chat.eval("document.querySelector('[aria-label=编辑记忆]').click()").unwrap();
+    expect(chat,"document.querySelector('.memory-sheet textarea')?.value==='WK_PRIVATE_NOTE'");
+    chat.eval("fillMemory('.memory-sheet textarea','WK_SHARED_ONCE')").unwrap();
+    expect(chat,"document.querySelector('.memory-sheet textarea')?.value==='WK_SHARED_ONCE'");
+    chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
+    expect(chat,"!document.querySelector('.memory-sheet,.memory-row')");
+    chat.eval("fillMemory('.memory-tools input','shared once')").unwrap();
+    expect(chat,"document.querySelector('.memory-row')?.innerText.includes('WK_SHARED_ONCE')");
+    chat.eval("document.querySelector('.memory-actions button').click()").unwrap();
+    expect(chat,"!document.querySelector('.space') && document.querySelector('.memory-badge')?.innerText.includes('2 条')");
+    let switch_source = |source: &str| {
+        open_quick_menu(chat, ".sidebar-settings");
+        expect(chat, "document.querySelector('.chat-source') && document.querySelector('.plugins-shortcut') && document.querySelector('.device-window') && document.querySelector('.workspace-link')");
+        chat.eval(&format!(r#"{{
+            const select=document.querySelector('.chat-source')
+            select.value='{source}'
+            select.dispatchEvent(new Event('change',{{bubbles:true}}))
+        }}"#)).unwrap();
+    };
+    let open_tools = || {
+        open_quick_menu(chat, ".agent-tools");
+        expect(chat, "document.querySelector('.quick-menu .agent-skills') && !document.querySelector('.quick-menu .agent-options,.quick-menu .directory-trigger,.quick-menu .agent-directory') && !document.querySelector('.quick-menu select,.agent-override') && !document.querySelector('.quick-menu').innerText.includes('仅本条')");
+    };
+    open_tools();
+    expect(chat, "document.querySelector('.quick-menu .agent-folder') && document.querySelector('.quick-menu .agent-images')");
+    chat.eval("document.querySelector('.quick-menu').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
+    expect(chat, "!document.querySelector('.quick-menu')");
+    // Only the temporary assistant is affected. Cancelling must leave the plugin disabled.
+    let disable_files = || {
+        chat.eval(r#"{
+            const plugins=(body)=>window.__TAURI__.core.invoke('assistant_request',{payload:{method:body?'POST':'GET',url:'plugins',assistant:'main',body}})
+            window.filesOff=false
+            plugins().then(r=>plugins({id:'files',enabled:false,revision:r.data.revision}))
+                .then(r=>window.filesOff=r.data.plugins.some(p=>p.id==='files' && !p.enabled))
+        }"#).unwrap();
+        expect(chat, "window.filesOff");
+    };
+    disable_files();
+    chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
+    expect(chat,"document.querySelector('.directory-picker:modal')?.innerText.includes('本机 Codex') && !document.querySelector('.quick-menu,.codex-row')");
+    expect(chat, "document.querySelector('.directory-picker .file-plugin-notice')?.innerText.includes('工作助手') && !document.querySelector('.directory-picker .file-plugin-notice button') && !document.querySelector('.directory-picker').innerText.includes('目录已授权')");
+    chat.eval("document.querySelector('.directory-picker').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
+    expect(chat,"!document.querySelector('.directory-picker')");
+    expect(chat, "!document.querySelector('.quick-menu,.codex-row') && document.querySelector('.composer textarea').value==='先讨论这个问题'");
+    chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.directory-list button:enabled')?.innerText.includes('模拟周报')");
+    chat.eval("document.querySelector('.directory-list button').click()").unwrap();
+    expect(chat, "document.querySelector('.directory-picker .apply-model:enabled')?.innerText==='授权并启用文件检索'");
+    chat.eval("document.querySelector('.directory-picker .apply-model').click()").unwrap();
+    expect(chat, "!document.querySelector('.file-plugin-notice,.codex-row,.directory-picker') && document.querySelector('.directory-trigger[data-state=selected]:enabled')?.title==='模拟周报' && document.querySelector('.composer textarea').value==='先讨论这个问题'");
+    chat.eval(r#"window.__TAURI__.core.invoke('assistant_request',{payload:{method:'GET',url:'plugins',assistant:'main'}})
+        .then(r=>window.filesEnabled=r.data.plugins.some(p=>p.id==='files' && p.enabled))"#).unwrap();
+    expect(chat, "window.filesEnabled");
+    switch_source("direct");
+    expect(chat,"document.querySelector('.model-trigger') && document.querySelector('.composer textarea').value==='先讨论这个问题'");
+    switch_source("local");
+    expect(chat,"document.querySelector('.agent-tools:enabled') && !document.querySelector('.directory-trigger[data-state=selected],.codex-row') && document.querySelector('.composer textarea').value==='先讨论这个问题'");
+    open_tools();
+    chat.eval("document.querySelector('.agent-skills').click()").unwrap();
+    expect(chat, "Array.from(document.querySelectorAll('.resource-skill')).some(el=>el.innerText.includes('writing.polish'))");
+    chat.eval("Array.from(document.querySelectorAll('.resource-skill')).find(el=>el.innerText.includes('writing.polish')).click()").unwrap();
+    expect(chat, "document.querySelector('.resource-skill[aria-pressed=true]')");
+    chat.eval("document.querySelector('.resource-footer .primary').click()").unwrap();
+    expect(chat,"document.querySelector('.agent-room .send:enabled') && document.querySelector('.agent-picked')?.innerText.includes('writing.polish') && document.querySelector('.agent-room .note')?.innerText.includes('本机 Codex') && !document.querySelector('.codex-row')");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat,"document.querySelector('.agent-room .answer')?.innerText.includes('日常问答完成') && document.querySelector('.agent-tools:enabled') && document.querySelectorAll('.codex-row').length===1");
+    expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra')");
+    expect(chat, "document.querySelector('.memory-badge')?.innerText.includes('1 条') && !document.querySelector('.user').innerText.includes('WK_')");
+    check_saved_reply(chat, "日常问答完成");
+    open_quick_menu(chat, ".agent-details");
+    expect(chat, "document.querySelector('.quick-menu')?.innerText.includes('请求档位为 xhigh')");
+    chat.eval("document.querySelector('.quick-menu').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
+    expect(chat, "!document.querySelector('.quick-menu')");
+    open_tools();
+    chat.eval("document.querySelector('.agent-folder').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-scope .primary:enabled') && document.querySelector('.agent-scope').innerText.includes('agent-project') && document.querySelector('.agent-scope').innerText.includes('修改项目文件') && !document.querySelector('.agent-scope').innerText.includes('仅本条')");
+    chat.eval("document.querySelector('.agent-scope .primary').click()").unwrap();
+    expect(chat,"document.querySelector('.agent-room .note')?.innerText.includes('可写入项目') && !document.querySelector('.agent-mode') && document.querySelector('.agent-project')?.innerText.includes('agent-project')");
+    draft("就按这个做");
+    draft("我习惯先看结论。讨论实施步骤");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-tools:enabled') && document.querySelector('.agent-room article')?.innerText.includes('规划已完成') && !document.querySelector('.agent-continue')");
+    undo_automatic_memory(chat);
+    draft("就按这个做？");
+    draft("就按这个做");
+    expect(chat, "document.querySelectorAll('.user').length===2");
+    chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
+    expect(chat, "document.querySelector('.resource-account')?.innerText.includes('mock') && document.querySelector('.agent-resources select').options.length>1");
+    chat.eval("document.querySelector('.resource-tabs button:nth-child(3)').click()").unwrap();
+    expect(chat, "document.querySelector('.native-inventory')?.innerText.includes('多代理') && document.querySelector('.native-inventory').innerText.includes('Hooks') && !document.querySelector('.resource-body select').value");
+    chat.eval("document.querySelector('.extension-actions button').click()")
+        .unwrap();
+    expect(chat, "document.querySelectorAll('.extension-row').length===2 && document.querySelector('.codex-extensions').innerText.includes('aria-wk-addon')");
+    chat.eval(r#"{
+        const input=document.querySelector('.codex-extensions input[type=search]')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'aria-wk-addon')
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+    }"#).unwrap();
+    expect(chat, "document.querySelectorAll('.extension-row').length===1 && document.querySelector('.extension-row button:enabled')");
+    chat.eval("document.querySelector('.extension-row button').click()")
+        .unwrap();
+    expect(chat, "document.querySelector('.codex-extensions .resource-account button:enabled') && ['aria-wk-addon:check','1.2.3','本机 Codex','确认安装'].every(t=>document.querySelector('.codex-extensions').innerText.includes(t))");
+    chat.eval("document.querySelector('.codex-extensions .resource-account button').click()")
+        .unwrap();
+    expect(chat, "document.querySelector('.codex-extensions [role=status]')?.innerText.includes('已安装并启用') && document.querySelector('.resource-tabs button:enabled')");
+    chat.eval("document.querySelector('.resource-tabs button:nth-child(2)').click()")
+        .unwrap();
+    expect(chat, "Array.from(document.querySelectorAll('.resource-skill')).some(el=>el.innerText.includes('aria-wk-addon:check'))");
+    chat.eval("document.querySelector('.resource-tabs button:nth-child(3)').click()")
+        .unwrap();
+    expect(chat,"document.querySelector('.native-inventory') && document.querySelector('.extension-actions button:last-child:enabled')");
+    chat.eval("document.querySelector('.extension-actions button:last-child').click()")
+        .unwrap();
+    expect(chat,"document.querySelector('.codex-extensions')?.innerText.includes('当前账号未提供应用') && document.querySelector('.resource-tabs button:enabled')");
+    chat.eval("document.querySelector('.resource-tabs button:last-child').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.resource-body > .resource-check:enabled')",
+    );
+    chat.eval("document.querySelector('.resource-body > .resource-check').click()")
+        .unwrap();
+    expect(chat, "document.querySelector('.resource-server button:enabled') && document.querySelector('.resource-server').innerText.includes('需要授权')");
+    chat.eval("document.querySelector('.resource-server button').click()")
+        .unwrap();
+    expect(chat, "document.querySelector('.resource-server .resource-account')?.innerText.includes('http://127.0.0.1:') && !document.querySelector('.resource-body').innerText.includes('state=') && document.querySelector('.resource-server .resource-account button:last-child')?.innerText.includes('取消授权请求') && !document.querySelector('.resource-tabs button:enabled')");
+    chat.eval(
+        "document.querySelector('.resource-server .resource-account button:last-child').click()",
+    )
+    .unwrap();
+    expect(chat, "document.querySelector('.resource-tabs button:enabled') && !document.querySelector('.resource-server .resource-account,.agent-resources [role=alert]')");
+    chat.eval("document.querySelector('.resource-tabs button:first-child').click()").unwrap();
+    expect(chat, "document.querySelector('.resource-account')");
+    chat.eval(r#"{
+        const select=document.querySelector('.agent-resources select')
+        select.selectedIndex=1
+        select.dispatchEvent(new Event('change',{bubbles:true}))
+    }"#).unwrap();
+    expect(chat, r#"(() => {
+        const group=document.querySelector('[aria-label="Codex reasoning effort"]')
+        const label=value=>group.querySelector('input[value="'+value+'"]')?.parentElement.textContent
+        return group.querySelector('input:checked')?.value==='' && label('')==='Default · ultra' && label('high')==='high'
+            && label('ultra')==='ultra' && label('persistent')==='persistent'
+            && document.querySelector('[aria-label="Codex 模型"]').getBoundingClientRect().height>=36
+            && document.querySelector('#codex-effort-hint')?.innerText.includes('请求档位为 xhigh')
+    })()"#);
+    for (preset, hint) in [("persistent", "请求档位为 disabled"), ("ultra", "请求档位为 xhigh"), ("high", "仅用于当前对话")] {
+        chat.eval(format!(r#"document.querySelector('.effort-grid input[value="{preset}"]').click()"#)).unwrap();
+        expect(chat, &format!(r#"document.querySelector('.effort-grid input:checked')?.value==='{preset}' && document.querySelector('#codex-effort-hint')?.innerText.includes('{hint}')"#));
+    }
+    chat.eval("document.querySelector('.resource-tabs button:last-child').click()").unwrap();
+    expect(chat, "document.querySelector('.resource-server input:checked')");
+    chat.eval("document.querySelector('.resource-server input').click()").unwrap();
+    expect(chat, "document.querySelector('.resource-server')?.innerText.includes('本对话停用')");
+    chat.eval("document.querySelector('.resource-tabs button:nth-child(2)').click()").unwrap();
+    for name in ["aria-wk", "aria-wk-addon:check"] {
+        let selector = format!(
+            "Array.from(document.querySelectorAll('.resource-skill')).find(el=>el.querySelector('b')?.innerText==='${name}')"
+        );
+        expect(chat, &format!("{selector}?.disabled===false"));
+        chat.eval(format!("{selector}.click()")).unwrap();
+        expect(
+            chat,
+            &format!("{selector}?.getAttribute('aria-pressed')==='true'"),
+        );
+    }
+    chat.eval("document.querySelector('.resource-footer .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-picked')?.innerText.includes('aria-wk') && document.querySelector('.agent-options')?.textContent.includes('high')");
+    expect(chat, "document.querySelector('.agent-room textarea').value==='就按这个做' && document.querySelector('.note').innerText.includes('可写入项目')");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-approval')?.innerText.includes('denied.txt') && document.querySelector('.note')?.innerText.includes('可写入项目') && document.querySelector('.stop:enabled') && document.querySelector('.agent-state')?.innerText==='等待你的确认'");
+    expect(chat, "document.querySelector('.agent-options:disabled') && document.querySelector('.directory-trigger:disabled') && !document.querySelector('article').innerText.includes('denied.txt')");
+    chat.eval("document.querySelector('.activity-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.activity-panel .activity-return')");
+    chat.eval("document.querySelector('.activity-return').click()").unwrap();
+    expect(chat, "!document.querySelector('.activity-panel') && document.querySelector('.agent-approval .primary:enabled')");
+    chat.eval("document.querySelector('.agent-actions button').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('临时任务完成') && !document.querySelector('.agent-room .stop')");
+    expect(chat, "!document.querySelector('.agent-picked')");
+    assert!(!skill_home().unwrap().join("agent-project/denied.txt").exists());
+    chat.eval("document.querySelector('.activity-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.activity-panel[open]') && !document.querySelector('article').innerText.includes('已拒绝')");
+    chat.eval("Array.from(document.querySelectorAll('.activity-filters button')).find(b=>b.innerText==='授权').click()").unwrap();
+    expect(chat, "document.querySelector('.activity-body').innerText.includes('已拒绝')");
+    chat.eval("Array.from(document.querySelectorAll('.activity-filters button')).find(b=>b.innerText==='异常').click()").unwrap();
+    expect(chat, "document.querySelector('.activity-body').innerText.includes('已拒绝')");
+    chat.eval(r#"document.querySelector('[aria-label="关闭会话活动"]').click()"#).unwrap();
+    expect(chat, "!document.querySelector('.activity-panel')");
+    draft("为什么这么改？");
+    open_tools();
+    expect(chat, "!document.querySelector('.agent-folder') && document.querySelector('.controls > .directory-trigger') && document.querySelector('.agent-images')");
+    chat.eval("document.querySelector('.quick-menu').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
+    expect(chat, "!document.querySelector('.quick-menu') && document.querySelector('.agent-room textarea').value==='为什么这么改？'");
+    chat.eval(r#"{
+        const input=document.querySelector('.agent-room input[type=file]')
+        const dt=new DataTransfer()
+        const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='), c=>c.charCodeAt(0))
+        dt.items.add(new File([bytes], 'proof.png', {type:'image/png'}))
+        input.files=dt.files
+        input.dispatchEvent(new Event('change',{bubbles:true}))
+    }"#).unwrap();
+    expect(chat, "document.querySelector('.agent-picked img')?.naturalWidth===1 && document.querySelector('.send:enabled')");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('article')?.innerText.includes('解释完成') && document.querySelector('.agent-tools:enabled') && !document.querySelector('.agent-override')");
+    draft("请帮我读取测试服务中今天的报告");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-approval[data-extension=install] .primary:enabled') && ['aria-in-chat@aria-tests','1.2.4','chat_mcp','本机 Codex','确认安装','暂不安装','读取今天的报告需要访问测试服务，目前缺少读取工具。'].every(t=>document.querySelector('.agent-approval').innerText.includes(t)) && !document.querySelector('.agent-resources')");
+    chat.eval("document.querySelector('.agent-approval .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-approval[data-extension=oauth]')?.innerText.includes('http://127.0.0.1:') && document.querySelector('.agent-approval').innerText.includes('chat_mcp') && !document.querySelector('.agent-approval').innerText.includes('state=')");
+    chat.eval("document.querySelector('.agent-approval .agent-actions button').click()").unwrap();
+    expect(chat,"document.querySelector('article')?.innerText.includes('已跳过授权，暂时无法读取报告') && document.querySelector('.agent-tools:enabled')");
+    chat.eval("document.querySelector('aside .new').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-tools:enabled') && !document.querySelector('.agent-room .answer')");
+    chat.eval("document.querySelector('.codex-row button').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('临时任务完成')");
+    draft("执行临时项目测试");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room [role=status]')?.innerText==='处理中' && document.querySelector('.agent-room article')?.innerText.includes('等待中断')");
+    chat.eval("document.querySelector('.agent-room .stop').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room')?.innerText.includes('已停止')");
+    open_quick_menu(chat, ".agent-details");
+    expect(chat, "document.querySelector('.quick-menu').innerText.includes('agent-project') && document.querySelector('.quick-menu').innerText.includes('对话累计') && !document.querySelector('.quick-menu').innerText.includes('预判')");
+    expect(chat, "document.querySelector('.agent-fork:enabled') && document.querySelector('.agent-review:enabled') && document.querySelector('.agent-compact:enabled') && !document.querySelector('.agent-picked img')");
+    chat.eval("document.querySelector('.agent-fork').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.codex-row').length===2 && document.querySelector('.agent-room article')?.innerText.includes('与原对话共用项目文件') && document.querySelector('.agent-room article').innerText.includes('解释完成')");
+    open_quick_menu(chat, ".agent-details");
+    chat.eval("document.querySelector('.remove-chat').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-remove button:last-child')");
+    chat.eval("document.querySelector('.agent-remove button:last-child').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.codex-row').length===1 && !document.querySelector('.agent-details')");
+    chat.eval("document.querySelector('.codex-row button').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('已停止') && !document.querySelector('.agent-room article').innerText.includes('已创建对话分支')");
+    open_quick_menu(chat, ".agent-details");
+    chat.eval("document.querySelector('.remove-chat').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-remove button:last-child')");
+    chat.eval("document.querySelector('.agent-remove button:last-child').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-tools:enabled') && !document.querySelector('.codex-row')");
+    // Only mutate the private test home, never the user's CLI configuration.
+    use std::os::unix::fs::DirBuilderExt;
+    let isolated = skill_home().unwrap().join("codex-agent");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&isolated)
+        .unwrap();
+    let configure = |model: &str, effort: &str| {
+        std::fs::write(
+            isolated.join("config.toml"),
+            format!("model = \"{model}\"\nmodel_reasoning_effort = \"{effort}\"\n"),
+        )
+        .unwrap();
+    };
+    configure("gpt-5.4", "medium");
+    switch_source("aria");
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex') && document.querySelector('.agent-options')?.textContent.includes('gpt-5.4 · medium')");
+    draft("切换窗口后继续编辑");
+    configure("gpt-6.3-astra", "persistent");
+    chat.eval("window.dispatchEvent(new Event('focus'))").unwrap();
+    expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · persistent') && document.querySelector('.agent-options')?.title.includes('请求档位为 disabled') && document.querySelector('.composer textarea').value==='切换窗口后继续编辑' && !document.querySelector('.codex-row')");
+    chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
+    expect(chat, "document.querySelector('.resource-account')?.innerText.includes('未登录') && document.querySelector('.resource-account button')?.innerText.includes('登录 ChatGPT')");
+    chat.eval("document.querySelector('.resource-top button:last-child').click()").unwrap();
+    expect(chat, "!document.querySelector('.agent-resources,.codex-row') && document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex')");
+    let window = chat.window();
+    window.set_size(LogicalSize::new(450.,520.)).unwrap();
+    expect(chat, "innerWidth===450 && document.documentElement.scrollWidth===innerWidth && document.querySelector('.agent-room .send').getBoundingClientRect().right<=innerWidth && document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex')");
+    expect(chat, "document.querySelector('.agent-room header button[aria-label=展开侧栏]')");
+    chat.eval("document.querySelector('.agent-room header button[aria-label=展开侧栏]').click()").unwrap();
+    switch_source("local");
+    chat.eval("document.querySelector('.scrim').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('本机 Codex') && !document.querySelector('.codex-row')");
+    expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra') && !document.querySelector('.codex-row')");
+    // A separate encrypted model entry must override the profile's default provider for this conversation only.
+    chat.eval(&r#"{
+        const localId=crypto.randomUUID(), version=crypto.randomUUID()
+        const profile={name:'WK Gateway',model:'gpt-6.3-astra',format:'openai',baseUrl:'http://127.0.0.1:PORT/custom/v1',proxy:'',apiKey:'wk-test-only',contextWindow:64000,maxOutputTokens:4096}
+        window.__TAURI__.core.invoke('assistant_request',{payload:{method:'POST',url:'drafts',assistant:'main',body:{localId,next:{localId,version,profile}}}}).then(r=>window.gatewaySaved=!r.error)
+    }"#.replace("PORT", &port.to_string())).unwrap();
+    expect(chat, "window.gatewaySaved");
+    chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-resources optgroup option')?.text.includes('WK Gateway')");
+    expect(chat, r#"(() => {
+        const body=document.querySelector('.resource-body')
+        const options=document.querySelector('.effort-grid')
+        const footer=document.querySelector('.resource-footer')
+        return options.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top
+            && body.scrollWidth<=body.clientWidth && !body.scrollTop
+    })()"#);
+    chat.eval(r#"{
+        const select=document.querySelector('.agent-resources select')
+        select.value=select.querySelector('optgroup option').value
+        select.dispatchEvent(new Event('change',{bubbles:true}))
+    }"#).unwrap();
+    expect(chat, "document.querySelector('.gateway')?.innerText.includes('/custom/v1/responses') && document.querySelector('.gateway button:enabled') && !document.querySelector('.agent-resources').innerText.includes('wk-test-only')");
+    expect(chat, r#"document.querySelector('.effort-grid input:checked')?.parentElement.textContent==='Default · ultra' && document.querySelector('#codex-effort-hint')?.innerText.includes('请求档位为 xhigh')"#);
+    chat.eval("document.querySelector('.gateway button').click()").unwrap();
+    expect(chat, "document.querySelector('.gateway [role=status]')?.innerText.includes('测试通过')");
+    chat.eval("document.querySelector('.resource-footer .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('WK Gateway') && !document.querySelector('.agent-resources')");
+    open_tools();
+    chat.eval("document.querySelector('.agent-folder').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-scope .primary:enabled')");
+    chat.eval("document.querySelector('.agent-scope .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('可写入项目') && !document.querySelector('.agent-mode') && document.querySelector('.agent-project') && document.querySelector('.agent-room .send').getBoundingClientRect().right<=innerWidth && !document.querySelector('.agent-folder,.chat-source')");
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('WK Gateway')");
+    draft("测试自定义模型，读取 fixture.txt");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-approval')?.innerText.includes('cat fixture.txt') && document.querySelector('.agent-approval .primary:enabled')?.innerText.includes('允许本次')");
+    chat.eval("document.querySelector('.agent-approval .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('本机模型测试完成') && document.querySelector('.agent-tools:enabled')");
+    expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra')");
+    chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
+    expect(chat, "document.querySelector('.gateway button:enabled') && document.querySelector('.agent-resources select:disabled') && document.documentElement.scrollWidth===innerWidth");
+    expect(chat, r#"(() => {
+        const footer=document.querySelector('.resource-footer')
+        const body=document.querySelector('.resource-body')
+        const tabs=document.querySelector('.resource-tabs')
+        const grid=document.querySelector('.effort-grid')
+        return [body,tabs,grid,footer].every(el=>el.scrollWidth<=el.clientWidth)
+            && footer.getBoundingClientRect().bottom<=innerHeight
+            && tabs.getBoundingClientRect().top>=0
+    })()"#);
+    chat.eval(r#"{const label=document.querySelector('.effort-grid input[value="persistent"]').parentElement
+        label.scrollIntoView({block:'nearest'})
+        label.click()
+    }"#).unwrap();
+    expect(chat, r#"document.querySelector('.effort-grid input:checked')?.value==='persistent'
+        && document.querySelector('#codex-effort-hint')?.innerText.includes('持续推进任务')
+        && document.querySelector('#codex-effort-hint').getBoundingClientRect().bottom <= document.querySelector('.resource-footer').getBoundingClientRect().top"#);
+    chat.eval("document.querySelector('.resource-footer .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · persistent') && !document.querySelector('.agent-options').textContent.includes('disabled')");
+    draft("确认持续执行预设");
+    expect(chat, r#"(() => {
+        const controls=document.querySelector('.agent-room .controls')
+        const fields=['.agent-tools','.agent-options','.directory-trigger','.send'].map(s=>controls.querySelector(s).getBoundingClientRect())
+        return controls.scrollWidth<=controls.clientWidth && fields.every((b,i)=>b.width>26 && b.right<=innerWidth && (!i || fields[i-1].right<=b.left))
+            && !document.querySelector('article .agent-step') && !document.querySelector('article').innerText.includes('cat fixture.txt')
+    })()"#);
+    chat.eval("document.querySelector('.activity-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.activity-panel:modal .agent-step') && document.querySelector('.activity-panel').innerText.includes('cat fixture.txt')");
+    chat.eval("document.querySelector('.activity-panel').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
+    expect(chat, "!document.querySelector('.activity-panel') && document.querySelector('.composer textarea').value==='确认持续执行预设'");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.agent-room .answer').length===2 && document.querySelector('.agent-tools:enabled')");
+    open_quick_menu(chat, ".agent-details");
+    expect(chat, "document.querySelector('.quick-menu')?.innerText.includes('请求档位为 disabled') && document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · persistent')");
+    chat.eval("document.querySelector('.quick-menu').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
+    chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.directory-picker:modal')?.innerText.includes('WK Gateway') && document.querySelector('.directory-list button:enabled')?.innerText.includes('模拟周报')");
+    chat.eval("document.querySelector('.directory-list button').click()").unwrap();
+    expect(chat, "document.querySelector('.directory-picker .apply-model:enabled')");
+    chat.eval("document.querySelector('.directory-picker .apply-model').click()").unwrap();
+    expect(chat, "document.querySelector('.directory-trigger[data-state=selected]')?.title==='模拟周报' && document.querySelector('.directory-trigger[data-state=selected] span').getBoundingClientRect().width>25 && getComputedStyle(document.querySelector('.directory-trigger[data-state=selected]')).visibility==='visible' && !document.querySelector('.directory-picker') && document.documentElement.scrollWidth===innerWidth");
+    draft("读取授权目录里的周报并追加文字");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('.write-preview')?.innerText.includes('WK_ARIA_SCOPED_PROOF') && document.querySelector('.approval .grant:enabled')?.innerText.includes('确认写入')");
+    chat.eval("document.querySelector('.approval .grant').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.agent-room .answer').length===3 && document.querySelector('.agent-tools:enabled') && !document.querySelector('.approval') && !document.querySelector('.agent-room article').innerText.includes('写入文件') && !document.querySelector('article .agent-step')");
+    chat.eval("document.querySelector('.activity-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.activity-panel:modal')?.innerText.includes('写入文件')");
+    chat.eval("Array.from(document.querySelectorAll('.agent-step summary')).find(el=>el.innerText.includes('写入文件')).click()").unwrap();
+    expect(chat, "document.querySelector('.agent-step[open] pre')?.innerText.includes('weekly.txt') && !document.querySelector('article').innerText.includes('SHA-256') && document.querySelector('.activity-body').scrollWidth<=document.querySelector('.activity-body').clientWidth");
+    chat.eval(r#"document.querySelector('[aria-label="关闭会话活动"]').click()"#).unwrap();
+    expect(chat, "!document.querySelector('.activity-panel')");
+    // A different window disables the plugin while this conversation stays open.
+    disable_files();
+    draft("描述一下这个项目");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.agent-room .answer').length===4 && document.querySelector('.agent-room .file-plugin-notice button:enabled') && !document.querySelector('article').innerText.includes('插件已停用')");
+    chat.eval("document.querySelector('.activity-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.activity-panel:modal')?.innerText.includes('「文件检索」插件已停用')");
+    for filter in ["工具", "授权", "异常"] {
+        chat.eval(format!("Array.from(document.querySelectorAll('.activity-filters button')).find(el=>el.innerText==='{filter}').click()")).unwrap();
+        expect(chat, "document.querySelectorAll('.agent-step[open]').length===1 && document.querySelector('.agent-step[open] summary').innerText.includes('浏览目录') && document.querySelector('.agent-step[open] pre').innerText.includes('启用文件检索') && !document.querySelector('.activity-body').innerText.includes('WK_ARIA_SCOPED_PROOF')");
+    }
+    chat.eval(r#"document.querySelector('[aria-label="关闭会话活动"]').click()"#).unwrap();
+    draft("保留我的草稿");
+    chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
+    expect(chat, "document.querySelector('.directory-picker:modal .file-plugin-notice button:enabled') && document.querySelector('.directory-picker').scrollWidth<=document.querySelector('.directory-picker').clientWidth");
+    chat.eval("document.querySelector('.directory-picker .file-plugin-notice button').click()").unwrap();
+    expect(chat, "document.querySelector('.directory-picker:modal .directory-list button:enabled') && !document.querySelector('.file-plugin-notice')");
+    chat.eval("document.querySelector('.directory-picker').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
+    expect(chat, "!document.querySelector('.directory-picker') && document.querySelector('.directory-trigger[data-state=selected]:enabled')?.title==='模拟周报' && document.querySelector('.composer textarea').value==='保留我的草稿' && document.querySelectorAll('.agent-room .answer').length===4");
+    assert_eq!(std::fs::read_to_string(skill_home().unwrap().join("reports/weekly.txt")).unwrap(), "WK_ARIA_SCOPED_PROOF 已完成");
+}
+
+fn standalone(app: &AppHandle, port: u16) {
+    let chat = app.get_webview("chat").unwrap();
+    expect_within(&chat,"window.__ARIA_LOCAL_CORE__ && document.documentElement.dataset.management==='ready' && document.querySelector('.composer textarea')",Duration::from_secs(30));
+    assert_eq!(chat.url().unwrap().as_str(), windows::LOCAL_HOME);
+    if std::env::var_os("ARIA_TEST_CODEX_AGENT").is_some() {
+        let root = skill_home().unwrap().join("reports");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("weekly.txt"), "WK_ARIA_SCOPED_PROOF").unwrap();
+        let host = app.state::<assistant::Assistant>();
+        let started = Instant::now();
+        loop {
+            let folder = folder::Folder::bind(&root, "模拟周报", vec![]).unwrap();
+            let added = client::lock(&host.local).unwrap().add_folder(folder);
+            match added {
+                Ok(()) => break,
+                Err("请先配对") if started.elapsed() < Duration::from_secs(10) => thread::sleep(Duration::from_millis(100)),
+                Err(e) => panic!("temporary folder: {e}"),
+            }
+        }
+        // add_folder schedules a reconnect. Wait until the private host has accepted
+        // the new inventory before opening the picker on the very first screen.
+        let syncing = Instant::now();
+        loop {
+            let frame = tauri::async_runtime::block_on(host.request(serde_json::json!({
+                "assistant": "main", "method": "GET", "url": "devices"
+            }))).unwrap();
+            let status = &frame["data"];
+            if status["device"]["online"] == true && status["roots"][0]["alias"] == "模拟周报" {
+                break;
+            }
+            assert!(syncing.elapsed() < Duration::from_secs(12), "temporary folder did not sync");
+            thread::sleep(Duration::from_millis(100));
+        }
+        return codex_agent(&chat, port);
+    }
+    open_quick_menu(&chat, ".sidebar-settings");
+    chat.eval(r#"{
+        const select=document.querySelector('.chat-source')
+        if(select){
+            select.value='direct'
+            select.dispatchEvent(new Event('change',{bubbles:true}))
+        } else document.querySelector('.quick-menu').dispatchEvent(new Event('cancel'))
+    }"#).unwrap();
+    expect(&chat,"document.querySelector('.model-trigger')?.innerText.includes('选择模型') && !document.body.innerText.includes('演示') && !document.body.innerText.includes('Web 推理')");
+    chat.eval(r#"{
+        const input=document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'当前授权目录里一共有多少个文件？')
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+    }"#).unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.send:enabled') && !document.querySelector('.conversation-row')",
+    );
+    chat.eval(r#"{
+        const input=document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'未选模型')
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+        input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+    }"#).unwrap();
+    expect(&chat,"document.querySelector('.send:disabled') && document.querySelector('.composer textarea')?.value==='未选模型' && !document.querySelector('.conversation-row')");
+    chat.eval("window.addEventListener('error',e=>window.smokeError=String(e.message));window.addEventListener('unhandledrejection',e=>window.smokeError=String(e.reason))").unwrap();
+    open_quick_menu(&chat, ".sidebar-settings");
+    expect(
+        &chat,
+        "document.querySelector('.workspace-link')?.innerText.includes('账号与服务器')",
+    );
+    chat.eval("document.querySelector('.plugins-shortcut').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.plugin-tabs [aria-current]')?.innerText.includes('已安装插件') && !document.querySelector('.space-side a[href*=library]')");
+    expect(
+        &chat,
+        "document.querySelector('.local-install button:enabled')",
+    );
+    chat.eval("document.querySelector('.local-install button:first-child').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.local-install .primary:enabled') && document.querySelector('.local-install')?.innerText.includes('会议纪要')");
+    chat.eval("document.querySelector('.local-install details summary').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.local-install pre')?.innerText.includes('按结论和待办整理')",
+    );
+    chat.eval("document.querySelector('.local-install button:last-child').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.local-install button:enabled') && !document.querySelector('.local-install .primary, .library .release')");
+    chat.eval("document.querySelector('.local-install button:first-child').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.local-install .primary:enabled')",
+    );
+    chat.eval("document.querySelector('.local-install .primary').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.library .release button:enabled')?.innerText.includes('启用此版') && document.querySelector('.library .release')?.innerText.includes('本机安装')");
+    chat.eval("document.querySelector('.library .release button').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.library .release button:enabled')?.innerText.includes('停用')",
+    );
+    let window = app.get_window("aria").unwrap();
+    window.set_size(LogicalSize::new(450., 520.)).unwrap();
+    expect(
+        &chat,
+        "innerWidth === 450 && document.documentElement.scrollWidth === innerWidth",
+    );
+    chat.eval("document.querySelector('.local-install button:last-child').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.local-install .primary:enabled') && document.querySelector('.local-install')?.innerText.includes('工时估价')");
+    chat.eval("document.querySelectorAll('.local-install details').forEach(el=>el.open=true)")
+        .unwrap();
+    expect(&chat, "document.querySelector('.package-tool pre')?.innerText.includes('function run(') && document.querySelector('.local-install')?.innerText.includes('clock.now') && document.querySelector('.local-install code')?.offsetWidth && document.querySelector('.local-install').scrollWidth <= document.querySelector('.local-install').clientWidth && document.documentElement.scrollWidth === innerWidth");
+    chat.eval("document.querySelector('.local-install .primary').click()")
+        .unwrap();
+    expect(&chat, "document.querySelectorAll('.library .release').length === 2 && [...document.querySelectorAll('.library .release')].some(row=>row.innerText.includes('工时估价') && row.querySelector('button:enabled')?.innerText.includes('启用此版'))");
+    chat.eval("document.querySelector('.local-install button:last-child').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.library [role=alert]')?.innerText.includes('该版本已安装') && document.querySelectorAll('.library .release').length === 2");
+    window.set_size(LogicalSize::new(1080., 760.)).unwrap();
+    expect(
+        &chat,
+        "innerWidth === 1080 && document.documentElement.scrollWidth === innerWidth",
+    );
+    chat.eval("document.querySelector('.codex-import button').click()")
+        .unwrap();
+    expect(&chat,"document.querySelector('.codex-list li')?.innerText.includes('test-skill') && document.querySelectorAll('.codex-list li').length===3");
+    chat.eval("document.querySelector('.codex-list button').click()")
+        .unwrap();
+    expect(&chat,"document.querySelector('.local-install pre')?.innerText.includes('references/demo.md') && document.querySelector('.local-install')?.innerText.includes('$test-skill') && !document.body.innerText.includes('TEST_REF_BODY')");
+    chat.eval("document.querySelector('.local-install .primary').click()")
+        .unwrap();
+    expect(&chat,"document.querySelectorAll('.library .release').length===3 && document.querySelector('.library .release:last-child')?.innerText.includes('启用此版')");
+    chat.eval("document.querySelector('.library .release:last-child button').click()")
+        .unwrap();
+    expect(&chat,"document.querySelector('.library .release:last-child button:enabled')?.innerText.includes('停用')");
+    chat.eval("document.querySelector('.codex-import button').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelectorAll('.codex-list input').length===3",
+    );
+    for i in [1, 2] {
+        chat.eval(format!(
+            "document.querySelectorAll('.codex-list input')[{i}].click()"
+        ))
+        .unwrap();
+        expect(
+            &chat,
+            &format!("document.querySelectorAll('.codex-list input:checked').length==={i}"),
+        );
+    }
+    chat.eval("[...document.querySelectorAll('.codex-import button')].find(b=>b.innerText.includes('预览已选')).click()").unwrap();
+    expect(&chat,"document.querySelectorAll('.skill-choice input:checked').length===2 && !document.querySelector('.enable-skills input').checked && document.querySelector('.skill-choice pre') && document.querySelector('.package-tool pre')?.textContent.includes('print(42)')");
+    chat.eval("document.querySelector('.enable-skills input').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.enable-skills input').checked",
+    );
+    chat.eval("document.querySelector('.local-install .primary').click()")
+        .unwrap();
+    expect(&chat,"document.querySelectorAll('.library .release').length===5 && [...document.querySelectorAll('.library .release button')].slice(-2).every(b=>b.innerText.includes('停用'))");
+    eprintln!("WKWebView 已验证本机 Codex 技能选择、批量预览和启用。");
+    eprintln!("WKWebView 已验证离线插件包预览、取消、安装和启用，窄窗文件夹安装、默认停用与重复安装提示。");
+    chat.eval("document.querySelector('.plugin-tabs button:last-child').click()")
+        .unwrap();
+    expect(&chat, "location.search.includes('page=plugins&tab=resources') && document.querySelector('.library input[type=url]') && document.querySelector('.plugin-tabs [aria-current]')?.innerText.includes('资源中心')");
+    chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
+        .unwrap();
+    expect(&chat, "!document.querySelector('.space') && document.querySelector('.composer textarea')?.value==='未选模型' && !location.search");
+    eprintln!("WKWebView 已验证插件管理、资源中心和返回时的本机草稿。");
+    check_memories(&chat);
+    windows::show_models(app.clone()).unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.model-tabs button:enabled')",
+    );
+    create_local_draft(&chat);
+    expect(&chat, "!document.querySelector('.publish-model')");
+    check_local_model(&chat);
+    windows::show_workspace(app.clone()).unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.account-settings input[type=url]')",
+    );
+    chat.eval(format!(r#"{{
+      const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set
+      for(const [name,value] of [['origin','http://localhost:{port}'],['username','wk-test'],['password','wk-test-password']]) {{
+        const input=document.querySelector('.account-settings input[name='+name+']')
+        set.call(input,value)
+        input.dispatchEvent(new Event('input',{{bubbles:true}}))
+      }}
+    }}"#)).unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.account-settings .primary:enabled')",
+    );
+    chat.eval("document.querySelector('.account-settings .primary').click()")
+        .unwrap();
+    expect_within(&chat,"document.querySelector('.sidebar-settings')?.innerText.includes('wk-test') && document.querySelector('.model-trigger')?.innerText.includes('远端') && !document.querySelector('.conversation-row,.prompts,.activity-trigger') && document.querySelector('.note')?.innerText.includes('wk-test')",Duration::from_secs(25));
+    chat.eval("document.querySelector('.model-trigger').click()")
+        .unwrap();
+    expect(&chat,"document.querySelector('.picker-list button') && !document.querySelector('.picker-mode') && !document.querySelector('.picker-list').innerText.includes('aria-test-model')");
+    chat.eval("document.querySelector('.model-picker [aria-label=关闭模型选择]').click()")
+        .unwrap();
+    chat.eval(r#"{
+        const input = document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input,'伦敦现在几点了')
+        input.dispatchEvent(new Event('input', {bubbles:true}))
+    }"#).unwrap();
+    expect(&chat, "document.querySelector('.send:enabled')");
+    chat.eval("document.querySelector('.send').click()")
+        .unwrap();
+    expect(&chat, "document.body.innerText.includes('伦敦当地时间为')");
+    open_quick_menu(&chat, ".sidebar-settings");
+    expect(&chat, "!document.querySelector('.chat-source,.device-window,.memory-link,.memory-badge,.memory-save,.memory-pending')");
+    chat.eval("document.querySelector('.plugins-shortcut').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.plugin-manager .plugin-list') && !document.querySelector('.plugin-tabs, .library') && !document.body.innerText.includes('资源中心')");
+    chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
+        .unwrap();
+    expect(&chat, "!document.querySelector('.space')");
+    open_quick_menu(&chat, ".sidebar-settings");
+    chat.eval("document.querySelector('.workspace-link').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.workspace-logout:enabled')");
+    chat.eval("document.querySelector('.workspace-logout').click()")
+        .unwrap();
+    expect(&chat,"document.querySelector('.sidebar-settings')?.innerText.includes('工作助手') && document.querySelector('.conversation-row button') && document.querySelector('.model-trigger')?.innerText.includes('本机 · aria-test-model')");
+    chat.eval("document.querySelector('.conversation-row button').click()")
+        .unwrap();
+    expect(&chat,"document.body.innerText.includes('Mac 本机直连成功') && !document.body.innerText.includes('伦敦当地时间为')");
+    eprintln!("WKWebView 已验证无模型、服务器登录、远端会话、退出和本机历史恢复。");
+    let shared = app.state::<client::Shared>();
+    migration::open(app, &shared, true).unwrap();
+    let legacy = app.get_webview("legacy-import").unwrap();
+    expect(&legacy,"document.querySelector('.legacy-import') && document.body.innerText.includes('没有可导入')");
+    legacy.eval(r#"{
+      const ipc=window.__TAURI__.core
+      ipc.invoke('assistant_request',{payload:{method:'GET',url:'drafts',assistant:'main'}})
+        .then(()=>window.unexpectedAccess=true,()=>window.isolated=true)
+      window.copyMock=()=>ipc.invoke('import_draft',{item:{profile:{name:'legacy-test',baseUrl:'http://127.0.0.1:9000/v1',format:'openai',model:'mock',contextWindow:8192,maxOutputTokens:1024,apiKey:'synthetic'}}})
+         .then(()=>window.copied=true,e=>window.importError=String(e))
+      window.copyMock()
+    }"#).unwrap();
+    expect(&legacy, "window.isolated && !window.unexpectedAccess");
+    respond_to_sheet(&legacy, "取消");
+    expect(&legacy, "window.importError==='已取消导入'");
+    legacy.eval("window.copyMock()").unwrap();
+    respond_to_sheet(&legacy, "导入");
+    expect(&legacy, "window.copied");
+    chat.eval(r#"window.__TAURI__.core.invoke('assistant_request',{payload:{method:'GET',url:'drafts',assistant:'main'}}).then(r=>window.hasMock=r.data.some(m=>m.profile.name==='legacy-test' && m.profile.apiKey==='synthetic'))"#).unwrap();
+    expect(&chat, "window.hasMock");
+    app.get_webview_window("legacy-import")
+        .unwrap()
+        .close()
+        .unwrap();
+    eprintln!("WKWebView 已验证旧站点导入窗口隔离、取消及确认复制模拟模型。");
+}
+
+fn main() {
+    let port: u16 = std::env::var("ARIA_TEST_PORT").unwrap().parse().unwrap();
+    let local = std::env::var_os("ARIA_TEST_STANDALONE").is_some();
+    let temp = tempfile::tempdir().unwrap();
+    SKILL_HOME.set(temp.path().to_owned()).unwrap();
+    for name in ["tool-a", "tool-b"] {
+        let path = temp.path().join(".codex/skills").join(name);
+        std::fs::create_dir_all(path.join("scripts")).unwrap();
+        std::fs::write(
+            path.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: 示例\n---\n使用 scripts/demo.py"),
+        )
+        .unwrap();
+        std::fs::write(path.join("scripts/demo.py"), "print(42)").unwrap();
+    }
+    let example = temp.path().join(".codex/skills/test-skill");
+    std::fs::create_dir_all(example.join("references")).unwrap();
+    std::fs::write(
+        example.join("SKILL.md"),
+        "---\nname: test-skill\ndescription: 快照示例\n---\n按需读取 references/demo.md",
+    )
+    .unwrap();
+    std::fs::write(example.join("references/demo.md"), "TEST_REF_BODY").unwrap();
+    let home = if local {
+        Url::parse(windows::LOCAL_HOME).unwrap()
+    } else {
+        Url::parse(&format!("http://localhost:{port}/")).unwrap()
+    };
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            assistant::assistant_request,
+            migration::import_draft,
+            windows::chat_target,
+            windows::show_device,
+            windows::show_chat,
+            windows::show_models,
+            windows::show_workspace,
+            model_http::model_http,
+            model_http::cancel_model_http,
+            status
+        ])
+        .setup(move |app| {
+            let state = model_http::ModelHttp::default();
+            // The normal smoke test covers the UI and streaming. The dedicated
+            // approval test leaves the fake destination unapproved.
+            if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_none() {
+                let host = std::env::var("ARIA_TEST_MODEL_HOST")?;
+                let port = std::env::var("ARIA_TEST_MODEL_PORT")?;
+                let model = Url::parse(&format!("http://{host}:{port}/"))?;
+                state.allow(&home, &model)?;
+            }
+            if local {
+                let path = std::env::var_os("ARIA_TEST_RUNTIME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| {
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime")
+                    });
+                app.manage(assistant::Assistant::launch(
+                    &path,
+                    temp.path(),
+                    rand::random(),
+                )?);
+                let key = rand::random();
+                let store = store::Store::open(&temp.path().join("old-device.db"), key)?;
+                store.save(&store::Config {
+                    device: Some("mock".into()),
+                    url: format!("ws://127.0.0.1:{port}/api/device"),
+                    ..Default::default()
+                })?;
+                app.manage(client::Local::new(store, key)?);
+                app.manage(temp);
+            }
+            app.manage(state);
+            windows::create(app.handle(), home.clone(), true)?;
+            let app = app.handle().clone();
+            thread::spawn(move || {
+                let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if local {
+                        standalone(&app, port)
+                    } else {
+                        exercise(&app, home)
+                    }
+                }))
+                .is_ok();
+                if local {
+                    app.state::<assistant::Assistant>().stop();
+                }
+                if !ok {
+                    std::process::exit(1);
+                }
+                println!("ARIA_CHAT_OK");
+                app.exit(0);
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .unwrap();
+}

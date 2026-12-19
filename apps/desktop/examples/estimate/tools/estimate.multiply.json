@@ -1,0 +1,20 @@
+{
+  "description": "计算总费用，保留两位小数",
+  "permissionReason": "在本机隔离环境中计算工时与单价的乘积",
+  "implementation": { "kind": "script", "path": "scripts/multiply.js" },
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["hours", "rate"],
+    "properties": {
+      "hours": { "type": "number", "minimum": 0, "maximum": 10000 },
+      "rate": { "type": "number", "minimum": 0, "maximum": 1000000 }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["total"],
+    "properties": { "total": { "type": "number" } }
+  }
+}

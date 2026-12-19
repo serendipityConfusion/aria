@@ -1,0 +1,13 @@
+schemaVersion: 1
+id: writing
+version: "1.0.0"
+skills:
+  - id: writing.polish
+    name: 邮件润色
+    description: 调整已有邮件的语气、结构和措辞，保留原意
+    instructions: skills/polish.md
+    keywords: [润色邮件, 邮件润色, 修改邮件, 润色, 委婉, 改写邮件, 更礼貌, 写得正式]
+    examples:
+      - 帮我润色一封邮件
+      - 把这封邮件改得委婉些
+      - 这封邮件怎么写得委婉些

@@ -1,0 +1,187 @@
+import { test, expect, vi } from 'vitest'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { createRuntime, owner } from '@aria/assistant-core'
+import { Library } from '@aria/assistant-core/distribution/client'
+import { validateArtifact } from '@aria/assistant-core/distribution/format'
+import { testDatabase } from '@aria/assistant-core/platform/testing'
+import { demoProvider, type Provider } from '@aria/assistant-core/providers'
+import { runPluginTool } from './plugin-tools.js'
+
+const example = async () => ({
+  files: await Promise.all(
+    ['manifest.yaml', 'skills/cost.md', 'skills/time.md', 'tools/estimate.multiply.json', 'scripts/multiply.js'].map(
+      async (path) => ({ path, text: await readFile(join('examples/estimate', path), 'utf8') }),
+    ),
+  ),
+})
+async function remote() {
+  const pkg = await example()
+  pkg.files.pop()
+  pkg.files[0]!.text = pkg.files[0]!.text.replace('kind: none', 'kind: third_party, hosts: [catalog.example.org]')
+  const file = pkg.files[3]!
+  file.text = JSON.stringify({
+    ...JSON.parse(file.text),
+    implementation: { kind: 'https', url: 'https://catalog.example.org/quote' },
+  })
+  return pkg
+}
+
+test('只允许本机安装受限工具，签名资源、错误目标、篡改声明及多余脚本均拒绝', async () => {
+  const pkg = await example()
+  await expect(validateArtifact('plugin', pkg)).rejects.toThrow()
+  const raw = JSON.stringify(pkg)
+  const http = JSON.stringify(await remote())
+  for (const invalid of [
+    raw.replace('clock.now', 'unregistered.now'),
+    raw.replace('effect: read', 'effect: write'),
+    raw.replace('target: server', 'target: device'),
+    raw.replace('scripts/multiply.js', '../multiply.js'),
+    raw.replace('kind: none', 'kind: third_party'),
+    raw.replace('estimate.multiply]', 'clock.now]'),
+    raw.replace('clock.now]', 'calendar.create, clock.now]'),
+    raw.replace('hours', 'apiKey'),
+    http.replace('https://', 'http://'),
+    http.replace('https://catalog', 'https://other'),
+    http.replace('/quote', '/quote?auth=key'),
+    http.replaceAll('catalog.example.org', '127.0.0.1'),
+  ])
+    await expect(validateArtifact('plugin', JSON.parse(invalid), true)).rejects.toThrow()
+})
+
+test('插件 HTTPS 查询逐次批准、不重放、不在日志中保留参数，引用的时钟服从工具开关', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-tools-test-'))
+  const key = randomBytes(32)
+  const lib = new Library(dir, undefined, key)
+  const raw = JSON.stringify(await remote())
+  const preview = await lib.previewLocal(raw)
+  await lib.installLocal('main', raw, preview.digest)
+  await lib.change('main', { kind: 'enable', digest: preview.digest })
+  const db = await testDatabase()
+  let repeat = false
+  const model: Provider = {
+    ...demoProvider,
+    async request(purpose, messages, max, signal, tools, preview) {
+      if (purpose === 'decision' && tools?.[0]?.id === 'estimate.multiply') {
+        const pair = messages.at(-1)!
+        if (pair.role === 'tool' && repeat) {
+          repeat = false
+          return { kind: 'call', toolId: tools[0].id, providerCallId: randomUUID(), params: { hours: 8, rate: 23 } }
+        }
+        if (pair.role === 'tool') return { kind: 'finish', text: '总费用 ' + JSON.parse(pair.content).total }
+        return { kind: 'call', toolId: tools[0].id, providerCallId: randomUUID(), params: { hours: 7, rate: 23 } }
+      }
+      return demoProvider.request(purpose, messages, max, signal, tools, preview)
+    },
+  }
+  const r = await createRuntime(db, model, '../../plugins', ['clock'], {
+    bindings: ['clock.now'],
+    installedSkills: lib.skills,
+    receiptKey: key,
+    runPluginTool,
+  })
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ total: 161 }))
+  try {
+    await r.start()
+    const scope = { ...owner, conversationId: await r.commands.create(owner) }
+    const send = async (text: string) => {
+      await r.commands.submit(scope, randomUUID(), text)
+      await r.idle()
+      return r.queries.snapshot(scope)
+    }
+    expect((await send('核对交付时间，上海')).messages.at(-1)?.content).toContain('上海当地时间')
+    const panel = await r.plugins.list(owner)
+    await r.plugins.change(owner, { id: 'clock', enabled: false, revision: panel.revision })
+    await expect(send('/skill estimate.time')).rejects.toThrow('SKILL_UNAVAILABLE')
+    expect((await r.devices.status(owner)).enabled).toBe(false)
+    for (const choice of ['deny', 'once'] as const) {
+      const snap = await send('工时估价，7小时，每小时23元')
+      const card = snap.task?.permission
+      expect(card).toMatchObject({
+        onceOnly: true,
+        toolId: 'estimate.multiply',
+        resource: 'GET https://catalog.example.org/quote',
+      })
+      expect(JSON.parse(card!.arguments!)).toEqual({ hours: 7, rate: 23 })
+      expect(transport).not.toHaveBeenCalled()
+      const action = { actionId: randomUUID(), requestId: card!.requestId, revision: card!.revision, choice }
+      await expect(r.commands.decide(scope, { ...action, choice: 'always' })).rejects.toThrow('INVALID_MESSAGE')
+      await r.commands.decide(scope, action)
+      await r.idle()
+      await r.commands.decide(scope, action)
+      await r.idle()
+      if (choice === 'deny') expect(transport).not.toHaveBeenCalled()
+      else {
+        expect(transport).toHaveBeenCalledTimes(1)
+        const [url, init] = transport.mock.calls[0]!
+        expect(new URL(String(url)).searchParams.get('hours')).toBe('7')
+        expect(init).toMatchObject({ method: 'GET', redirect: 'error', credentials: 'omit' })
+        expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toBe('总费用 161')
+        expect(await r.queries.toolCall(scope, card!.callId)).toMatchObject({
+          status: 'succeeded',
+          policy: { maxRetries: 0 },
+        })
+        expect(JSON.stringify(await r.audit.search(scope))).not.toContain('hours')
+      }
+    }
+    repeat = true
+    transport.mockClear()
+    let current = await send('工时估价，分两次查询')
+    for (const hours of [7, 8]) {
+      const card = current.task!.permission!
+      expect(JSON.parse(card.arguments!)).toMatchObject({ hours })
+      expect(transport).toHaveBeenCalledTimes(hours - 7)
+      await r.commands.decide(scope, {
+        requestId: card.requestId,
+        revision: card.revision,
+        actionId: randomUUID(),
+        choice: 'once',
+      })
+      await r.idle()
+      current = await r.queries.snapshot(scope)
+    }
+    expect(transport).toHaveBeenCalledTimes(2)
+    expect(current.messages.at(-1)?.content).toBe('总费用 161')
+    const rows = (
+      await db
+        .sql()
+        .query("SELECT spec,result FROM task_reads WHERE task_id=$1 AND spec ? 'localTool'", [current.task!.taskId])
+    ).rows
+    expect(rows).toHaveLength(2)
+    expect(JSON.stringify(rows)).not.toMatch(/hours|rate|sealed/)
+    const pending = (await send('工时估价，7小时，每小时23元')).task!.permission!
+    await lib.change('main', { kind: 'disable', digest: preview.digest })
+    const decision = { requestId: pending.requestId, revision: pending.revision, actionId: randomUUID() }
+    await expect(r.commands.decide(scope, { ...decision, choice: 'once' })).rejects.toThrow('STALE_REVISION')
+    await r.commands.decide(scope, { ...decision, choice: 'deny' })
+    await r.idle()
+    expect(transport).toHaveBeenCalledTimes(2)
+  } finally {
+    transport.mockRestore()
+    await r.stop()
+    await db.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 30000)
+
+test('HTTPS 查询限制响应类型和大小，拒绝跳转、错误状态和损坏的 JSON', async () => {
+  const impl = { kind: 'https' as const, url: 'https://catalog.example.org/quote' }
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('unexpected request'))
+  try {
+    for (const response of [
+      Response.redirect('https://other.example.org'),
+      Response.json({ error: 'refused' }, { status: 403 }),
+      new Response('<html>not JSON</html>'),
+      Response.json({ text: 'x'.repeat(65536) }),
+      new Response('{', { headers: { 'content-type': 'application/json' } }),
+    ]) {
+      fetchMock.mockResolvedValueOnce(response)
+      await expect(runPluginTool(impl, {}, new AbortController().signal)).rejects.toThrow()
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  } finally {
+    fetchMock.mockRestore()
+  }
+})

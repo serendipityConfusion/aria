@@ -1,0 +1,20 @@
+schemaVersion: 1
+id: reports
+version: "1.1.0"
+skills:
+  - id: reports.weekly
+    name: 周报摘要
+    description: 检索已绑定目录中的周报，读取匹配的一份并提取进展、风险和下周安排
+    instructions: skills/weekly.md
+    keywords: [周报, 工作进展]
+    examples: ["总结周报", "总结最新的周报", "列出周报目录里的文件", "总结周报目录里的第 50 周.md"]
+    tools: [reports.read, reports.search]
+tools:
+  - id: reports.search
+    target: device
+    effect: read
+    permission: file.search
+  - id: reports.read
+    target: device
+    effect: read
+    permission: file.read

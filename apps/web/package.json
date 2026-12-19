@@ -1,0 +1,26 @@
+{
+  "name": "@aria/web",
+  "version": "0.2.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aria/contracts": "workspace:*",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@zip.js/zip.js": "2.27.0",
+    "lucide-react": "^0.562.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "~5.8.3",
+    "vite": "^8.4.2"
+  }
+}

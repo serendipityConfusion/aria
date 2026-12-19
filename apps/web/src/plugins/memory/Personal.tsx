@@ -1,0 +1,531 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Bookmark, Circle, CircleCheck, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import type { ChatSnapshot, CodexSnapshot, PersonalItem, PersonalKind, PersonalSource } from '@aria/contracts'
+import { api, ApiError, assistant, message } from '../../api'
+import { ref, type Editor, type Personal } from './useMemoryPlugin'
+import './personal.css'
+
+import { personalKinds as kinds, personalMaxChars } from '@aria/contracts/personal'
+const categories = Object.keys(kinds) as PersonalKind[]
+const name = assistant === 'life' ? '生活助手' : '工作助手'
+const empty = (kind: PersonalKind): Editor => ({ draft: { kind, text: '', pinned: false } })
+
+export function MemoryOverlays({ personal }: { personal: Personal }) {
+  if (!personal.enabled) return null
+  return (
+    <>
+      {personal.learned ? (
+        <MemoryUndo key={personal.learned.version} item={personal.learned} personal={personal} />
+      ) : (
+        !!personal.saved && (
+          <div className="memory-saved" role="status">
+            <Bookmark />
+            已保存到个人记忆
+          </div>
+        )
+      )}
+      {personal.editor && <MemoryEditor personal={personal} data={personal.editor} />}
+    </>
+  )
+}
+
+function MemoryUndo({ item, personal }: { item: PersonalItem; personal: Personal }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const { setLearned } = personal
+  useEffect(() => {
+    if (busy || error) return
+    const timer = window.setTimeout(() => setLearned(undefined), 12000)
+    return () => window.clearTimeout(timer)
+  }, [item.version, busy, error, setLearned])
+  return (
+    <div className="memory-saved memory-undo" role="status">
+      <Bookmark />
+      <span>
+        {error || (item.pinned ? '已自动记住' : '附带额度已满，已保存到本机')}
+        <small>{item.text}</small>
+      </span>
+      <button
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          try {
+            await personal.change({ action: 'delete', ...ref(item) })
+            setLearned(undefined)
+          } catch (e) {
+            setError(message(e))
+            setBusy(false)
+          }
+        }}
+      >
+        撤销
+      </button>
+      <button aria-label="收起提示" disabled={busy} onClick={() => setLearned(undefined)}>
+        <X />
+      </button>
+    </div>
+  )
+}
+function Sheet({
+  title,
+  children,
+  close,
+  busy = false,
+}: {
+  title: string
+  children: ReactNode
+  close: () => void
+  busy?: boolean
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
+  return (
+    <dialog
+      className="memory-sheet"
+      ref={dialog}
+      aria-label={title}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') e.stopPropagation()
+      }}
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!busy) close()
+      }}
+    >
+      <header>
+        <h2>{title}</h2>
+        <button aria-label="关闭" disabled={busy} onClick={close}>
+          <X />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  )
+}
+
+function MemoryEditor({ data, personal }: { data: Editor; personal: Personal }) {
+  const [draft, setDraft] = useState(data.draft)
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState('')
+  const close = () => personal.setEditor(undefined)
+  const tooLong = draft.text.length > personalMaxChars
+  const submit = async () => {
+    if (busy || !draft.text.trim() || tooLong) return
+    setBusy(true)
+    try {
+      await personal.change({
+        action: 'save',
+        entry: draft,
+        ...(data.item ? ref(data.item) : data.source ? { source: data.source } : {}),
+      })
+      close()
+    } catch (e) {
+      setBusy(false)
+      setFailure(message(e))
+    }
+  }
+  return (
+    <Sheet title={data.item ? '编辑个人记忆' : '保存到个人记忆'} close={close} busy={busy}>
+      <p>
+        {name} · 仅保存在这台 Mac。{data.source && '保存前可删减回复内容。'}
+      </p>
+      <label className="memory-kind">
+        分类
+        <select
+          aria-label="记忆分类"
+          value={draft.kind}
+          disabled={busy}
+          onChange={(e) =>
+            setDraft({
+              ...draft,
+              kind: e.target.value as PersonalKind,
+              pinned: e.target.value !== 'todo' && draft.pinned,
+            })
+          }
+        >
+          {categories.map((k) => (
+            <option key={k} value={k}>
+              {kinds[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <textarea
+        autoFocus
+        aria-label="记忆内容"
+        value={draft.text}
+        disabled={busy}
+        onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+        placeholder={draft.kind === 'todo' ? '接下来要做什么？' : '写下希望 Aria 记住的内容…'}
+      />
+      <small className="memory-count">
+        {draft.text.length} / {personalMaxChars}
+      </small>
+      {tooLong && <p role="alert">请将内容精简到 {personalMaxChars} 字以内。</p>}
+      {draft.kind !== 'todo' && (
+        <>
+          <label className="memory-check">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={draft.pinned}
+              onChange={(e) => setDraft({ ...draft, pinned: e.target.checked })}
+            />
+            每次发消息时附带
+          </label>
+          <p>
+            开启后，{name}
+            会把内容随普通消息发给所选模型，切换模型后仍生效。可在发送前移除，已发送的内容可能留在对话历史中。
+          </p>
+        </>
+      )}
+      {failure && <p role="alert">{failure}</p>}
+      <footer>
+        <button disabled={busy} onClick={close}>
+          取消
+        </button>
+        <button className="memory-primary" disabled={busy || tooLong || !draft.text.trim()} onClick={submit}>
+          保存
+        </button>
+      </footer>
+    </Sheet>
+  )
+}
+
+export function MemoryBadge({ personal, disabled }: { personal: Personal; disabled: boolean }) {
+  const { selected, setPreview } = personal
+  if (personal.enabled && personal.failure)
+    return (
+      <button className="memory-reload" disabled={disabled} onClick={() => void personal.refresh()}>
+        记忆加载失败，点击重试
+      </button>
+    )
+  if (!personal.enabled || (!selected.length && !personal.policy.enabled)) return null
+  return (
+    <div className="memory-badge">
+      <button disabled={disabled} onClick={() => setPreview(true)}>
+        <Bookmark />
+        {personal.policy.enabled && (personal.paused ? '本次不记' : '自动记忆')}
+        {personal.policy.enabled && selected.length > 0 ? ' · ' : ''}
+        {selected.length > 0 && '附带 ' + selected.length + ' 条个人记忆'}
+      </button>
+      <button
+        aria-label="本次全部移除"
+        hidden={!selected.length}
+        title="本次全部移除"
+        disabled={disabled}
+        onClick={() => {
+          for (const item of selected) personal.skip(item)
+          setPreview(false)
+        }}
+      >
+        <X />
+      </button>
+      {personal.preview && (
+        <Sheet title="本次个人记忆" close={() => setPreview(false)}>
+          {personal.policy.enabled && (
+            <label className="memory-check">
+              <input
+                type="checkbox"
+                checked={!personal.paused}
+                onChange={(e) => personal.setPaused(!e.target.checked)}
+              />
+              允许从本条消息自动记忆
+            </label>
+          )}
+          <p>
+            {selected.length
+              ? '以下内容将发送给所选模型，可能保留在历史中。本次移除不会删除记忆。'
+              : '本次不附带已有记忆。'}
+          </p>
+          {selected.map((i) => (
+            <div key={i.id} className="memory-preview">
+              <div>
+                <small>{kinds[i.kind]}</small>
+                <p>{i.text}</p>
+              </div>
+              <button aria-label="本次移除" onClick={() => personal.skip(i)}>
+                <X />
+              </button>
+            </div>
+          ))}
+        </Sheet>
+      )}
+    </div>
+  )
+}
+
+export function PendingItems({ personal, open }: { personal: Personal; open: () => void }) {
+  if (!personal.remaining.length) return null
+  return (
+    <button
+      className="memory-pending"
+      onClick={() => {
+        personal.setFilter('todo')
+        open()
+      }}
+    >
+      <CircleCheck />
+      {personal.remaining.length} 项待办
+    </button>
+  )
+}
+
+const date = (time: number) =>
+  new Date(time).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+const normalized = (s: string) => s.normalize('NFKC').toLowerCase()
+export function PersonalPage({ personal: p, back }: { personal: Personal; back: () => void }) {
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState('')
+  const [deleting, setDeleting] = useState<PersonalItem>()
+  const [confirming, setConfirming] = useState(false)
+  const [original, setOriginal] = useState<string>()
+  useEffect(() => {
+    void p.refresh()
+  }, [p.refresh])
+  const words = normalized(query).trim().split(/\s+/)
+  const matches = p.items
+    .filter((i) => {
+      const text = normalized([i.text, i.source?.title, kinds[i.kind]].join(' '))
+      return (p.filter === 'all' || p.filter === i.kind) && words.every((w) => text.includes(w))
+    })
+    .sort((a, b) => Number(a.done) - Number(b.done))
+  async function act(work: () => Promise<void>) {
+    if (busy) return
+    setBusy(true)
+    setFailure('')
+    try {
+      await work()
+    } catch (e) {
+      setFailure(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function showSource(source: PersonalSource) {
+    const text =
+      source.engine === 'codex'
+        ? (await api<CodexSnapshot>('agent/poll', { id: source.conversation })).entries.find(
+            (e) => e.id === source.message && (source.user ? e.kind === 'user' : ['answer', 'plan'].includes(e.kind)),
+          )?.text
+        : (await api<ChatSnapshot>('conversations/' + encodeURIComponent(source.conversation))).messages.find(
+            (m) => String(m.seq) === source.message && m.role === (source.user ? 'user' : 'assistant'),
+          )?.content
+    if (!text) throw new ApiError('NOT_FOUND')
+    setOriginal(text)
+  }
+  return (
+    <section className="memory-page">
+      <p>记忆加密保存在这台 Mac，与{assistant === 'life' ? '工作' : '生活'}助手分开。</p>
+      <div className="memory-auto">
+        <div>
+          <strong>自动记忆</strong>
+          <p>
+            {p.policy.enabled
+              ? '从新消息中记住长期偏好和个人资料，后续对话自动附带。关闭后，自动记住的内容停止随消息附带，仍保留在本机。'
+              : '只保存你手动选择的内容。开启后，Aria 会从新消息中判断哪些内容值得记住。'}
+          </p>
+        </div>
+        <button
+          role="switch"
+          aria-label="自动记忆"
+          aria-checked={p.policy.enabled}
+          disabled={busy || !p.loaded}
+          onClick={() => {
+            if (p.policy.enabled) void act(() => p.configure(false))
+            else {
+              setFailure('')
+              setConfirming(true)
+            }
+          }}
+        >
+          <span />
+        </button>
+      </div>
+      {confirming && (
+        <Sheet title={'为' + name + '开启自动记忆？'} close={() => setConfirming(false)} busy={busy}>
+          <p>
+            模型在回答时会从新消息里选取你明确表达的长期偏好、习惯或个人资料。不会回扫历史来创建记忆。自动判断可能有误，请避免输入敏感内容。
+          </p>
+          <p>
+            记住的内容将随之后的普通消息发给所选模型，切换模型后仍生效。附带额度已满时，新记忆仅保存在本机。你可以在发送前查看或移除，也可以暂停本次记忆。关闭或撤销不会清除已发送的历史。
+          </p>
+          {failure && <p role="alert">{failure}</p>}
+          <footer>
+            <button disabled={busy} onClick={() => setConfirming(false)}>
+              取消
+            </button>
+            <button
+              className="memory-primary"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  await p.configure(true)
+                  setConfirming(false)
+                })
+              }
+            >
+              开启自动记忆
+            </button>
+          </footer>
+        </Sheet>
+      )}
+      {p.items.length >= 300 && <p role="alert">记忆空间已满，请删除部分内容后再保存。</p>}
+      {p.items.length > 0 && <p>「引用一次」会返回对话，等你发送时交给所选模型。已发送的内容可能保留在历史中。</p>}
+      <div className="memory-tools">
+        <label>
+          <Search />
+          <input
+            type="search"
+            aria-label="搜索个人记忆"
+            placeholder="搜索内容或来源对话"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <button
+          className="memory-primary"
+          disabled={busy || !p.loaded || !!p.failure}
+          onClick={() => p.setEditor(empty(p.filter === 'all' ? 'memory' : p.filter))}
+        >
+          <Plus />
+          新增
+        </button>
+      </div>
+      <div className="memory-filters">
+        {(['all', ...categories] as const).map((k) => (
+          <button key={k} aria-pressed={p.filter === k} onClick={() => p.setFilter(k)}>
+            {k === 'all' ? '全部' : kinds[k]}
+            {k === 'todo' && p.remaining.length ? ' ' + p.remaining.length : ''}
+          </button>
+        ))}
+      </div>
+      {p.failure ? (
+        <p role="alert">
+          {p.failure}
+          <button onClick={() => void p.refresh()}>重试</button>
+        </p>
+      ) : !p.loaded ? (
+        <p>正在加载…</p>
+      ) : (
+        !matches.length && (
+          <div className="memory-empty">
+            <Bookmark />
+            <h3>{query ? '没有找到匹配的内容' : p.filter === 'todo' ? '还没有待办' : '还没有保存内容'}</h3>
+            <p>{query ? '换个关键词试试。' : '点击「新增」，或者在对话回复下方点书签保存。'}</p>
+          </div>
+        )
+      )}
+      {failure && !deleting && !confirming && <p role="alert">{failure}</p>}
+      {matches.map((i) => (
+        <div key={i.id} className="memory-row">
+          <div className="memory-meta">
+            <strong>{kinds[i.kind]}</strong>
+            {i.automatic && <span>自动记住</span>}
+            {i.automatic && !i.pinned && <span>仅本机</span>}
+            {i.pinned && <span>随消息附带</span>}
+            {i.done && <span>已完成</span>}
+            <time title={'创建于 ' + date(i.created)}>{date(i.updated)}</time>
+          </div>
+          <div className="memory-body">
+            {i.kind === 'todo' && (
+              <button
+                disabled={busy}
+                aria-label={i.done ? '重新打开待办' : '完成待办'}
+                onClick={() =>
+                  act(async () => {
+                    await p.change({ action: 'toggle', ...ref(i) })
+                  })
+                }
+              >
+                {i.done ? <CircleCheck /> : <Circle />}
+              </button>
+            )}
+            <div className={i.done ? 'is-done' : ''}>{i.text}</div>
+          </div>
+          <div className="memory-actions">
+            {i.source ? (
+              <button
+                className="memory-source"
+                disabled={busy}
+                onClick={() => act(() => showSource(i.source!))}
+                title={i.source.user ? '查看原消息' : '查看原回复'}
+              >
+                来自 {i.source.title || '对话'}
+              </button>
+            ) : (
+              <small>手动添加</small>
+            )}
+            <button
+              disabled={busy || p.selected.includes(i)}
+              onClick={() =>
+                act(async () => {
+                  p.attach(i)
+                  back()
+                })
+              }
+            >
+              {p.selected.includes(i) ? '已附带' : '引用一次'}
+            </button>
+            <button
+              disabled={busy}
+              aria-label="编辑记忆"
+              title="编辑"
+              onClick={() => p.setEditor({ draft: { text: i.text, kind: i.kind, pinned: i.pinned }, item: i })}
+            >
+              <Pencil />
+            </button>
+            <button
+              disabled={busy}
+              aria-label="删除记忆"
+              title="删除"
+              onClick={() => {
+                setFailure('')
+                setDeleting(i)
+              }}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        </div>
+      ))}
+      {original && (
+        <Sheet title="来源消息" close={() => setOriginal(undefined)}>
+          <div className="memory-original">{original}</div>
+        </Sheet>
+      )}
+      {deleting && (
+        <Sheet title="删除这条记忆？" close={() => setDeleting(undefined)} busy={busy}>
+          <p>删除后不再附带。原对话、已发出的内容和模型历史不会一同删除。</p>
+          {failure && <p role="alert">{failure}</p>}
+          <footer>
+            <button disabled={busy} onClick={() => setDeleting(undefined)}>
+              取消
+            </button>
+            <button
+              className="memory-primary"
+              disabled={busy}
+              onClick={() =>
+                act(async () => {
+                  await p.change({ action: 'delete', ...ref(deleting) })
+                  setDeleting(undefined)
+                })
+              }
+            >
+              确认删除
+            </button>
+          </footer>
+        </Sheet>
+      )}
+    </section>
+  )
+}

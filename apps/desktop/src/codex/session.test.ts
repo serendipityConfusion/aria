@@ -1,0 +1,351 @@
+import { test, expect } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, writeFile, readFile, rm, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { memoryCapture } from '../plugins/memory/automatic.js'
+import { Session, identity, type Saved } from './session.js'
+
+// An isolated stdio peer exercises fault paths even on machines without a CLI.
+const peer = `#!/usr/bin/env node
+if(process.argv[2]==='debug'){
+ console.log(JSON.stringify({models:[{slug:'test',default_reasoning_level:'low',multi_agent_reasoning_effort:'xhigh',supported_reasoning_levels:[{effort:'max'},{effort:'ultra'}]}]}))
+ process.exit(0)
+}
+const input=require('node:readline').createInterface({input:process.stdin})
+const emit=msg=>process.stdout.write(JSON.stringify(msg)+'\\n')
+const threadId='test-thread',turnId='turn'
+const notify=(method,params={})=>emit({method,params:{threadId,turnId,...params}})
+let mode=''
+input.on('line',line=>{
+ const {id,method,params:p,result}=JSON.parse(line)
+ const fs=require('node:fs')
+ if(method)fs.appendFileSync('calls',line+'\\n')
+ const reply=result=>emit({id,result})
+ const finish=status=>notify('turn/completed',{turn:{id:turnId,status}})
+ switch(method){
+  case 'initialize': reply({});break
+  case 'config/read': reply({config:{}});break
+  case 'skills/list': reply({data:[{cwd:process.cwd(),skills:[]}]});break
+  case 'thread/start':
+  case 'thread/resume':
+   if(p.ephemeral)return process.exit(1)
+   const unsafe=fs.existsSync('unsafe')
+   reply({thread:{id:threadId,ephemeral:p.ephemeral},cwd:process.cwd(),model:'test',approvalPolicy:unsafe?"never":p.approvalPolicy,approvalsReviewer:'user',sandbox:{type:p.sandbox==='read-only'?'readOnly':'workspaceWrite',networkAccess:false,writableRoots:[]}})
+   break
+  case 'turn/start':
+   if(p.outputSchema || p.threadId!==threadId)return process.exit(1)
+   mode=p.input[0].text
+   reply({turn:{id:turnId}})
+   setTimeout(()=>{
+     notify('turn/started',{turn:{id:turnId}})
+     if(mode==='children'){
+       for(const child of ['one','two']){
+         notify('item/completed',{item:{id:child,type:'subAgentActivity',kind:'started',agentThreadId:child,agentPath:'/root/'+child}})
+         notify('turn/started',{threadId:child,turnId:undefined,turn:{id:'child-turn',rootTurnId:turnId}})
+       }
+       finish('completed')
+       for(const child of ['one','two']){
+         notify('item/started',{threadId:child,turnId:'child-turn',item:{id:'file',type:'fileChange',changes:[{kind:{type:'update'},path:child+'.txt',diff:'+ OK'}]}})
+         emit({id:child,method:'item/fileChange/requestApproval',params:{threadId:child,turnId:'child-turn',itemId:'file'}})
+       }
+       notify('serverRequest/resolved',{threadId:'one',requestId:'two'})
+       return
+     }
+     if(mode==='我喜欢简短的回答'){
+       const marker=p.additionalContext.aria_mode.value.match(/<!--aria-[a-f0-9]+:/)[0]
+       const text='明白了。\\n'+marker+'preference:'+mode+'-->'
+       for(const delta of [text.slice(0,11),text.slice(11)])notify('item/agentMessage/delta',{itemId:'answer',delta})
+       notify('item/completed',{item:{id:'answer',type:'agentMessage',text,phase:'final_answer'}})
+       return
+     }
+     if(mode==='fail')return finish('failed')
+     if(mode!=='approval'&&mode!=='disconnect'&&mode!=='next')return finish('completed')
+     if(mode==='disconnect')return process.exit(1)
+     if(mode==='approval'){
+       notify('item/started',{item:{id:'file',type:'fileChange',changes:[{kind:{type:'update'},path:'test.txt',diff:'+ OK'}]}})
+       emit({id:'server-1',method:'item/fileChange/requestApproval',params:{threadId,turnId,itemId:'file'}})
+     }
+   },30)
+   break
+  case 'turn/interrupt':
+   reply({})
+   if(mode==='children')notify('turn/completed',{threadId:p.threadId,turnId:p.turnId,turn:{id:p.turnId,status:'interrupted'}})
+   else if(mode==='我喜欢简短的回答')finish('completed')
+   else finish('interrupted')
+   break
+  default:
+   if(mode==='children'&&id==='one'&&result?.decision==='accept'){
+     notify('turn/completed',{threadId:'one',turnId:'child-turn',turn:{id:'child-turn',status:'completed'}})
+     notify('item/started',{threadId:'two',turnId:'child-turn',item:{type:'agentMessage',id:'seen',text:'one finished'}})
+   }
+   if(id==='server-1'&&result?.decision==='accept'){
+     notify('item/completed',{item:{id:'file',type:'fileChange',status:'completed',changes:[{kind:{type:'update'},path:'test.txt',diff:'+ OK'}]}})
+     finish('completed')
+   }
+ }
+})
+`
+async function setup() {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'aria-peer-')))
+  const native = { binary: join(home, 'peer.cjs'), home, codexHome: home }
+  await writeFile(native.binary, peer, { mode: 0o700 })
+  const state: Saved = {
+    id: randomUUID(),
+    revision: 0,
+    entries: [],
+    identity: await identity(home),
+    path: home,
+    model: '',
+    title: '',
+    updated: 0,
+    waiting: false,
+    truncated: false,
+    status: 'idle',
+  }
+  const writes: Saved[] = []
+  const session = new Session(state, native, async (saved) => {
+    writes.push(saved)
+  })
+  const close = async () => {
+    await session.close()
+    await rm(home, { recursive: true, force: true, maxRetries: 5 })
+  }
+  const until = async (condition: () => boolean) => {
+    while (!condition()) {
+      if (!session.busy) throw Error(JSON.stringify(state))
+      await session.poll(state.revision)
+    }
+  }
+  const calls = async () =>
+    (await readFile(join(home, 'calls'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((x) => JSON.parse(x))
+  return { session, state, writes, until, close, calls }
+}
+test('用户已停止时，即使随后收到正常完成回执也不会自动保存记忆', async () => {
+  const { session, state, writes, until, close } = await setup()
+  const saved: string[] = []
+  const query = '我喜欢简短的回答'
+  const capture = memoryCapture(query, async (_, text) => {
+    saved.push(text)
+  })!
+  try {
+    await session.send(query, randomUUID(), 0, [], 'auto', [], {
+      label: undefined,
+      resolve: async () => ({ reference: undefined, hook: capture }),
+    })
+    await until(() => state.entries.some((e) => e.kind === 'answer' && e.status === 'completed'))
+    expect(state.entries.at(-1)?.text).toBe('明白了。')
+    session.stop(state.lastMessageId)
+    await until(() => !session.busy)
+  } finally {
+    await close()
+  }
+  expect(JSON.stringify(writes)).not.toContain('<!--aria-')
+  expect(saved).toEqual([])
+})
+test.each([
+  ['', 'low'],
+  ['ultra', 'xhigh'],
+  ['persistent', 'disabled'],
+  ['max', 'max'],
+])('显示请求档位时保留原生预设 "%s"，不覆盖传给 Codex 的值', async (preset, display) => {
+  const { session, state, calls, until, close } = await setup()
+  try {
+    state.settings = { model: 'test', effort: preset, disabled: [] }
+    await session.send('test', randomUUID(), 0, [])
+    await until(() => state.status === 'completed')
+    expect(session.snapshot().effectiveEffort).toBe(display)
+    expect(session.snapshot().effortPreset).toBe(preset || 'low')
+    expect(session.snapshot().settings?.effort).toBe(preset)
+    const turn = (await calls()).find((f) => f.method === 'turn/start')
+    expect(turn.params.collaborationMode.settings.reasoning_effort).toBe(preset || null)
+  } finally {
+    await close()
+  }
+})
+test('主回合先结束时保留并发子任务的独立审批，停止只中断仍在执行的子任务', async () => {
+  const { session, state, until, calls, close } = await setup()
+  try {
+    await session.send('children', randomUUID(), 0, [])
+    await until(() => session.snapshot().approvals.length === 2)
+    const [one, two] = session.snapshot().approvals
+    expect(one?.detail).toContain('one.txt')
+    expect(two?.detail).toContain('two.txt')
+    expect(session.snapshot().canSteer).toBe(false)
+    session.decide(one!.key, true, [])
+    await until(() => state.entries.some((e) => e.text === 'one finished'))
+    expect(session.snapshot().approvals).toEqual([two])
+    expect(() => session.decide(one!.key, true, [])).toThrow('STALE_REVISION')
+    session.stop(state.lastMessageId)
+    await until(() => state.status === 'interrupted')
+    expect(session.snapshot().approvals).toEqual([])
+    expect(() => session.decide(two!.key, true, [])).toThrow('STALE_REVISION')
+    expect((await calls()).filter((f) => f.method === 'turn/interrupt').map((f) => f.params.threadId)).toEqual(['two'])
+  } finally {
+    await close()
+  }
+})
+test('仅授权本次文件写入，审批与任务绑定，结束后不可重放', async () => {
+  const { session, state, until, close } = await setup()
+  try {
+    const id = randomUUID()
+    await session.send('approval', id, 0, [], 'execute')
+    await session.send('approval', id, 0, [], 'execute')
+    await expect(session.send('duplicate', randomUUID(), state.revision, [], 'execute')).rejects.toThrow(
+      'STALE_REVISION',
+    )
+    await until(() => state.waiting)
+    expect(state.entries.filter((e) => e.kind === 'user')).toHaveLength(1)
+    const card = session.snapshot().approvals[0]!
+    expect(card.detail).toContain('test.txt')
+    expect(() => session.decide(randomUUID(), true, [])).toThrow('STALE_REVISION')
+    session.decide(card.key, true, [])
+    await until(() => state.status === 'completed')
+    expect(state.entries.find((e) => e.kind === 'file')?.status).toBe('completed')
+    expect(() => session.decide(card.key, true, [])).toThrow('STALE_REVISION')
+    await session.send('approval', randomUUID(), state.revision, [], 'execute')
+    await until(() => state.waiting)
+    session.stop(state.lastMessageId)
+    await until(() => state.status === 'interrupted')
+    expect(session.snapshot().approvals).toHaveLength(0)
+  } finally {
+    await close()
+  }
+})
+test('进程断开不重发，重启后待处理的操作被标为中断', async () => {
+  const { session, state, writes, until, close } = await setup()
+  try {
+    await session.send('disconnect', randomUUID(), state.revision, [], 'execute')
+    await until(() => state.status === 'failed')
+    const initial = writes.find((s) => s.threadId)
+    expect(initial?.status).toBe('starting')
+    const restored = new Session(initial!, null, async () => {})
+    expect(restored.snapshot()).toMatchObject({ status: 'interrupted', waiting: false, approvals: [] })
+    expect(restored.snapshot().entries.at(-1)?.text).toContain('不会自动重发')
+    await restored.close()
+    await session.send('next', randomUUID(), state.revision, [], 'execute')
+    await until(() => state.status === 'running')
+    session.stop(state.lastMessageId)
+    await until(() => state.status === 'interrupted')
+    expect(state.entries.filter((e) => e.kind === 'user')).toHaveLength(2)
+  } finally {
+    await close()
+  }
+})
+
+test('默认直接提交原文，连续两条各一个回合，重发相同消息不重复提交', async () => {
+  const { session, state, calls, until, close } = await setup()
+  try {
+    const messages = ['先分析这个项目，给我一个方案', '按上面方案执行']
+    for (const text of messages) {
+      const id = randomUUID()
+      const revision = state.revision
+      await session.send(text, id, revision, [])
+      expect(session.snapshot()).toMatchObject({ status: 'starting', mode: 'auto', runId: id })
+      await session.send(text, id, revision, [])
+      await until(() => state.status === 'completed')
+      await session.send(text, id, revision, [])
+    }
+    const frames = await calls()
+    expect(frames.map((f) => f.method)).toEqual([
+      'initialize',
+      'initialized',
+      'thread/start',
+      'turn/start',
+      'turn/start',
+    ])
+    expect(frames[2].params).toMatchObject({
+      ephemeral: false,
+      approvalPolicy: 'untrusted',
+      approvalsReviewer: 'user',
+      sandbox: 'workspace-write',
+    })
+    const turns = frames.slice(-2).map((f) => f.params)
+    expect(turns.map((p) => p.input[0].text)).toEqual(messages)
+    for (const turn of turns) {
+      expect(turn.threadId).toBe('test-thread')
+      expect(turn.collaborationMode.mode).toBe('default')
+      expect(turn.outputSchema).toBeUndefined()
+      expect(turn.additionalContext.aria_mode.value).toContain('stay read-only')
+    }
+    expect(session.snapshot().decisionTokens).toBeUndefined()
+  } finally {
+    await close()
+  }
+})
+
+test('只读覆盖只影响本条，下一条恢复自动审批策略并沿用原线程', async () => {
+  const { session, state, calls, until, close } = await setup()
+  try {
+    for (const mode of ['chat', 'plan', 'execute', 'auto']) {
+      await session.send('同一条文本', randomUUID(), state.revision, [], mode)
+      await until(() => state.status === 'completed')
+    }
+    const frames = await calls()
+    const threads = frames.filter((f) => f.method.startsWith('thread/')).map((f) => f.params)
+    expect(threads.map((p) => [p.sandbox, p.approvalPolicy])).toEqual([
+      ['read-only', 'never'],
+      ['read-only', 'never'],
+      ['workspace-write', 'on-request'],
+      ['workspace-write', 'untrusted'],
+    ])
+    expect(threads.slice(1).every((p) => p.threadId === 'test-thread')).toBe(true)
+    const turns = frames.filter((f) => f.method === 'turn/start').map((f) => f.params)
+    expect(turns.map((p) => p.collaborationMode.mode)).toEqual(['default', 'plan', 'default', 'default'])
+    expect(turns[0].environments).toEqual([])
+    expect(turns[3].environments).toBeUndefined()
+  } finally {
+    await close()
+  }
+})
+
+test('自动模式收到不符的审批策略时不提交任务', async () => {
+  const { session, state, calls, until, close } = await setup()
+  try {
+    await writeFile(join(state.path, 'unsafe'), '')
+    await session.send('test', randomUUID(), 0, [])
+    await until(() => state.status === 'failed')
+    expect(state.entries.at(-1)?.text).toContain('权限')
+    expect((await calls()).some((f) => f.method === 'turn/start')).toBe(false)
+  } finally {
+    await close()
+  }
+})
+
+test.each(['disconnect', 'fail'])('自动回合失败不重试或另起线程 %s', async (text) => {
+  const { session, state, calls, until, close } = await setup()
+  try {
+    await session.send(text, randomUUID(), 0, [])
+    await until(() => state.status === 'failed')
+    expect((await calls()).filter((f) => f.method === 'turn/start')).toHaveLength(1)
+    expect(state.entries.map((e) => e.kind)).toEqual(['user', 'notice'])
+  } finally {
+    await close()
+  }
+})
+
+test('启动时停止不提交任务，恢复旧版待判断记录不会自动重发', async () => {
+  const { session, state, close } = await setup()
+  try {
+    const id = randomUUID()
+    await session.send('approval', id, 0, [], 'auto')
+    const legacy = JSON.parse(JSON.stringify({ ...state, status: 'deciding', waiting: true, decisionTokens: 42 }))
+    const restored = new Session(legacy, null, async () => {})
+    expect(restored.snapshot()).toMatchObject({ status: 'interrupted', waiting: false, decisionTokens: 42 })
+    expect(restored.snapshot().entries.at(-1)?.text).toContain('不会自动重发')
+    await restored.close()
+    expect(() => session.stop(randomUUID())).toThrow('STALE_REVISION')
+    session.stop(id)
+    expect(state.status).toBe('interrupted')
+    expect(state.threadId).toBeUndefined()
+    await session.send('approval', randomUUID(), state.revision, [], 'auto')
+    await session.close()
+    expect(state.status).toBe('interrupted')
+    expect(state.threadId).toBeUndefined()
+  } finally {
+    await close()
+  }
+})

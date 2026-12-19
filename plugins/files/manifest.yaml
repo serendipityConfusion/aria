@@ -1,0 +1,20 @@
+schemaVersion: 1
+id: files
+version: "1.0.0"
+skills:
+  - id: files.lookup
+    name: 文件检索
+    description: 在已绑定目录中按相对路径、扩展名或文本内容查找普通文件，可单独读取选定的文本文件
+    instructions: skills/lookup.md
+    keywords: [检索文件, 搜索文件, 查找文件, 文件名, 列出文件, 文件列表, 目录下, 目录里, 目录中, 查找目录, 搜索目录, 检索目录, 读取文件, 总结文件]
+    examples: ["列出目录下的文件", "搜索包含退款的文件", "查找 PDF 文件", "读取文件 src/main.ts"]
+    tools: [files.search, files.read]
+tools:
+  - id: files.search
+    target: device
+    effect: read
+    permission: file.search
+  - id: files.read
+    target: device
+    effect: read
+    permission: file.read

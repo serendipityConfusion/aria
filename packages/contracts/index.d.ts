@@ -1,0 +1,628 @@
+export type Principal = { userId: string; assistantId: string }
+export type ChatMessage = { seq: number; role: 'user' | 'assistant'; content: string; time: string }
+export type TimelineEvent = {
+  seq: number
+  type: string
+  stepId?: string
+  taskId?: string
+  time: string
+  data: Readonly<Record<string, unknown>>
+}
+export type ConversationItem = { conversationId: string; title: string; updated?: number }
+export type AnswerPreview = { taskId: string; stepId: string; messageSeq: number; text: string }
+export type ConversationModel = {
+  reasoningEffort?: ReasoningEffort
+  id: string | null
+  name: string
+  model: string
+  profile: string
+  destination: string
+  destinations: string[]
+  modelRouteId: string
+  deviceAllowed: boolean
+}
+// The client owns the endpoint, model name, credentials and any display labels.
+export type LocalModelBudget = Pick<ModelDraft, 'format' | 'contextWindow' | 'maxOutputTokens'>
+export type LocalModelNotice = { requestId: string; routeId: string; cancelled?: true }
+export type LocalModelChunk = {
+  ticket: string
+  seq: number
+  data: string
+  done: boolean
+  status: number
+  stream: boolean
+}
+export type ConversationModelChange = {
+  local?: LocalModelBudget
+  id: string | null
+  confirm: true
+  revision: number
+  modelRouteId: string
+}
+export type DirectoryRef = { path: string; identity: string }
+export type DirectoryQuery = { rootId: string; revision: number; path: string; after?: string; forConversation?: true }
+export type DirectoryPage = { names: string[]; more: boolean; identity: string }
+export type DirectoryTarget = DirectoryRef & { rootId: string }
+export type FileScopeChange = {
+  // Explicit consent to enable only the current assistant's files plugin with this grant.
+  enableFilePlugin?: true
+  // Only on creation, when the directory is selected before the first message.
+  model?: ConversationModelChange
+  version: number
+  revision: number
+  confirm: true
+  forConversation?: true
+  directory: DirectoryTarget | null
+  additional?: DirectoryTarget[]
+}
+export type ConversationFiles = {
+  version: number
+  state: 'selected' | 'disabled' | 'revoked'
+  directories?: (DirectoryTarget & { alias: string })[]
+  root?: RootInfo
+  path?: string
+}
+export type ChatSnapshot = {
+  fileScope?: ConversationFiles
+  conversationModel?: ConversationModel
+  messages: readonly ChatMessage[]
+  events: readonly TimelineEvent[]
+  lastEventSeq: number
+  task: null | {
+    taskId: string
+    stepId?: string
+    retryAvailable: boolean
+    write?: WriteCard
+    permission?: PermissionCard
+    fileChoices?: FileChoices
+    status:
+      | 'running'
+      | 'waiting_confirmation'
+      | 'reconciling'
+      | 'waiting_permission'
+      | 'waiting_device'
+      | 'waiting_input'
+      | 'completed'
+      | 'cancelled'
+      | 'failed'
+    mode: 'unselected' | 'general' | 'skill'
+    skill: { id: string; version: string } | null
+  }
+}
+export type AuthMode = 'local' | 'passkey'
+export type RuntimeSettings = {
+  configurationId: string
+  plugins: string[]
+  destination: string
+  proxied: boolean
+  contextWindow: number
+  maxOutputTokens: number
+  compact: {
+    separate?: boolean
+    profile: string
+    destination: string
+    proxied: boolean
+    model: string
+    triggerRatio: number
+    keepRecentTurns: number
+    maxSummaryTokens: number
+  }
+  tools: {
+    id: string
+    bound: boolean
+    executionTimeoutMs: number
+    dispatchTimeoutMs: number
+    maxRetries: number
+    egress: string[]
+  }[]
+}
+export type SessionInfo = {
+  reasoningEffort?: ReasoningEffort
+  modelRouteId?: string
+  settings?: RuntimeSettings
+  authMode: AuthMode | 'account'
+  authenticated: boolean
+  registered: boolean
+  csrf: string
+  profile: string
+  model: string
+}
+export type Submission = { taskId: string | null; messageSeq: number | null }
+export type ModelAttempt = {
+  reasoningEffort?: ReasoningEffort
+  startedAt: string
+  errorCode: string | null
+  stepId: string | null
+  profileId: string
+  model: string
+  purpose: string
+  status: string
+  attempt: number
+  messageSeqs: number[]
+  toolVersions: string[]
+  resultRefs: { callId: string; attempt: number }[]
+  destination: string
+  action: string | null
+  durationMs: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+}
+export type ToolAttempt = {
+  attempt: number
+  startedAt: string
+  durationMs: number | null
+  code: string | null
+  phase: 'dispatch' | 'execution' | null
+}
+
+export type ToolCallDetail = {
+  selected?: { line?: number }
+  callId: string
+  toolId: string
+  skillId: string
+  version: string
+  target: 'server' | 'device'
+  status: 'pending' | 'running' | 'retrying' | 'succeeded' | 'failed' | 'cancelled'
+  code: string | null
+  policyRevision: number
+  policy: { maxRetries: number; dispatchTimeoutMs: number; executionTimeoutMs: number }
+  params: Record<string, string | number> | null
+  result: Record<string, string | number | boolean> | null
+  attempts: ToolAttempt[]
+}
+
+export type CalendarEvidence = {
+  permissionsEnabled: boolean
+  grantId?: string
+  deviceId: string
+  calendarId: string
+  revision: number
+  confirmationRef?: string
+  receiptRef?: string
+  durationMs?: number
+}
+export type AuditItem = {
+  evidence?: CalendarEvidence | null
+  time: string
+  taskId: string
+  callId: string
+  toolId: string
+  version: string
+  attempt: number
+  policyRevision: number
+  event: string
+  code: string
+}
+
+export type PermissionChoice = 'once' | 'task' | 'always' | 'deny'
+export type ReportFilter = { allowUndated?: true; keyword: string; week: number; year: number }
+export type FileFilter = {
+  extension: string
+  keyword: string
+  mode: 'name' | 'any' | 'count' | 'list' | 'stat'
+  path?: string
+  after?: string
+}
+export type FileCandidate = {
+  kind?: 'file' | 'directory'
+  path: string
+  modified: number
+  size?: number
+  line?: number
+}
+export type FileChoices = {
+  toolId: 'files.search' | 'reports.search'
+  canRead: boolean
+  callId: string
+  files: (FileCandidate & { pathOnly?: true })[]
+  truncated: boolean
+  unmatched: boolean
+}
+export type PermissionAction = {
+  actionId: string
+  requestId: string
+  revision: number
+  choice: PermissionChoice
+  writeDigest?: string
+}
+export type FileWritePreview = { mode: 'create' | 'replace' | 'append'; before: string | null; after: string }
+export type PermissionCard = {
+  writeDigest?: string
+  scriptPreview?: { path: string; source: string; version: string }
+  scriptRequest?: boolean
+  scriptFiles?: string[]
+  writePreview?: FileWritePreview
+  operationId?: string
+  onceOnly?: boolean
+  arguments?: string
+  requestId: string
+  revision: number
+  policyRevision: number
+  callId: string
+  toolId: string
+  expiresAt: number
+  purpose: string
+  resource: string
+  relativePath?: string
+  destination: string
+}
+export type DeviceChange =
+  | { kind: 'confirm'; fingerprint: string }
+  | { kind: 'revoke'; deviceId: string; revision: number }
+  | { kind: 'permissions'; enabled: boolean; revision: number }
+  | { kind: 'bindCalendar' | 'unbindCalendar'; calendarId: string; revision: number }
+  | { kind: 'bind' | 'unbind'; rootId: string; revision: number }
+  | { kind: 'revokeGrant'; grantId: string; revision: number }
+export type RootInfo = { id: string; alias: string }
+export type DeviceSetupReason =
+  | 'CALENDAR_UNBOUND'
+  | 'DEVICE_NOT_PAIRED'
+  | 'ROOT_NOT_SELECTED'
+  | 'ROOT_NOT_BOUND'
+  | 'DIRECTORY_REQUIRED'
+  | 'DEVICE_TOOL_UNBOUND'
+  | 'SEARCH_UNBOUND'
+  | 'FILES_UNBOUND'
+export type SecurityEntry = {
+  event: string
+  time: string
+  revision: number
+  assistantId: string | null
+  reference: string | null
+}
+export type DeviceStatus = {
+  filePluginDisabled: boolean
+  roots: (RootInfo & { bound: boolean })[]
+  directoriesSupported: boolean
+  conversationDirectoriesSupported: boolean
+  multipleDirectoriesSupported: boolean
+  calendar: RootInfo | null
+  calendarEnabled: boolean
+  calendarBound: boolean
+  calendarSupported: boolean
+  fileSearchEnabled: boolean
+  fileReadEnabled: boolean
+  filesSupported: boolean
+  reportReadEnabled: boolean
+  searchEnabled: boolean
+  searchSupported: boolean
+  enabled: boolean
+  bound: boolean
+  available: boolean
+  destination: string
+  revision: number
+  device: null | { id: string; name: string; fingerprint: string; online: boolean; root: RootInfo | null }
+  pending: null | { fingerprint: string; name: string; expiresAt: number }
+  grants: { grantId: string; assistantId: string; toolId: string; resource: string; choice: PermissionChoice }[]
+  history: SecurityEntry[]
+}
+
+export type WriteAction = {
+  actionId: string
+  callId: string
+  revision: number
+  choice: 'confirm' | 'cancel' | 'edit' | 'reconcile' | 'succeeded' | 'not_executed'
+  receiptId?: string
+}
+export type WriteCard = {
+  callId: string
+  revision: number
+  policyRevision: number
+  expiresAt: number
+  manualAfter: number
+  device: string
+  calendar: string
+  title: string
+  start: number
+  end: number
+  phase: 'prepared' | 'confirmed' | 'dispatching' | 'reconciling'
+}
+
+export type PluginChange = { id: string; enabled: boolean; revision: number }
+export type PluginPanel = {
+  assistantId: string
+  revision: number
+  plugins: {
+    id: string
+    version: string
+    enabled: boolean
+    name?: string
+    description?: string
+    kind?: 'conversation'
+    skills: { id: string; name: string; description: string }[]
+    tools: (RuntimeSettings['tools'][number] & {
+      enabled: boolean
+      target: 'server' | 'device'
+      effect: 'read' | 'write'
+      description: string
+      permissionReason: string
+    })[]
+  }[]
+  history: SecurityEntry[]
+}
+
+export type ModelFormat = 'openai' | 'openai-responses' | 'anthropic' | 'codex'
+export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type ModelDraft = {
+  reasoningEffort?: ReasoningEffort
+  id?: string
+  name: string
+  format: ModelFormat
+  baseUrl: string
+  model: string
+  contextWindow: number
+  maxOutputTokens: number
+  anthropicVersion?: string
+  proxy: string
+  apiKey?: string
+  proxyAuth?: string | null
+}
+export type ModelEntry = Omit<ModelDraft, 'apiKey' | 'proxyAuth' | 'id' | 'format'> & {
+  id: string
+  format: string
+  source: 'server' | 'saved'
+  hasApiKey: boolean
+  hasProxyAuth: boolean
+  inUse: boolean
+  conversationCount: number
+  usage: { scope: string; main: boolean; compact: boolean }[]
+}
+export type ModelRoute = { main: string | null; compact: string | null }
+export type ModelPanel = {
+  localModels: boolean
+  revision: number
+  profiles: (ModelEntry & { modelRouteId?: string })[]
+  environment: { main: string; compact: string }
+  defaults: ModelRoute
+  assistant: ModelRoute
+  effective: { main: string; compact: string }
+  allowedOrigins: string[]
+  allowedProxies: string[]
+  history: SecurityEntry[]
+}
+export type ModelChange = { revision: number } & (
+  | { kind: 'save'; profile: ModelDraft; confirm: true }
+  | { kind: 'delete'; id: string; confirm: true; replacementId?: string }
+  | ({ kind: 'default' | 'assistant'; confirm: true } & ModelRoute)
+)
+
+export type Workspace = { id: string; origin: string; username: string }
+export type WorkspaceStatus = { remote: Workspace | null; damaged?: boolean }
+export type WorkspaceRequest = {
+  method: 'GET' | 'POST' | 'DELETE'
+  url: string
+  assistant: string
+  body?: unknown
+  modelRouteId?: string
+  fileVersion?: number
+}
+
+export type ModelTemplate = {
+  schemaVersion: 1
+  id: string
+  version: string
+  name: string
+  format: ModelFormat
+  baseUrl?: string
+  candidates: { name: string; contextWindow: number; maxOutputTokens: number }[]
+}
+export type RegistryRelease = {
+  kind: 'model-template' | 'plugin'
+  id: string
+  version: string
+  digest: string
+  bytes: number
+  name: string
+  description: string
+  publishedAt: string
+  withdrawn?: string
+}
+export type CodexInfo = {
+  name: string
+  implicit: boolean
+  scripts: string[]
+  executable?: string[]
+  references: string[]
+  externalTools: boolean
+}
+export type CodexPackage = {
+  sources?: { path: string; text: string }[]
+  kind: 'codex-skill'
+  files: { path: string; text: string }[]
+  scripts: string[]
+}
+export type LocalPluginPreview = {
+  codex?: CodexInfo
+  id: string
+  version: string
+  name: string
+  digest: string
+  bytes: number
+  tools: {
+    id: string
+    description: string
+    implementation: { kind: 'script' | 'codex'; path: string; source: string } | { kind: 'https'; url: string }
+  }[]
+  skills: {
+    id: string
+    name: string
+    description: string
+    instructions: string
+    keywords: readonly string[]
+    toolIds: readonly string[]
+  }[]
+}
+export type RegistryPanel = {
+  damaged?: boolean
+  source: { origin: string; publicKey: string; revision: number; checkedAt: string } | null
+  releases: RegistryRelease[]
+  installed: (RegistryRelease & {
+    active: boolean
+    origin: string
+    local?: true
+    tools?: string[]
+    codex?: CodexInfo
+  })[]
+}
+export type RegistryAction =
+  | { kind: 'connect'; origin: string; publicKey: string }
+  | { kind: 'refresh' | 'disconnect' }
+  | { kind: 'download' | 'enable' | 'disable'; digest: string }
+export type RegistryResult = { panel: RegistryPanel; template?: ModelTemplate }
+
+// Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
+export type CodexProject = { grant: string; path: string }
+export type CodexEntry = {
+  id: string
+  kind: 'user' | 'answer' | 'command' | 'file' | 'plan' | 'diff' | 'notice' | 'tool' | 'commentary' | 'approval'
+  title: string
+  text: string
+  status?: string
+  agent?: string
+}
+export type CodexApproval = {
+  extension?: 'install' | 'app' | 'check' | 'inspect' | 'oauth' | 'waiting'
+  reason?: string
+  key: string
+  agent?: string
+  title: string
+  detail: string
+  questions?: { label: string; options: string[]; optional?: boolean; choice?: boolean }[]
+}
+export type CodexMode = 'auto' | 'chat' | 'plan' | 'execute'
+export type CodexSummary = {
+  scratch?: boolean
+  mode?: CodexMode
+  id: string
+  title: string
+  path: string
+  status: 'idle' | 'starting' | 'running' | 'stopping' | 'interrupted' | 'failed' | 'completed'
+  updated: number
+  waiting: boolean
+}
+export type CodexProfile = 'local' | 'aria'
+/** Reference to a locally saved Responses destination. Never includes authentication. */
+export type CodexGateway = {
+  id: string
+  name: string
+  baseUrl: string
+  model: string
+  effort: string
+  format: 'openai' | 'openai-responses' | 'codex'
+}
+export type CodexSettings = {
+  gateway?: CodexGateway
+  model: string
+  effort: string
+  disabled: string[]
+  permissions?: 'read-only' | 'on-request'
+}
+export type CodexNative = {
+  features: { name: string; enabled: boolean }[]
+  plugins: { name: string; enabled: boolean }[]
+  apps: { name: string; enabled: boolean; callable: boolean }[]
+  hooks: { event: string; type: string; enabled: boolean; trust: string; plugin: string }[]
+  warnings: string[]
+}
+export type CodexPlugin = {
+  id: string
+  key: string
+  name: string
+  marketplace: string
+  version: string
+  summary: string
+  installed: boolean
+  enabled: boolean
+  available: boolean
+}
+export type CodexMarketplace = { plugins: CodexPlugin[]; partial: boolean }
+export type CodexPluginPreview = {
+  plugin: CodexPlugin
+  confirmation: string
+  source: string
+  description: string
+  skills: string[]
+  hooks: string[]
+  servers: string[]
+  apps: string[]
+  tasks: number
+}
+export type CodexApp = {
+  key: string
+  name: string
+  origin: string
+  state: 'connected' | 'disabled' | 'unavailable' | 'connect' | 'unknown'
+}
+export type CodexInstall = { apps: CodexApp[]; enabled: boolean | null }
+export type CodexConnections = { apps: CodexApp[]; partial: boolean }
+export type CodexConsent = { key: string; origin: string; name: string }
+export type AgentSkill = { id: string; name: string; scope: string; description: string }
+export type AgentModel = { id: string; label: string; efforts: string[]; defaultEffort: string; ultraEffort?: string }
+export type AgentServer = { name: string; enabled: boolean }
+export type AgentServerStatus = {
+  name: string
+  status: string
+  auth: string
+  tools: string[]
+  oauth?: { key: string; origin: string }
+}
+export type CodexResources = {
+  gateways?: CodexGateway[]
+  account: { type: string; email: string; plan: string } | null
+  provider: string
+  defaultModel: string
+  defaultEffort: string
+  models: AgentModel[]
+  skills: AgentSkill[]
+  servers: AgentServer[]
+  warnings: string[]
+}
+export type CodexModelDisplay = { model: string; effortPreset: string; effectiveEffort: string }
+export type CodexSnapshot = CodexSummary & {
+  deviceTools?: boolean
+  fileScope?: ConversationFiles
+  devicePermission?: PermissionCard
+  calendar?: WriteCard
+  canResume?: boolean
+  canSteer?: boolean
+  /** Legacy usage from versions with a separate intent request. */
+  decisionTokens?: number
+  usage?: { input: number; output: number; cached: number; reasoning: number; total: number }
+  profile?: CodexProfile
+  settings?: CodexSettings
+  /** Resolved native preset, including an inherited choice. Omitted in older conversations. */
+  effortPreset?: string
+  /** Responses effort for display only. Never use it to replace a Codex preset. */
+  effectiveEffort?: string
+  runId: string
+  model: string
+  revision: number
+  entries: CodexEntry[]
+  approvals: CodexApproval[]
+  truncated: boolean
+}
+
+export type PersonalKind = 'profile' | 'preference' | 'memory' | 'knowledge' | 'todo'
+export type MemoryPolicy = { enabled: boolean; version: string | null }
+export type PersonalSelection = PersonalRef[] | { automatic: string; items: PersonalRef[] }
+export type PersonalSource = {
+  user?: boolean
+  engine: 'codex' | 'chat'
+  conversation: string
+  message: string
+  title: string
+}
+export type PersonalRef = { id: string; version: string }
+export type PersonalDraft = { kind: PersonalKind; text: string; pinned: boolean }
+export type PersonalItem = PersonalRef &
+  PersonalDraft & {
+    automatic?: boolean
+    created: number
+    updated: number
+    source?: PersonalSource
+    done: boolean
+  }
+export type PersonalChange =
+  | { action: 'save'; entry: PersonalDraft; source?: PersonalSource }
+  | ({ action: 'save'; entry: PersonalDraft } & PersonalRef)
+  | ({ action: 'toggle' | 'delete' } & PersonalRef)

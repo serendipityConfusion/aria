@@ -1,0 +1,19 @@
+{
+  "description": "读取一个已选目录下的 UTF-8 Markdown 文件，最大 64 KiB",
+  "permissionReason": "读取你指定的周报文件，用于生成摘要",
+  "inputSchema": {
+    "type": "object",
+    "required": ["rootId", "relativePath"],
+    "additionalProperties": false,
+    "properties": {
+      "rootId": { "type": "string", "minLength": 1, "maxLength": 64 },
+      "relativePath": { "type": "string", "maxLength": 512, "pattern": "^.+\\.md$" }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["text"],
+    "additionalProperties": false,
+    "properties": { "text": { "type": "string", "maxLength": 65536 } }
+  }
+}

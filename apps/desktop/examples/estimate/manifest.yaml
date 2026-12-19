@@ -1,0 +1,22 @@
+schemaVersion: 1
+id: estimate
+version: "1.2.0"
+skills:
+  - id: estimate.cost
+    name: 工时估价
+    description: 按工时和每小时单价计算费用
+    instructions: skills/cost.md
+    keywords: [工时估价, 计算工时费]
+    tools: [estimate.multiply]
+  - id: estimate.time
+    name: 核对交付时间
+    description: 查询交付城市的当前时间
+    instructions: skills/time.md
+    keywords: [核对交付时间]
+    tools: [clock.now]
+tools:
+  - id: estimate.multiply
+    target: server
+    permission: estimate.multiply
+    effect: read
+    egress: { kind: none }

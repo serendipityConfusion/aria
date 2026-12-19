@@ -1,0 +1,20 @@
+{
+  "name": "@aria/desktop",
+  "private": true,
+  "version": "0.2.28",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aria/assistant-core": "workspace:*",
+    "@aria/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.4.0",
+    "typescript": "~5.8.3",
+    "vitest": "^5.1.2"
+  }
+}

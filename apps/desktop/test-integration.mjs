@@ -1,0 +1,28 @@
+// 启动真实设备协议与临时服务端，绕过 GUI、用户钥匙串和已有数据目录。
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
+const cwd = fileURLToPath(new URL('./src-tauri/', import.meta.url))
+const output = execFileSync('cargo', ['test', '--locked', '--no-run', '--message-format=json'], {
+  cwd,
+  encoding: 'utf8',
+  stdio: ['ignore', 'pipe', 'inherit'],
+  maxBuffer: 32 * 1024 * 1024,
+})
+const executable = output
+  .trim()
+  .split('\n')
+  .map((line) => JSON.parse(line))
+  .find(
+    (entry) =>
+      entry.reason === 'compiler-artifact' &&
+      entry.target.name === 'aria-desktop' &&
+      entry.profile.test &&
+      entry.executable,
+  )?.executable
+if (!executable) throw Error('DESKTOP_TEST_BINARY_NOT_FOUND')
+const run = (args) =>
+  execFileSync('pnpm', args, { stdio: 'inherit', env: { ...process.env, ARIA_TEST_DESKTOP_BINARY: executable } })
+run(['--filter', '@aria/server', 'exec', 'vitest', 'run', 'src/composition/desktop.test.ts'])
+run(['build'])
+run(['exec', 'playwright', 'test', 'e2e/devices.spec.ts', 'e2e/desktop-ui.spec.ts'])

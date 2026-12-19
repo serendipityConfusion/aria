@@ -1,0 +1,529 @@
+import type { CodexTurnExtension } from './turn-extension.js'
+import type { Runtime } from '@aria/assistant-core'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { mkdir, realpath, lstat, rmdir } from 'node:fs/promises'
+import type { Database } from '@aria/assistant-core/platform/db'
+import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
+import type { CodexModelDisplay, CodexProfile, CodexSummary, WorkspaceRequest } from '@aria/contracts'
+import { McpAuthorization } from './oauth.js'
+import { AccountChange } from './account.js'
+import { effectiveSettings, modelDisplay, type TextSkills } from './resources.js'
+import { CodexRpc, type NativeCodex } from './rpc.js'
+import type { Gateways } from './gateway.js'
+import { active, identity, Session, summary, type Saved } from './session.js'
+
+const uuid = (s: unknown): s is string =>
+  typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
+type Row = { id: string; metadata: Record<string, unknown>; payload: Record<string, unknown> }
+// An unlinked scratch conversation is private to the composer until its first send.
+const draft = (s: Saved) => s.scratch && !s.threadId && !s.lastMessageId && s.status === 'idle'
+type Grant = { grant: string; path: string; identity: string; expires: number }
+
+export class CodexHost {
+  private previews = new Map<string, { client: CodexRpc; result: Promise<CodexModelDisplay> }>()
+  private grants = new Map<string, Grant>()
+  private sessions = new Map<string, Session>()
+  private closed = false
+  private pending = new Set<Session>()
+  private changing = new Set<CodexProfile>()
+  private oauth = new Map<CodexProfile, McpAuthorization>()
+  private account?: AccountChange | undefined
+  constructor(
+    private db: Database,
+    private key: Buffer,
+    private native: NativeCodex | null,
+    private check: () => void,
+    private directory: string,
+    private textSkills: (assistant: string) => ReturnType<TextSkills>,
+    private gateways: Gateways,
+    private tools: Runtime['codexTools'],
+  ) {}
+  private deviceFactory(assistant: string, state: Saved) {
+    return () =>
+      this.tools(assistant, state.id, (state.profile ?? 'local') + ':' + (state.settings?.gateway?.id ?? 'native'))
+  }
+  async init() {
+    await this.db
+      .sql()
+      .query(
+        'CREATE TABLE IF NOT EXISTS desktop_codex (id text PRIMARY KEY, assistant text NOT NULL, metadata jsonb NOT NULL, payload jsonb NOT NULL)',
+      )
+  }
+  private async save(assistant: string, s: Saved) {
+    if (draft(s)) return
+    const scope = assistant + ':' + s.id
+    await this.db
+      .sql()
+      .query(
+        'INSERT INTO desktop_codex VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata,payload=excluded.payload WHERE desktop_codex.assistant=excluded.assistant',
+        [
+          s.id,
+          assistant,
+          JSON.stringify(protect(this.key, scope + ':meta', JSON.stringify(summary(s)))),
+          JSON.stringify(protect(this.key, scope, JSON.stringify(s))),
+        ],
+      )
+  }
+  private async list(assistant: string) {
+    const { rows } = await this.db
+      .sql()
+      .query<Row>('SELECT id,metadata FROM desktop_codex WHERE assistant=$1', [assistant])
+    const items = rows.map((row) => {
+      const key = assistant + ':' + row.id
+      const live = this.sessions.get(key)
+      if (live) return summary(live.state)
+      const item: CodexSummary = JSON.parse(unprotect(this.key, key + ':meta', row.metadata))
+      if (active(item.status)) {
+        item.status = 'interrupted'
+        item.waiting = false
+      }
+      return item
+    })
+    // The first turn can still be starting while its thread mapping is being saved.
+    const listed = new Set(items.map((item) => item.id))
+    for (const [key, session] of this.sessions) {
+      if (key.startsWith(assistant + ':') && !listed.has(session.state.id) && !draft(session.state))
+        items.push(summary(session.state))
+    }
+    return items.sort((a, b) => b.updated - a.updated)
+  }
+  private async takeGrant(assistant: string, body: Record<string, unknown>) {
+    const g = this.grants.get(assistant)
+    if (!g || body.confirm !== true || body.grant !== g.grant || g.expires < Date.now()) throw Error('CODEX_PROJECT')
+    this.grants.delete(assistant)
+    if ((await identity(g.path)) !== g.identity) throw Error('ROOT_CHANGED')
+    this.check()
+    return g
+  }
+  private async workspaceRoot() {
+    const parent = join(await realpath(this.directory), 'workspaces')
+    await mkdir(parent, { recursive: true, mode: 0o700 })
+    if ((await realpath(parent)) !== parent) throw Error('ROOT_CHANGED')
+    return parent
+  }
+  private async scratch(id: string) {
+    const path = join(await this.workspaceRoot(), id)
+    await mkdir(path, { mode: 0o700 })
+    return { path, identity: await identity(path) }
+  }
+  // A scratch workspace can contain user work. Never recursively remove it.
+  private async release(state: Saved) {
+    if (!state.scratch || state.path !== join(await realpath(this.directory), 'workspaces', state.id)) return
+    if ((await identity(state.path).catch(() => null)) === state.identity) await rmdir(state.path).catch(() => {})
+  }
+  private async profile(profile: Saved['profile']) {
+    if (!this.native || profile !== 'aria') return this.native
+    const codexHome = join(await realpath(this.directory), 'codex-agent')
+    await mkdir(codexHome, { recursive: true, mode: 0o700 })
+    const dir = await lstat(codexHome)
+    if (
+      !dir.isDirectory() ||
+      dir.mode & 0o077 ||
+      codexHome === (await realpath(this.native.codexHome).catch(() => this.native!.codexHome))
+    )
+      throw Error('CODEX_ACCOUNT')
+    return { ...this.native, codexHome }
+  }
+  // A preview must not reserve the session or delay a send. Share only concurrent
+  // reads, never a stale result from another project or CODEX_HOME.
+  private async defaults(profile: CodexProfile, state?: Saved) {
+    const native = await this.profile(profile)
+    if (!native) throw Error('CODEX_MISSING')
+    const cwd = state?.path ?? (await this.workspaceRoot())
+    if (state && (await identity(cwd)) !== state.identity) throw Error('ROOT_CHANGED')
+    this.check()
+    if (this.closed) throw Error('CODEX_OFFLINE')
+    if (this.changing.has(profile) || (profile === 'aria' && this.account)) throw Error('CODEX_BUSY')
+    const settings = state?.settings ?? { model: '', effort: '', disabled: [] }
+    const key = JSON.stringify([profile, cwd, settings.model, settings.effort])
+    const current = this.previews.get(key)
+    if (current) return current.result
+    if (this.previews.size >= 4) throw Error('CODEX_BUSY')
+    const client: CodexRpc = new CodexRpc(
+      native,
+      cwd,
+      ({ id }) => {
+        if (id !== undefined) client.unsupported(id)
+      },
+      () => {},
+      'plan',
+    )
+    const timeout = setTimeout(() => void client.close(), 5000)
+    const result = client
+      .initialize()
+      .then(() => effectiveSettings(client, cwd, settings))
+      .then(({ model, effort }) => modelDisplay(native, model, effort))
+      .finally(async () => {
+        clearTimeout(timeout)
+        this.previews.delete(key)
+        await client.close()
+      })
+    this.previews.set(key, { client, result })
+    return result
+  }
+  private async load(assistant: string, id: string) {
+    const key = assistant + ':' + id
+    const cached = this.sessions.get(key)
+    if (cached) return cached
+    const { rows } = await this.db
+      .sql()
+      .query<Row>('SELECT payload FROM desktop_codex WHERE id=$1 AND assistant=$2', [id, assistant])
+    if (!rows[0] || this.closed) throw Error('NOT_FOUND')
+    const state: Saved = JSON.parse(unprotect(this.key, key, rows[0].payload))
+    const native = await this.profile(state.profile)
+    const session =
+      this.sessions.get(key) ??
+      new Session(
+        state,
+        native,
+        (s) => this.save(assistant, s),
+        () => this.textSkills(assistant),
+        (owner, work) => this.exclusive(owner, work, true),
+        this.gateways,
+        this.deviceFactory(assistant, state),
+      )
+    return this.remember(key, session)
+  }
+  private remember(key: string, session: Session) {
+    // Only cache a small number of inactive transcripts. In-flight requests and unsaved state stay live.
+    if (this.sessions.size >= 12) {
+      for (const [old, other] of this.sessions) {
+        if (
+          old !== key &&
+          !draft(other.state) &&
+          !this.pending.has(other) &&
+          !other.extensions.hasGrant &&
+          this.oauth.get(other.state.profile ?? 'local')?.owner !== other.state.id &&
+          other.disposable
+        )
+          this.sessions.delete(old)
+        if (this.sessions.size < 12) break
+      }
+    }
+    this.sessions.set(key, session)
+    return session
+  }
+  // Profile changes affect every conversation using this CODEX_HOME, across both assistants.
+  private async exclusive<T>(session: Session, task: () => Promise<T>, inTurn = false) {
+    const profile = session.state.profile ?? 'local'
+    const peers = [...this.sessions.values()].filter((s) => (s.state.profile ?? 'local') === profile)
+    if (
+      this.changing.has(profile) ||
+      this.oauth.has(profile) ||
+      (profile === 'aria' && this.account) ||
+      peers.some((s) => (s === session ? !inTurn && s.busy : s.busy || this.pending.has(s)))
+    )
+      throw Error('CODEX_BUSY')
+    this.changing.add(profile)
+    try {
+      await Promise.all(peers.filter((s) => !inTurn || s !== session).map((s) => s.resetClient()))
+      this.check()
+      if (this.closed) throw Error('CODEX_OFFLINE')
+      return await task()
+    } finally {
+      this.changing.delete(profile)
+    }
+  }
+  beforeSwitch() {
+    if (
+      this.changing.size ||
+      this.oauth.size ||
+      this.account ||
+      this.pending.size ||
+      [...this.sessions.values()].some((s) => s.busy)
+    )
+      throw Error('CODEX_BUSY')
+    for (const { client } of this.previews.values()) void client.close()
+    this.grants.clear()
+    for (const s of this.sessions.values()) s.extensions.reset()
+  }
+  async request(input: WorkspaceRequest, project?: string, extension?: CodexTurnExtension) {
+    const { method, url, assistant } = input
+    const b = (input.body ?? {}) as Record<string, unknown>
+    if (this.closed) throw Error('CODEX_OFFLINE')
+    if (method === 'GET' && url === 'agent/list') return { available: !!this.native, items: await this.list(assistant) }
+    if (method !== 'POST') throw Error('INVALID_MESSAGE')
+    if (url === 'agent/defaults') {
+      if (b.path !== undefined) throw Error('INVALID_MESSAGE')
+      if (b.id === undefined) {
+        if (b.profile !== 'aria' && b.profile !== 'local') throw Error('INVALID_MESSAGE')
+        return this.defaults(b.profile)
+      }
+      if (!uuid(b.id) || b.profile !== undefined) throw Error('INVALID_MESSAGE')
+      const { state } = await this.load(assistant, b.id)
+      if (state.settings?.gateway) throw Error('INVALID_MESSAGE')
+      return this.defaults(state.profile ?? 'local', state)
+    }
+    if (url === 'agent/project') {
+      if (!this.native) throw Error('CODEX_MISSING')
+      if (!project) throw Error('FORBIDDEN')
+      const path = await realpath(project)
+      const data = await realpath(this.directory)
+      const isolatedHome = join(data, 'codex-agent')
+      if (
+        path === '/' ||
+        path === this.native.home ||
+        path === this.native.codexHome ||
+        path === data ||
+        path === isolatedHome ||
+        path.startsWith(isolatedHome + '/') ||
+        path === join(data, 'workspaces') ||
+        path.startsWith(join(data, 'workspaces') + '/')
+      )
+        throw Error('CODEX_PROJECT')
+      const grant = randomUUID()
+      const stamp = await identity(path)
+      this.check()
+      this.grants.set(assistant, { grant, path, identity: stamp, expires: Date.now() + 600000 })
+      return { grant, path }
+    }
+    if (url === 'agent/create') {
+      if (!this.native) throw Error('CODEX_MISSING')
+      if (b.profile !== undefined && b.profile !== 'aria' && b.profile !== 'local') throw Error('INVALID_MESSAGE')
+      const scratch = b.workspace === 'scratch'
+      if (
+        b.path !== undefined ||
+        (b.workspace !== undefined && !scratch) ||
+        (scratch && (b.grant !== undefined || b.initialMode !== undefined)) ||
+        (b.initialMode !== undefined && b.initialMode !== 'plan' && b.initialMode !== 'execute')
+      )
+        throw Error('INVALID_MESSAGE')
+      const native = await this.profile(b.profile ?? 'local')
+      this.check()
+      const id = randomUUID()
+      const g = scratch ? await this.scratch(id) : await this.takeGrant(assistant, b)
+      const state: Saved = {
+        id,
+        scratch,
+        mode: b.initialMode ?? 'auto',
+        path: g.path,
+        profile: b.profile ?? 'local',
+        identity: g.identity,
+        title: '新对话',
+        updated: Date.now(),
+        model: '',
+        entries: [],
+        revision: 0,
+        status: 'idle',
+        waiting: false,
+        truncated: false,
+      }
+      try {
+        this.check()
+        if (this.closed) throw Error('CODEX_OFFLINE')
+        if (scratch) {
+          const session = new Session(
+            state,
+            native,
+            (s) => this.save(assistant, s),
+            () => this.textSkills(assistant),
+            (owner, work) => this.exclusive(owner, work, true),
+            this.gateways,
+            this.deviceFactory(assistant, state),
+          )
+          this.remember(assistant + ':' + id, session)
+          return session.snapshot()
+        }
+        await this.save(assistant, state)
+        return summary(state)
+      } catch (e) {
+        await this.release(state)
+        throw e
+      }
+    }
+    if (!uuid(b.id)) throw Error('INVALID_MESSAGE')
+    const session = await this.load(assistant, b.id)
+    this.check()
+    if (this.closed || this.sessions.get(assistant + ':' + b.id) !== session) throw Error('NOT_FOUND')
+    if (url === 'agent/poll') return session.poll(b.revision)
+    const profile = session.state.profile ?? 'local'
+    const isolated = profile === 'aria'
+    const oauth = this.oauth.get(profile)
+    if (url === 'agent/authorize' || url === 'agent/cancelOAuth') {
+      if (oauth?.owner !== b.id || !oauth.matches(b.key)) throw Error('CODEX_OAUTH')
+      if (url === 'agent/cancelOAuth') await oauth.close()
+      else {
+        if (b.confirm !== true) throw Error('FORBIDDEN')
+        await oauth.authorize()
+      }
+      return null
+    }
+    if (url === 'agent/cancelLogin') {
+      if (this.account?.owner !== b.id) throw Error('STALE_REVISION')
+      this.account.cancel()
+      return null
+    }
+    const control = session.busy && ['agent/stop', 'agent/decide', 'agent/permission', 'agent/calendar'].includes(url)
+    if (oauth || (this.changing.has(profile) && !control) || this.pending.has(session) || (isolated && this.account))
+      throw Error('CODEX_BUSY')
+    this.pending.add(session)
+    try {
+      const gateway = session.state.settings?.gateway
+      if (gateway && ['agent/send', 'agent/review', 'agent/compact', 'agent/fork'].includes(url)) {
+        await this.gateways.check(gateway.id, b.gatewayOrigin)
+        this.check()
+      }
+      switch (url) {
+        case 'agent/directory':
+          if (session.busy || session.state.revision !== b.revision) throw Error('STALE_REVISION')
+          await session.devices!.select(b.change as import('@aria/contracts').FileScopeChange)
+          break
+        case 'agent/permission':
+          await session.devices!.decide(b.action as import('@aria/contracts').PermissionAction)
+          break
+        case 'agent/calendar':
+          await session.devices!.act(b.action as import('@aria/contracts').WriteAction)
+          break
+        case 'agent/probeGateway':
+          if (session.busy) throw Error('CODEX_BUSY')
+          return await this.gateways.probe(b.gateway, b.gatewayOrigin)
+        case 'agent/login':
+        case 'agent/logout': {
+          if (!isolated || b.confirm !== true) throw Error('FORBIDDEN')
+          const native = await this.profile('aria')
+          this.check()
+          if (!native || this.closed) throw Error('CODEX_MISSING')
+          const sessions = [...this.sessions.values()].filter((s) => s.state.profile === 'aria')
+          if (this.account || sessions.some((s) => s.busy || (s !== session && this.pending.has(s))))
+            throw Error('CODEX_BUSY')
+          const change = new AccountChange(session.state.id, native)
+          this.account = change
+          try {
+            await Promise.all(sessions.map((s) => s.resetClient()))
+            if (this.closed) throw Error('CODEX_OFFLINE')
+            sessions.forEach((s) => s.extensions.reset())
+            await change.run(url === 'agent/login' ? 'login' : 'logout')
+            return null
+          } finally {
+            await change.close()
+            this.account = undefined
+          }
+        }
+        case 'agent/attach': {
+          if (!session.state.scratch || session.busy || b.revision !== session.state.revision)
+            throw Error('STALE_REVISION')
+          const grant = await this.takeGrant(assistant, b)
+          const previous = { ...session.state }
+          await session.attach(grant)
+          await this.release(previous)
+          break
+        }
+        case 'agent/resources':
+          return await session.resources()
+        case 'agent/native':
+          return await session.nativeCatalog()
+        case 'agent/copyFork':
+          if (b.confirm !== true) throw Error('FORBIDDEN')
+          await session.copyFork(b.revision)
+          return null
+        case 'agent/review':
+        case 'agent/compact':
+          await session.nativeAction(url === 'agent/review' ? 'review' : 'compact', b.revision)
+          break
+        case 'agent/fork': {
+          if (session.busy || b.revision !== session.state.revision || !session.state.threadId)
+            throw Error('STALE_REVISION')
+          const id = randomUUID()
+          const { path, identity, scratch } = session.state
+          const workspace = scratch ? await this.scratch(id) : { path, identity }
+          try {
+            const fork = await session.fork(id, workspace, b.revision)
+            this.check()
+            if (this.closed) throw Error('CODEX_OFFLINE')
+            await this.save(assistant, fork)
+            return summary(fork)
+          } catch (e) {
+            if (scratch) await this.release({ ...session.state, ...workspace, id })
+            throw e
+          }
+        }
+        case 'agent/plugins':
+          return await session.extensions.plugins(b.refresh === true)
+        case 'agent/previewPlugin':
+          return await session.extensions.preview(b.key)
+        case 'agent/installPlugin':
+          if (b.confirm !== true) throw Error('FORBIDDEN')
+          return await this.exclusive(session, () => session.extensions.install(b.confirmation))
+        case 'agent/apps':
+          return await this.exclusive(session, () => session.extensions.apps())
+        case 'agent/connectApp':
+          if (b.confirm !== true) throw Error('FORBIDDEN')
+          return await this.exclusive(session, async () => {
+            if ((await identity(session.state.path)) !== session.state.identity) throw Error('ROOT_CHANGED')
+            await session.extensions.connect(b.key)
+            return null
+          })
+        case 'agent/prepareOAuth':
+          return await this.exclusive(session, async () => {
+            const scope = session.extensions.scope()
+            const native = await this.profile(profile)
+            if (!native || this.closed) throw Error('CODEX_OFFLINE')
+            if ((await identity(session.state.path)) !== session.state.identity) throw Error('ROOT_CHANGED')
+            if (this.closed) throw Error('CODEX_OFFLINE')
+            const attempt: McpAuthorization = new McpAuthorization(session.state.id, native, session.state.path, () => {
+              if (this.oauth.get(profile) === attempt) this.oauth.delete(profile)
+            })
+            this.oauth.set(profile, attempt)
+            return attempt.prepare(b.key, scope, session.state.settings)
+          })
+        case 'agent/servers':
+          return await session.servers()
+        case 'agent/configure':
+          await session.configure(b.settings, b.revision)
+          break
+        case 'agent/steer':
+        case 'agent/send':
+          if (typeof b.text !== 'string' || !b.text.trim() || b.text.length > 32000 || !uuid(b.messageId))
+            throw Error('INVALID_MESSAGE')
+          if (url === 'agent/steer') await session.steer(b.runId, b.messageId, b.text.trim())
+          else await session.send(b.text.trim(), b.messageId, b.revision, b.skills ?? [], b.mode, b.images, extension)
+          break
+        case 'agent/decide':
+          if (!uuid(b.key) || typeof b.accept !== 'boolean') throw Error('INVALID_MESSAGE')
+          session.decide(b.key, b.accept, b.answers)
+          break
+        case 'agent/stop':
+          await session.stop(b.runId)
+          break
+        case 'agent/discard':
+          // A navigation cleanup can arrive after the first send. Never drop a real conversation.
+          if (!draft(session.state)) throw Error('STALE_REVISION')
+          await session.devices?.remove()
+          await session.close()
+          this.sessions.delete(assistant + ':' + b.id)
+          await this.release(session.state)
+          return null
+        case 'agent/remove':
+          if (b.confirm !== true || session.busy || b.revision !== session.state.revision) throw Error('STALE_REVISION')
+          await session.devices?.remove()
+          await session.close()
+          await this.db.sql().query('DELETE FROM desktop_codex WHERE id=$1 AND assistant=$2', [b.id, assistant])
+          this.sessions.delete(assistant + ':' + b.id)
+          await this.release(session.state)
+          return null
+        default:
+          throw Error('INVALID_MESSAGE')
+      }
+      return session.snapshot()
+    } finally {
+      this.pending.delete(session)
+    }
+  }
+  async close() {
+    this.closed = true
+    await Promise.all([...this.previews.values()].map(({ client }) => client.close()))
+    await Promise.all([...this.oauth.values()].map((attempt) => attempt.close()))
+    await this.account?.close()
+    await Promise.all(
+      [...this.sessions.values()].map(async (s) => {
+        await s.close()
+        if (draft(s.state)) {
+          await s.devices?.remove()
+          await this.release(s.state)
+        }
+      }),
+    )
+    this.sessions.clear()
+  }
+}

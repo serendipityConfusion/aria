@@ -1,0 +1,12 @@
+{
+  "identifier": "chat-local",
+  "webviews": ["chat"],
+  "permissions": [
+    "allow-chat-target",
+    "allow-show-device",
+    "allow-assistant-request",
+    "allow-open-migration",
+    "allow-model-http",
+    "allow-cancel-model-http"
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "description": "查询所选日历中最早可用的连续空档",
+  "permissionReason": "只查询空闲时间，不返回其他日程内容",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "start",
+      "duration"
+    ],
+    "properties": {
+      "start": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d$"
+      },
+      "duration": {
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 480
+      },
+      "until": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d$"
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "start",
+      "end"
+    ],
+    "properties": {
+      "start": {
+        "type": "integer"
+      },
+      "end": {
+        "type": "integer"
+      }
+    }
+  }
+}
