@@ -45,9 +45,5 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @aria/assistant-core build
-      - name: Swift calendar tests
-        run: node apps/desktop/test-native.mjs
-      - name: Rust unit tests
-        working-directory: apps/desktop/src-tauri
-        run: cargo test --locked
+      # Builds the runtime (downloads Node 24 for macOS), then runs Swift calendar tests and cargo test.
+      - run: pnpm desktop:test
