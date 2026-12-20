@@ -15,8 +15,6 @@ async function withLibrary(page: Page, run: (request: (input: WorkspaceRequest) 
   const host = await openHost(dir, 'plugins', '2'.repeat(64), randomBytes(32))
   const errors: string[] = []
   const sent: string[] = []
-  const workers: string[] = []
-  page.on('worker', (w) => workers.push(w.url()))
   page.on('pageerror', (error) => errors.push(error.message))
   try {
     await page.exposeFunction('invokeLocal', async (_: string, { payload }: { payload: WorkspaceRequest }) => {
@@ -40,7 +38,6 @@ async function withLibrary(page: Page, run: (request: (input: WorkspaceRequest) 
       return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
     })
     await run(host.request)
-    expect(workers.some((url) => url.includes('suggestions.worker'))).toBe(true)
     expect(sent).toEqual([])
     expect(errors).toEqual([])
   } finally {
@@ -49,6 +46,41 @@ async function withLibrary(page: Page, run: (request: (input: WorkspaceRequest) 
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('自动记忆需明确开启，窄窗可预览并暂停本次记忆', async ({ page }) => {
+  await withLibrary(page, async (request) => {
+    await request({
+      assistant: 'main',
+      method: 'POST',
+      url: 'personal',
+      body: { action: 'save', entry: { kind: 'preference', text: '我习惯先看结论', pinned: true } },
+    })
+    await page.setViewportSize({ width: 360, height: 580 })
+    await page.goto('http://localhost/?page=personal')
+    const toggle = page.getByRole('switch', { name: '自动记忆' })
+    const consent = page.getByRole('dialog', { name: '为工作助手开启自动记忆？' })
+    await toggle.click()
+    await expect(consent).toBeVisible()
+    await expect(consent).toContainText('所选模型')
+    expect(await consent.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
+    await expect(consent.getByText(/敏感信息/)).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await expect(toggle).not.toBeChecked()
+    await toggle.click()
+    await consent.getByRole('button', { name: '开启自动记忆' }).click()
+    await expect(toggle).toBeChecked()
+    await page.getByRole('button', { name: '返回对话' }).click()
+    await page.getByRole('button', { name: /自动记忆.*附带 1 条/ }).click()
+    const preview = page.getByRole('dialog', { name: '本次个人记忆' })
+    await expect(preview).toContainText('我习惯先看结论')
+    const allow = preview.getByRole('checkbox', { name: '允许从本条消息自动记忆' })
+    await expect(allow).toBeChecked()
+    expect(await allow.evaluate((input) => input.clientWidth)).toBeLessThanOrEqual(24)
+    await allow.uncheck()
+    await preview.getByRole('button', { name: '关闭' }).click()
+    await expect(page.getByRole('button', { name: /本次不记.*附带 1 条/ })).toBeVisible()
+  })
+})
 
 test('本机记忆读写、导入与相关建议，只在点击后引用', async ({ page }) => {
   await withLibrary(page, async () => {
@@ -148,6 +180,7 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     await box.fill('部署端口怎么改？')
     const suggestions = page.getByRole('group', { name: '相关记忆' })
     await expect(suggestions).toContainText('部署端口')
+    expect(page.workers().some((worker) => worker.url().includes('suggestions.worker'))).toBe(true)
     await suggestions.getByRole('button').first().click()
     await expect(page.getByRole('button', { name: '附带 1 条个人记忆' })).toBeVisible()
     await click('本次全部移除')
@@ -203,5 +236,6 @@ test('满额记忆库仍可检索，配额预览与宿主拒绝超额导入', as
     await page.getByRole('button', { name: '返回对话' }).click()
     await page.getByLabel('发送消息', { exact: true }).fill('极光观测地点在哪里？')
     await expect(page.getByRole('group', { name: '相关记忆' })).toContainText('山顶', { timeout: 15000 })
+    expect(page.workers().some((worker) => worker.url().includes('suggestions.worker'))).toBe(true)
   })
 })

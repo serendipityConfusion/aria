@@ -33,6 +33,6 @@ run([
   'e2e/devices.spec.ts',
   'e2e/memory.spec.ts',
   ...(smoke
-    ? ['--grep', '本机记忆读写|满额记忆库|空白 Mac 从会话直接添加目录|授权目录时同步启用文件检索']
+    ? ['--grep', '自动记忆需明确开启|本机记忆读写|满额记忆库|空白 Mac 从会话直接添加目录|授权目录时同步启用文件检索']
     : ['e2e/desktop-ui.spec.ts']),
 ])

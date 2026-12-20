@@ -198,17 +198,75 @@ button.memory-primary:hover:not(:disabled) {
   pointer-events: none;
 }
 .memory-sheet header h2 {
+  padding: 0;
+  color: #302e2a;
   font-weight: 600;
   font-size: 18px;
   line-height: 1.4;
 }
+.memory-sheet header button,
+.memory-preview button {
+  color: var(--muted);
+  flex: none;
+  padding: 8px;
+  margin-right: -6px;
+}
 .memory-sheet footer {
   justify-content: flex-end;
-  margin-top: 22px;
+  height: auto;
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.memory-sheet footer button {
+  margin-left: 0;
+  min-width: 76px;
+}
+.memory-sheet footer button:not(.memory-primary) {
+  border: 1px solid var(--line);
+  color: #484740;
 }
 .memory-sheet p {
   font-size: 13px;
   color: #706e67;
+}
+.memory-sheet:has(.memory-consent) {
+  max-height: 92dvh;
+}
+.memory-consent {
+  margin-top: 18px;
+}
+.memory-consent section {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin-bottom: 16px;
+}
+.memory-consent section svg {
+  color: var(--accent);
+  margin-top: 2px;
+}
+.memory-consent section h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.memory-consent section p {
+  grid-column: 2;
+  color: #615f58;
+  text-wrap: balance;
+}
+.memory-sheet .memory-consent > p {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f9efe6;
+  color: #80492e;
+}
+.memory-consent ~ footer {
+  border: none;
+  padding-top: 0;
 }
 .memory-kind {
   margin: 19px 0 10px;
@@ -237,12 +295,25 @@ button.memory-primary:hover:not(:disabled) {
   margin-top: 3px;
 }
 .memory-check {
-  gap: 6px;
+  gap: 9px;
   margin: 8px 0 4px;
+  cursor: pointer;
 }
-.memory-check input {
+.memory-check input,
+.memory-meta input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
   margin: 0;
+  cursor: pointer;
   accent-color: var(--accent);
+}
+.memory-badge .memory-check {
+  padding: 12px;
+  margin: 14px 0 12px;
+  background: var(--soft);
+  border-radius: 10px;
 }
 .memory-preview,
 .memory-original {
@@ -257,6 +328,10 @@ button.memory-primary:hover:not(:disabled) {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   color: #393832;
+}
+.memory-preview p {
+  font-size: 14px;
+  margin-top: 3px;
 }
 .answer .memory-save {
   margin-left: 11px;
@@ -335,20 +410,33 @@ button.memory-primary:hover:not(:disabled) {
 }
 .memory-undo {
   pointer-events: auto;
-  min-width: min(320px, 94vw);
-  max-width: min(520px, 94vw);
-  padding: 9px 14px;
+  width: max-content;
+  min-width: min(340px, 94vw);
+  max-width: min(480px, 94vw);
+  padding: 12px 12px 12px 16px;
+  border-radius: 15px;
+  box-shadow: 0 6px 24px #30271929;
+}
+.memory-undo > svg {
+  color: #ffccac;
+  width: 20px;
+  height: 20px;
 }
 .memory-undo span {
   min-width: 0;
   flex: 1;
+  margin: 0 6px 0 3px;
+  overflow-wrap: anywhere;
+}
+.memory-undo strong {
+  font-weight: 550;
 }
 .memory-undo small {
   display: block;
+  margin-top: 3px;
   line-height: 1.6;
   font-size: 12px;
-  color: #e5e4df;
-  overflow-wrap: anywhere;
+  color: #deded6;
   max-height: 96px;
   overflow: auto;
 }
@@ -356,10 +444,15 @@ button.memory-primary:hover:not(:disabled) {
   flex: none;
   padding: 6px;
   font-size: 13px;
+  color: #deded6;
+}
+.memory-undo button:first-of-type {
+  padding: 6px 12px;
   color: #ffe0ca;
+  background: #ffffff14;
 }
 .memory-undo button:hover:not(:disabled) {
-  background: #ffffff21;
+  background: #ffffff26;
 }
 .memory-badge button[hidden] {
   display: none;
@@ -463,9 +556,6 @@ button.memory-primary:hover:not(:disabled) {
 .memory-sheet details,
 .memory-body {
   overflow-wrap: anywhere;
-}
-.memory-meta input {
-  accent-color: var(--accent);
 }
 .memory-references {
   font-size: 13px;

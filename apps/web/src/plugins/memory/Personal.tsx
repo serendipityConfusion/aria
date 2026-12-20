@@ -2,7 +2,20 @@ import { recordUsage } from '../../usage-metric'
 import { SemanticSearch } from './SemanticSearch'
 import { TodoCalendar, WeeklyReview } from './Todo'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Bookmark, Circle, CircleCheck, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import {
+  Bookmark,
+  BookmarkCheck,
+  Circle,
+  CircleCheck,
+  Info,
+  Pencil,
+  Plus,
+  Search,
+  Send,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react'
 import type {
   ChatSnapshot,
   CodexSnapshot,
@@ -60,9 +73,9 @@ function MemoryUndo({ item, personal }: { item: PersonalItem; personal: Personal
   }, [item.version, busy, error, setLearned])
   return (
     <div className="memory-saved memory-undo" role="status">
-      <Bookmark />
+      <BookmarkCheck aria-hidden="true" />
       <span>
-        {error || (item.pinned ? '已自动记住' : '附带额度已满，已保存到本机')}
+        <strong>{error || (item.pinned ? '已自动记住' : '附带额度已满，已保存到本机')}</strong>
         <small>{item.text}</small>
       </span>
       <button
@@ -296,7 +309,7 @@ export function MemoryBadge({
           )}
           <p>
             {selected.length
-              ? '以下内容将发送给所选模型，可能保留在历史中。本次移除不会删除记忆。'
+              ? '以下记忆会发给所选模型，可能留在对话历史中。移除仅对本次生效。'
               : '本次不附带已有记忆。'}
           </p>
           {selected.map((i) => (
@@ -434,12 +447,27 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
       </div>
       {confirming && (
         <Sheet title={'为' + name + '开启自动记忆？'} close={() => setConfirming(false)} busy={busy}>
-          <p>
-            模型在回答时会从新消息里选取你明确表达的长期偏好、习惯或个人资料。不会回扫历史来创建记忆。自动判断可能有误，请避免输入敏感内容。
-          </p>
-          <p>
-            记住的内容将随之后的普通消息发给所选模型，切换模型后仍生效。附带额度已满时，新记忆仅保存在本机。你可以在发送前查看或移除，也可以暂停本次记忆。关闭或撤销不会清除已发送的历史。
-          </p>
+          <div className="memory-consent">
+            <section>
+              <Bookmark aria-hidden="true" />
+              <h3>只从新消息中提取</h3>
+              <p>模型在回复时会提取你明确表达的长期偏好、习惯或个人资料，不从旧对话中补录。记忆加密保存在本机。</p>
+            </section>
+            <section>
+              <Send aria-hidden="true" />
+              <h3>后续对话自动附带</h3>
+              <p>记忆会随普通消息发给所选模型，切换模型后仍会附带。超出附带额度的新记忆仅保存在本机。</p>
+            </section>
+            <section>
+              <SlidersHorizontal aria-hidden="true" />
+              <h3>发送前可调整</h3>
+              <p>你可以查看或移除附带的记忆，也可以暂停本次记忆。关闭或撤销不会清除已发送的历史记录。</p>
+            </section>
+            <p>
+              <Info aria-hidden="true" />
+              模型可能误判，请避免输入敏感信息。
+            </p>
+          </div>
           {failure && <p role="alert">{failure}</p>}
           <footer>
             <button disabled={busy} onClick={() => setConfirming(false)}>
