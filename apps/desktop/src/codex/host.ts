@@ -1,3 +1,4 @@
+import { probeCodex, type compatibility } from './protocol.js'
 import type { CodexTurnExtension } from './turn-extension.js'
 import type { Runtime } from '@aria/assistant-core'
 import { randomUUID } from 'node:crypto'
@@ -38,12 +39,15 @@ export class CodexHost {
     private textSkills: (assistant: string) => ReturnType<TextSkills>,
     private gateways: Gateways,
     private tools: Runtime['codexTools'],
+    private usage: import('../usage.js').Usage,
   ) {}
   private deviceFactory(assistant: string, state: Saved) {
     return () =>
       this.tools(assistant, state.id, (state.profile ?? 'local') + ':' + (state.settings?.gateway?.id ?? 'native'))
   }
+  private cli?: ReturnType<typeof compatibility>
   async init() {
+    if (this.native) this.cli = await probeCodex(this.native)
     await this.db
       .sql()
       .query(
@@ -242,7 +246,14 @@ export class CodexHost {
     const { method, url, assistant } = input
     const b = (input.body ?? {}) as Record<string, unknown>
     if (this.closed) throw Error('CODEX_OFFLINE')
-    if (method === 'GET' && url === 'agent/list') return { available: !!this.native, items: await this.list(assistant) }
+    if (method === 'GET' && url === 'agent/list')
+      return {
+        available: !!this.native && this.cli?.status !== 'old',
+        compatibility: this.cli,
+        items: await this.list(assistant),
+      }
+    if (this.cli?.status === 'old' && !['agent/poll', 'agent/remove', 'agent/discard'].includes(url))
+      throw Error('CODEX_OUTDATED')
     if (method !== 'POST') throw Error('INVALID_MESSAGE')
     if (url === 'agent/defaults') {
       if (b.path !== undefined) throw Error('INVALID_MESSAGE')
@@ -477,7 +488,11 @@ export class CodexHost {
           if (typeof b.text !== 'string' || !b.text.trim() || b.text.length > 32000 || !uuid(b.messageId))
             throw Error('INVALID_MESSAGE')
           if (url === 'agent/steer') await session.steer(b.runId, b.messageId, b.text.trim())
-          else await session.send(b.text.trim(), b.messageId, b.revision, b.skills ?? [], b.mode, b.images, extension)
+          else {
+            const replay = session.state.lastMessageId === b.messageId
+            await session.send(b.text.trim(), b.messageId, b.revision, b.skills ?? [], b.mode, b.images, extension)
+            if (!replay) await this.usage.count(assistant, 'turns').catch(() => {})
+          }
           break
         case 'agent/decide':
           if (!uuid(b.key) || typeof b.accept !== 'boolean') throw Error('INVALID_MESSAGE')

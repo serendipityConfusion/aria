@@ -16,7 +16,10 @@ export const memoryPluginId = 'aria-memory'
 
 // Local relevance ranking over decrypted items. Nothing here calls a model or
 // touches the network: items stay encrypted at rest and are ranked in memory.
-const normalize = (value) => String(value ?? '').normalize('NFKC').toLowerCase()
+const normalize = (value) =>
+  String(value ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
 const stopwords = new Set([
   '什么',
@@ -102,7 +105,9 @@ const stopwords = new Set([
 
 // Single characters that carry no topic on their own. Bigrams touching them
 // are skipped so a draft like "服务的端口" does not match unrelated text.
-const particles = new Set('的了和是在我你他它们这那就也都很吗呢吧啊与及或而但并且把被给让对从到向于为以之其有没不会能要用个些'.split(''))
+const particles = new Set(
+  '的了和是在我你他它们这那就也都很吗呢吧啊与及或而但并且把被给让对从到向于为以之其有没不会能要用个些'.split(''),
+)
 
 function words(text) {
   const out = new Set()
@@ -158,8 +163,7 @@ function pieceScore(term, field) {
         total++
         if (field.includes(run.slice(i, i + 2))) matched++
       }
-      if (matched && matched / total >= 0.5)
-        best = Math.max(best, (matched / total) * (4 + Math.min(run.length, 6)))
+      if (matched && matched / total >= 0.5) best = Math.max(best, (matched / total) * (4 + Math.min(run.length, 6)))
     }
   }
   if (prefix?.test(field)) best = Math.max(best, 4 + Math.min(raw.length, 6))
@@ -170,6 +174,8 @@ function fields(item) {
   return [
     [normalize(item.text), 1],
     [normalize(item.source?.title), 0.6],
+    [normalize(item.tags?.join(' ')), 1],
+    [normalize(item.origins?.map((origin) => origin.title).join(' ')), 0.6],
     [normalize(personalKinds[item.kind]), 0.4],
   ]
 }
@@ -194,7 +200,11 @@ export function searchPersonal(items, query, options = {}) {
       prefix: latin ? new RegExp('(?:^|[^a-z0-9])' + escape(raw)) : null,
     }
   })
-  if (!terms.length) return pool.map((item) => ({ item, score: 0 })).sort(order).slice(0, limit)
+  if (!terms.length)
+    return pool
+      .map((item) => ({ item, score: 0 }))
+      .sort(order)
+      .slice(0, limit)
   const scored = pool.map((item) => {
     const searchable = fields(item)
     let score = 0
@@ -242,7 +252,91 @@ export function relatedPersonal(items, text, options = {}) {
     }
     if (score >= minScore) scored.push({ item, score })
   }
-  return scored
-    .sort((a, b) => b.score - a.score || (b.item.updated ?? 0) - (a.item.updated ?? 0))
-    .slice(0, limit)
+  return scored.sort((a, b) => b.score - a.score || (b.item.updated ?? 0) - (a.item.updated ?? 0)).slice(0, limit)
+}
+
+// Storage quotas are independent of the much smaller per-message budget.
+export const personalCapacity = 2000
+export const personalBytes = 10_000_000
+export const personalBatch = 100
+export const personalSize = (items) => new TextEncoder().encode(JSON.stringify(items)).length
+export const personalFits = (items) => items.length <= personalCapacity && personalSize(items) <= personalBytes
+
+export function importedItem({ title, text }, id, version, now) {
+  const content = text.trim()
+  return {
+    id,
+    version,
+    created: now,
+    updated: now,
+    kind: 'knowledge',
+    done: false,
+    pinned: false,
+    text: content,
+    origins: [{ title }],
+  }
+}
+
+export function previewImports(items, entries, usedBytes = personalSize(items)) {
+  const placeholder = '0'.repeat(36)
+  const now = Date.now()
+  const added = entries.map((entry) => importedItem(entry, placeholder, placeholder, now))
+  const bytes = personalSize(added) - 2 + Number(!!items.length && !!added.length)
+  return { count: items.length + added.length, bytes: usedBytes + bytes }
+}
+
+export function splitPersonalFile(title, raw) {
+  if (!/\.(md|txt)$/i.test(title) || raw.includes('\0')) throw Error('INVALID_MESSAGE')
+  const paragraphs = raw.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n+|\n(?=#{1,6} )/u)
+  const entries = []
+  for (const paragraph of paragraphs) {
+    let rest = paragraph.trim()
+    while (rest) {
+      const end =
+        rest.length > personalMaxChars && /[\uD800-\uDBFF]/.test(rest[personalMaxChars - 1])
+          ? personalMaxChars - 1
+          : personalMaxChars
+      entries.push({
+        title: title.slice(-220) + ' · 第 ' + (entries.length + 1) + ' 段',
+        text: rest.slice(0, end).trim(),
+      })
+      if (entries.length > personalBatch) throw Error('PERSONAL_BATCH')
+      rest = rest.slice(end).trim()
+    }
+  }
+  return entries
+}
+
+export function weeklyReview(items, now) {
+  const todos = items.filter((item) => item.kind === 'todo')
+  const completed = todos.filter(
+    (item) =>
+      item.done &&
+      (item.completedAt ?? item.updated) >= now - 7 * 86400000 &&
+      (item.completedAt ?? item.updated) <= now,
+  )
+  const open = todos.filter((item) => !item.done)
+  const lines = (label, list) => [label + '（' + list.length + '）', ...list.map((item) => '· ' + item.text)].join('\n')
+  return lines('近 7 天完成', completed) + '\n\n' + lines('待跟进', open)
+}
+
+// Cosine scores correspond exactly to the submitted, versioned items.
+// Retain the lexical signal for literal matches (identifiers, names, ports).
+export function hybridPersonal(items, query, scores, options = {}) {
+  if (scores.length !== items.length || scores.some((s) => !Number.isFinite(s) || Math.abs(s) > 1.001))
+    throw Error('INVALID_EMBEDDING')
+  const lexical = searchPersonal(items, query, { limit: items.length })
+  const weights = new Map(lexical.map((hit) => [hit.item.id, Math.min(1, hit.score / 12)]))
+  // Short Chinese nouns may be the only common term in a full question.
+  // Segment the query once instead of segmenting the entire library again.
+  const terms = [...words(normalize(query))].filter((term) => /\p{Script=Han}/u.test(term))
+  return items
+    .map((item, index) => {
+      const field = normalize(item.text)
+      const overlap = terms.reduce((n, t) => n + (field.includes(t) ? Math.min(t.length, 6) : 0), 0)
+      const weight = Math.max(weights.get(item.id) ?? 0, Math.min(1, overlap / 6))
+      return { item, score: scores[index] + 0.35 * weight }
+    })
+    .sort((a, b) => Number(a.item.done) - Number(b.item.done) || b.score - a.score || b.item.updated - a.item.updated)
+    .slice(0, options.limit ?? 100)
 }

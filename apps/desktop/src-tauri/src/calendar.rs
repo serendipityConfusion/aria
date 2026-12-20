@@ -77,7 +77,18 @@ fn valid(params: &Value, write: bool, probe: bool) -> bool {
         && until >= end
         && until - start <= 86400000
         && (probe || until == end)
-        && obj.len() == if write { 4 } else { 3 }
+        && obj.len()
+            == if write {
+                4 + usize::from(obj.contains_key("reminder"))
+            } else {
+                3
+            }
+        && obj.get("reminder").is_none_or(|v| {
+            write
+                && v.as_u64().is_some_and(|minutes| {
+                    matches!(minutes, 0 | 5 | 10 | 15 | 30 | 60) && start > now() + minutes * 60000
+                })
+        })
         && (!write
             || params["title"].as_str().is_some_and(|t| {
                 !t.trim().is_empty() && t.chars().count() <= 80 && !t.chars().any(char::is_control)
@@ -224,7 +235,7 @@ pub fn handle(
         {
             return code("UNKNOWN");
         }
-        json!({"mode":q.mode,"callId":q.call_id,"system":system,"native":native,"start":args["start"],"end":args["end"],"until":args["until"],"deadline":q.deadline,"title":if probe{Value::Null}else{args["title"].clone()}})
+        json!({"mode":q.mode,"callId":q.call_id,"system":system,"native":native,"start":args["start"],"end":args["end"],"until":args["until"],"deadline":q.deadline,"reminder":args["reminder"],"title":if probe{Value::Null}else{args["title"].clone()}})
     };
     let raw = external(&command);
     let result = match raw["code"].as_str() {
@@ -296,6 +307,18 @@ mod tests {
             json!({"start":start,"end":start+3600000,"until":start+3600000,"title":"敏感日程"});
         let request = json!({"type":"calendar","mode":"create","requestId":"q","callId":"call-1","deviceId":"mac","revision":3,"calendarId":selected.id,"assistantId":"main","taskId":"task","version":"1.0.0","tool":"calendar.create","deadline":now()+30000,"paramsHash":digest(&params),"params":params});
         (policy, selected, request)
+    }
+    #[test]
+    fn alarm_requires_a_valid_write_and_a_future_time() {
+        let (_, _, mut request) = fixture();
+        let args = &mut request["params"];
+        args["reminder"] = json!(10);
+        assert!(valid(args, true, false));
+        assert!(!valid(args, false, true));
+        args["reminder"] = json!(99);
+        assert!(!valid(args, true, false));
+        args["reminder"] = json!(60);
+        assert!(!valid(args, true, false));
     }
     fn lookup(mut request: Value) -> Value {
         request.as_object_mut().unwrap().remove("params");

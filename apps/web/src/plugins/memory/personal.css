@@ -398,3 +398,124 @@ button.memory-primary:hover:not(:disabled) {
   padding: 0 8px 6px;
   font-size: 12px;
 }
+
+.memory-meta,
+.memory-actions,
+.memory-batch {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.memory-batch,
+.memory-pickers {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0;
+}
+.memory-batch {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f8f3ed;
+  padding: 8px;
+  border-radius: 10px;
+}
+.memory-batch strong {
+  margin-right: auto;
+}
+.memory-pickers label {
+  position: relative;
+  padding: 7px 12px;
+  background: #f5e8de;
+  color: #9c3e20;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.memory-pickers label:focus-within {
+  outline: 2px solid var(--accent);
+}
+.memory-pickers input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.memory-import-list {
+  max-height: 35dvh;
+  overflow: auto;
+  padding: 0 8px;
+  overflow-wrap: anywhere;
+}
+.memory-sheet .memory-import-list textarea {
+  min-height: 76px;
+}
+.memory-sheet textarea {
+  width: 100%;
+}
+.memory-kind input {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 10px;
+  min-width: 0;
+  flex: 1;
+}
+.memory-sheet details,
+.memory-body {
+  overflow-wrap: anywhere;
+}
+.memory-meta input {
+  accent-color: var(--accent);
+}
+.memory-references {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 6px 0 18px;
+  overflow-wrap: anywhere;
+}
+.memory-references summary {
+  cursor: pointer;
+}
+.memory-references button {
+  color: var(--accent);
+  padding: 4px 10px 4px 0;
+  font-size: 13px;
+}
+.memory-references p {
+  margin: 6px 0;
+  white-space: pre-wrap;
+}
+.memory-semantic {
+  font-size: 13px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.memory-semantic .memory-kind {
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.memory-semantic details {
+  max-height: 160px;
+  overflow: auto;
+  margin-bottom: 10px;
+}
+.memory-semantic button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.memory-duplicates {
+  margin: 0 0 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.memory-duplicates button {
+  display: block;
+  text-align: left;
+  margin: 8px 0;
+  color: var(--accent);
+}
+.memory-duplicates summary {
+  cursor: pointer;
+}

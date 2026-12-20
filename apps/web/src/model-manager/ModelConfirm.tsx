@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { ConversationModel, ModelChange, ModelPanel } from '@aria/contracts'
+import type { ConversationModel, ModelPanel } from '@aria/contracts'
 import { localCore } from '../api'
 import { localSelection } from '../local-model'
 import { assistantName, formatLabel, label, usageText, type PendingChange } from './shared'

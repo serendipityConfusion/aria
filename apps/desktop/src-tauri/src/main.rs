@@ -1,4 +1,5 @@
 mod assistant;
+mod embedding;
 mod migration;
 mod plugin_package;
 

@@ -88,7 +88,7 @@ export class Agent implements AgentCommands, AgentQueries {
   }
   // A private task scope shares the device worker, approvals, audit and recovery. It
   // contains operation names only. User text and Codex replies stay in the native thread.
-  async startDevice(scope: Scope, toolId: string, params: Record<string, unknown>, turn: string) {
+  async startDevice(scope: Scope, toolId: string, params: Record<string, unknown>, turn: string, reminder?: number) {
     if (!scope.conversationId.startsWith('codex:') || !isId(turn)) throw Error('INVALID_MESSAGE')
     const calendar = toolId === 'calendar.create' || toolId === 'calendar.free_busy'
     if (!calendar && (await this.access.fileScope(scope))?.state !== 'selected') throw Error('DIRECTORY_REQUIRED')
@@ -136,7 +136,7 @@ export class Agent implements AgentCommands, AgentQueries {
         params,
         providerCallId: randomUUID(),
       }
-      const update = calendar ? await this.calendar.plan(input) : await this.tools.plan(input, '', 'session')
+      const update = calendar ? await this.calendar.plan(input, reminder) : await this.tools.plan(input, '', 'session')
       if (update.final) {
         // Keep the denial audit in the transaction even when no device call was scheduled.
         await this.notices(scope, update)

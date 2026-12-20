@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { dirname } from 'node:path'
+import { codexPath, decodeFrame } from './protocol.js'
 import type { CodexMode } from '@aria/contracts'
 import type { GatewayRelay } from './gateway.js'
 
@@ -56,15 +56,7 @@ export class CodexRpc {
         HOME: native.home,
         CODEX_HOME: native.codexHome,
         ...(relay && { ARIA_GATEWAY_KEY: relay.token, NO_PROXY: '127.0.0.1' }),
-        PATH: [
-          dirname(process.execPath),
-          '/opt/homebrew/bin',
-          '/usr/local/bin',
-          '/usr/bin',
-          '/bin',
-          '/usr/sbin',
-          '/sbin',
-        ].join(':'),
+        PATH: codexPath,
         LANG: 'en_US.UTF-8',
       },
       stdio: 'pipe',
@@ -86,9 +78,9 @@ export class CodexRpc {
     lines.on('line', (line) => {
       if (this.closed) return
       try {
-        const msg = JSON.parse(line)
-        if (typeof msg.method === 'string') {
-          this.receive({ ...msg, params: msg.params ?? {} })
+        const msg = decodeFrame(line)
+        if ('method' in msg) {
+          this.receive(msg)
           return
         }
         const slot = this.pending.get(msg.id)

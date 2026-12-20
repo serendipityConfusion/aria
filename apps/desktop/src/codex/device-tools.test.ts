@@ -236,7 +236,15 @@ enabled=false`,
       await req('calendar', { id, action })
       const done = await wait(true)
       expect(done.status).toBe('completed')
+      expect(done.entries.find((e) => e.kind === 'answer')?.personalRefs).toEqual([
+        { id: item!.id, version: item!.version },
+      ])
       expect(mac.requests.map((x) => x.mode ?? x.type)).toEqual(['read', 'write', 'probe', 'create'])
+      expect(await host.request({ url: 'usage', method: 'GET', assistant: 'main' })).toMatchObject({
+        files: 2,
+        calendar: 1,
+        turns: 1,
+      })
       expect(requests).toHaveLength(4)
       expect(JSON.stringify(requests[0].input)).toContain('周报仅列风险-637')
       expect(JSON.stringify(write.entries)).not.toContain('周报仅列风险-637')
@@ -465,3 +473,79 @@ enabled=false`,
   },
   30000,
 )
+
+test('待办只在确认后创建一次日历提醒，重复提交复用回执，不调用模型', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-todo-'))
+  const mac = new Mac()
+  const host = await openHost(dir, '../../plugins', mac.publicKey, randomBytes(32))
+  try {
+    host.runtime.acceptDevice(mac)
+    await vi.waitFor(async () =>
+      expect((await host.runtime.devices.status({ userId: 'owner', assistantId: 'main' })).device?.online).toBe(true),
+    )
+    const [item] = (await host.request({
+      assistant: 'main',
+      method: 'POST',
+      url: 'personal',
+      body: { action: 'save', entry: { kind: 'todo', text: '整理材料', pinned: false } },
+    })) as import('@aria/contracts').PersonalItem[]
+    const req = (op: string, input: object = {}) =>
+      host.request({
+        assistant: 'main',
+        method: 'POST',
+        url: 'personal/todo',
+        body: { op, id: item!.id, version: item!.version, ...input },
+      }) as Promise<{
+        write: import('@aria/contracts').WriteCard | null
+        detail: import('@aria/contracts').ToolCallDetail | null
+      }>
+    const plan = () => req('plan', { start: '2099-06-01T12:00', duration: 30, reminder: 10 })
+    await plan()
+    await host.runtime.idle()
+    const first = (await req('status')).write!
+    await req('act', {
+      action: { actionId: randomUUID(), choice: 'cancel', callId: first.callId, revision: first.revision },
+    })
+    expect((await req('status')).detail?.status).toBe('cancelled')
+    await plan()
+    await host.runtime.idle()
+    const { write } = await req('status')
+    expect(write?.callId).not.toBe(first.callId)
+    expect(write).toMatchObject({ title: '整理材料', phase: 'prepared', reminder: 10 })
+    expect(mac.requests.map((m) => m.mode)).toEqual(['probe', 'probe'])
+    expect(mac.requests[0].params).not.toHaveProperty('reminder')
+    await plan()
+    await expect(
+      host.request({
+        assistant: 'main',
+        method: 'POST',
+        url: 'personal',
+        body: { action: 'delete', id: item!.id, version: item!.version },
+      }),
+    ).rejects.toThrow('WRITE_PENDING')
+    const action = { actionId: randomUUID(), choice: 'confirm', callId: write!.callId, revision: write!.revision }
+    await req('act', { action })
+    await host.runtime.idle()
+    await req('act', { action })
+    expect((await plan()).detail?.status).toBe('succeeded')
+    expect(mac.requests.map((m) => m.mode)).toEqual(['probe', 'probe', 'create'])
+    expect(mac.requests[2].params).toMatchObject({ title: '整理材料', reminder: 10 })
+    await host.request({
+      assistant: 'main',
+      method: 'POST',
+      url: 'personal',
+      body: { action: 'delete', id: item!.id, version: item!.version },
+    })
+    await expect(plan()).rejects.toThrow('PERSONAL_CHANGED')
+    expect((await host.runtime.codexTools('main', item!.id, 'todo').status()).call).toBeNull()
+    expect(await host.request({ assistant: 'main', method: 'GET', url: 'usage' })).toMatchObject({
+      calendar: 2,
+      memories: 0,
+      turns: 0,
+    })
+    expect(await host.runtime.queries.list({ userId: 'owner', assistantId: 'main' })).toEqual([])
+  } finally {
+    await host.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 30000)

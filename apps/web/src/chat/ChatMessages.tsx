@@ -5,7 +5,7 @@ import { Answer } from '../Answer'
 import { CalendarCard } from '../CalendarCard'
 import { Approval, FilePicker, FileRecovery } from '../Devices'
 import { Timeline } from '../Progress'
-import type { Personal } from '../plugins/memory'
+import { MemoryReferences, type Personal } from '../plugins/memory'
 
 type Task = NonNullable<ChatSnapshot['task']>
 
@@ -66,20 +66,23 @@ export function ChatMessages({
                   <p>{m.content}</p>
                 </div>
               ) : (
-                <Answer
-                  text={m.content}
-                  remember={
-                    personal.enabled
-                      ? () =>
-                          personal.capture(m.content, {
-                            engine: 'chat',
-                            conversation: id,
-                            message: String(seq),
-                            title,
-                          })
-                      : undefined
-                  }
-                />
+                <>
+                  <Answer
+                    text={m.content}
+                    remember={
+                      personal.enabled
+                        ? () =>
+                            personal.capture(m.content, {
+                              engine: 'chat',
+                              conversation: id,
+                              message: String(seq),
+                              title,
+                            })
+                        : undefined
+                    }
+                  />
+                  <MemoryReferences personal={personal} refs={m.personalRefs} />
+                </>
               )
             }}
           />

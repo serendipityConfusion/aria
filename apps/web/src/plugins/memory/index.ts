@@ -1,2 +1,2 @@
 export { useMemoryPlugin, type Personal } from './useMemoryPlugin'
-export { MemoryBadge, MemoryOverlays, PendingItems, PersonalPage } from './Personal'
+export { MemoryReferences, MemoryBadge, MemoryOverlays, PendingItems, PersonalPage } from './Personal'

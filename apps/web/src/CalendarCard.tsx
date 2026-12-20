@@ -17,8 +17,10 @@ export function CalendarCard({
   card,
   id,
   onAction,
+  todo = false,
 }: {
   card: WriteCard
+  todo?: boolean
   id: string
   onAction?: (action: WriteAction) => Promise<void>
 }) {
@@ -57,6 +59,9 @@ export function CalendarCard({
         {pending ? '日程待核对' : prepared ? '请确认创建日程' : '正在创建日程'}
       </strong>
       <p>{card.title}</p>
+      {card.reminder !== undefined && (
+        <p>系统日历提醒 · {card.reminder === 0 ? '开始时' : '提前 ' + card.reminder + ' 分钟'}</p>
+      )}
       <p>
         {time.formatRange(card.start, card.end)} · 上海时间 · {(card.end - card.start) / 60000} 分钟
       </p>
@@ -65,7 +70,7 @@ export function CalendarCard({
       </p>
       {prepared ? (
         <>
-          <p>将在上方日历中添加一条日程。创建后需在系统日历手动删除。发送新消息会作废本次确认。</p>
+          <p>将在上方日历中添加一条日程。创建后需在系统日历手动删除。{!todo && '发送新消息会作废本次确认。'}</p>
           <p>
             {seconds
               ? '确认有效期还剩 ' + Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒'

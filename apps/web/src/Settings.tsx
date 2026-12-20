@@ -1,3 +1,4 @@
+import { UsagePage } from './Usage'
 import { useEffect, useRef, useState } from 'react'
 import {
   Server,
@@ -61,6 +62,7 @@ function DesktopManagementHeader({ back }: { back: () => void }) {
 }
 
 const pages = {
+  usage: { title: '本机使用统计', icon: History },
   personal: { title: '个人记忆', icon: Bookmark },
   workspace: { title: '账号与服务器', icon: Server },
   models: { title: '模型管理', icon: SlidersHorizontal },
@@ -159,6 +161,7 @@ export function Settings({
               {!remote && link('devices')}
               <h2>{name}</h2>
               {personal.enabled && link('personal')}
+              {localCore && !remote && link('usage')}
               {link('plugins')}
             </nav>
           )}
@@ -177,7 +180,9 @@ export function Settings({
               </span>
             )}
           </div>
-          {page === 'personal' ? (
+          {page === 'usage' && localCore && !remote ? (
+            <UsagePage personal={personal} />
+          ) : page === 'personal' ? (
             personal.enabled ? (
               <PersonalPage personal={personal} back={back} />
             ) : (

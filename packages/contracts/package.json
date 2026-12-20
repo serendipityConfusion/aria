@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./reasoning": "./reasoning.js",
+    "./workflows": "./workflows.js",
     "./personal": "./personal.js",
     "./file-count": "./file-count.js",
     ".": {

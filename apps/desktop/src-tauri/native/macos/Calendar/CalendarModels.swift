@@ -12,6 +12,7 @@ struct CalendarRequest: Decodable {
     let until: Int64?
     let deadline: Int64?
     let title: String?
+    let reminder: Int?
 
     var isValid: Bool {
         guard (1...128).contains(callId.utf8.count),
@@ -19,6 +20,7 @@ struct CalendarRequest: Decodable {
             start >= 0, end > start, start % 60000 == 0, end % 60000 == 0,
             (300000...28_800_000).contains(end - start)
         else { return false }
+        if let reminder, mode != .create || ![0, 5, 10, 15, 30, 60].contains(reminder) { return false }
         if system && mode == .probe {
             guard native == nil else { return false }
         } else if native?.isEmpty != false {
@@ -80,4 +82,5 @@ struct NewEvent {
     let start: Int64
     let end: Int64
     let marker: String
+    let reminder: Int?
 }

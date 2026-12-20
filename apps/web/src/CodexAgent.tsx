@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   ShieldCheck,
@@ -38,9 +38,10 @@ import type {
   PermissionAction,
 } from '@aria/contracts'
 import { api, ApiError, message } from './api'
-import { MemoryBadge, PendingItems, type Personal } from './plugins/memory'
+import { MemoryReferences, MemoryBadge, PendingItems, type Personal } from './plugins/memory'
 import { Answer } from './Answer'
 import { Welcome } from './Welcome'
+import { ScenarioPrompts } from './chat/ChatWelcome'
 import { CalendarCard } from './CalendarCard'
 import { Approval as DeviceApproval } from './Devices'
 import { DirectoryPicker, FilePluginNotice, type FilePlugins } from './DirectoryPicker'
@@ -68,6 +69,7 @@ function destination(s: CodexSnapshot) {
   return gateway ? { gatewayOrigin: new URL(gateway.baseUrl).origin } : {}
 }
 export function useAgentHistory(enabled: boolean) {
+  const [warning, setWarning] = useState('')
   const [available, setAvailable] = useState<boolean | undefined>(enabled ? undefined : false)
   const [items, setItems] = useState<CodexSummary[]>([])
   const [error, setError] = useState('')
@@ -80,10 +82,13 @@ export function useAgentHistory(enabled: boolean) {
       const n = ++seq
       clearTimeout(timer)
       try {
-        const data = await api<{ available: boolean; items: CodexSummary[] }>('agent/list')
+        const data = await api<{ available: boolean; compatibility?: { warning: string }; items: CodexSummary[] }>(
+          'agent/list',
+        )
         if (!closed && seq === n) {
           setItems(data.items)
           setAvailable(data.available)
+          setWarning(data.compatibility?.warning ?? '')
           setError('')
           if (data.items.some(working)) timer = window.setTimeout(refresh, 3500)
         }
@@ -101,7 +106,7 @@ export function useAgentHistory(enabled: boolean) {
       window.removeEventListener('focus', refresh)
     }
   }, [enabled])
-  return { items, error, available }
+  return { items, error, available, warning }
 }
 export function AgentRow({ s, current, select }: { s: CodexSummary; current: string; select: (id: string) => void }) {
   return (
@@ -285,6 +290,7 @@ export function CodexAgent({
   setText,
   busy,
   setBusy,
+  warning,
   outerError,
   clearError,
 }: {
@@ -301,6 +307,7 @@ export function CodexAgent({
   setText: (value: string) => void
   busy: boolean
   setBusy: (value: boolean) => void
+  warning: string
   outerError: string
   clearError: () => void
 }) {
@@ -320,6 +327,7 @@ export function CodexAgent({
   const [skills, setSkills] = useState<AgentSkill[]>([])
   const [activity, setActivity] = useState(false)
   const composer = useRef<HTMLTextAreaElement>(null)
+  const directoryPicker = useRef<{ open: () => void }>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const [images, setImages] = useState<{ url: string; size: number }[]>([])
   const [removing, setRemoving] = useState(false)
@@ -715,24 +723,40 @@ export function CodexAgent({
                 {blank && !project && !removing && (
                   <Welcome project={!scratch}>
                     <PendingItems personal={personal} open={openPersonal} />
+                    <ScenarioPrompts
+                      fill={(value) => {
+                        setText(value)
+                        composer.current?.focus()
+                      }}
+                      disabled={busy}
+                      available={{
+                        files: snapshot?.deviceTools !== false,
+                        calendar: snapshot?.deviceTools !== false,
+                        memory: personal.enabled,
+                      }}
+                      openDirectory={() => directoryPicker.current?.open()}
+                      directorySelected={snapshot?.fileScope?.state === 'selected'}
+                    />
                   </Welcome>
                 )}
                 {snapshot?.entries.filter(inChat).map((e) => (
-                  <Entry
-                    key={e.id}
-                    entry={e}
-                    remember={
-                      personal.enabled
-                        ? () =>
-                            personal.capture(e.text, {
-                              engine: 'codex',
-                              conversation: snapshot.id,
-                              message: e.id,
-                              title: snapshot.title,
-                            })
-                        : undefined
-                    }
-                  />
+                  <Fragment key={e.id}>
+                    <Entry
+                      entry={e}
+                      remember={
+                        personal.enabled
+                          ? () =>
+                              personal.capture(e.text, {
+                                engine: 'codex',
+                                conversation: snapshot.id,
+                                message: e.id,
+                                title: snapshot.title,
+                              })
+                          : undefined
+                      }
+                    />
+                    <MemoryReferences personal={personal} refs={e.personalRefs} />
+                  </Fragment>
                 ))}
                 {running && (
                   <span className="agent-state" role="status">
@@ -746,6 +770,11 @@ export function CodexAgent({
             )}
           </div>
           <div className="dock">
+            {warning && (
+              <p className="codex-compatibility" role="alert">
+                {warning}
+              </p>
+            )}
             {(error || outerError) && (
               <div role="alert" className="error">
                 {error || outerError}
@@ -894,6 +923,7 @@ export function CodexAgent({
                   </button>
                 ) : (
                   <DirectoryPicker
+                    ref={directoryPicker}
                     plugins={plugins}
                     current={snapshot?.fileScope}
                     defaultAllowed={false}

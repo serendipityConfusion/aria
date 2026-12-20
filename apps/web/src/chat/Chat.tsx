@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
   ChevronsUpDown,
+  ChartNoAxesColumn,
   LoaderCircle,
   Menu,
   Puzzle,
@@ -67,7 +68,7 @@ export function Chat({
   const [agentId, setAgentId] = useState(agentFromUrl)
   const onMac = localCore && !remote && !damagedWorkspace
   const agents = useAgentHistory(onMac)
-  const personal = useMemoryPlugin(onMac, panel, info.settings)
+  const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id)
   const resetPersonal = personal.reset
   const [source, setSource] = useState(preferredSource)
   const [agentKey, resetAgent] = useState(0)
@@ -673,9 +674,7 @@ export function Chat({
   const clock = available('clock')
   const writing = available('writing')
   const destinations = conversationModel?.destinations ?? [
-    ...new Set(
-      [settings?.destination, settings?.compact.destination].filter((d): d is string => !!d && d !== 'local'),
-    ),
+    ...new Set([settings?.destination, settings?.compact.destination].filter((d): d is string => !!d && d !== 'local')),
   ]
   const weather = available('weather')
 
@@ -721,20 +720,32 @@ export function Chat({
     >
       <label>当前助手{assistantPicker}</label>
       {empty && agents.available && (
-        <label>
-          新对话配置
-          <select
-            className="assistant-picker chat-source"
-            aria-label="新对话使用的配置"
-            disabled={sending}
-            value={codex && source === 'direct' ? 'local' : source}
-            onChange={(e) => chooseSource(e.target.value as ChatSource)}
-          >
-            <option value="local">本机 Codex</option>
-            <option value="aria">独立 Codex</option>
-            <option value="direct">原有模型</option>
-          </select>
-        </label>
+        <div className="chat-source-choice">
+          <p>
+            {source === 'direct'
+              ? '已检测到本机 Codex，当前新对话使用原有模型。'
+              : source === 'aria'
+                ? '已检测到本机 Codex，当前新对话使用独立 Codex。'
+                : '已检测到本机 Codex，新对话默认使用本机 Codex（推荐）。'}
+          </p>
+          <details>
+            <summary>高级</summary>
+            <label>
+              新对话配置
+              <select
+                className="assistant-picker chat-source"
+                aria-label="新对话使用的配置"
+                disabled={sending}
+                value={codex && source === 'direct' ? 'local' : source}
+                onChange={(e) => chooseSource(e.target.value as ChatSource)}
+              >
+                <option value="local">本机 Codex（推荐）</option>
+                <option value="aria">独立 Codex</option>
+                <option value="direct">原有模型</option>
+              </select>
+            </label>
+          </details>
+        </div>
       )}
       <hr />
       {personal.enabled && (
@@ -747,6 +758,12 @@ export function Chat({
         >
           <Bookmark />
           个人记忆
+        </button>
+      )}
+      {onMac && (
+        <button onClick={() => openPage('usage')}>
+          <ChartNoAxesColumn />
+          本机使用统计
         </button>
       )}
       {pluginButton}
@@ -855,6 +872,7 @@ export function Chat({
             setText={setText}
             busy={sending}
             setBusy={setSending}
+            warning={agents.warning}
             outerError={error}
             clearError={() => setError('')}
           />
@@ -880,6 +898,11 @@ export function Chat({
                 follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
               }}
             >
+              {empty && onMac && agents.warning && (
+                <p className="codex-compatibility" role="alert">
+                  {agents.warning}
+                </p>
+              )}
               {!hasMessages && !id && (
                 <ChatWelcome
                   personal={personal}
@@ -891,8 +914,16 @@ export function Chat({
                   demo={demo}
                   sending={sending}
                   send={send}
+                  fill={(value) => {
+                    setText(value)
+                    field.current?.focus()
+                  }}
                   clock={clock}
                   writing={writing}
+                  files={!!available('files')}
+                  calendar={!!available('calendar')}
+                  openDirectory={() => directoryPicker.current?.open()}
+                  directorySelected={snapshot?.fileScope?.state === 'selected'}
                   openPage={openPage}
                 />
               )}

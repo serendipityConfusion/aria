@@ -826,3 +826,15 @@
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
 }
+
+.codex-compatibility {
+  max-width: 640px;
+  align-self: center;
+  margin: 8px auto;
+  padding: 10px 14px;
+  border-radius: 12px;
+  color: #854522;
+  background: #fff2de;
+  font-size: 13px;
+  line-height: 1.6;
+}

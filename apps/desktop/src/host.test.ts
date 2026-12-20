@@ -1,5 +1,5 @@
 import { test, expect } from 'vitest'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
@@ -108,6 +108,20 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
       entry: { kind: 'profile', text: 'local-only-personal', pinned: false },
     })) as import('@aria/contracts').PersonalItem[]
     expect(saved?.text).toBe('local-only-personal')
+    await request('usage', { metric: 'shown' })
+    await expect(request('usage', { metric: 'attached', text: 'private' })).rejects.toThrow('INVALID_MESSAGE')
+    expect(await request('usage')).toMatchObject({
+      shown: 1,
+      attached: 0,
+      memories: 1,
+      files: 0,
+      calendar: 0,
+      turns: 0,
+    })
+    expect(await host.request({ assistant: 'life', url: 'usage', method: 'GET' })).toMatchObject({
+      shown: 0,
+      memories: 0,
+    })
     const status = (await request('workspace', credentials)) as WorkspaceStatus
     const id = status.remote!.id
     expect(JSON.stringify(status)).not.toContain(token)
@@ -117,7 +131,7 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     await expect(request('drafts', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
     await expect(request('devices', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
     await expect(request('personal', undefined, id)).rejects.toThrow('FORBIDDEN')
-    for (const route of ['personal/stamp', 'personal/state'])
+    for (const route of ['personal/stamp', 'personal/state', 'usage', 'personal/embedding-input'])
       await expect(request(route, undefined, id)).rejects.toThrow('FORBIDDEN')
     await expect(request('personal/automatic', { enabled: true, version: null }, id)).rejects.toThrow('FORBIDDEN')
     await expect(
@@ -213,6 +227,32 @@ test('本机插件预览与确认绑定，离线持久化且各助手独立启�
     expect(await request('library')).toMatchObject({ installed: [{ active: false }, { active: true }] })
     await request('library', { kind: 'enable', digest: plugin.digest })
     expect(await request('library')).toMatchObject({ installed: [{ active: true }, { active: false }] })
+  } finally {
+    await host.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}, 30000)
+
+test('启动探测过旧的 Codex 时仍能查看列表，阻止创建和发送，重启才重新探测', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-cli-check-'))
+  const binary = join(dir, 'codex')
+  await writeFile(binary, '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "codex-cli 0.80.0"\n', { mode: 0o700 })
+  const host = await openHost(dir, '../../plugins', '1'.repeat(64), randomBytes(32), {
+    binary,
+    home: dir,
+    codexHome: dir,
+  })
+  try {
+    await rm(binary)
+    const list = () => host.request({ assistant: 'main', url: 'agent/list', method: 'GET' })
+    expect(await list()).toMatchObject({
+      available: false,
+      compatibility: { version: '0.80.0', status: 'old', warning: expect.stringContaining('版本过低') },
+      items: [],
+    })
+    for (const url of ['agent/create', 'agent/send'])
+      await expect(host.request({ assistant: 'main', method: 'POST', url, body: {} })).rejects.toThrow('CODEX_OUTDATED')
+    expect(await list()).toMatchObject({ available: false, compatibility: { status: 'old' } })
   } finally {
     await host.close()
     await rm(dir, { recursive: true, force: true })

@@ -1,3 +1,4 @@
+import { Usage } from './usage.js'
 import { createRuntime, owner } from '@aria/assistant-core'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { noModel } from '@aria/assistant-core/providers'
@@ -39,7 +40,9 @@ export async function openHost(
   const pending = new ImportPreviews()
   await library.load()
   const db = new Database(await createPgliteDriver(join(directory, 'postgres')))
-  const memory = new MemoryPlugin(db, derive('personal-context'))
+  const usage = new Usage(db)
+  await usage.init()
+  const memory = new MemoryPlugin(db, derive('personal-context'), usage)
   const draftsKey = derive('model-drafts')
   const runtime = await createRuntime(db, noModel, plugins, ['writing', 'clock', 'reports', 'files', 'calendar'], {
     conversationPlugin: memory,
@@ -71,6 +74,7 @@ export async function openHost(
     runtime.textSkills,
     new Gateways(drafts, derive('codex-gateways')),
     runtime.codexTools,
+    usage,
   )
   await codex.init()
   await runtime.start()
@@ -122,12 +126,20 @@ export async function openHost(
       pending.clear()
       return connection.change(input.body)
     }
+    if (url === 'usage') {
+      if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
+      if (method === 'POST') return usage.record(assistantId, input.body)
+      if (method !== 'GET') return invalid()
+      const counts = await usage.read(assistantId)
+      connection.assertWorkspace()
+      return counts
+    }
     const selection = (input.body as { personal?: unknown } | undefined)?.personal
     const memoryRequest = memory.matches(url)
     if (memoryRequest || selection !== undefined) {
       if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
       if (memoryRequest) {
-        const result = await memory.request(input)
+        const result = await memory.request(input, runtime.codexTools)
         connection.assertWorkspace()
         return result
       }
@@ -138,6 +150,7 @@ export async function openHost(
       const extension = selection === undefined ? undefined : await memory.codex(input, selection)
       connection.assertWorkspace()
       const result = await codex.request(input, project, extension)
+      if (url === 'agent/remove') await memory.forget(assistantId, (input.body as { id: string }).id)
       connection.assertWorkspace()
       return result
     }
@@ -268,7 +281,10 @@ export async function openHost(
           ),
         }
     }
-    return runWorkspace(runtime, owner.userId, input, false)
+    const result = await runWorkspace(runtime, owner.userId, input, false)
+    if (method === 'GET' && parent === 'conversations' && isId(conversationId) && path === undefined)
+      return memory.annotate({ ...principal, conversationId }, result as import('@aria/contracts').ChatSnapshot)
+    return result
   }
   return {
     runtime,

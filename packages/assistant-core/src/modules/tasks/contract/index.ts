@@ -181,7 +181,7 @@ export type CalendarCall = {
   device: string
   calendarId: string
   calendar: string
-  params: { start: number; end: number; until: number; title?: string }
+  params: { start: number; end: number; until: number; title?: string; reminder?: number }
   phase: CalendarPhase
   expiresAt: number
   deadline: number

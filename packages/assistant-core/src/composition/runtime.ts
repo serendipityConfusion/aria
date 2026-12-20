@@ -505,6 +505,12 @@ export async function createRuntime(
           throw Error('MODEL_PROTECTED')
       },
       start: (tool: string, args: Record<string, unknown>, turn: string) => agent.startDevice(scope, tool, args, turn),
+      // Only the local todo editor can request an alarm. It is intentionally
+      // outside the model-visible calendar.create input schema.
+      scheduleTodo: (args: Record<string, unknown>, turn: string, reminder?: number) => {
+        if (recipient !== 'todo') throw Error('FORBIDDEN')
+        return agent.startDevice(scope, 'calendar.create', args, turn, reminder)
+      },
       status,
       subscribe: (wake: () => void) => agent.subscribe(scope, wake),
       decide: (a: import('@aria/contracts').PermissionAction) => agent.decide(scope, a),

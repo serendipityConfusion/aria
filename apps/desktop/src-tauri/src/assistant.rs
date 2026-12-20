@@ -245,6 +245,11 @@ pub async fn assistant_request(
     if crate::windows::model_home(&app, &view)?.as_str() != crate::windows::LOCAL_HOME {
         return Err("FORBIDDEN");
     }
+    if payload["url"] == "personal/similarity" {
+        return Ok(crate::embedding::search(&app, &view, &host, &payload)
+            .await
+            .unwrap_or_else(|code| json!({"error":code})));
+    }
     // Every custom Agent turn is pinned to this exact origin again in the Node host.
     // Only the foreground local workspace can ask for a native model connection.
     if payload["url"]

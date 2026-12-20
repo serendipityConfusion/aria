@@ -57,7 +57,7 @@ export type CalendarRequest = {
 } & (
   | { mode: 'lookup' }
   | { mode: 'probe'; params: { start: number; end: number; until: number } }
-  | { mode: 'create'; params: { start: number; end: number; until: number; title: string } }
+  | { mode: 'create'; params: { start: number; end: number; until: number; title: string; reminder?: number } }
 )
 export const calendarAccessErrors = [
   'CALENDAR_ACCESS_DENIED',

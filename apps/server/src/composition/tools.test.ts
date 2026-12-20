@@ -5,7 +5,6 @@ import { afterAll, expect, test } from 'vitest'
 import { testDatabase } from '@aria/assistant-core/platform/testing'
 import { demoProvider, type Provider } from '@aria/assistant-core/providers'
 import { createRuntime, owner, type Runtime } from '@aria/assistant-core'
-import type { Scope } from '@aria/assistant-core/platform/scope'
 
 const db = await testDatabase()
 afterAll(() => db.close())

@@ -11,7 +11,7 @@ import type {
 } from '@aria/contracts'
 import { api, ApiError, localCore, message, session } from '../api'
 import { checkDraft, listDrafts, removeDraft, saveDraft, type LocalDraft } from '../model-drafts'
-import { httpWarning, isLocal, localId, localProblem, localSelection, testLocal } from '../local-model'
+import { isLocal, localProblem, localSelection, testLocal } from '../local-model'
 import { defaultLabel } from '../new-chat-model'
 import { modelName } from '../local-response'
 import { nativeCodex } from '../native-model'

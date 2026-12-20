@@ -1,5 +1,11 @@
 export type Principal = { userId: string; assistantId: string }
-export type ChatMessage = { seq: number; role: 'user' | 'assistant'; content: string; time: string }
+export type ChatMessage = {
+  personalRefs?: PersonalRef[]
+  seq: number
+  role: 'user' | 'assistant'
+  content: string
+  time: string
+}
 export type TimelineEvent = {
   seq: number
   type: string
@@ -305,6 +311,7 @@ export type WriteAction = {
   receiptId?: string
 }
 export type WriteCard = {
+  reminder?: number
   callId: string
   revision: number
   policyRevision: number
@@ -473,6 +480,7 @@ export type RegistryResult = { panel: RegistryPanel; template?: ModelTemplate }
 // Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
 export type CodexProject = { grant: string; path: string }
 export type CodexEntry = {
+  personalRefs?: PersonalRef[]
   id: string
   kind: 'user' | 'answer' | 'command' | 'file' | 'plan' | 'diff' | 'notice' | 'tool' | 'commentary' | 'approval'
   title: string
@@ -613,16 +621,30 @@ export type PersonalSource = {
   title: string
 }
 export type PersonalRef = { id: string; version: string }
-export type PersonalDraft = { kind: PersonalKind; text: string; pinned: boolean }
+export type PersonalOrigin = { title: string; text?: string; source?: PersonalSource }
+export type PersonalImport = { title: string; text: string }
+export type PersonalDraft = { tags?: string[]; kind: PersonalKind; text: string; pinned: boolean }
 export type PersonalItem = PersonalRef &
   PersonalDraft & {
     automatic?: boolean
     created: number
     updated: number
     source?: PersonalSource
+    completedAt?: number
+    savedText?: string
+    origins?: PersonalOrigin[]
     done: boolean
   }
 export type PersonalChange =
+  | { action: 'import'; entries: PersonalImport[] }
+  | { action: 'deleteMany'; refs: PersonalRef[] }
+  | { action: 'merge'; refs: PersonalRef[]; entry: PersonalDraft }
   | { action: 'save'; entry: PersonalDraft; source?: PersonalSource }
   | ({ action: 'save'; entry: PersonalDraft } & PersonalRef)
   | ({ action: 'toggle' | 'delete' } & PersonalRef)
+
+export type LocalMetric = 'shown' | 'attached' | 'undo' | 'template'
+export type UsageCounts = Record<
+  LocalMetric | 'enabled' | 'disabled' | 'turns' | 'files' | 'calendar' | 'memories',
+  number
+>

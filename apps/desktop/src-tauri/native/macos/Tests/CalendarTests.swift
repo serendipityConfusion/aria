@@ -129,7 +129,10 @@ enum CalendarTests {
         precondition(run(write).code == .unknown && fake.saves.isEmpty)
         fake.query = .busy([])
         precondition(run(lookup).code == .unknown && fake.saves.isEmpty)
-        let saved = run(write)
+        let alarm = write.replacingOccurrences(of: "{", with: "{\"reminder\":5,")
+        precondition(run(alarm.replacingOccurrences(of: "reminder\":5", with: "reminder\":7")).code == .denied)
+        let saved = run(alarm)
+        precondition(fake.saves.first?.reminder == 5)
         precondition(saved.code == .ok && saved.id == "saved" && fake.saves.count == 1)
         let event = fake.saves[0]
         precondition(event.start == 600000 && event.end == 1_200_000 && event.title == "测试日程")

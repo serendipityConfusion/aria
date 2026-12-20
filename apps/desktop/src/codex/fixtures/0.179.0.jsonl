@@ -1,0 +1,10 @@
+{"id":1,"result":{"userAgent":"codex-cli/0.179.0"}}
+{"method":"turn/started","params":{"threadId":"test","turn":{"id":"turn","status":"inProgress"}}}
+{"method":"item/started","params":{"threadId":"test","turnId":"turn","item":{"type":"agentMessage","id":"progress","phase":"commentary","text":""}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"test","turnId":"turn","itemId":"progress","delta":"正在检查"}}
+{"method":"item/completed","params":{"threadId":"test","turnId":"turn","item":{"type":"agentMessage","id":"progress","text":"正在检查"}}}
+{"method":"item/fileChange/patchUpdated","params":{"threadId":"test","turnId":"turn","itemId":"edit","changes":[{"kind":{"type":"add"},"path":"report.md","diff":"+ OK"}]}}
+{"id":"approval","method":"item/fileChange/requestApproval","params":{"threadId":"test","turnId":"turn","itemId":"edit"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"test","turnId":"turn","itemId":"answer","delta":"草稿"}}
+{"method":"item/completed","params":{"threadId":"test","turnId":"turn","item":{"type":"agentMessage","id":"answer","phase":"final_answer","text":"最终答复"}}}
+{"method":"turn/completed","params":{"threadId":"test","turn":{"id":"turn","status":"completed"}}}

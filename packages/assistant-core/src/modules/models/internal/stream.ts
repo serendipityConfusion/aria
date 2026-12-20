@@ -170,7 +170,7 @@ export async function readResponses(
       case 'response.failed':
         throw Error('UNAVAILABLE')
       case 'response.incomplete':
-        invalid()
+        return invalid()
       case 'response.completed':
         if (completed || !chunk.response) invalid()
         completed = chunk.response

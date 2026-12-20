@@ -23,6 +23,16 @@ const executable = output
 if (!executable) throw Error('DESKTOP_TEST_BINARY_NOT_FOUND')
 const run = (args) =>
   execFileSync('pnpm', args, { stdio: 'inherit', env: { ...process.env, ARIA_TEST_DESKTOP_BINARY: executable } })
-run(['--filter', '@aria/server', 'exec', 'vitest', 'run', 'src/composition/desktop.test.ts'])
+const smoke = process.argv.includes('--smoke')
+if (!smoke) run(['--filter', '@aria/server', 'exec', 'vitest', 'run', 'src/composition/desktop.test.ts'])
 run(['build'])
-run(['exec', 'playwright', 'test', 'e2e/devices.spec.ts', 'e2e/desktop-ui.spec.ts'])
+run([
+  'exec',
+  'playwright',
+  'test',
+  'e2e/devices.spec.ts',
+  'e2e/memory.spec.ts',
+  ...(smoke
+    ? ['--grep', '本机记忆读写|满额记忆库|空白 Mac 从会话直接添加目录|授权目录时同步启用文件检索']
+    : ['e2e/desktop-ui.spec.ts']),
+])

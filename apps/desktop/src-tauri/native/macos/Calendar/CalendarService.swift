@@ -56,11 +56,12 @@ struct CalendarService {
             return CalendarReply(code: .denied)
         }
         let event = NewEvent(
-            calendarID: id, title: title, start: request.start, end: request.end, marker: marker)
+            calendarID: id, title: title, start: request.start, end: request.end, marker: marker, reminder: request.reminder)
         return backend.save(event) {
             guard backend.canRead else { return .accessDenied }
             guard let current = backend.writableID(target) else { return .unavailable }
             guard current == id else { return .changed }
+            if let minutes = request.reminder, now() >= Double(request.start) - Double(minutes * 60000) { return .expired }
             guard now() < Double(deadline) else { return .expired }
             return nil
         }

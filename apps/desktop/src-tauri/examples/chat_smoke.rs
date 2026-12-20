@@ -3,6 +3,8 @@
 #[allow(dead_code)]
 #[path = "../src/assistant.rs"]
 mod assistant;
+#[path = "../src/embedding.rs"]
+mod embedding;
 #[allow(dead_code)]
 #[path = "../src/calendar.rs"]
 mod calendar;
@@ -758,18 +760,23 @@ fn check_memories(chat: &Webview) {
         node.dispatchEvent(new Event(node.tagName==='SELECT'?'change':'input',{bubbles:true}))
     }"#).unwrap();
     for (kind, value) in [("todo","WK_PRIVATE_TODO"),("knowledge","WK_PRIVATE_NOTE"),("preference","WK_PERSONAL_PIN")] {
-        chat.eval("document.querySelector('.memory-tools button').click()").unwrap();
-        expect(chat, "document.querySelector('.memory-sheet:modal textarea') && !document.querySelector('.memory-check input:checked')");
-        chat.eval(format!("fillMemory('.memory-kind select','{kind}');fillMemory('.memory-sheet textarea','{value}')")).unwrap();
-        expect(chat, &format!("document.querySelector('.memory-kind select').value==='{kind}' && document.querySelector('.memory-sheet .memory-primary:enabled')"));
+        chat.eval("document.querySelector('.memory-tools .memory-primary').click()").unwrap();
+        expect(chat, "document.querySelector('.memory-sheet:modal textarea') && !document.querySelector('.memory-sheet .memory-check input:checked')");
+        chat.eval(format!("fillMemory('.memory-sheet .memory-kind select','{kind}');fillMemory('.memory-sheet textarea','{value}')")).unwrap();
+        expect(chat, &format!("document.querySelector('.memory-sheet .memory-kind select').value==='{kind}' && document.querySelector('.memory-sheet .memory-primary:enabled')"));
         if kind == "preference" {
-            chat.eval("document.querySelector('.memory-check input').click()").unwrap();
-            expect(chat, "document.querySelector('.memory-check input:checked')");
+            chat.eval("document.querySelector('.memory-sheet .memory-check input').click()").unwrap();
+            expect(chat, "document.querySelector('.memory-sheet .memory-check input:checked')");
         }
         chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
         expect(chat, &format!("!document.querySelector('.memory-sheet') && document.querySelector('.memory-row').innerText.includes('{value}')"));
     }
-    chat.eval("fillMemory('.memory-tools input','private todo')").unwrap();
+    expect(chat, "document.querySelector('.memory-semantic input:not(:checked)')");
+    chat.eval("fillMemory('.memory-tools input','会议准备');document.querySelector('.memory-semantic input').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-semantic .memory-primary:enabled')");
+    chat.eval("document.querySelector('.memory-semantic .memory-primary').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.memory-row').length===3 || document.querySelector('.memory-semantic [role=alert]')?.innerText.includes('嵌入模型不可用')");
+    chat.eval("document.querySelector('.memory-semantic input').click();fillMemory('.memory-tools input','private todo')").unwrap();
     expect(chat, "document.querySelectorAll('.memory-row').length===1 && document.querySelector('[aria-label=完成待办]')");
     chat.eval("document.querySelector('[aria-label=完成待办]').click()").unwrap();
     expect(chat, "document.querySelector('[aria-label=重新打开待办]:enabled')");
@@ -794,6 +801,12 @@ fn check_memories(chat: &Webview) {
 }
 
 fn undo_automatic_memory(chat: &Webview) {
+    expect(chat, "document.querySelector('.memory-references summary')");
+    chat.eval("document.querySelector('.memory-references summary').click()").unwrap();
+    expect(chat, "document.querySelector('.memory-references')?.innerText.includes('WK_PERSONAL_PIN')");
+    chat.eval("[...document.querySelectorAll('.memory-references button')].find(b=>b.innerText==='本对话不再使用' && b.parentElement.innerText.includes('WK_PERSONAL_PIN')).click()").unwrap();
+    expect(chat, "document.querySelector('.memory-references')?.innerText.includes('恢复本对话使用') && document.querySelector('.memory-badge')?.innerText.includes('1 条')");
+    chat.eval("[...document.querySelectorAll('.memory-references button')].find(b=>b.innerText==='恢复本对话使用').click()").unwrap();
     expect(chat, "document.querySelector('.memory-undo')?.innerText.includes('我习惯先看结论') && document.querySelector('.memory-badge')?.innerText.includes('2 条') && !document.querySelector('article').innerText.includes('<!--aria-')");
     chat.eval("document.querySelector('.memory-undo button').click()").unwrap();
     expect(chat, "!document.querySelector('.memory-undo') && document.querySelector('.memory-badge')?.innerText.includes('1 条')");
@@ -822,7 +835,7 @@ fn undo_automatic_memory(chat: &Webview) {
 fn check_saved_reply(chat: &Webview, text: &str) {
     expect(chat, "document.querySelector('.memory-save')");
     chat.eval("document.querySelector('.memory-save').click()").unwrap();
-    expect(chat, &format!("document.querySelector('.memory-sheet:modal textarea')?.value.includes('{text}') && !document.querySelector('.memory-check input:checked')"));
+    expect(chat, &format!("document.querySelector('.memory-sheet:modal textarea')?.value.includes('{text}') && !document.querySelector('.memory-sheet .memory-check input:checked')"));
     chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
     expect(chat, "!document.querySelector('.memory-sheet')");
     open_memories(chat);
@@ -840,7 +853,7 @@ fn check_saved_reply(chat: &Webview, text: &str) {
 }
 
 fn codex_agent(chat: &Webview, port: u16) {
-    expect(chat, "!document.querySelector('.agent-mode') && document.querySelector('.agent-room .note')?.innerText.includes('可写入临时工作区') && document.querySelector('.controls > .agent-options:enabled') && document.querySelector('.controls > .directory-trigger:enabled')?.innerText.includes('授权目录') && document.querySelector('.sidebar-settings:enabled') && !document.querySelector('.agent-new,.conversation-row,.prompts,.chat-source,.agent-folder,.agent-skills,.plugins-shortcut,.device-window') && document.querySelector('.chat-start .composer').getBoundingClientRect().bottom < innerHeight-50");
+    expect(chat, "!document.querySelector('.agent-mode') && document.querySelector('.agent-room .note')?.innerText.includes('可写入临时工作区') && document.querySelector('.controls > .agent-options:enabled') && document.querySelector('.controls > .directory-trigger:enabled')?.innerText.includes('授权目录') && document.querySelector('.sidebar-settings:enabled') && document.querySelectorAll('.prompts.scenarios button').length===3 && !document.querySelector('.agent-new,.conversation-row,.chat-source,.agent-folder,.agent-skills,.plugins-shortcut,.device-window') && document.querySelector('.chat-start .composer').getBoundingClientRect().bottom < innerHeight-50");
     expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra') && !document.querySelector('.codex-row,.agent-resources')");
     expect(chat, r#"(() => {
         const hero=document.querySelector('.chat-start .welcome img')
@@ -868,7 +881,8 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("fillMemory('.memory-sheet textarea','WK_SHARED_ONCE')").unwrap();
     expect(chat,"document.querySelector('.memory-sheet textarea')?.value==='WK_SHARED_ONCE'");
     chat.eval("document.querySelector('.memory-sheet .memory-primary').click()").unwrap();
-    expect(chat,"!document.querySelector('.memory-sheet,.memory-row')");
+    // Once the exact match disappears, search still returns partial matches for “private”.
+    expect(chat,"!document.querySelector('.memory-sheet') && document.querySelectorAll('.memory-row').length===1 && document.querySelector('.memory-row').innerText.includes('WK_PRIVATE_TODO')");
     chat.eval("fillMemory('.memory-tools input','shared once')").unwrap();
     expect(chat,"document.querySelector('.memory-row')?.innerText.includes('WK_SHARED_ONCE')");
     chat.eval("document.querySelector('.memory-actions button').click()").unwrap();

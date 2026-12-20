@@ -7,6 +7,10 @@ import { randomUUID } from 'node:crypto'
 
 import {
   personalKinds as names,
+  personalBatch,
+  personalCapacity,
+  personalFits,
+  importedItem,
   personalMaxItems,
   personalMaxChars,
   withinPersonalBudget,
@@ -34,8 +38,8 @@ function source(value: unknown): PersonalSource {
     return invalid()
   return { engine, conversation, message, title }
 }
-function refs(value: unknown): PersonalRef[] {
-  if (!Array.isArray(value) || !value.length || value.length > personalMaxItems) return invalid()
+function refs(value: unknown, limit = personalMaxItems): PersonalRef[] {
+  if (!Array.isArray(value) || !value.length || value.length > limit) return invalid()
   const seen = new Set<string>()
   return value.map((v) => {
     const { id, version } = record(v)
@@ -43,6 +47,18 @@ function refs(value: unknown): PersonalRef[] {
     seen.add(id)
     return { id, version }
   })
+}
+function tags(value: unknown) {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 12) return invalid()
+  return [
+    ...new Set(
+      value.map((tag: unknown) => {
+        if (typeof tag !== 'string' || !tag.trim() || tag.length > 32 || /[\p{Cc},，]/u.test(tag)) return invalid()
+        return tag.trim()
+      }),
+    ),
+  ]
 }
 function checkBudget(items: PersonalItem[]) {
   if (!withinPersonalBudget(items)) throw Error('PERSONAL_LIMIT')
@@ -53,6 +69,7 @@ export class PersonalLibrary {
   constructor(
     private db: Database,
     private key: Buffer,
+    private usage?: import('../../usage.js').Usage,
   ) {}
   private stamps = new Map<string, string>()
   stamp(assistant: string) {
@@ -65,6 +82,8 @@ export class PersonalLibrary {
     await this.db.exec(`
       CREATE TABLE IF NOT EXISTS desktop_memory_policy(assistant text PRIMARY KEY,payload jsonb NOT NULL);
       CREATE TABLE IF NOT EXISTS desktop_personal(assistant text NOT NULL,id text PRIMARY KEY,version text NOT NULL,payload jsonb NOT NULL);
+      CREATE TABLE IF NOT EXISTS desktop_personal_history(assistant text NOT NULL, conversation text NOT NULL, seq integer NOT NULL, payload jsonb NOT NULL, PRIMARY KEY(assistant,conversation,seq));
+      CREATE TABLE IF NOT EXISTS desktop_personal_muted(assistant text NOT NULL, conversation text NOT NULL, payload jsonb NOT NULL, PRIMARY KEY(assistant,conversation));
       CREATE TABLE IF NOT EXISTS desktop_personal_turn(assistant text NOT NULL, conversation text NOT NULL, seq integer NOT NULL, payload jsonb NOT NULL, PRIMARY KEY(assistant,conversation));
     `)
   }
@@ -122,6 +141,7 @@ export class PersonalLibrary {
           ])
         }
       }
+      if (current.enabled !== enabled) await this.usage?.count(assistant, enabled ? 'enabled' : 'disabled')
       const next = { enabled, version: randomUUID() }
       const sealed = protect(this.key, 'policy:' + assistant, JSON.stringify(next))
       await sql.query(
@@ -144,7 +164,7 @@ export class PersonalLibrary {
       const sql = this.db.sql()
       // Serialize capacity checks even for two new items with different ids.
       await sql.query('LOCK TABLE desktop_personal IN SHARE ROW EXCLUSIVE MODE')
-      const items = await this.list(assistant)
+      let items = await this.list(assistant)
       if (automatic) {
         const policy = await this.policy(assistant)
         if (!policy.enabled || policy.version !== automatic) return items
@@ -156,8 +176,65 @@ export class PersonalLibrary {
         const target = normalize(String(record(body.entry).text))
         if (items.some((i) => normalize(i.text) === target)) return items
       }
+      if (body.action === 'import') {
+        const { entries } = body
+        if (!Array.isArray(entries) || !entries.length || entries.length > personalBatch) return invalid()
+        const now = Date.now()
+        const added = entries.map((value) => {
+          const { title, text } = record(value)
+          if (
+            typeof title !== 'string' ||
+            !title.trim() ||
+            title.length > 256 ||
+            /\p{Cc}/u.test(title) ||
+            typeof text !== 'string' ||
+            !text.trim() ||
+            text.length > personalMaxChars ||
+            text.includes('\0')
+          )
+            return invalid()
+          return importedItem({ title, text }, randomUUID(), randomUUID(), now)
+        })
+        const result = [...added, ...items]
+        if (!personalFits(result)) throw Error('PERSONAL_FULL')
+        const params = added.flatMap((item) => [
+          assistant,
+          item.id,
+          item.version,
+          JSON.stringify(protect(this.key, [assistant, item.id, item.version].join(':'), JSON.stringify(item))),
+        ])
+        await sql.query(
+          'INSERT INTO desktop_personal VALUES ' +
+            added.map((_, i) => '(' + [1, 2, 3, 4].map((n) => '$' + (4 * i + n)).join(',') + ')').join(','),
+          params,
+        )
+        return result
+      }
+      let merging: PersonalItem[] = []
+      if (body.action === 'deleteMany' || body.action === 'merge') {
+        const requested = refs(body.refs, personalCapacity)
+        const byId = new Map(items.map((i) => [i.id, i]))
+        const picked = requested.map((r) => {
+          const item = byId.get(r.id)
+          if (!item || item.version !== r.version) throw Error('PERSONAL_CHANGED')
+          return item
+        })
+        if (body.action === 'merge') {
+          if (picked.length < 2 || picked.some((i) => i.kind === 'todo')) return invalid()
+          merging = picked
+        }
+        const remove = new Set(picked.slice(merging.length ? 1 : 0).map((i) => i.id))
+        const deleted = await sql.query('DELETE FROM desktop_personal WHERE assistant=$1 AND id=ANY($2::text[])', [
+          assistant,
+          [...remove],
+        ])
+        if (deleted.affectedRows !== remove.size) throw Error('PERSONAL_CHANGED')
+        if (!merging.length) return items.filter((i) => !remove.has(i.id))
+        items = items.filter((i) => !remove.has(i.id))
+      }
       const creating = body.action === 'save' && body.id === undefined && body.version === undefined
-      const previous = creating ? undefined : items.find((i) => i.id === body.id && i.version === body.version)
+      const previous =
+        merging[0] ?? (creating ? undefined : items.find((i) => i.id === body.id && i.version === body.version))
       if (!creating && !previous) throw Error('PERSONAL_CHANGED')
       if (previous && body.action === 'delete') {
         const result = await sql.query('DELETE FROM desktop_personal WHERE assistant=$1 AND id=$2 AND version=$3', [
@@ -173,7 +250,10 @@ export class PersonalLibrary {
       let next: PersonalItem
       if (body.action === 'toggle' && previous?.kind === 'todo') {
         next = { ...previous, version, updated, done: !previous.done }
-      } else if (body.action === 'save') {
+        if (next.done) next.completedAt = updated
+        else delete next.completedAt
+      } else if (body.action === 'save' || merging.length) {
+        const labels = tags(record(body.entry).tags ?? previous?.tags)
         const { kind, text, pinned } = record(body.entry)
         if (
           typeof kind !== 'string' ||
@@ -183,10 +263,29 @@ export class PersonalLibrary {
           text.length > personalMaxChars ||
           text.includes('\0') ||
           typeof pinned !== 'boolean' ||
-          (pinned && kind === 'todo')
+          (pinned && kind === 'todo') ||
+          (merging.length && (kind === 'todo' || pinned))
         )
           return invalid()
         const origin = previous?.source ?? (creating && body.source !== undefined ? source(body.source) : undefined)
+        // Until first edit, the saved body itself is the source snapshot.
+        // Never retain parts of the original file/reply excluded in the preview.
+        const edited = previous && previous.text !== text.trim()
+        const origins = merging.length
+          ? merging.flatMap(
+              (i) =>
+                i.origins?.map((o) => ({ ...o, text: o.text ?? i.text })) ?? [
+                  {
+                    title: i.source?.title || '手动添加',
+                    text: i.savedText ?? i.text,
+                    ...(i.source && { source: i.source }),
+                  },
+                ],
+            )
+          : edited
+            ? previous.origins?.map((o) => ({ ...o, text: o.text ?? previous.text }))
+            : previous?.origins
+        const savedText = previous?.savedText ?? (edited && previous.source ? previous.text : undefined)
         next = {
           id: previous?.id ?? randomUUID(),
           version,
@@ -194,10 +293,14 @@ export class PersonalLibrary {
           updated,
           kind: kind as PersonalKind,
           text: text.trim(),
+          ...(labels.length && { tags: labels }),
+          ...(origins && { origins }),
+          ...(!merging.length && savedText && { savedText }),
           pinned,
           done: kind === 'todo' && !!previous?.done,
-          ...(origin && { source: automatic ? { ...origin, user: true } : origin }),
-          ...((automatic || previous?.automatic) && { automatic: true }),
+          ...(kind === 'todo' && previous?.done && { completedAt: previous.completedAt ?? previous.updated }),
+          ...(!merging.length && origin && { source: automatic ? { ...origin, user: true } : origin }),
+          ...(!merging.length && (automatic || previous?.automatic) && { automatic: true }),
         }
       } else return invalid()
       const result = [next, ...items.filter((i) => i.id !== next.id)]
@@ -205,7 +308,7 @@ export class PersonalLibrary {
       // Never displace an existing selection to make room for a suggestion.
       if (automatic && !withinPersonalBudget(pinned)) next.pinned = false
       else checkBudget(pinned)
-      if (result.length > 300 || Buffer.byteLength(JSON.stringify(result)) > 1500000) throw Error('PERSONAL_FULL')
+      if (!personalFits(result)) throw Error('PERSONAL_FULL')
       const payload = protect(this.key, [assistant, next.id, version].join(':'), JSON.stringify(next))
       const params = [assistant, next.id, version, JSON.stringify(payload)]
       if (previous) {
@@ -226,9 +329,68 @@ export class PersonalLibrary {
     if (!policy.enabled || policy.version !== automatic) throw Error('PERSONAL_CHANGED')
     return { requested: items.length ? refs(items) : [], automatic }
   }
-  async prepare(assistant: string, value: unknown) {
+  async embeddingInput(assistant: string, value: unknown) {
+    const { items, external } = record(value)
+    if (typeof external !== 'boolean') return invalid()
+    const requested = refs(items, external ? 32 : personalCapacity)
+    const found = new Map(
+      (
+        await this.list(
+          assistant,
+          requested.map((r) => r.id),
+        )
+      ).map((i) => [i.id, i]),
+    )
+    return requested.map((r) => {
+      const item = found.get(r.id)
+      if (!item || item.version !== r.version) throw Error('PERSONAL_CHANGED')
+      if (external && item.origins?.length) throw Error('FORBIDDEN')
+      return Array.from(item.text).slice(0, 512).join('')
+    })
+  }
+  async muted(assistant: string, conversation?: string): Promise<Record<string, string[]>> {
+    const { rows } = await this.db
+      .sql()
+      .query<{ conversation: string; payload: Record<string, unknown> }>(
+        'SELECT conversation,payload FROM desktop_personal_muted WHERE assistant=$1' +
+          (conversation ? ' AND conversation=$2' : ''),
+        conversation ? [assistant, conversation] : [assistant],
+      )
+    return Object.fromEntries(
+      rows.map((row) => [
+        row.conversation,
+        JSON.parse(unprotect(this.key, 'muted:' + assistant + ':' + row.conversation, row.payload)),
+      ]),
+    )
+  }
+  async mute(assistant: string, body: unknown) {
+    const { conversation, id, muted } = record(body)
+    if (!uuid(conversation) || !uuid(id) || typeof muted !== 'boolean') return invalid()
+    await this.db.sql().query('LOCK TABLE desktop_personal_muted IN SHARE ROW EXCLUSIVE MODE')
+    const ids = new Set((await this.muted(assistant, conversation))[conversation])
+    if (muted) {
+      if (!(await this.list(assistant, [id])).length) throw Error('PERSONAL_CHANGED')
+      ids.add(id)
+    } else ids.delete(id)
+    const payload = protect(this.key, 'muted:' + assistant + ':' + conversation, JSON.stringify([...ids]))
+    await this.db
+      .sql()
+      .query(
+        'INSERT INTO desktop_personal_muted VALUES($1,$2,$3) ON CONFLICT(assistant,conversation) DO UPDATE SET payload=excluded.payload',
+        [assistant, conversation, JSON.stringify(payload)],
+      )
+    this.changed(assistant)
+    return [...ids]
+  }
+  private async checkMuted(assistant: string, conversation: string, requested: PersonalRef[]) {
+    if (!requested.length) return
+    const muted = (await this.muted(assistant, conversation))[conversation]
+    if (muted && requested.some((r) => muted.includes(r.id))) throw Error('PERSONAL_CHANGED')
+  }
+  async prepare(assistant: string, value: unknown, conversation: string) {
     const { requested, automatic } = await this.selection(assistant, value)
-    return { automatic, reference: requested.length ? await this.resolve(assistant, requested) : undefined }
+    await this.checkMuted(assistant, conversation, requested)
+    return { requested, automatic, reference: requested.length ? await this.resolve(assistant, requested) : undefined }
   }
   capture(assistant: string, automatic: string | undefined, query: string, origin: PersonalSource) {
     if (!automatic) return
@@ -270,6 +432,25 @@ export class PersonalLibrary {
   }
   // Direct-model steps can resume after restart. Keep only versioned references,
   // bound to the submitting turn and recipient. Never bind a later edit implicitly.
+  async history(scope: Scope): Promise<Map<number, PersonalRef[]>> {
+    const { rows } = await this.db
+      .sql()
+      .query<{ seq: number; payload: Record<string, unknown> }>(
+        'SELECT seq,payload FROM desktop_personal_history WHERE assistant=$1 AND conversation=$2',
+        [scope.assistantId, scope.conversationId],
+      )
+    return new Map(
+      rows.map((row) => [row.seq, JSON.parse(unprotect(this.key, 'history:' + this.aad(scope, row.seq), row.payload))]),
+    )
+  }
+  async forget(assistant: string, conversation: string) {
+    await this.db
+      .sql()
+      .query('DELETE FROM desktop_personal_muted WHERE assistant=$1 AND conversation=$2', [assistant, conversation])
+    await this.db
+      .sql()
+      .query('DELETE FROM desktop_personal_history WHERE assistant=$1 AND conversation=$2', [assistant, conversation])
+  }
   async clear(scope: Scope) {
     await this.db
       .sql()
@@ -282,6 +463,7 @@ export class PersonalLibrary {
     await this.clear(scope)
     if (selection === undefined) return
     const { requested, automatic } = await this.selection(scope.assistantId, selection)
+    await this.checkMuted(scope.assistantId, scope.conversationId, requested)
     if (requested.length) await this.resolve(scope.assistantId, requested)
     const payload = protect(this.key, this.aad(scope, seq), JSON.stringify({ recipient, requested, automatic }))
     await this.db
@@ -317,7 +499,18 @@ export class PersonalLibrary {
     const bound = await this.bound(scope, seq, recipient)
     if (!bound?.requested.length) return
     try {
-      return await this.resolve(scope.assistantId, bound.requested)
+      await this.checkMuted(scope.assistantId, scope.conversationId, bound.requested)
+      const reference = await this.resolve(scope.assistantId, bound.requested)
+      const payload = protect(this.key, 'history:' + this.aad(scope, seq), JSON.stringify(bound.requested))
+      await this.db
+        .sql()
+        .query('INSERT INTO desktop_personal_history VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING', [
+          scope.assistantId,
+          scope.conversationId,
+          seq,
+          JSON.stringify(payload),
+        ])
+      return reference
     } catch (e) {
       if (!(e instanceof Error && e.message === 'PERSONAL_CHANGED')) throw e
     }

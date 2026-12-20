@@ -1,11 +1,31 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { recordUsage } from '../../usage-metric'
+import { SemanticSearch } from './SemanticSearch'
+import { TodoCalendar, WeeklyReview } from './Todo'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bookmark, Circle, CircleCheck, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
-import type { ChatSnapshot, CodexSnapshot, PersonalItem, PersonalKind, PersonalSource } from '@aria/contracts'
+import type {
+  ChatSnapshot,
+  CodexSnapshot,
+  PersonalItem,
+  PersonalKind,
+  PersonalSource,
+  PersonalRef,
+} from '@aria/contracts'
 import { api, ApiError, assistant, message } from '../../api'
 import { ref, type Editor, type Personal } from './useMemoryPlugin'
+import { Sheet } from './Sheet'
+import { ImportSheet, BatchSheet } from './Manage'
+import { useSuggestions } from './useSuggestions'
 import './personal.css'
 
-import { personalKinds as kinds, personalMaxChars, relatedPersonal, searchPersonal } from '@aria/contracts/personal'
+import {
+  personalKinds as kinds,
+  personalMaxChars,
+  personalCapacity,
+  personalBytes,
+  personalSize,
+  searchPersonal,
+} from '@aria/contracts/personal'
 const categories = Object.keys(kinds) as PersonalKind[]
 const name = assistant === 'life' ? '生活助手' : '工作助手'
 const empty = (kind: PersonalKind): Editor => ({ draft: { kind, text: '', pinned: false } })
@@ -51,6 +71,7 @@ function MemoryUndo({ item, personal }: { item: PersonalItem; personal: Personal
           setBusy(true)
           try {
             await personal.change({ action: 'delete', ...ref(item) })
+            recordUsage('undo')
             setLearned(undefined)
           } catch (e) {
             setError(message(e))
@@ -66,58 +87,29 @@ function MemoryUndo({ item, personal }: { item: PersonalItem; personal: Personal
     </div>
   )
 }
-function Sheet({
-  title,
-  children,
-  close,
-  busy = false,
-}: {
-  title: string
-  children: ReactNode
-  close: () => void
-  busy?: boolean
-}) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    dialog.current?.showModal()
-  }, [])
-  return (
-    <dialog
-      className="memory-sheet"
-      ref={dialog}
-      aria-label={title}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') e.stopPropagation()
-      }}
-      onCancel={(e) => {
-        e.preventDefault()
-        if (!busy) close()
-      }}
-    >
-      <header>
-        <h2>{title}</h2>
-        <button aria-label="关闭" disabled={busy} onClick={close}>
-          <X />
-        </button>
-      </header>
-      {children}
-    </dialog>
-  )
-}
-
 function MemoryEditor({ data, personal }: { data: Editor; personal: Personal }) {
   const [draft, setDraft] = useState(data.draft)
+  const [labels, setLabels] = useState(data.item?.tags?.join('，') ?? '')
+  const tags = [
+    ...new Set(
+      labels
+        .split(/[,，]/)
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ]
+  const badTags = tags.length > 12 || tags.some((tag) => tag.length > 32)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   const close = () => personal.setEditor(undefined)
   const tooLong = draft.text.length > personalMaxChars
   const submit = async () => {
-    if (busy || !draft.text.trim() || tooLong) return
+    if (busy || !draft.text.trim() || tooLong || badTags) return
     setBusy(true)
     try {
       await personal.change({
         action: 'save',
-        entry: draft,
+        entry: { ...draft, tags },
         ...(data.item ? ref(data.item) : data.source ? { source: data.source } : {}),
       })
       close()
@@ -163,6 +155,17 @@ function MemoryEditor({ data, personal }: { data: Editor; personal: Personal }) 
       <small className="memory-count">
         {draft.text.length} / {personalMaxChars}
       </small>
+      <label className="memory-kind">
+        标签
+        <input
+          aria-label="记忆标签"
+          disabled={busy}
+          placeholder="用逗号分隔"
+          value={labels}
+          onChange={(e) => setLabels(e.target.value)}
+        />
+      </label>
+      {badTags && <p role="alert">最多 12 个标签，每个不超过 32 字。</p>}
       {tooLong && <p role="alert">请将内容精简到 {personalMaxChars} 字以内。</p>}
       {draft.kind !== 'todo' && (
         <>
@@ -186,7 +189,7 @@ function MemoryEditor({ data, personal }: { data: Editor; personal: Personal }) 
         <button disabled={busy} onClick={close}>
           取消
         </button>
-        <button className="memory-primary" disabled={busy || tooLong || !draft.text.trim()} onClick={submit}>
+        <button className="memory-primary" disabled={busy || tooLong || badTags || !draft.text.trim()} onClick={submit}>
           保存
         </button>
       </footer>
@@ -206,16 +209,23 @@ export function MemoryBadge({
   const { selected, setPreview } = personal
   const [notice, setNotice] = useState('')
   const excludedKey = [...selected.map((item) => item.id), ...personal.excluded].join(',')
-  const suggestions = useMemo(
-    () =>
-      personal.enabled && personal.loaded && text.trim().length >= 4
-        ? relatedPersonal(personal.items, text, {
-            exclude: excludedKey ? excludedKey.split(',') : [],
-            limit: 3,
-          }).map((hit) => hit.item)
-        : [],
-    [personal.enabled, personal.loaded, personal.items, excludedKey, text],
-  )
+  const suggestions = useSuggestions(personal.items, personal.enabled && personal.loaded ? text : '', excludedKey)
+  const shown = useRef(new Set<string>())
+  const group = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!text.trim() || !personal.enabled) shown.current.clear()
+    if (!group.current || !suggestions.length) return
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return
+      for (const item of suggestions) {
+        if (shown.current.has(item.version)) continue
+        shown.current.add(item.version)
+        recordUsage('shown')
+      }
+    })
+    observer.observe(group.current)
+    return () => observer.disconnect()
+  }, [suggestions, text, personal.enabled])
   if (personal.enabled && personal.failure)
     return (
       <button className="memory-reload" disabled={disabled} onClick={() => void personal.refresh()}>
@@ -249,7 +259,7 @@ export function MemoryBadge({
         </button>
       )}
       {suggestions.length > 0 && (
-        <div className="memory-suggest" role="group" aria-label="相关记忆">
+        <div ref={group} className="memory-suggest" role="group" aria-label="相关记忆">
           <span>相关记忆</span>
           {suggestions.map((item) => (
             <button
@@ -259,6 +269,7 @@ export function MemoryBadge({
               onClick={() => {
                 try {
                   personal.attach(item)
+                  recordUsage('attached')
                   setNotice('')
                 } catch (e) {
                   setNotice(message(e))
@@ -335,11 +346,40 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
   const [failure, setFailure] = useState('')
   const [deleting, setDeleting] = useState<PersonalItem>()
   const [confirming, setConfirming] = useState(false)
+  const [schedule, setSchedule] = useState<PersonalItem>()
+  const [weekly, setWeekly] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [batch, setBatch] = useState<'merge' | 'deleteMany'>()
+  const [checked, setChecked] = useState<PersonalItem[]>([])
+  const [limit, setLimit] = useState(40)
+  const bytes = useMemo(() => personalSize(p.items), [p.items])
+  const duplicates = useMemo(() => {
+    const groups = new Map<string, PersonalItem[]>()
+    for (const item of p.items) {
+      if (item.kind === 'todo') continue
+      const group = groups.get(item.text)
+      if (group) group.push(item)
+      else groups.set(item.text, [item])
+    }
+    return [...groups.values()].filter((group) => group.length > 1)
+  }, [p.items])
   const [original, setOriginal] = useState<string>()
   useEffect(() => {
     void p.refresh()
   }, [p.refresh])
-  const matches = searchPersonal(p.items, query, { kind: p.filter }).map((hit) => hit.item)
+  const pool = useMemo(() => p.items.filter((i) => p.filter === 'all' || i.kind === p.filter), [p.items, p.filter])
+  const [semantic, setSemantic] = useState<{ pool: PersonalItem[]; query: string; results: PersonalItem[] }>()
+  const lexical = useMemo(
+    () => searchPersonal(p.items, query, { kind: p.filter, limit: personalCapacity }).map((hit) => hit.item),
+    [p.items, query, p.filter],
+  )
+  const ranked = semantic?.pool === pool && semantic.query === query
+  const matches = ranked ? semantic.results : lexical
+  useEffect(() => setLimit(40), [query, p.filter, ranked])
+  useEffect(
+    () => setChecked((current) => current.filter((i) => p.items.some((item) => item.version === i.version))),
+    [p.items],
+  )
   async function act(work: () => Promise<void>) {
     if (busy) return
     setBusy(true)
@@ -420,7 +460,12 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
           </footer>
         </Sheet>
       )}
-      {p.items.length >= 300 && <p role="alert">记忆空间已满，请删除部分内容后再保存。</p>}
+      <small>
+        已使用 {p.items.length} / {personalCapacity} 条 · {(bytes / 1000000).toFixed(2)} / {personalBytes / 1000000} MB
+      </small>
+      {(p.items.length >= personalCapacity || bytes >= personalBytes) && (
+        <p role="alert">记忆空间已满，请删除部分内容后再保存。</p>
+      )}
       {p.items.length > 0 && <p>「引用一次」会返回对话，等你发送时交给所选模型。已发送的内容可能保留在历史中。</p>}
       <div className="memory-tools">
         <label>
@@ -428,11 +473,14 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
           <input
             type="search"
             aria-label="搜索个人记忆"
-            placeholder="搜索内容或来源对话"
+            placeholder="搜索内容、标签或来源"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
+        <button disabled={busy || !p.loaded} onClick={() => setImporting(true)}>
+          导入
+        </button>
         <button
           className="memory-primary"
           disabled={busy || !p.loaded || !!p.failure}
@@ -442,6 +490,33 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
           新增
         </button>
       </div>
+      {!!duplicates.length && (
+        <details className="memory-duplicates">
+          <summary>发现 {duplicates.length} 组相同内容</summary>
+          {duplicates.map((group) => (
+            <button
+              key={group[0]!.id}
+              onClick={() => {
+                setChecked(group)
+                setBatch('merge')
+              }}
+            >
+              核对合并 {group.length} 条 · {group[0]!.text.slice(0, 48)}
+            </button>
+          ))}
+        </details>
+      )}
+      <SemanticSearch
+        query={query}
+        pool={pool}
+        checked={checked}
+        show={(results) => setSemantic(results ? { query, pool, results } : undefined)}
+      />
+      {ranked && (
+        <p role="status">
+          已按混合相关度排序 · <button onClick={() => setSemantic(undefined)}>恢复关键词搜索</button>
+        </p>
+      )}
       <div className="memory-filters">
         {(['all', ...categories] as const).map((k) => (
           <button key={k} aria-pressed={p.filter === k} onClick={() => p.setFilter(k)}>
@@ -467,10 +542,43 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
         )
       )}
       {failure && !deleting && !confirming && <p role="alert">{failure}</p>}
-      {matches.map((i) => (
+      {p.filter === 'todo' && (
+        <button disabled={!p.loaded} onClick={() => setWeekly(true)}>
+          生成周回顾
+        </button>
+      )}
+      {schedule && <TodoCalendar item={schedule} close={() => setSchedule(undefined)} />}
+      {weekly && <WeeklyReview items={p.items} close={() => setWeekly(false)} />}
+      {importing && <ImportSheet usedBytes={bytes} personal={p} close={() => setImporting(false)} />}
+      {batch && <BatchSheet personal={p} action={batch} picked={checked} close={() => setBatch(undefined)} />}
+      {!!checked.length && (
+        <div className="memory-batch">
+          <strong>已选 {checked.length} 条</strong>
+          <button onClick={() => setChecked([])}>取消选择</button>
+          <button
+            disabled={checked.length < 2 || checked.some((i) => i.kind === 'todo')}
+            onClick={() => setBatch('merge')}
+          >
+            合并记忆
+          </button>
+          <button onClick={() => setBatch('deleteMany')}>批量删除</button>
+        </div>
+      )}
+      {matches.slice(0, limit).map((i) => (
         <div key={i.id} className="memory-row">
           <div className="memory-meta">
+            <input
+              type="checkbox"
+              aria-label={'选择记忆 ' + i.text.slice(0, 24)}
+              checked={checked.some((c) => c.version === i.version)}
+              onChange={(e) => setChecked(e.target.checked ? [...checked, i] : checked.filter((c) => c.id !== i.id))}
+            />
             <strong>{kinds[i.kind]}</strong>
+            {i.tags?.map((tag) => (
+              <button key={tag} onClick={() => setQuery(tag)}>
+                #{tag}
+              </button>
+            ))}
             {i.automatic && <span>自动记住</span>}
             {i.automatic && !i.pinned && <span>仅本机</span>}
             {i.pinned && <span>随消息附带</span>}
@@ -494,11 +602,26 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
             <div className={i.done ? 'is-done' : ''}>{i.text}</div>
           </div>
           <div className="memory-actions">
-            {i.source ? (
+            {i.origins?.length ? (
+              <button
+                className="memory-source"
+                onClick={() => setOriginal(i.origins!.map((o) => o.title + '\n' + (o.text ?? i.text)).join('\n\n'))}
+              >
+                来自 {i.origins.length === 1 ? i.origins[0]!.title : i.origins.length + ' 处来源'}
+              </button>
+            ) : i.source ? (
               <button
                 className="memory-source"
                 disabled={busy}
-                onClick={() => act(() => showSource(i.source!))}
+                onClick={() =>
+                  act(async () => {
+                    try {
+                      await showSource(i.source!)
+                    } catch {
+                      setOriginal(i.source!.title + ' · 原消息不可用，以下是首次保存的内容\n' + (i.savedText ?? i.text))
+                    }
+                  })
+                }
                 title={i.source.user ? '查看原消息' : '查看原回复'}
               >
                 来自 {i.source.title || '对话'}
@@ -506,17 +629,28 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
             ) : (
               <small>手动添加</small>
             )}
-            <button
-              disabled={busy || p.selected.includes(i)}
-              onClick={() =>
-                act(async () => {
-                  p.attach(i)
-                  back()
-                })
-              }
-            >
-              {p.selected.includes(i) ? '已附带' : '引用一次'}
-            </button>
+            {i.kind === 'todo' && !i.done && (
+              <button disabled={busy} onClick={() => setSchedule(i)}>
+                排进日历
+              </button>
+            )}
+            {p.muted.includes(i.id) ? (
+              <button disabled={busy} onClick={() => act(() => p.mute(i.id, false))}>
+                恢复本对话使用
+              </button>
+            ) : (
+              <button
+                disabled={busy || p.selected.includes(i)}
+                onClick={() =>
+                  act(async () => {
+                    p.attach(i)
+                    back()
+                  })
+                }
+              >
+                {p.selected.includes(i) ? '已附带' : '引用一次'}
+              </button>
+            )}
             <button
               disabled={busy}
               aria-label="编辑记忆"
@@ -539,6 +673,9 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
           </div>
         </div>
       ))}
+      {matches.length > limit && (
+        <button onClick={() => setLimit(limit + 40)}>加载更多（还有 {matches.length - limit} 条）</button>
+      )}
       {original && (
         <Sheet title="来源消息" close={() => setOriginal(undefined)}>
           <div className="memory-original">{original}</div>
@@ -568,5 +705,50 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
         </Sheet>
       )}
     </section>
+  )
+}
+
+export function MemoryReferences({ personal: p, refs }: { personal: Personal; refs: PersonalRef[] | undefined }) {
+  const [failure, setFailure] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (!p.enabled || !p.loaded || !refs?.length) return null
+  return (
+    <details className="memory-references">
+      <summary>本条附带了 {refs.length} 条记忆</summary>
+      <p>这些内容已随本轮请求发送，无法撤回。下方操作只影响之后的消息。</p>
+      {refs.map((r) => {
+        const item = p.items.find((i) => i.id === r.id)
+        const muted = p.muted.includes(r.id)
+        return (
+          <div key={r.id}>
+            <p>
+              {!item ? '记忆已删除' : item.version !== r.version ? '记忆已修改，当前内容为 ' + item.text : item.text}
+            </p>
+            {item && (
+              <>
+                {p.selected.includes(item) && <button onClick={() => p.skip(item)}>下条移除</button>}
+                <button
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true)
+                    setFailure('')
+                    try {
+                      await p.mute(r.id, !muted)
+                    } catch (e) {
+                      setFailure(message(e))
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  {muted ? '恢复本对话使用' : '本对话不再使用'}
+                </button>
+              </>
+            )}
+          </div>
+        )
+      })}
+      {failure && <p role="alert">{failure}</p>}
+    </details>
   )
 }

@@ -134,7 +134,7 @@ export type CalendarUpdate = {
 export interface CalendarTools {
   replay(scope: Scope, callId: string): Promise<void>
   blockOnAuditFailure(scope: Scope): Promise<CalendarUpdate | null>
-  plan(input: ProposedRead): Promise<ToolUpdate>
+  plan(input: ProposedRead, reminder?: number): Promise<ToolUpdate>
   review(scope: Scope, card: PermissionCard, choice: PermissionAction['choice'], revision: number): Promise<ToolUpdate>
   card(scope: Scope): Promise<WriteCard | null>
   detail(scope: Scope, callId: string): Promise<ToolCallDetail | null>

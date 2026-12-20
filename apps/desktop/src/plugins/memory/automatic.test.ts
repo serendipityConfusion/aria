@@ -97,8 +97,8 @@ test('自动记忆按助手选择，后续可使用、去重、撤销，关闭�
     expect(await new PersonalLibrary(db, key).policy('main')).toEqual(active)
     expect((await lib.policy('life')).enabled).toBe(false)
     const selection = { automatic: active.version, items: [] }
-    await expect(lib.prepare('life', selection)).rejects.toThrow('PERSONAL_CHANGED')
-    const { automatic, reference } = await lib.prepare('main', selection)
+    await expect(lib.prepare('life', selection, source.conversation)).rejects.toThrow('PERSONAL_CHANGED')
+    const { automatic, reference } = await lib.prepare('main', selection, source.conversation)
     expect(reference).toBeUndefined()
     const remember = lib.capture('main', automatic, query, source)!
     const answer = '明白。\n' + tag(remember.instruction) + 'preference:' + quote + '-->'

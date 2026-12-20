@@ -25,6 +25,7 @@ for (const key of ['NSCalendarsFullAccessUsageDescription', 'NSCalendarsUsageDes
 }
 const executable = resolve(app, 'Contents/MacOS', info.CFBundleExecutable)
 const libraries = execFileSync('xcrun', ['otool', '-L', executable], { encoding: 'utf8' })
+if (!libraries.includes('/NaturalLanguage.framework/')) throw Error('Aria.app 未链接本机记忆检索模块')
 if (!libraries.includes('/EventKit.framework/') || !libraries.includes('/libswiftCore.dylib')) {
   throw Error('Aria.app 未链接 Swift 日历模块')
 }

@@ -14,7 +14,12 @@ import { api, ApiError, message } from '../../api'
 
 export const ref = ({ id, version }: PersonalItem) => ({ id, version })
 export type Editor = { item?: PersonalItem; source?: PersonalSource; draft: PersonalDraft }
-export function useMemoryPlugin(local: boolean, panel: PluginPanel | undefined, settings: RuntimeSettings | undefined) {
+export function useMemoryPlugin(
+  local: boolean,
+  panel: PluginPanel | undefined,
+  settings: RuntimeSettings | undefined,
+  conversation: string,
+) {
   const enabled =
     local &&
     !!(panel ? panel.plugins.find((p) => p.id === memoryPluginId)?.enabled : settings?.plugins.includes(memoryPluginId))
@@ -43,6 +48,8 @@ export function useMemoryPlugin(local: boolean, panel: PluginPanel | undefined, 
   const [editor, setEditor] = useState<Editor>()
   const [preview, setPreview] = useState(false)
   const [once, setOnce] = useState<string[]>([])
+  const [mutedByChat, setMuted] = useState<Record<string, string[]>>({})
+  const muted = mutedByChat[conversation] ?? []
   const [excluded, setExcluded] = useState<string[]>([])
   const [filter, setFilter] = useState<PersonalKind | 'all'>('all')
   const sequence = useRef(0)
@@ -51,13 +58,16 @@ export function useMemoryPlugin(local: boolean, panel: PluginPanel | undefined, 
       if (!enabled) return
       const current = ++sequence.current
       try {
-        const data = await api<{ items: PersonalItem[]; policy: MemoryPolicy; stamp: string }>(
-          next ? 'personal/automatic' : 'personal/state',
-          next,
-        )
+        const data = await api<{
+          items: PersonalItem[]
+          policy: MemoryPolicy
+          stamp: string
+          muted?: Record<string, string[]>
+        }>(next ? 'personal/automatic' : 'personal/state', next)
         if (current === sequence.current) {
           stamp.current = data.stamp
           setPolicy(data.policy)
+          setMuted(data.muted ?? {})
           accept(data.items)
           setLoaded(true)
           setFailure('')
@@ -90,6 +100,7 @@ export function useMemoryPlugin(local: boolean, panel: PluginPanel | undefined, 
       stamp.current = ''
       known.current = undefined
       setItems([])
+      setMuted({})
       setLoaded(false)
       setFailure('')
       setSaved(0)
@@ -138,7 +149,7 @@ export function useMemoryPlugin(local: boolean, panel: PluginPanel | undefined, 
   }, [])
   const selected = !enabled
     ? []
-    : items.filter((i) => (i.pinned || once.includes(i.version)) && !excluded.includes(i.id))
+    : items.filter((i) => (i.pinned || once.includes(i.version)) && !excluded.includes(i.id) && !muted.includes(i.id))
   const remaining = !enabled ? [] : items.filter((i) => i.kind === 'todo' && !i.done)
   async function change(body: PersonalChange) {
     if (body.action === 'save' && body.entry.pinned) {
@@ -164,7 +175,12 @@ export function useMemoryPlugin(local: boolean, panel: PluginPanel | undefined, 
       source: { ...source, title: source.title.slice(0, 160) },
     })
   }
+  async function mute(id: string, value: boolean) {
+    const ids = await api<string[]>('personal/mute', { conversation, id, muted: value })
+    setMuted((prev) => ({ ...prev, [conversation]: ids }))
+  }
   function attach(item: PersonalItem) {
+    if (muted.includes(item.id)) throw new ApiError('PERSONAL_MUTED')
     if (!selected.includes(item) && !withinPersonalBudget([...selected, item])) throw new ApiError('PERSONAL_LIMIT')
     if (!item.pinned) setOnce([...once, item.version])
     setExcluded(excluded.filter((id) => id !== item.id))
@@ -193,7 +209,9 @@ export function useMemoryPlugin(local: boolean, panel: PluginPanel | undefined, 
     preview,
     setPreview,
     selected,
-    excluded,
+    muted,
+    mute,
+    excluded: [...excluded, ...muted],
     remaining,
     change,
     reset,

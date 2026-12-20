@@ -51,6 +51,7 @@ fn build_swift() {
     let status = cmd
         .args([
             "native/macos/Bridge.swift",
+            "native/macos/Memory.swift",
             "native/macos/Calendar/CalendarModels.swift",
             "native/macos/Calendar/CalendarPermission.swift",
             "native/macos/Calendar/CalendarService.swift",
@@ -76,6 +77,8 @@ fn build_swift() {
 
 fn main() {
     println!("cargo:rerun-if-changed=native/macos/Bridge.swift");
+    println!("cargo:rerun-if-changed=native/macos/Memory.swift");
+    println!("cargo:rustc-link-lib=framework=NaturalLanguage");
     println!("cargo:rerun-if-changed=native/macos/Calendar");
     println!("cargo:rerun-if-changed=Info.plist");
     println!("cargo:rerun-if-changed=Entitlements.plist");

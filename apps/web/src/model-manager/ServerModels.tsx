@@ -1,6 +1,5 @@
 import { Check, Pencil, Trash2 } from 'lucide-react'
 import type { ConversationModel, ModelEntry, ModelPanel } from '@aria/contracts'
-import { localCore } from '../api'
 import type { LocalDraft } from '../model-drafts'
 import { formatLabel, labels, usageText } from './shared'
 

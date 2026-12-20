@@ -488,6 +488,31 @@ footer .personal-space > svg {
   justify-content: space-between;
   font-weight: 400;
 }
+.quick-menu .chat-source-choice {
+  padding: 8px 11px 4px;
+  font-size: 13px;
+  color: #45453f;
+}
+.quick-menu .chat-source-choice > p {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.quick-menu .chat-source-choice summary {
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.quick-menu .chat-source-choice details label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0 4px;
+}
 .quick-menu .assistant-picker {
   background-color: var(--soft);
   border: 0;
@@ -579,4 +604,54 @@ footer .sidebar-settings {
 .controls .chat-effort {
   padding-inline: 5px 19px;
   background-position: right 2px center;
+}
+
+.workflow-templates {
+  margin: 12px auto;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+.workflow-templates summary {
+  cursor: pointer;
+  padding: 5px;
+}
+.workflow-templates div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.workflow-templates button {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  padding: 6px 10px;
+}
+
+.usage-page p {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.usage-page dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 12px;
+  margin: 22px 0;
+}
+.usage-page dl div {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fffefa;
+}
+.usage-page dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.usage-page dd {
+  margin: 6px 0 0;
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
 }

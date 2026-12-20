@@ -56,6 +56,9 @@ final class EventKitBackend: CalendarBackend {
         event.endDate = date(draft.end)
         event.timeZone = zone
         event.url = url
+        if let minutes = draft.reminder {
+            event.addAlarm(EKAlarm(relativeOffset: -Double(minutes * 60)))
+        }
         if let error = validate() { return CalendarReply(code: error) }
         do {
             try store.save(event, span: .thisEvent, commit: true)

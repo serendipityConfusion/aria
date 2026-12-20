@@ -4,7 +4,11 @@ import type { Frame } from './rpc.js'
 
 export interface CodexTurnExtension {
   label: string | undefined
-  resolve(): Promise<{ reference: string | undefined; hook: ReplyHook | undefined }>
+  resolve(): Promise<{
+    refs?: import('@aria/contracts').PersonalRef[]
+    reference: string | undefined
+    hook: ReplyHook | undefined
+  }>
 }
 
 // Only the root assistant's final answer is eligible. Keep filtering the

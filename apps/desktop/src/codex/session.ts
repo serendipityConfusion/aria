@@ -119,6 +119,7 @@ export class Session {
   private hooksDone = Promise.resolve()
   private rpc?: CodexRpc | undefined
   private auxiliary?: CodexRpc | undefined
+  private references: import('@aria/contracts').PersonalRef[] = []
   private turn = ''
   private effort = ''
   private startingTurn = false
@@ -590,6 +591,10 @@ export class Session {
               : '任务失败。请检查本机 Codex 登录状态、模型配置和网络。',
       )
     } else if (projectEvent(this.state, method, p)) {
+      if (this.references.length) {
+        const entry = this.state.entries.find((e) => e.id === p.turnId + ':' + (p.item?.id ?? p.itemId))
+        if (entry?.kind === 'answer' || entry?.kind === 'plan') entry.personalRefs = this.references
+      }
       this.reply?.project(this.state, method, p)
       this.changed()
     }
@@ -905,6 +910,7 @@ export class Session {
     extension?: CodexTurnExtension,
   ) {
     clearTimeout(this.idleTimer)
+    this.references = []
     this.action = action
     if (action !== 'send') this.state.mode = 'auto'
     this.state.lastMessageId = messageId
@@ -932,6 +938,7 @@ export class Session {
       if (generation !== this.generation) return
       const contribution = await extension?.resolve()
       if (generation !== this.generation) return
+      this.references = contribution?.refs ?? []
       const hook = s.mode === 'auto' && !skills.length && !images.length ? contribution?.hook : undefined
       if (hook) this.reply = new ReplyStream(hook)
       this.startingTurn = true

@@ -100,7 +100,7 @@ export class CalendarService implements CalendarTools {
       loaded.skill.tools.some((t) => t.id === c.tool && calendarTool(t, c.version))
     )
   }
-  async plan(i: ProposedRead): Promise<ToolUpdate> {
+  async plan(i: ProposedRead, reminder?: number): Promise<ToolUpdate> {
     const { scope, toolId: tool, stepId, taskId, revision } = i
     const loaded = await this.catalog.load({ assistant: scope, skillId: i.skillId, version: i.version })
     const decl = loaded.ok && loaded.skill.tools.find((t) => t.id === tool)
@@ -159,12 +159,20 @@ export class CalendarService implements CalendarTools {
         until = p.until ? parseTime(p.until) : end
       if (
         start <= createdAt ||
+        (reminder !== undefined &&
+          (!write(c) || ![0, 5, 10, 15, 30, 60].includes(reminder) || start - reminder * 60000 <= createdAt)) ||
         end > until ||
         until - start > 86400000 ||
         (write(c) && (!p.title?.trim() || !p.title.isWellFormed()))
       )
         throw Error()
-      c.params = { start, end, until, ...(p.title ? { title: p.title.trim() } : {}) }
+      c.params = {
+        start,
+        end,
+        until,
+        ...(reminder !== undefined && { reminder }),
+        ...(p.title ? { title: p.title.trim() } : {}),
+      }
     } catch {
       return reject('INVALID_INPUT')
     }
@@ -235,6 +243,7 @@ export class CalendarService implements CalendarTools {
       phase,
       manualAfter: c.deadline + skew,
       title: params.title!,
+      ...(params.reminder !== undefined && { reminder: params.reminder }),
       start: params.start,
       end: params.end,
     }
@@ -258,6 +267,7 @@ export class CalendarService implements CalendarTools {
         calendar: c.calendar,
         start: local(params.start),
         end: local(params.end),
+        ...(params.reminder !== undefined && { reminder: params.reminder }),
         ...(params.title ? { title: params.title } : {}),
       },
       result:
@@ -391,7 +401,7 @@ export class CalendarService implements CalendarTools {
         ? { ...meta, mode, paramsHash: fingerprint(params) }
         : mode === 'probe'
           ? { ...meta, mode, params: time, paramsHash: fingerprint(time) }
-          : { ...meta, mode, params: { ...time, title: params.title! }, paramsHash: fingerprint(params) }
+          : { ...meta, mode, params: { ...params, title: params.title! }, paramsHash: fingerprint(params) }
     return {
       callId,
       mode,
@@ -449,7 +459,12 @@ export class CalendarService implements CalendarTools {
       return view(
         await this.ledger.move(
           c,
-          { phase: 'prepared', revision: c.revision + 1, params, expiresAt: Math.min(this.now() + ttl, start) },
+          {
+            phase: 'prepared',
+            revision: c.revision + 1,
+            params,
+            expiresAt: Math.min(this.now() + ttl, start - (params.reminder ?? 0) * 60000),
+          },
           'write.prepared',
           'AWAIT_CONFIRMATION',
         ),
