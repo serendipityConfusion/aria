@@ -76,6 +76,7 @@ export function workspaceCommand(input: WorkspaceRequest) {
       'GET requests',
       'POST poll',
       'POST model',
+      'POST history',
       'POST messages',
       'POST actions',
       'POST permission',
@@ -153,6 +154,8 @@ export async function runWorkspace(
       return runtime.log.search(scope)
     case 'POST poll':
       return events(runtime, scope, Number(body.after), String(body.mark))
+    case 'POST history':
+      return commands.organize(scope, body)
     case 'POST model':
       return (
         await modelSettings.select(scope, body as import('@aria/contracts').ConversationModelChange, conversationId)

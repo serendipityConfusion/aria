@@ -73,6 +73,7 @@ function gatewayFailure(code: string) {
 }
 type Skills = Awaited<ReturnType<typeof skillInputs>>
 export type Saved = Omit<CodexSnapshot, 'approvals' | 'runId' | 'devicePermission' | 'calendar' | 'fileScope'> & {
+  customTitle?: boolean
   deviceUsed?: boolean
   deviceRecipient?: string
   identity: string
@@ -90,7 +91,17 @@ export function active(status: CodexSummary['status'] | 'deciding') {
 }
 export function summary(s: Saved): CodexSummary {
   const { id, title, path, status, updated, waiting } = s
-  return { id, title, path, status, updated, waiting, scratch: !!s.scratch, ...(s.mode && { mode: s.mode }) }
+  return {
+    id,
+    title,
+    path,
+    status,
+    updated,
+    waiting,
+    archived: !!s.archived,
+    scratch: !!s.scratch,
+    ...(s.mode && { mode: s.mode }),
+  }
 }
 function checkThread(
   info: Frame['params'],
@@ -254,6 +265,26 @@ export class Session {
       },
     )
     return write
+  }
+  async organize(change: import('@aria/contracts/history').HistoryChange) {
+    if (this.busy || this.closing) throw Error('CODEX_BUSY')
+    const s = this.state
+    const previous = { title: s.title, customTitle: !!s.customTitle, archived: !!s.archived }
+    if ('title' in change) {
+      s.title = change.title
+      s.customTitle = true
+    } else s.archived = change.archived
+    // Keep recency tied to the conversation, not its position in the sidebar.
+    s.revision++
+    try {
+      await this.flush()
+    } catch (error) {
+      Object.assign(s, previous)
+      s.revision++
+      throw error
+    } finally {
+      for (const wake of this.wake) wake()
+    }
   }
   private changed() {
     this.state.revision++
@@ -830,6 +861,8 @@ export class Session {
           mode: 'auto',
         })
         // A fork can contain past results, but its directory scope starts empty.
+        delete fork.archived
+        delete fork.customTitle
         delete fork.lastMessageId
         delete fork.usage
         delete fork.decisionTokens
@@ -879,7 +912,7 @@ export class Session {
     if (!this.native) throw Error('CODEX_MISSING')
     const s = this.state
     s.mode = mode
-    if (!s.entries.length) s.title = text.slice(0, 56)
+    if (!s.entries.length && !s.customTitle) s.title = text.slice(0, 56)
     const title = [
       ...(extension?.label ? [extension.label] : []),
       ...skills.map((x) => '$' + x.name),
@@ -897,7 +930,7 @@ export class Session {
     if (s.mode !== 'auto') await this.resetClient()
     if (this.busy || this.closing || s.revision !== revision) throw Error('STALE_REVISION')
     const title = action === 'review' ? '审查未提交的更改' : '压缩上下文'
-    if (!s.entries.length) s.title = title
+    if (!s.entries.length && !s.customTitle) s.title = title
     notice(s, title)
     this.begin(action, randomUUID(), '', [], [])
   }

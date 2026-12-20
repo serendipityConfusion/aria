@@ -14,6 +14,7 @@ export interface AgentCommands {
   leave(assistantId: string): Promise<void>
   decide(scope: Scope, action: import('@aria/contracts').PermissionAction): Promise<void>
   create(owner: Principal): Promise<string>
+  organize(scope: Scope, change: unknown): Promise<void>
   remove(scope: Scope): Promise<void>
   submit(
     scope: Scope,

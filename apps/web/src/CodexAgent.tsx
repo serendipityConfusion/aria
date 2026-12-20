@@ -19,7 +19,6 @@ import {
   Plus,
   Square,
   Puzzle,
-  Trash2,
   X,
 } from 'lucide-react'
 import { effortHint, ResourcePanel, type ResourceTab } from './CodexResources'
@@ -47,6 +46,7 @@ import { Approval as DeviceApproval } from './Devices'
 import { DirectoryPicker, FilePluginNotice, type FilePlugins } from './DirectoryPicker'
 import { ActivityTrigger } from './ActivityPanel'
 import { blockedPermission, CodexActivity, inChat } from './CodexActivity'
+import { HistoryActions, type HistoryControls } from './chat/HistoryActions'
 import { QuickMenu } from './QuickMenu'
 import './codex-agent.css'
 
@@ -63,7 +63,7 @@ function statusLabel(s: CodexSummary) {
   if (s.waiting) return '等待你的确认'
   return states[s.status]
 }
-const working = (s: CodexSummary) => s.status === 'running' || s.status === 'starting' || s.status === 'stopping'
+export const working = (s: CodexSummary) => s.status === 'running' || s.status === 'starting' || s.status === 'stopping'
 function destination(s: CodexSnapshot) {
   const gateway = s.settings?.gateway
   return gateway ? { gatewayOrigin: new URL(gateway.baseUrl).origin } : {}
@@ -108,19 +108,25 @@ export function useAgentHistory(enabled: boolean) {
   }, [enabled])
   return { items, error, available, warning }
 }
-export function AgentRow({ s, current, select }: { s: CodexSummary; current: string; select: (id: string) => void }) {
+export function AgentButton({
+  s,
+  current,
+  select,
+}: {
+  s: CodexSummary
+  current: string
+  select: (id: string) => void
+}) {
   return (
-    <div className={'conversation-row codex-row' + (s.id === current ? ' selected' : '')}>
-      <button
-        aria-current={s.id === current ? 'page' : undefined}
-        title={s.scratch ? s.title : s.path}
-        onClick={() => select(s.id)}
-      >
-        {s.scratch ? <MessageCircle /> : <FolderOpen />}
-        <span>{s.title}</span>
-        {s.waiting ? <b>待确认</b> : working(s) ? <LoaderCircle className="spin" aria-label={statusLabel(s)} /> : null}
-      </button>
-    </div>
+    <button
+      aria-current={s.id === current ? 'page' : undefined}
+      title={s.scratch ? s.title : s.path}
+      onClick={() => select(s.id)}
+    >
+      {s.scratch ? <MessageCircle /> : <FolderOpen />}
+      <span>{s.title}</span>
+      {s.waiting ? <b>待确认</b> : working(s) ? <LoaderCircle className="spin" aria-label={statusLabel(s)} /> : null}
+    </button>
   )
 }
 
@@ -277,6 +283,7 @@ function useModelDefaults(
 }
 
 export function CodexAgent({
+  controls,
   personal,
   openPersonal,
   plugins,
@@ -296,6 +303,7 @@ export function CodexAgent({
 }: {
   id: string
   side: boolean
+  controls: HistoryControls
   showSide: () => void
   personal: Personal
   openPersonal: () => void
@@ -330,7 +338,6 @@ export function CodexAgent({
   const directoryPicker = useRef<{ open: () => void }>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const [images, setImages] = useState<{ url: string; size: number }[]>([])
-  const [removing, setRemoving] = useState(false)
   const follow = useRef(true)
   const scroll = useRef<HTMLDivElement>(null)
   const revision = useRef(-1)
@@ -378,7 +385,7 @@ export function CodexAgent({
   }, [id, apply])
   useEffect(() => {
     if (!fresh && snapshot) changed()
-  }, [fresh, snapshot?.status, snapshot?.waiting, snapshot?.path])
+  }, [fresh, snapshot?.status, snapshot?.waiting, snapshot?.path, snapshot?.title, snapshot?.archived])
   useEffect(() => {
     const el = scroll.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
@@ -543,11 +550,6 @@ export function CodexAgent({
         ...(['send', 'review', 'compact'].includes(action) && destination(snapshot)),
       })
       if (!live.current) return
-      if (action === 'remove') {
-        changed()
-        select('')
-        return
-      }
       if (action === 'send' || action === 'steer') {
         setText('')
         if (action === 'send') {
@@ -592,7 +594,7 @@ export function CodexAgent({
   const locked = (!fresh && !snapshot) || busy || !!running || !!project
   return (
     <>
-      <section className={'room agent-room' + (blank && !project && !removing ? ' chat-start' : '')}>
+      <section className={'room agent-room' + (blank && !project ? ' chat-start' : '')}>
         <header>
           {!side && (
             <button aria-label="展开侧栏" onClick={showSide}>
@@ -656,10 +658,7 @@ export function CodexAgent({
                   </>
                 )}
                 <hr />
-                <button className="remove-chat" disabled={running || busy} onClick={() => setRemoving(true)}>
-                  <Trash2 />
-                  移除对话
-                </button>
+                <HistoryActions item={snapshot} disabled={!!running || busy} controls={controls} />
               </QuickMenu>
             </>
           )}
@@ -697,18 +696,6 @@ export function CodexAgent({
               }}
             />
           )}
-          {removing && (
-            <div className="agent-remove">
-              <span>
-                仅移除 Aria 中的记录。Codex 历史和文件会保留。
-                {scratch && snapshot && <small>工作区 · {snapshot.path}</small>}
-              </span>
-              <button onClick={() => setRemoving(false)}>取消</button>
-              <button disabled={busy || running} onClick={() => void act('remove', { confirm: true })}>
-                确认移除
-              </button>
-            </div>
-          )}
           <div
             ref={scroll}
             className={'dialog' + (!snapshot?.entries.length ? ' blank' : '')}
@@ -720,7 +707,7 @@ export function CodexAgent({
             {fresh || snapshot ? (
               <article>
                 {snapshot?.truncated && <p className="agent-notice">这里只保留最近的记录，完整线程由 Codex 管理。</p>}
-                {blank && !project && !removing && (
+                {blank && !project && (
                   <Welcome project={!scratch}>
                     <PendingItems personal={personal} open={openPersonal} />
                     <ScenarioPrompts

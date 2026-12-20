@@ -61,7 +61,14 @@ test('Nest 仅暴露受限令牌，HTTP 层无法取得业务实现或其他用�
   expect(Object.keys(app.get(MODEL_SETTINGS)).sort()).toEqual(['change', 'list', 'probe', 'select'])
   const { TASK_MANAGER } = await import('@aria/assistant-core/contracts/tasks')
   const { HISTORY_READER } = await import('@aria/assistant-core/contracts/conversations')
-  expect(Object.keys(app.get(AGENT_COMMANDS)).sort()).toEqual(['create', 'decide', 'leave', 'remove', 'submit'])
+  expect(Object.keys(app.get(AGENT_COMMANDS)).sort()).toEqual([
+    'create',
+    'decide',
+    'leave',
+    'organize',
+    'remove',
+    'submit',
+  ])
   const { PLUGIN_MANAGEMENT } = await import('@aria/assistant-core/contracts/access')
   expect(Object.keys(app.get(PLUGIN_MANAGEMENT)).sort()).toEqual(['change', 'list'])
   const { DEVICES } = await import('@aria/assistant-core/contracts/devices')
@@ -95,8 +102,13 @@ test('默认无需绑定或登录，直接进入同一个本机工作区', async
   const created = await local.app.inject({ method: 'POST', url: '/api/conversations', headers, payload: {} })
   expect(created.statusCode).toBe(201)
   const id = created.json().conversationId
+  const history = '/api/conversations/' + id + '/history'
+  const edit = (url: string, payload: object) => local.app.inject({ method: 'POST', url, headers, payload })
+  expect((await edit(history + '?assistant=life', { archived: true })).statusCode).toBe(404)
+  expect((await edit(history, { archived: true })).statusCode).toBe(204)
+  expect((await edit(history, { title: '  我的归档  ' })).statusCode).toBe(204)
   const list = await local.app.inject({ url: '/api/conversations' })
-  expect(list.json()).toContainEqual(expect.objectContaining({ conversationId: id }))
+  expect(list.json()).toContainEqual(expect.objectContaining({ conversationId: id, title: '我的归档', archived: true }))
   for (const endpoint of ['auth/options', 'auth/verify', 'logout']) {
     expect((await local.app.inject({ method: 'POST', url: '/api/' + endpoint, headers, payload: {} })).statusCode).toBe(
       404,

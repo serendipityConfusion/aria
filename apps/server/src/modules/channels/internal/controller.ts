@@ -311,6 +311,11 @@ export class ChatController {
   snapshot(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.queries.snapshot(this.scope(req, id))
   }
+  @Post('conversations/:id/history')
+  @HttpCode(204)
+  organize(@Req() req: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.commands.organize(this.scope(req, id), body)
+  }
   @Delete('conversations/:id')
   @HttpCode(204)
   remove(@Req() req: FastifyRequest, @Param('id') id: string) {

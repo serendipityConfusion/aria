@@ -37,4 +37,10 @@ export const conversationsMigrations: readonly Migration[] = [
       )`,
     ],
   },
+  {
+    id: 'conversations/002_history',
+    statements: [
+      'ALTER TABLE conversations ADD COLUMN archived boolean NOT NULL DEFAULT false, ADD COLUMN custom_title text',
+    ],
+  },
 ]

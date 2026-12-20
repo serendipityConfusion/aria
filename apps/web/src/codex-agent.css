@@ -163,8 +163,7 @@
   padding: 8px 0;
   max-height: none;
 }
-.agent-actions,
-.agent-remove {
+.agent-actions {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -181,14 +180,6 @@
 }
 .agent-actions button:disabled {
   opacity: 0.6;
-}
-.agent-remove {
-  padding: 12px 18px;
-  background: var(--soft);
-  flex-wrap: wrap;
-}
-.agent-remove button:last-child {
-  color: var(--accent);
 }
 .agent-room .dialog {
   min-height: 0;
@@ -706,11 +697,6 @@
 .agent-room .note svg {
   width: 14px;
   height: 14px;
-}
-.agent-remove small {
-  display: block;
-  overflow-wrap: anywhere;
-  user-select: text;
 }
 .agent-proposal {
   background: var(--soft);

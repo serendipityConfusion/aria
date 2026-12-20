@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { migrate } from '../../../platform/migrate.js'
 import { manualClock } from '../../../platform/clock.js'
 import type { Database } from '../../../platform/db.js'
 import type { Scope } from '../../../platform/scope.js'
@@ -26,6 +27,26 @@ const event = (type: RecordEvent['type'], data: Record<string, unknown> = {}, s:
   ({ scope: s, type, data })
 
 describe('ConversationService', () => {
+  it('升级已有对话后可归档、重命名和恢复，保留原文和排序时间', async () => {
+    await db.close()
+    db = await testDatabase(conversationsMigrations.slice(0, 1))
+    log = new ConversationService(db, manualClock())
+    await tx(() => log.create(scope))
+    await tx(() => log.append(user('m1', '第一条消息')))
+    await migrate(db, conversationsMigrations)
+    const before = await log.snapshot(scope)
+    const [original] = await log.list(scope)
+    expect(original).toMatchObject({ archived: false, title: '第一条消息' })
+    for (const s of [other, { ...scope, assistantId: 'life' }])
+      await expect(tx(() => log.organize(s, { archived: true }))).rejects.toThrow('NOT_FOUND')
+    await tx(() => log.organize(scope, { archived: true }))
+    await tx(() => log.organize(scope, { title: '周报' }))
+    expect(await log.list(scope)).toEqual([{ ...original, title: '周报', archived: true }])
+    await tx(() => log.organize(scope, { archived: false }))
+    expect(await log.list(scope)).toEqual([{ ...original, title: '周报' }])
+    expect(await log.snapshot(scope)).toEqual(before)
+  })
+
   it('创建会话幂等，同一会话 ID 不能被其他用户或助手占用', async () => {
     expect(await tx(() => log.create(scope))).toEqual({ ok: true, created: false })
     expect(await tx(() => log.create(other))).toEqual({ ok: false, code: 'SCOPE_CONFLICT' })

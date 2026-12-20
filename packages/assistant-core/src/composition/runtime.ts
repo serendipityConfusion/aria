@@ -415,6 +415,7 @@ export async function createRuntime(
     leave: agent.leave.bind(agent),
     decide: agent.decide.bind(agent),
     create: agent.create.bind(agent),
+    organize: agent.organize.bind(agent),
     async remove(scope) {
       await agent.remove(scope)
       routes.forget(scope)

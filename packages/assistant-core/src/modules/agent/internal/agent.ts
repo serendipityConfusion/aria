@@ -1,3 +1,4 @@
+import { historyChange } from '@aria/contracts/history'
 import type { ReasoningEffort } from '@aria/contracts'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { countExtension } from '@aria/contracts/file-count'
@@ -254,6 +255,10 @@ export class Agent implements AgentCommands, AgentQueries {
       })
       swap?.()
     })
+  }
+  organize(scope: Scope, input: unknown) {
+    const change = historyChange(input)
+    return this.db.transaction(() => this.conversations.organize(scope, change))
   }
   async remove(scope: Scope) {
     // 先校验归属，再中断执行。等待结束时不占用数据库连接。

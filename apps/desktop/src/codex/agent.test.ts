@@ -105,6 +105,50 @@ test('目录来自原生选择器，授权只用一次，按助手隔离，替�
   }
 })
 
+test('归档和改名按助手隔离，重启保留，删除需确认当前版本且保留项目文件', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aria-history-'))
+  const project = join(root, 'project')
+  const dir = join(root, 'data')
+  const seed = randomBytes(32)
+  await mkdir(dir)
+  await mkdir(project)
+  await writeFile(join(project, 'note.txt'), 'keep')
+  const open = () =>
+    openHost(dir, '../../plugins', '1'.repeat(64), seed, {
+      binary: '/missing',
+      home: root,
+      codexHome: join(root, '.codex'),
+    })
+  let host = await open()
+  const call = (url: string, body?: object, assistant = 'main', path?: string) =>
+    host.request({ url: 'agent/' + url, assistant, body, method: body ? 'POST' : 'GET' }, path)
+  try {
+    const { grant } = (await call('project', {}, 'main', project)) as CodexProject
+    const { id, updated } = (await call('create', { grant, confirm: true })) as CodexSummary
+    const edit = (change: object, assistant = 'main') => call('history', { id, change }, assistant)
+    await expect(edit({ archived: true }, 'life')).rejects.toThrow('NOT_FOUND')
+    await expect(edit({ title: '   ' })).rejects.toThrow('INVALID_MESSAGE')
+    await edit({ archived: true })
+    await edit({ title: '  已归档项目  ' })
+    await host.close()
+    host = await open()
+    await expect(call('list')).resolves.toMatchObject({ items: [{ id, title: '已归档项目', archived: true, updated }] })
+    const archived = (await call('poll', { id })) as CodexSnapshot
+    expect(archived).toMatchObject({ title: '已归档项目', archived: true, entries: [] })
+    await edit({ archived: false })
+    const restored = (await call('poll', { id })) as CodexSnapshot
+    expect(restored).toMatchObject({ title: '已归档项目', archived: false, updated })
+    await expect(call('remove', { id, confirm: true, revision: archived.revision })).rejects.toThrow('STALE_REVISION')
+    await expect(call('remove', { id, revision: restored.revision })).rejects.toThrow('STALE_REVISION')
+    await call('remove', { id, confirm: true, revision: restored.revision })
+    await expect(call('list')).resolves.toMatchObject({ items: [] })
+    expect(await readFile(join(project, 'note.txt'), 'utf8')).toBe('keep')
+  } finally {
+    await host.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30000)
+
 // Opt in with an absolute path. No user config, login, remote model, or real project is involved.
 test.skipIf(!process.env.ARIA_TEST_CODEX_BIN)(
   '真实 App Server：单回合处理、文件写入、审批、流式回复、重启续聊和中断',

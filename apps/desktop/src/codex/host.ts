@@ -1,3 +1,4 @@
+import { historyChange } from '@aria/contracts/history'
 import { probeCodex, type compatibility } from './protocol.js'
 import type { CodexTurnExtension } from './turn-extension.js'
 import type { Runtime } from '@aria/assistant-core'
@@ -252,7 +253,7 @@ export class CodexHost {
         compatibility: this.cli,
         items: await this.list(assistant),
       }
-    if (this.cli?.status === 'old' && !['agent/poll', 'agent/remove', 'agent/discard'].includes(url))
+    if (this.cli?.status === 'old' && !['agent/poll', 'agent/remove', 'agent/discard', 'agent/history'].includes(url))
       throw Error('CODEX_OUTDATED')
     if (method !== 'POST') throw Error('INVALID_MESSAGE')
     if (url === 'agent/defaults') {
@@ -508,6 +509,10 @@ export class CodexHost {
           await session.close()
           this.sessions.delete(assistant + ':' + b.id)
           await this.release(session.state)
+          return null
+        case 'agent/history':
+          if (draft(session.state)) throw Error('NOT_FOUND')
+          await session.organize(historyChange(b.change))
           return null
         case 'agent/remove':
           if (b.confirm !== true || session.busy || b.revision !== session.state.revision) throw Error('STALE_REVISION')

@@ -14,7 +14,7 @@ export type TimelineEvent = {
   time: string
   data: Readonly<Record<string, unknown>>
 }
-export type ConversationItem = { conversationId: string; title: string; updated?: number }
+export type ConversationItem = { conversationId: string; title: string; updated?: number; archived?: boolean }
 export type AnswerPreview = { taskId: string; stepId: string; messageSeq: number; text: string }
 export type ConversationModel = {
   reasoningEffort?: ReasoningEffort
@@ -499,6 +499,7 @@ export type CodexApproval = {
 }
 export type CodexMode = 'auto' | 'chat' | 'plan' | 'execute'
 export type CodexSummary = {
+  archived?: boolean
   scratch?: boolean
   mode?: CodexMode
   id: string

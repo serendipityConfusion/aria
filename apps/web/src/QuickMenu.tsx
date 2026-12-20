@@ -8,6 +8,7 @@ export function QuickMenu({
   trigger: content,
   disabled,
   below,
+  contextOnParent,
   children,
 }: {
   className: string
@@ -15,10 +16,22 @@ export function QuickMenu({
   trigger: ReactNode
   disabled?: boolean
   below?: boolean
+  contextOnParent?: boolean
   children: ReactNode
 }) {
-  const [open, setOpen] = useState(false)
-  const { dialog, trigger } = useAnchoredPicker(open, undefined, below)
+  const [open, setOpen] = useState<boolean | { x: number; y: number }>(false)
+  const { dialog, trigger } = useAnchoredPicker(!!open, undefined, below, typeof open === 'object' ? open : undefined)
+  useEffect(() => {
+    const row = trigger.current?.parentElement
+    if (!contextOnParent || !row) return
+    const show = (event: MouseEvent) => {
+      if (disabled) return
+      event.preventDefault()
+      setOpen(event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : true)
+    }
+    row.addEventListener('contextmenu', show)
+    return () => row.removeEventListener('contextmenu', show)
+  }, [contextOnParent, disabled, trigger])
   // The native menu can navigate without clicking the webview backdrop.
   useEffect(() => {
     if (!open) return
@@ -38,7 +51,7 @@ export function QuickMenu({
         aria-label={label}
         title={label}
         aria-haspopup="dialog"
-        aria-expanded={open}
+        aria-expanded={!!open}
         disabled={disabled}
         onClick={() => setOpen(true)}
       >

@@ -3,6 +3,7 @@ import {
   Bookmark,
   ChevronsUpDown,
   ChartNoAxesColumn,
+  Ellipsis,
   LoaderCircle,
   Menu,
   Puzzle,
@@ -14,7 +15,7 @@ import { countExtension } from '@aria/contracts/file-count'
 import { CodexAgent, useAgentHistory } from '../CodexAgent'
 import { localCore, remote, damagedWorkspace } from '../api'
 import { conversationEvents } from '../conversation-events'
-import { DeleteConversation } from '../DeleteConversation'
+import { HistoryDialog, HistoryActions, organize, type HistoryAction, type HistoryControls } from './HistoryActions'
 import { displayModel, findLocal, isLocal, localListener, localProblem } from '../local-model'
 import { QuickMenu } from '../QuickMenu'
 import { serverBinding, useNewChatModel } from '../new-chat-model'
@@ -60,7 +61,7 @@ export function Chat({
   const [preview, setPreview] = useState<(AnswerPreview & { id: string }) | null>(null)
   const follow = useRef(true)
   const [page, setPage] = useState<SpacePage | null>(() => (damagedWorkspace ? 'workspace' : currentPage()))
-  const [deleting, setDeleting] = useState<ConversationItem | null>(null)
+  const [editing, setEditing] = useState<HistoryAction | null>(null)
   const changes = useRef<BroadcastChannel | null>(null)
   const listVersion = useRef(0)
   const [items, setItems] = useState<ConversationItem[]>([])
@@ -100,7 +101,7 @@ export function Chat({
       setError('')
       setAgentId(key)
       setShowActivity(false)
-      setDeleting(null)
+      setEditing(null)
       if (innerWidth <= 760) setSide(false)
     },
     [resetPersonal],
@@ -152,7 +153,8 @@ export function Chat({
     [onSession],
   )
   const requests = current?.requests ?? []
-  const title = items.find((i) => i.conversationId === id)?.title ?? (id ? '当前对话' : '新对话')
+  const currentItem = items.find((i) => i.conversationId === id)
+  const title = currentItem?.title ?? (id ? '当前对话' : '新对话')
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
@@ -262,7 +264,7 @@ export function Chat({
   useEffect(() => {
     if (page) {
       setShowActivity(false)
-      setDeleting(null)
+      setEditing(null)
     } else if (returnFocus.current) {
       const target = returnFocus.current
       returnFocus.current = null
@@ -270,39 +272,79 @@ export function Chat({
       else (sidebarButton.current ?? field.current)?.focus({ preventScroll: true })
     }
   }, [page])
+  const refreshHistory = useCallback(
+    (agent: boolean) => {
+      if (agent) window.dispatchEvent(new Event('codex-changed'))
+      else void refreshList()
+    },
+    [refreshList],
+  )
   const forget = useCallback(
-    (removedId: string) => {
-      localTurns.current.get(removedId)?.stop()
-      localTurns.current.delete(removedId)
-      background.current.get(removedId)?.()
-      listVersion.current++
-      setItems((prev) => prev.filter((item) => item.conversationId !== removedId))
-      setDeleting((prev) => (prev?.conversationId === removedId ? null : prev))
-      if (retry.current?.conversation === removedId) retry.current = null
-      if (fromUrl() === removedId) {
+    (removedId: string, agent = false) => {
+      setEditing((prev) => {
+        if (!prev) return null
+        const item = prev.item
+        const matches = 'id' in item ? agent && item.id === removedId : !agent && item.conversationId === removedId
+        return matches ? null : prev
+      })
+      if (!agent) {
+        localTurns.current.get(removedId)?.stop()
+        localTurns.current.delete(removedId)
+        background.current.get(removedId)?.()
+        listVersion.current++
+        setItems((prev) => prev.filter((item) => item.conversationId !== removedId))
+        if (retry.current?.conversation === removedId) retry.current = null
+      }
+      if ((agent ? agentFromUrl() : fromUrl()) === removedId) {
         const url = new URL(location.href)
-        url.searchParams.delete('chat')
+        url.searchParams.delete(agent ? 'agent' : 'chat')
         history.replaceState(history.state, '', url)
         setShowActivity(false)
         setLoaded(undefined)
         select('', false)
       }
-      void refreshList()
+      refreshHistory(agent)
     },
-    [select, refreshList],
+    [select, refreshHistory],
   )
+  const edited = useCallback(
+    ({ item, kind }: HistoryAction) => {
+      setEditing(null)
+      const agent = 'id' in item
+      const removed = kind === 'delete' ? (agent ? item.id : item.conversationId) : undefined
+      if (removed) forget(removed, agent)
+      else refreshHistory(agent)
+      changes.current?.postMessage({ agent, removed })
+    },
+    [forget, refreshHistory],
+  )
+  const controls: HistoryControls = {
+    edit: setEditing,
+    async archive(item) {
+      const agent = 'id' in item
+      try {
+        await organize(item, { archived: !item.archived })
+        changes.current?.postMessage({ agent })
+      } catch (e) {
+        setError(message(e))
+      }
+      refreshHistory(agent)
+    },
+  }
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return
-    const channel = new BroadcastChannel('aria-deleted')
+    const channel = new BroadcastChannel('aria-history:' + assistant + ':' + (remote?.id ?? 'local'))
     changes.current = channel
     channel.onmessage = (e) => {
-      if (typeof e.data === 'string' && e.data) forget(e.data)
+      if (typeof e.data?.agent !== 'boolean') return
+      if (typeof e.data.removed === 'string' && e.data.removed) forget(e.data.removed, e.data.agent)
+      else refreshHistory(e.data.agent)
     }
     return () => {
       changes.current = null
       channel.close()
     }
-  }, [forget])
+  }, [forget, refreshHistory])
   useEffect(() => {
     setLoaded(undefined)
     setPreview(null)
@@ -808,16 +850,7 @@ export function Chat({
         </Suspense>
       )}
       <main hidden={!!page && !!settings} className={'workspace ' + (side ? 'open' : '')}>
-        {!page && deleting && (
-          <DeleteConversation
-            item={deleting}
-            cancel={() => setDeleting(null)}
-            removed={(key) => {
-              forget(key)
-              changes.current?.postMessage(key)
-            }}
-          />
-        )}
+        {!page && editing && <HistoryDialog action={editing} cancel={() => setEditing(null)} done={edited} />}
         <ChatSidebar
           side={side}
           close={() => setSide(false)}
@@ -830,7 +863,7 @@ export function Chat({
           agentId={agentId}
           sending={sending}
           locked={locked}
-          onDelete={setDeleting}
+          controls={controls}
           localCore={localCore}
           pluginButton={pluginButton}
           deviceButton={deviceButton}
@@ -858,6 +891,7 @@ export function Chat({
           </section>
         ) : codex ? (
           <CodexAgent
+            controls={controls}
             personal={personal}
             openPersonal={() => openPage('personal')}
             key={agentKey}
@@ -889,6 +923,11 @@ export function Chat({
                   <span className="title">{title}</span>
                   {!localCore && assistantPicker}
                   <ActivityTrigger open={showActivity} toggle={() => setShowActivity((open) => !open)} />
+                  {currentItem && (
+                    <QuickMenu className="chat-details" label="对话详情" below trigger={<Ellipsis />}>
+                      <HistoryActions item={currentItem} controls={controls} disabled={sending || locked} />
+                    </QuickMenu>
+                  )}
                 </>
               )}
             </header>

@@ -198,7 +198,8 @@ aside nav svg {
   color: #837f76;
 }
 .conversation-row:hover,
-.conversation-row:focus-within {
+.conversation-row:focus-within,
+.conversation-row:has(.history-trigger[aria-expanded='true']) {
   background: #ece9e2;
 }
 .conversation-row.selected {
@@ -765,6 +766,38 @@ textarea::placeholder {
   }
 }
 
+.history-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.history-tabs button {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  gap: 5px;
+  padding: 7px 9px;
+  white-space: nowrap;
+}
+.history-tabs button[aria-pressed='true'] {
+  color: #423c32;
+  background: #eae7df;
+  font-weight: 600;
+}
+.history-tabs svg {
+  width: 15px;
+  height: 15px;
+}
+.history-tabs span {
+  max-width: 32px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.quick-menu:has(.archive-chat):not(:has(.menu-info)) {
+  width: min(186px, calc(100vw - 20px));
+}
 .conversation-row {
   position: relative;
   display: flex;
@@ -776,7 +809,7 @@ textarea::placeholder {
   min-width: 0;
   flex: 1;
 }
-.conversation-row .delete-conversation {
+.conversation-row .history-trigger {
   width: 34px;
   height: 34px;
   padding: 0;
@@ -785,21 +818,18 @@ textarea::placeholder {
   margin-right: 3px;
 }
 @media (hover: hover) and (pointer: fine) {
-  .conversation-row:not(:hover):not(:focus-within) .delete-conversation {
+  .conversation-row:not(:hover):not(:focus-within) .history-trigger[aria-expanded='false'] {
     position: absolute;
     right: 0;
     opacity: 0;
     pointer-events: none;
   }
 }
-.delete-conversation:hover:not(:disabled) {
-  background: #f6dfd6;
+.conversation-row .history-trigger:hover:not(:disabled),
+.conversation-row .history-trigger[aria-expanded='true'] {
+  background: #6f553314;
 }
-.delete-conversation:hover svg,
-.delete-conversation:focus-visible svg {
-  color: var(--accent);
-}
-.delete-dialog {
+.history-dialog {
   width: min(400px, calc(100% - 32px));
   padding: 24px;
   border: 1px solid var(--line);
@@ -808,38 +838,48 @@ textarea::placeholder {
   box-shadow: 0 16px 64px #372e2426;
   color: inherit;
 }
-.delete-dialog::backdrop {
+.history-dialog::backdrop {
   background: #28251f55;
 }
-.delete-dialog h2 {
+.history-dialog h2 {
   font-size: 19px;
   padding: 0;
   color: inherit;
   font-weight: 600;
 }
-.delete-dialog p {
+.history-dialog p {
   margin: 12px 0;
   line-height: 1.65;
   font-size: 14px;
   overflow-wrap: anywhere;
+}
+.history-dialog input {
+  margin: 18px 0 0;
+  height: 42px;
+}
+.history-dialog small {
+  display: block;
+  margin-top: 8px;
+  color: var(--muted);
+  user-select: text;
 }
 .delete-title {
   padding: 9px 12px;
   background: var(--soft);
   border-radius: 8px;
 }
-.delete-dialog > div {
+.history-dialog > div {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 20px;
 }
-.delete-dialog button {
+.history-dialog button {
   padding: 10px 18px;
   width: auto;
   font-size: 14px;
 }
-.delete-dialog button:disabled {
+.history-dialog button:disabled {
   opacity: 0.65;
 }
 .tool-denied {

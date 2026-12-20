@@ -51,8 +51,8 @@ export class ConversationService implements ConversationLog, HistoryReader {
   }
 
   async list(owner: Pick<Scope,'userId'|'assistantId'>) {
-    const result = await this.db.sql().query<{conversationId:string;title:string;updated:number}>(`
-      SELECT c.conversation_id AS "conversationId", COALESCE(left(first.content, 42),'新对话') AS title,
+    const result = await this.db.sql().query<import('@aria/contracts').ConversationItem>(`
+      SELECT c.conversation_id AS "conversationId", COALESCE(c.custom_title, left(first.content, 42),'新对话') AS title, c.archived,
         (EXTRACT(EPOCH FROM COALESCE(last_msg.created_at,c.created_at))*1000)::double precision AS updated
       FROM conversations c
       LEFT JOIN conversation_messages first ON first.conversation_id=c.conversation_id AND first.seq=1
@@ -60,6 +60,16 @@ export class ConversationService implements ConversationLog, HistoryReader {
       WHERE c.user_id=$1 AND c.assistant_id=$2 AND c.conversation_id NOT LIKE 'codex:%' ORDER BY COALESCE(last_msg.created_at,c.created_at) DESC`,
       [owner.userId,owner.assistantId])
     return result.rows
+  }
+
+  async organize(scope: Scope, change: import('@aria/contracts/history').HistoryChange) {
+    const rename = 'title' in change
+    const result = await this.db.requireTransaction('conversations.organize').query(
+      `UPDATE conversations SET ${rename ? 'custom_title' : 'archived'}=$4
+       WHERE conversation_id=$1 AND user_id=$2 AND assistant_id=$3 AND conversation_id NOT LIKE 'codex:%'`,
+      [scope.conversationId, scope.userId, scope.assistantId, rename ? change.title : change.archived],
+    )
+    if (result.affectedRows !== 1) throw Error('NOT_FOUND')
   }
 
   async remove(scope: Scope) {

@@ -716,10 +716,11 @@ fn exercise(app: &AppHandle, home: Url) {
     chat.eval("document.querySelector('.conversation-row button').click()")
         .unwrap();
     expect(&chat, "document.body.innerText.includes('伦敦当地时间为')");
-    chat.eval("document.querySelector('.delete-conversation').click()")
+    open_quick_menu(&chat, ".history-trigger");
+    chat.eval("document.querySelector('.remove-chat').click()")
         .unwrap();
-    expect(&chat, "document.querySelector('.delete-dialog[open]')");
-    chat.eval("document.querySelector('.delete-dialog .primary').click()")
+    expect(&chat, "document.querySelector('.history-dialog[open]')");
+    chat.eval("document.querySelector('.history-dialog .primary').click()")
         .unwrap();
     expect(
         &chat,
@@ -1102,17 +1103,31 @@ fn codex_agent(chat: &Webview, port: u16) {
     expect(chat, "document.querySelector('.agent-fork:enabled') && document.querySelector('.agent-review:enabled') && document.querySelector('.agent-compact:enabled') && !document.querySelector('.agent-picked img')");
     chat.eval("document.querySelector('.agent-fork').click()").unwrap();
     expect(chat, "document.querySelectorAll('.codex-row').length===2 && document.querySelector('.agent-room article')?.innerText.includes('与原对话共用项目文件') && document.querySelector('.agent-room article').innerText.includes('解释完成')");
-    open_quick_menu(chat, ".agent-details");
+    open_quick_menu(chat, ".codex-row.selected .history-trigger");
+    chat.eval("document.querySelector('.archive-chat').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.codex-row').length===1 && !document.querySelector('.codex-row.selected')");
+    chat.eval("document.querySelector('.history-tabs button:last-child').click()").unwrap();
+    open_quick_menu(chat, ".codex-row.selected .history-trigger");
+    chat.eval("[...document.querySelectorAll('.quick-menu button')].find(b=>b.innerText.includes('重命名')).click()").unwrap();
+    expect(chat, "document.querySelector('.history-dialog input')");
+    chat.eval("fillMemory('.history-dialog input','已归档分支');").unwrap();
+    expect(chat, "document.querySelector('.history-dialog .primary:enabled')");
+    chat.eval("document.querySelector('.history-dialog .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.codex-row.selected span')?.textContent==='已归档分支' && document.querySelector('.agent-room .title')?.textContent==='已归档分支'");
+    chat.eval("document.querySelector('.codex-row.selected span').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:80,clientY:130}))").unwrap();
+    expect(chat, "document.querySelector('.quick-menu:modal .remove-chat:enabled')");
     chat.eval("document.querySelector('.remove-chat').click()").unwrap();
-    expect(chat, "document.querySelector('.agent-remove button:last-child')");
-    chat.eval("document.querySelector('.agent-remove button:last-child').click()").unwrap();
+    expect(chat, "document.querySelector('.history-dialog .primary:enabled')");
+    chat.eval("document.querySelector('.history-dialog .primary:enabled').click()").unwrap();
+    expect(chat, "!document.querySelector('.codex-row,.agent-details,.history-dialog')");
+    chat.eval("document.querySelector('.history-tabs button:first-child').click()").unwrap();
     expect(chat, "document.querySelectorAll('.codex-row').length===1 && !document.querySelector('.agent-details')");
     chat.eval("document.querySelector('.codex-row button').click()").unwrap();
     expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('已停止') && !document.querySelector('.agent-room article').innerText.includes('已创建对话分支')");
     open_quick_menu(chat, ".agent-details");
     chat.eval("document.querySelector('.remove-chat').click()").unwrap();
-    expect(chat, "document.querySelector('.agent-remove button:last-child')");
-    chat.eval("document.querySelector('.agent-remove button:last-child').click()").unwrap();
+    expect(chat, "document.querySelector('.history-dialog .primary:enabled')");
+    chat.eval("document.querySelector('.history-dialog .primary:enabled').click()").unwrap();
     expect(chat, "document.querySelector('.agent-tools:enabled') && !document.querySelector('.codex-row')");
     // Only mutate the private test home, never the user's CLI configuration.
     use std::os::unix::fs::DirBuilderExt;
