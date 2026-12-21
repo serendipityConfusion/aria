@@ -57,6 +57,8 @@ function answerText(text: string, excerpted = false) {
 
 export class Agent implements AgentCommands, AgentQueries {
   private readonly previews = new Previews()
+  // 同一次 worker 执行共用一个 signal。摘要失败后，后续工具步骤不再为同一条输入重试。
+  private readonly failedCompaction = new WeakMap<AbortSignal, number>()
   readonly subscribePreview = this.previews.subscribe.bind(this.previews)
   private readonly bus = new EventEmitter()
   private readonly queue: Queue
@@ -786,8 +788,10 @@ export class Agent implements AgentCommands, AgentQueries {
     return receipt
   }
 
-  private async compactEvent(scope: Scope, report: CompactionReport) {
+  private async compactEvent(scope: Scope, report: CompactionReport, manual = false) {
+    if (!manual && report.status === 'skipped') return
     await this.event(scope, report.status === 'failed' ? 'compact.failed' : 'compact.completed', {
+      manual,
       status: report.status,
       before: report.beforeTokens,
       after: report.afterTokens,
@@ -1071,7 +1075,7 @@ export class Agent implements AgentCommands, AgentQueries {
         return null
       }
       if (s.compact) {
-        await this.event(scope, 'compact.started', {})
+        await this.event(scope, 'compact.started', { manual: true })
         return { kind: 'compact' as const, seq: s.through_seq }
       }
       if (!s.pending_seq) return null
@@ -1165,7 +1169,7 @@ export class Agent implements AgentCommands, AgentQueries {
       await this.commit(scope, async (s) => {
         if (s.lease === token && s.compact) {
           s.compact = false
-          await this.compactEvent(scope, report)
+          await this.compactEvent(scope, report, true)
         }
       })
       return true
@@ -1275,7 +1279,7 @@ export class Agent implements AgentCommands, AgentQueries {
       throughMessageSeq: f.seq,
       tools,
       results,
-      skipCompact,
+      skipCompact: skipCompact || this.failedCompaction.get(signal) === f.seq,
       signal,
       onCompactStart: async () => {
         await this.checkpoint(f, async () => this.event(scope, 'compact.started', {}, task.taskId))
@@ -1291,7 +1295,11 @@ export class Agent implements AgentCommands, AgentQueries {
       ...(skill ? { skill } : {}),
       runtime: { now: new Date().toISOString(), timeZone: 'Asia/Shanghai' },
     })
-    if (prepared.compaction) await this.checkpoint(f, async () => this.compactEvent(scope, prepared.compaction!))
+    const report = prepared.compaction
+    if (report) {
+      if (report.status === 'failed') this.failedCompaction.set(signal, f.seq)
+      await this.checkpoint(f, async () => this.compactEvent(scope, report))
+    }
     if (!prepared.ok) throw new Error(prepared.code)
     f.excerpted = !!prepared.excerpted
     const access = await this.access.check({ scope, operation: 'model_input', profileId: budget.profileId })
@@ -1315,9 +1323,11 @@ export class Agent implements AgentCommands, AgentQueries {
       return await run(false)
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'CONTEXT_TOO_LONG') throw error
-      if (!(await this.checkpoint(f, async () => this.event(f.scope, 'compact.started', {}, f.task.taskId))))
-        throw error
       const report = await this.context.compact({
+        onCompactStart: async () => {
+          if (!(await this.checkpoint(f, async () => this.event(f.scope, 'compact.started', {}, f.task.taskId))))
+            throw error
+        },
         scope: f.scope,
         budget: this.models.profile(f.scope),
         throughMessageSeq: f.seq,

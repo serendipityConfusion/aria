@@ -1,5 +1,6 @@
 import type { AuditItem, ChatSnapshot, ModelAttempt, TimelineEvent } from '@aria/contracts'
 import { display } from './display.js'
+import { withoutAutomaticSkips } from '../compaction.js'
 import { projectCall, knownTool } from './project-call.js'
 import type { TraceEvent, TraceState } from './types.js'
 
@@ -142,8 +143,8 @@ export function projectDirect(
 ): TraceEvent[] {
   const rows: TraceEvent[] = []
   const users = new Set(snapshot.messages.filter((m) => m.role === 'user').map((m) => m.seq))
-  const events = Array.from(new Map(snapshot.events.map((e) => [e.seq, publicEvent(e)])).values()).sort(
-    (a, b) => a.seq - b.seq,
+  const events = withoutAutomaticSkips(
+    Array.from(new Map(snapshot.events.map((e) => [e.seq, publicEvent(e)])).values()).sort((a, b) => a.seq - b.seq),
   )
   const current = new Map<string, string>()
   const stepTurns = new Map<string, string>()

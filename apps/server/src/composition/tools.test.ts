@@ -534,6 +534,96 @@ test('执行期间停止任务，不接受迟到的业务结果或继续派发',
   }
 })
 
+test('多步工具调用没有早期历史时不写自动压缩事件，手动压缩仍只反馈一次', async () => {
+  const r = await createRuntime(db, demoProvider, root, plugins, {
+    context: { triggerRatio: 0.001, keepRecentTurns: 1, maxSummaryTokens: 500 },
+  })
+  try {
+    const s = await chat(r, '上海现在几点？')
+    const snap = await r.queries.snapshot(s)
+    expect(snap.task?.status).toBe('completed')
+    expect(snap.events.filter((e) => e.type.startsWith('compact.'))).toEqual([])
+    expect((await r.log.search(s)).map((x) => x.purpose)).toEqual(['intent', 'decision', 'decision'])
+    await r.commands.submit(s, 'manual', '/compact')
+    await r.idle()
+    const manual = await r.queries.snapshot(s)
+    expect(manual.events.filter((e) => e.type.startsWith('compact.'))).toMatchObject([
+      { type: 'compact.started' },
+      { type: 'compact.completed', data: { status: 'skipped', reason: 'NOTHING_TO_COMPACT', manual: true } },
+    ])
+    await r.commands.submit(s, 'next', '伦敦现在几点？')
+    await r.idle()
+    const after = await r.queries.snapshot(s)
+    expect(after.events.slice(manual.events.length).filter((e) => e.type.startsWith('compact.'))).toMatchObject([
+      { type: 'compact.started' },
+      { type: 'compact.completed', data: { status: 'completed', through: 2 } },
+    ])
+    expect((await r.log.search(s)).filter((x) => x.purpose === 'compact')).toHaveLength(1)
+  } finally {
+    await r.stop()
+  }
+})
+
+test('模型拒绝首轮过长输入时不生成空压缩事件，保留超长提示和重试入口', async () => {
+  const r = await createRuntime(
+    db,
+    {
+      ...demoProvider,
+      async request() {
+        throw Object.assign(Error('context limit'), { code: 'context_length_exceeded' })
+      },
+    },
+    root,
+    plugins,
+  )
+  try {
+    const s = await chat(r, '普通问答')
+    const snap = await r.queries.snapshot(s)
+    expect(snap.task).toMatchObject({ status: 'waiting_input', retryAvailable: true })
+    expect(snap.events.some((e) => e.data.reason === 'CONTEXT_TOO_LONG')).toBe(true)
+    expect(snap.events.filter((e) => e.type.startsWith('compact.'))).toEqual([])
+    expect((await r.log.search(s)).some((x) => x.purpose === 'compact')).toBe(false)
+  } finally {
+    await r.stop()
+  }
+})
+
+test('自动压缩失败保留一次失败记录，同一轮工具决策不重复请求，手动压缩仍可重试', async () => {
+  let available = false
+  const compactProvider: Provider = {
+    ...demoProvider,
+    async request(...args) {
+      if (!available) throw Error('UNAVAILABLE')
+      return demoProvider.request(...args)
+    },
+  }
+  const r = await createRuntime(db, demoProvider, root, plugins, {
+    compactProvider,
+    context: { triggerRatio: 0.001, keepRecentTurns: 1, maxSummaryTokens: 500 },
+  })
+  try {
+    const scope = await chat(r, '你好')
+    await r.commands.submit(scope, 'clock', '上海现在几点？')
+    await r.idle()
+    const snap = await r.queries.snapshot(scope)
+    expect(snap.task?.status).toBe('completed')
+    expect(snap.events.filter((e) => e.type === 'compact.failed')).toMatchObject([{ data: { reason: 'UNAVAILABLE' } }])
+    available = true
+    await r.commands.submit(scope, 'manual', '/compact')
+    await r.idle()
+    expect((await r.queries.snapshot(scope)).events.at(-1)).toMatchObject({
+      type: 'compact.completed',
+      data: { status: 'completed', manual: true },
+    })
+    expect((await r.log.search(scope)).filter((x) => x.purpose === 'compact').map((x) => x.status)).toEqual([
+      'failed',
+      'succeeded',
+    ])
+  } finally {
+    await r.stop()
+  }
+})
+
 test('独立 Compact 入口失败时保留原文、任务和工具回执，重试压缩不重做读取', async () => {
   let fail = true
   const compact: Provider = {

@@ -1,5 +1,6 @@
 import { localCore, remote } from './api'
 import { display } from './trace/display'
+import { withoutAutomaticSkips } from './compaction'
 import { setupMessage } from './Devices'
 import { Check, ChevronDown, LoaderCircle, Minus, X } from 'lucide-react'
 import { useState } from 'react'
@@ -382,7 +383,7 @@ export function Timeline({
   renderMessage: (n: number) => React.ReactNode
 }) {
   const steps = Map.groupBy(events, (e) => e.stepId)
-  return events.map((e) => {
+  return withoutAutomaticSkips(events).map((e) => {
     if (e.type === 'message.created') return <div key={e.seq}>{renderMessage(Number(e.data.messageSeq))}</div>
     if (e.type === 'task.waiting_input' && e.data.reason === 'SEARCH_EXPIRED')
       return (
@@ -414,6 +415,7 @@ export function Timeline({
           模型已切换 · {display(String(e.data.fromModel))} → {display(String(e.data.toModel))}
         </p>
       )
+    if (e.type === 'command.executed' && e.data.command === 'compact') return null
     if (e.type === 'command.executed' && e.data.command === 'continue')
       return (
         <p className="notice" key={e.seq}>

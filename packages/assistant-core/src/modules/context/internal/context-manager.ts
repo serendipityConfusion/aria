@@ -18,7 +18,7 @@ import { assemble, countInput, manifestOf, type Material } from './assemble.js'
 import { buildSummaryPrompt, parseSummary, renderSummary, seqSets, SUMMARY_TEMPLATE, type Summary } from './summary.js'
 import { invalidateAll, latestSummary, maxRevision, saveSummaries, type NewSummary } from './summary-store.js'
 import { conservativeCounter, countMessages, type TokenCounter } from './tokens.js'
-import { groupTurns, splitForCompaction } from './turns.js'
+import { groupTurns, splitForCompaction, type Turn } from './turns.js'
 
 export type ContextConfig = Readonly<{
   triggerRatio: number
@@ -80,12 +80,12 @@ export class ContextService implements ContextManager {
       tokens = countInput(this.counter, messages, input.tools)
     }
     let compaction: CompactionReport | null = null
-    if (!input.skipCompact && tokens >= trigger) {
+    // 同一轮的工具回执会增加输入长度，但不会增加可压缩的历史。
+    const older = !input.skipCompact && tokens >= trigger ? this.olderTurns(state, tokens > inputBudget) : []
+    if (older.length) {
       await input.onCompactStart?.()
       const before = tokens
-      let outcome = await this.compactFrom(input.scope, input.budget, state, this.config.keepRecentTurns, input.signal)
-      if (tokens > inputBudget && outcome.status === 'skipped' && this.config.keepRecentTurns > 1)
-        outcome = await this.compactFrom(input.scope, input.budget, state, 1, input.signal)
+      let outcome = await this.compactFrom(input.scope, input.budget, state, older, input.signal)
       for (const retry of [false, true]) {
         if (outcome.status !== 'completed') break
         state = (await this.load(input.scope, input.throughMessageSeq, policy, input.budget.profileId))!
@@ -93,9 +93,9 @@ export class ContextService implements ContextManager {
         tokens = countInput(this.counter, messages, input.tools)
         if (retry || tokens <= inputBudget) break
         // 保留区缩到只剩当前输入所在的一轮，再额外压缩一次，不循环。
-        const again = await this.compactFrom(input.scope, input.budget, state, 1, input.signal)
-        if (again.status === 'skipped') break
-        outcome = again
+        const more = splitForCompaction(groupTurns(state.recent), 1).older
+        if (!more.length) break
+        outcome = await this.compactFrom(input.scope, input.budget, state, more, input.signal)
       }
       compaction = { ...outcome, beforeTokens: before, afterTokens: tokens }
     }
@@ -130,13 +130,11 @@ export class ContextService implements ContextManager {
     const state = await this.load(input.scope, input.throughMessageSeq, policy, input.budget.profileId)
     if (!state) return { status: 'failed', reason: 'NOT_FOUND', beforeTokens: 0, afterTokens: 0 }
     const before = this.historyTokens(state)
-    const outcome = await this.compactFrom(
-      input.scope,
-      input.budget,
-      state,
-      input.urgent ? 1 : this.config.keepRecentTurns,
-      input.signal,
-    )
+    const older = splitForCompaction(groupTurns(state.recent), input.urgent ? 1 : this.config.keepRecentTurns).older
+    if (!older.length)
+      return { status: 'skipped', reason: 'NOTHING_TO_COMPACT', beforeTokens: before, afterTokens: before }
+    await input.onCompactStart?.()
+    const outcome = await this.compactFrom(input.scope, input.budget, state, older, input.signal)
     const after =
       outcome.status === 'completed'
         ? this.historyTokens((await this.load(input.scope, input.throughMessageSeq, policy, input.budget.profileId))!)
@@ -205,15 +203,20 @@ export class ContextService implements ContextManager {
     }
   }
 
+  private olderTurns(state: State, overBudget: boolean) {
+    const turns = groupTurns(state.recent)
+    // 只有超出硬预算且按正常策略无候选时，才从一开始就缩小保留区。
+    const keep = overBudget && turns.length <= this.config.keepRecentTurns ? 1 : this.config.keepRecentTurns
+    return splitForCompaction(turns, keep).older
+  }
+
   private async compactFrom(
     scope: Scope,
     budget: ModelBudget,
     state: State,
-    keep: number,
+    remaining: Turn[],
     signal?: AbortSignal,
   ): Promise<Outcome> {
-    let remaining = splitForCompaction(groupTurns(state.recent), keep).older
-    if (remaining.length === 0) return { status: 'skipped', reason: 'NOTHING_TO_COMPACT' }
     const target = this.config.summaryBudget ?? budget
     const window = target.contextWindow - Math.min(this.config.maxSummaryTokens, target.maxOutputTokens)
     let previous: Summary | null = state.summary

@@ -86,6 +86,8 @@ export type PrepareResult =
     }>
 
 export type CompactRequest = Readonly<{
+  /** 确定存在可压缩轮次后才通知调用方。 */
+  onCompactStart?: () => Promise<void>
   urgent?: boolean
   signal?: AbortSignal
   scope: Scope

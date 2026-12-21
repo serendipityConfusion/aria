@@ -196,6 +196,29 @@ test('同一任务补充后，迟到结果仍归原轮，未关联的请求和�
   expect(trace.find((e) => e.kind === 'model')?.turn).toBe('')
 })
 
+test('回放历史时忽略自动跳过的压缩，保留手动提示、实际压缩和失败', () => {
+  const skipped = { status: 'skipped', reason: 'NOTHING_TO_COMPACT' }
+  const snap = direct(
+    start,
+    event(2, 'compact.started', {}, 2, ''),
+    event(3, 'compact.completed', skipped, 3, ''),
+    event(4, 'command.executed', { command: 'compact' }, 4, ''),
+    { seq: 5, time: time(5), type: 'compact.started', data: {} },
+    { seq: 6, time: time(6), type: 'compact.completed', data: skipped },
+    event(7, 'compact.started', {}, 7, ''),
+    event(8, 'compact.completed', { status: 'completed', before: 2400, after: 1600 }, 8, ''),
+    event(9, 'compact.started', {}, 9, ''),
+    event(10, 'compact.failed', { reason: 'UNAVAILABLE' }, 10, ''),
+    event(11, 'compact.started', {}, 11, ''),
+    event(12, 'compact.completed', skipped, 12, ''),
+  )
+  expect(projectDirect(snap).filter((e) => e.kind === 'compact')).toMatchObject([
+    { id: 'compact:5', state: 'info', status: '暂无可压缩的历史' },
+    { id: 'compact:7', state: 'succeeded', subject: '2400 → 1600 tokens' },
+    { id: 'compact:9', state: 'failed', code: 'UNAVAILABLE' },
+  ])
+})
+
 test('切换模型按事件时的入口展示，不读当前会话默认项', () => {
   const snapshot = direct(
     event(1, 'model.changed', { fromModel: 'old', toModel: 'new', fromProvider: '甲', toProvider: '乙' }, 10, ''),

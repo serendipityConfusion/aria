@@ -387,7 +387,13 @@ test('桌面主窗口可直接对话，与独立网页共享历史，支持快�
   await new Promise<void>((resolve) => socket.close(() => resolve()))
   const origin = 'http://localhost:' + port
   const proc = spawn(process.execPath, ['apps/server/dist/main.js'], {
-    env: { PATH: process.env.PATH, ARIA_PORT: port, ARIA_DATA_DIR: dir, ARIA_MODEL_MODE: 'demo' },
+    env: {
+      PATH: process.env.PATH,
+      ARIA_PORT: port,
+      ARIA_DATA_DIR: dir,
+      ARIA_MODEL_MODE: 'demo',
+      ARIA_COMPACT_TRIGGER_RATIO: '0.001',
+    },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   const web = await browser.newPage()
@@ -402,6 +408,11 @@ test('桌面主窗口可直接对话，与独立网页共享历史，支持快�
     await box.fill('伦敦现在几点？')
     await box.press('Enter')
     await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
+    const nothing = page.locator('article').getByText('暂无可压缩的历史', { exact: true })
+    await expect(nothing).toHaveCount(0)
+    await button('压缩上下文').click()
+    await expect(nothing).toHaveCount(1)
+    await expect(page.locator('article')).not.toContainText('已执行 /compact')
     await expect(page.getByRole('button', { name: /调用明细/ })).toHaveCount(0)
     const traceTab = page.getByRole('tab', { name: '调用链路' })
     const chatTab = page.getByRole('tab', { name: '对话', exact: true })
@@ -428,6 +439,7 @@ test('桌面主窗口可直接对话，与独立网页共享历史，支持快�
     await expect(web.getByRole('button', { name: '本机管理' })).toBeVisible()
     await web.getByRole('button', { name: '伦敦现在几点？', exact: true }).click()
     await expect(web.getByText(/伦敦当地时间为/)).toBeVisible()
+    await expect(web.locator('article').getByText('暂无可压缩的历史')).toHaveCount(1)
     const other = web.getByRole('textbox', { name: '发送消息' })
     const activity = page.getByRole('tabpanel', { name: '调用链路' })
     await traceTab.click()
@@ -511,6 +523,7 @@ test('桌面主窗口可直接对话，与独立网页共享历史，支持快�
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(activity.getByRole('button', { name: '返回列表' })).toBeVisible()
     await expect(activity.locator('.trace-list')).not.toBeVisible()
+    await expect(button('展开侧栏')).toBeVisible()
     await page.setViewportSize({ width: 1080, height: 760 })
     await expect(activity.locator('.trace-list')).toBeVisible()
     await expect(activity).toContainText('clock.now')
