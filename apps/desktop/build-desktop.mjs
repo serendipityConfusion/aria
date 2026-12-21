@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
+import { signingIdentity, verifyIdentity } from './signing.mjs'
+import { digest, helperPath, signKeychainHelper } from './keychain-helper.mjs'
 
 const suffix = 'release/bundle/macos/Aria.app'
 const macTarget = /^(?:aarch64|x86_64|universal)-apple-darwin$/
@@ -76,17 +78,26 @@ function publish(staged, destination) {
   if (exists(backup)) remove(backup)
 }
 
-function build(desktop, stage, app) {
+function build(desktop, stage, app, identity) {
   execFileSync('pnpm', ['desktop:prepare'], { cwd: resolve(desktop, '../..'), stdio: 'inherit' })
-  execFileSync('tauri', ['build', '--bundles', 'app'], {
+  const args = ['build', '--bundles', 'app']
+  const helper = identity && signKeychainHelper(desktop, stage, identity)
+  if (helper) {
+    const macOS = { signingIdentity: identity, files: { [helperPath]: helper.path } }
+    args.push('--config', JSON.stringify({ bundle: { macOS } }))
+  } else console.warn('未固定 Aria 的签名证书，临时签名更新后可能再次请求钥匙串授权。')
+  execFileSync('tauri', args, {
     cwd: desktop,
     stdio: 'inherit',
-    env: { ...process.env, CARGO_TARGET_DIR: stage },
+    env: { ...process.env, CARGO_TARGET_DIR: stage, ARIA_KEYCHAIN_HELPER_SHA256: helper?.hash },
   })
+  if (helper && digest(join(app, 'Contents', helperPath)) !== helper.hash)
+    throw Error('应用内钥匙串组件与签名时不一致，已取消替换。')
   execFileSync(process.execPath, ['verify-calendar-bundle.mjs', app], { cwd: desktop, stdio: 'inherit' })
 }
 
 export function packageDesktop(desktop, run = build, env = process.env) {
+  const identity = signingIdentity(env)
   const tauri = join(desktop, 'src-tauri')
   const target = join(tauri, 'target')
   const output = resolve(tauri, env.CARGO_TARGET_DIR || 'target')
@@ -125,8 +136,9 @@ export function packageDesktop(desktop, run = build, env = process.env) {
     const app = join(stage, arch, suffix)
     const destination = join(root, arch, suffix)
     try {
-      run(desktop, stage, app)
+      run(desktop, stage, app, identity)
       const next = version(app)
+      if (identity) verifyIdentity(app, identity)
       if (next !== JSON.parse(readFileSync(join(tauri, 'tauri.conf.json'), 'utf8')).version)
         throw Error('打包版本与项目配置不一致')
       const previous = previousApps(target, destination, next)

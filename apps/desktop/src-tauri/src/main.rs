@@ -51,6 +51,9 @@ async fn pick_plugin(directory: bool) -> Option<std::path::PathBuf> {
 }
 
 fn seed() -> Result<[u8; 32]> {
+    if let Some(hash) = option_env!("ARIA_KEYCHAIN_HELPER_SHA256") {
+        return helper_seed(hash);
+    }
     const SERVICE: &str = "local.aria.desktop";
     const ACCOUNT: &str = "device.ed25519.v1";
     const ERR: &str = "无法访问 macOS 钥匙串";
@@ -63,6 +66,47 @@ fn seed() -> Result<[u8; 32]> {
         }
         Err(_) => Err(ERR),
     }
+}
+
+// The helper authenticates the socket creator using its kernel audit token.
+// Never retry directly if the signed build is missing its helper or access was denied.
+fn helper_seed(expected: &str) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    use std::{
+        io::Read,
+        os::{fd::OwnedFd, unix::net::UnixStream},
+        process::{Command, Stdio},
+    };
+    const INVALID: &str = "无法验证 Aria 钥匙串组件";
+    const DENIED: &str = "无法访问 macOS 钥匙串";
+    let exe = std::env::current_exe().map_err(|_| INVALID)?;
+    let helper = exe
+        .parent()
+        .and_then(|p| p.parent())
+        .ok_or(INVALID)?
+        .join("Helpers/Aria Keychain");
+    let bytes = std::fs::read(&helper).map_err(|_| INVALID)?;
+    if hex::encode(Sha256::digest(bytes)) != expected {
+        return Err(INVALID);
+    }
+    let (mut host, child) = UnixStream::pair().map_err(|_| DENIED)?;
+    let status = Command::new(helper)
+        .env_clear()
+        .stdin(Stdio::from(OwnedFd::from(child)))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|_| INVALID)?;
+    if !status.success() {
+        return Err(if status.code() == Some(77) {
+            INVALID
+        } else {
+            DENIED
+        });
+    }
+    let mut seed = [0; 32];
+    host.read_exact(&mut seed).map_err(|_| DENIED)?;
+    Ok(seed)
 }
 #[tauri::command]
 async fn status(
