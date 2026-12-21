@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./steps": "./steps.js",
     "./reasoning": "./reasoning.js",
     "./history": "./history.js",
     "./workflows": "./workflows.js",

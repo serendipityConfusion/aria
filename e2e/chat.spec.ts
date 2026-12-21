@@ -549,3 +549,83 @@ test('桌面主窗口可直接对话，与独立网页共享历史，支持快�
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('自定义步数上限，刷新后调整上限继续执行，保留草稿且不重复调用', async ({ page }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-step-limit-'))
+  const socket = createServer()
+  socket.listen(0, '127.0.0.1')
+  await once(socket, 'listening')
+  const address = socket.address()
+  if (!address || typeof address === 'string') throw Error('NO_PORT')
+  const port = String(address.port)
+  await new Promise<void>((resolve) => socket.close(() => resolve()))
+  const origin = 'http://localhost:' + port
+  const proc = spawn(process.execPath, ['apps/server/dist/main.js'], {
+    env: {
+      PATH: process.env.PATH,
+      ARIA_PORT: port,
+      ARIA_DATA_DIR: dir,
+      ARIA_MODEL_MODE: 'demo',
+      ARIA_PLUGINS: 'clock',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  try {
+    for await (const line of createInterface({ input: proc.stdout })) if (line.startsWith('ARIA_READY')) break
+    await page.goto(origin)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const box = page.getByRole('textbox', { name: '发送消息' })
+    const settings = page.getByRole('button', { name: /^步数上限/ })
+    const dialog = page.getByRole('dialog', { name: '步数上限' })
+    const input = dialog.getByLabel('自定义步数')
+    const save = dialog.getByRole('button', { name: '保存' })
+    await expect(settings).toHaveAccessibleName('步数上限，自动 8 步')
+    await settings.click()
+    await input.fill('129')
+    await expect(save).toBeDisabled()
+    await input.fill('1')
+    await save.click()
+    const ask = async () => {
+      await box.fill('上海现在几点？')
+      await box.press('Enter')
+      await expect(button('继续执行')).toBeVisible()
+    }
+    await ask()
+    await page.reload()
+    await expect(settings).toHaveAccessibleName('步数上限，1 步')
+    await expect(page.getByText(/已达到 1 步上限/)).toBeVisible()
+    await page.getByRole('tab', { name: /调用链路/ }).click()
+    await expect(page.getByText('已达步数上限', { exact: true }).first()).toBeVisible()
+    await button('返回对话继续执行').click()
+    await page.setViewportSize({ width: 375, height: 740 })
+    await box.fill('保留的草稿')
+    await settings.click()
+    await dialog.getByRole('button', { name: '16', exact: true }).click()
+    await save.click()
+    await expect(page.getByText(/最多再执行 16 步/)).toBeVisible()
+    await expect(page.locator('.controls')).toHaveCount(1)
+    expect(await page.locator('.controls').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button('继续执行').click()
+    await expect(page.getByText(/上海当地时间为/)).toBeVisible()
+    await expect(box).toHaveValue('保留的草稿')
+    await expect(page.locator('article .user')).toHaveCount(1)
+    await expect(page.locator('article .tool-row')).toHaveCount(1)
+    await settings.click()
+    await input.fill('1')
+    await save.click()
+    await ask()
+    await button('结束任务').click()
+    await expect(button('继续执行')).toHaveCount(0)
+    await settings.click()
+    await dialog.getByRole('button', { name: '自动', exact: true }).click()
+    await save.click()
+    await expect(settings).toHaveAccessibleName('步数上限，自动 8 步')
+  } finally {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const done = once(proc, 'exit')
+      proc.kill('SIGTERM')
+      await done
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
+})

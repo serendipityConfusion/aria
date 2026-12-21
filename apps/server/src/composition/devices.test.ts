@@ -1690,7 +1690,11 @@ test('自主浏览无需技能，先审批后派发，连续回执复核后交�
   await r.commands.submit(scope, randomUUID(), '帮我分析这个项目的结构', undefined, 1)
   await r.idle()
   const first = await r.queries.snapshot(scope)
-  expect(first.task).toMatchObject({ mode: 'general', status: 'waiting_permission' })
+  expect(first.task).toMatchObject({
+    mode: 'general',
+    status: 'waiting_permission',
+    stepBudget: { used: 1, limit: 32 },
+  })
   expect(first.task?.permission?.operationId).toBe('files.list')
   expect(first.task?.permission?.resource).toContain('进度 / 浏览目录')
   expect(first.task?.permission?.destination).toContain('元数据')
@@ -1782,6 +1786,49 @@ test('自主浏览被拒绝时不派发，也不把拒绝视为下次授权', as
     expect((await r.audit.search(scope)).at(-1)).toMatchObject({ toolId: 'files.list', event: 'tool.denied' })
   }
   expect(frames.some((f) => f.type === 'read')).toBe(false)
+})
+
+test('自定义步数上限不会跳过写入确认，继续汇总复用回执且不再次写入', async () => {
+  writable = metadata = scoped = direct = true
+  await pairReady()
+  const scope = await projectScope()
+  vi.spyOn(demoProvider, 'request').mockImplementation(async (purpose, messages, ...args) => {
+    if (purpose !== 'decision') return realRequest(purpose, messages, ...args)
+    if (messages.at(-1)?.role === 'tool') return { kind: 'finish', text: '写入完成' }
+    return {
+      kind: 'call',
+      providerCallId: randomUUID(),
+      toolId: 'files.write',
+      params: { mode: 'create', relativePath: '记录.md', content: '示例' },
+    }
+  })
+  await r.commands.submit(scope, randomUUID(), '帮我新建一份记录', undefined, 1, undefined, undefined, { stepLimit: 1 })
+  await r.idle()
+  const first = (await r.queries.snapshot(scope)).task!
+  expect(first.status).toBe('waiting_permission')
+  expect(first.stepBudget).toEqual({ used: 1, limit: 1 })
+  expect(frames.some((f) => f.type === 'write')).toBe(false)
+  const card = first.permission!
+  await r.commands.decide(scope, {
+    choice: 'once',
+    requestId: card.requestId,
+    revision: card.revision,
+    actionId: randomUUID(),
+    writeDigest: card.writeDigest!,
+  })
+  await r.idle()
+  const paused = (await r.queries.snapshot(scope)).task!
+  expect(paused.status).toBe('waiting_input')
+  const options = { continueId: paused.stepBudget!.continueId!, stepLimit: 1 }
+  await expect(
+    r.commands.submit(scope, randomUUID(), '/continue', undefined, 0, undefined, undefined, options),
+  ).rejects.toThrow('DIRECTORY_CHANGED')
+  await r.commands.submit(scope, randomUUID(), '/continue', undefined, 1, undefined, undefined, options)
+  await r.idle()
+  const done = await r.queries.snapshot(scope)
+  expect(done.task).toMatchObject({ status: 'completed', taskId: first.taskId })
+  expect(done.messages.at(-1)?.content).toBe('写入完成')
+  expect(frames.filter((f) => f.type === 'write')).toHaveLength(1)
 })
 
 test('写入必须单次确认，拒绝、刷新、重放和越界均不额外写入', async () => {

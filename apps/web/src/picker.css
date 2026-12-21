@@ -362,3 +362,110 @@
   font-size: 12px;
   padding: 4px;
 }
+
+.controls .step-trigger {
+  flex: none;
+  gap: 5px;
+  color: #66665f;
+  padding: 7px;
+  font-size: 13px;
+}
+.step-trigger svg {
+  width: 15px;
+  height: 15px;
+}
+.step-dialog {
+  color: #34322e;
+  background: #fffefc;
+  width: min(402px, calc(100vw - 28px));
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 16px 60px #30231126;
+  padding: 22px;
+  font-size: 14px;
+}
+.step-dialog::backdrop {
+  background: #30231140;
+}
+.step-dialog h2 {
+  font-size: 18px;
+}
+.step-dialog p,
+.step-pause span {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.step-dialog p {
+  margin: 8px 0 16px;
+}
+.step-dialog input {
+  height: 40px;
+  margin-bottom: 6px;
+}
+.step-dialog [role='alert'] {
+  color: var(--accent);
+}
+.step-presets,
+.step-actions,
+.step-pause {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.step-presets button {
+  flex: 1;
+  background: var(--soft);
+  padding: 8px 4px;
+  white-space: nowrap;
+}
+.step-presets button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.step-pause {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  background: var(--soft);
+  margin-bottom: 10px;
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 14px;
+}
+.step-pause strong {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.step-actions {
+  justify-content: flex-end;
+  margin-left: auto;
+  font-size: 14px;
+}
+.step-actions .primary {
+  padding: 8px 14px;
+  width: auto;
+  border-radius: 10px;
+}
+.step-actions button:disabled {
+  opacity: 0.5;
+}
+@container (max-width: 760px) {
+  .controls:has(.step-trigger) .key-hint,
+  .controls:has(.step-trigger) .compact-action .label {
+    display: none;
+  }
+  .controls .step-trigger {
+    margin-right: auto;
+  }
+}
+@container (max-width: 520px) {
+  .step-trigger span {
+    display: none;
+  }
+  .controls .step-trigger {
+    margin-right: 0;
+  }
+}

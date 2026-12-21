@@ -69,6 +69,8 @@ export type ConversationFiles = {
   path?: string
 }
 export type FileReceipt = { callId: string; name: string; bytes: number }
+export type StepOptions = { stepLimit?: number; continueId?: string }
+export type StepBudget = { used: number; limit: number; continueId?: string }
 export type ChatSnapshot = {
   /** Successful file operations only. No directory, candidate list or file contents. */
   fileReceipts?: readonly FileReceipt[]
@@ -81,6 +83,7 @@ export type ChatSnapshot = {
     taskId: string
     stepId?: string
     retryAvailable: boolean
+    stepBudget?: StepBudget
     write?: WriteCard
     permission?: PermissionCard
     fileChoices?: FileChoices

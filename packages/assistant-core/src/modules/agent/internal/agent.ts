@@ -1,5 +1,6 @@
 import { historyChange } from '@aria/contracts/history'
-import type { ReasoningEffort } from '@aria/contracts'
+import type { ReasoningEffort, StepOptions } from '@aria/contracts'
+import { automaticStepLimit, validStepLimit } from '@aria/contracts/steps'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { countExtension } from '@aria/contracts/file-count'
 import type { CalendarTools, CalendarUpdate } from '../../tools/contract/index.js'
@@ -302,6 +303,11 @@ export class Agent implements AgentCommands, AgentQueries {
       const task = state.task_id ? await this.tasks.get(scope, state.task_id) : null
       const write = task?.skill ? await this.calendar.card(scope) : null
       const fileScope = await this.access.fileScope(scope)
+      const stepBudget =
+        state.step_pause ??
+        (state.steps > 0 && !scope.conversationId.startsWith('codex:')
+          ? { used: state.steps, limit: state.step_limit ?? automaticStepLimit(fileScope?.state === 'selected') }
+          : null)
       const fileChoices =
         state.search_call && !state.search_call.mode && task?.status === 'waiting_input'
           ? await this.tools.candidates(scope, task.taskId, state.search_call.callId)
@@ -331,6 +337,7 @@ export class Agent implements AgentCommands, AgentQueries {
               taskId: task.taskId,
               ...(state.step_id ? { stepId: state.step_id } : {}),
               retryAvailable: !!state.retry_seq,
+              ...(stepBudget ? { stepBudget } : {}),
               ...(write ? { write } : {}),
               status: write
                 ? write.phase === 'prepared'
@@ -555,20 +562,31 @@ export class Agent implements AgentCommands, AgentQueries {
     fileVersion = 0,
     reasoningEffort?: ReasoningEffort,
     selection?: unknown,
+    { stepLimit, continueId }: StepOptions = {},
   ): Promise<Submission> {
     if (!isId(id) || typeof text !== 'string' || !text.trim() || text.length > 32000 || text.includes('\0'))
       throw new Error('INVALID_MESSAGE')
-    const digest = fingerprint(
+    const command = /^\/(stop|new|retry|continue|compact|skill\s+[\w.]+|choose [a-f0-9-]{36} \d{1,3})$/.exec(
+      text.trim(),
+    )?.[1]
+    if (
+      (stepLimit !== undefined && (!validStepLimit(stepLimit) || (command && command !== 'continue'))) ||
+      (command === 'continue' ? !isId(continueId) || reasoningEffort !== undefined : continueId !== undefined)
+    )
+      throw Error('INVALID_MESSAGE')
+    if (selection !== undefined && (!this.conversationPlugin || command || !modelRouteId))
+      throw Error('INVALID_MESSAGE')
+    if (!command && (text.trim().startsWith('/choose') || /^\/continue\s/.test(text.trim())))
+      throw Error('INVALID_MESSAGE')
+    const payload =
       selection !== undefined
         ? [text, reasoningEffort ?? null, selection]
         : reasoningEffort === undefined
           ? text
-          : [text, reasoningEffort],
+          : [text, reasoningEffort]
+    const digest = fingerprint(
+      stepLimit === undefined && continueId === undefined ? payload : { payload, stepLimit, continueId },
     )
-    const command = /^\/(stop|new|retry|compact|skill\s+[\w.]+|choose [a-f0-9-]{36} \d{1,3})$/.exec(text.trim())?.[1]
-    if (selection !== undefined && (!this.conversationPlugin || command || !modelRouteId))
-      throw Error('INVALID_MESSAGE')
-    if (text.trim().startsWith('/choose') && !command) throw Error('INVALID_MESSAGE')
     let interrupt = false
     let superseded: string | null = null
     const receipt = await this.commit(scope, async (state) => {
@@ -621,6 +639,19 @@ export class Agent implements AgentCommands, AgentQueries {
       if (command !== 'compact') superseded = state.step_id
       let task = await this.tasks.current(scope)
       let messageSeq = null
+      if (state.step_pause && command?.startsWith('skill')) throw Error('RETRY_UNAVAILABLE')
+      if (command === 'continue') {
+        if (
+          !state.step_pause ||
+          state.step_pause.continueId !== continueId ||
+          state.pending_seq ||
+          !task ||
+          task.taskId !== state.task_id ||
+          task.status !== 'waiting_input'
+        )
+          throw Error('STALE_REVISION')
+        if (state.recipient !== this.models.profile(scope).recipient) throw Error('PROFILE_CHANGED')
+      }
       if (task?.skill) {
         const card = await this.calendar.card(scope)
         if (card && (card.phase === 'dispatching' || card.phase === 'reconciling')) throw Error('WRITE_PENDING')
@@ -657,8 +688,12 @@ export class Agent implements AgentCommands, AgentQueries {
         await this.queue.remember(scope, id, digest, result)
         return result
       }
-      // 普通消息是新请求。仅显式点选或重试可以继续上一轮检索，避免沿用旧技能和候选。
-      if (!command && state.search_call && !state.search_call.mode && task?.status === 'waiting_input') {
+      // 到限或等待选文件时，只有显式操作才能续接。普通消息开启新任务。
+      if (
+        !command &&
+        (state.step_pause || (state.search_call && !state.search_call.mode)) &&
+        task?.status === 'waiting_input'
+      ) {
         await this.transition(task, { kind: 'cancel' })
         await this.event(scope, 'task.cancelled', {}, task.taskId)
         task = null
@@ -678,7 +713,13 @@ export class Agent implements AgentCommands, AgentQueries {
       if (command !== 'compact') state.offline = false
       if (command) {
         const [name, skillId] = command.split(/\s+/)
-        if (name === 'retry') {
+        if (name === 'continue' && task) {
+          task = await this.transition(task, { kind: 'resume' })
+          state.pending_seq = state.through_seq
+          state.step_pause = null
+          state.step_limit = stepLimit ?? null
+          state.epoch++
+        } else if (name === 'retry') {
           if (!state.retry_seq || state.pending_seq || !task || task.status !== 'waiting_input')
             throw Error('RETRY_UNAVAILABLE')
           task = await this.transition(task, { kind: 'resume' })
@@ -691,6 +732,7 @@ export class Agent implements AgentCommands, AgentQueries {
           const cancelled = await this.tools.next(scope, state.epoch, true)
           if (cancelled) await this.notices(scope, cancelled)
           state.retry_seq = null
+          state.step_pause = null
           if (task) {
             task = await this.transition(task, { kind: 'cancel' })
             await this.event(scope, 'task.cancelled', {}, task.taskId)
@@ -703,7 +745,7 @@ export class Agent implements AgentCommands, AgentQueries {
           interrupt = true
         } else if (name === 'compact') {
           state.compact = true
-          if (!state.pending_seq) state.recipient = this.models.profile(scope).recipient
+          if (!state.pending_seq && !state.step_pause) state.recipient = this.models.profile(scope).recipient
         } else if (skillId) {
           const result = await this.catalog.load({ assistant: scope, skillId })
           if (!result.ok) throw new Error('SKILL_UNAVAILABLE')
@@ -712,6 +754,9 @@ export class Agent implements AgentCommands, AgentQueries {
         }
         await this.event(scope, 'command.executed', { command: name, ...(skillId ? { skillId } : {}) }, task?.taskId)
       } else {
+        state.step_pause = null
+        // 运行期间的补充仍属同一轮，不能重置已用步数或改变本段上限。
+        if (!state.steps) state.step_limit = stepLimit ?? null
         state.reasoning_effort = reasoningEffort ?? null
         const m = await this.conversations.append({ scope, clientMessageId: id, role: 'user', content: text })
         if (!m.ok) throw new Error(m.code)
@@ -1037,13 +1082,18 @@ export class Agent implements AgentCommands, AgentQueries {
         s.step_id = null
       }
       const search = s.search_call?.mode === 'select' ? s.search_call : null
-      if (!search && s.steps >= 8 && (s.steps >= 32 || (await this.access.fileScope(scope))?.state !== 'selected')) {
-        await this.transition(task, { kind: 'fail', code: 'STEP_LIMIT' })
-        await this.event(scope, 'task.failed', { code: 'STEP_LIMIT' }, task.taskId)
-        await this.endStep(scope, s, 'STEP_LIMIT')
-        s.pending_seq = null
-        s.forced_skill = null
-        return null
+      // File selection belongs to the search step. Only pause before another dialogue decision.
+      if (!search && s.steps >= (s.step_limit ?? automaticStepLimit(false))) {
+        const limit = s.step_limit ?? automaticStepLimit((await this.access.fileScope(scope))?.state === 'selected')
+        if (s.steps >= limit) {
+          if (task.status === 'running')
+            await this.transition(task, { kind: 'ask', question: '已达到步数上限，是否继续执行？', fields: [] })
+          s.step_pause = { used: s.steps, limit, continueId: randomUUID() }
+          await this.event(scope, 'task.waiting_input', { reason: 'STEP_LIMIT', used: s.steps, limit }, task.taskId)
+          await this.endStep(scope, s, 'STEP_LIMIT')
+          s.pending_seq = null
+          return null
+        }
       }
       const stepId = (s.step_id = randomUUID())
       if (!search && s.steps++ === 0) await this.event(scope, 'turn.started', { through: s.pending_seq }, task.taskId)

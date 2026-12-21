@@ -128,6 +128,9 @@ function publicEvent(event: TimelineEvent): TimelineEvent {
     )
       data[key] = typeof value === 'string' ? display(value) : value
   }
+  if (event.type === 'command.executed' && event.data.command === 'continue') data.command = 'continue'
+  if (event.type === 'task.waiting_input' && event.data.reason === 'STEP_LIMIT' && typeof event.data.limit === 'number')
+    data.limit = event.data.limit
   return { ...event, data }
 }
 
@@ -219,7 +222,10 @@ export function projectDirect(
       taskStates[key ?? ''] ?? ['info', '任务记录'],
     )
     const reason = last?.data.reason ?? last?.data.code
-    if (typeof reason === 'string') row.code = reason
+    const budget = snapshot.task?.taskId === id ? snapshot.task.stepBudget : undefined
+    if (budget) row.subject = budget.used + ' / ' + budget.limit + ' 步'
+    if (budget?.continueId) row.status = '已达步数上限'
+    if (typeof reason === 'string' && !(reason === 'STEP_LIMIT' && key !== 'failed')) row.code = reason
     rows.push(row)
   }
   for (const [id, group] of steps) {

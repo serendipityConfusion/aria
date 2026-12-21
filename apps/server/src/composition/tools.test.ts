@@ -1,5 +1,7 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
+import { runWorkspace } from '@aria/assistant-core/workspace'
+import type { StepOptions } from '@aria/contracts'
 import { configuredProvider } from '@aria/assistant-core/config'
 import { afterAll, expect, test } from 'vitest'
 import { testDatabase } from '@aria/assistant-core/platform/testing'
@@ -41,6 +43,163 @@ test('城市时间经真实只读执行器和二次决策返回，时间线与�
     expect(await r.audit.search({ ...s, userId: 'else' })).toEqual([])
     expect(JSON.stringify({ audit, calls, log })).not.toContain('上海')
     expect(JSON.stringify(audit)).not.toContain('city')
+  } finally {
+    await r.stop()
+  }
+})
+test('步数用完后保留任务和工具结果，重启后显式继续，不重发消息或重复派发', async () => {
+  let r = await createRuntime(db, demoProvider, root, plugins)
+  try {
+    await r.start()
+    const scope = { ...owner, conversationId: await r.commands.create(owner) }
+    const submit = (id: string, text: string, options?: StepOptions) =>
+      r.commands.submit(scope, id, text, undefined, 0, undefined, undefined, options)
+    const original = await submit('first', '现在上海几点了？', { stepLimit: 1 })
+    await r.idle()
+    const paused = await r.queries.snapshot(scope)
+    expect(paused.task).toMatchObject({
+      taskId: original.taskId,
+      status: 'waiting_input',
+      retryAvailable: false,
+      stepBudget: { used: 1, limit: 1, continueId: expect.any(String) },
+    })
+    expect(paused.events.some((e) => e.type === 'task.failed')).toBe(false)
+    expect(paused.events.find((e) => e.type === 'task.waiting_input')?.data).toMatchObject({
+      reason: 'STEP_LIMIT',
+      limit: 1,
+    })
+    const continueId = paused.task!.stepBudget!.continueId!
+    await r.stop()
+    r = await createRuntime(db, demoProvider, root, plugins)
+    await r.start()
+    await r.idle()
+    expect((await r.queries.snapshot(scope)).task).toEqual(paused.task)
+    await expect(submit('retry', '/retry')).rejects.toThrow('RETRY_UNAVAILABLE')
+    await expect(submit('missing', '/continue')).rejects.toThrow('INVALID_MESSAGE')
+    await expect(submit('arg', '/continue 8')).rejects.toThrow('INVALID_MESSAGE')
+    await expect(submit('wrong', '北京几点', { continueId })).rejects.toThrow('INVALID_MESSAGE')
+    await expect(submit('skill', '/skill writing.polish')).rejects.toThrow('RETRY_UNAVAILABLE')
+    await expect(submit('stale', '/continue', { continueId: 'stale' })).rejects.toThrow('STALE_REVISION')
+    const next = { stepLimit: 1, continueId }
+    const receipt = await submit('resume', '/continue', next)
+    expect(receipt).toEqual({ taskId: original.taskId, messageSeq: null })
+    expect(await submit('resume', '/continue', next)).toEqual(receipt)
+    await expect(submit('resume', '/continue', { ...next, stepLimit: 2 })).rejects.toThrow('ID_REUSED')
+    await r.idle()
+    const result = await r.queries.snapshot(scope)
+    expect(result.task).toMatchObject({ taskId: original.taskId, status: 'completed' })
+    expect(result.task?.stepBudget).toBeUndefined()
+    expect(result.messages.map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(result.messages.at(-1)?.content).toMatch(/上海.*\d\d:/)
+    expect(result.events.filter((e) => e.type === 'tool.attempt')).toHaveLength(1)
+    expect(new Set(result.events.filter((e) => e.type === 'step.started').map((e) => e.stepId)).size).toBe(2)
+    expect((await r.log.search(scope)).map((x) => x.action)).toEqual(['intent', 'call', 'finish'])
+  } finally {
+    await r.stop()
+  }
+})
+test('每次继续只放行新设定的步数，旧按钮不能继续下一段或已结束的任务', async () => {
+  const cities = ['北京', '上海', '伦敦']
+  const r = await createRuntime(
+    db,
+    {
+      ...demoProvider,
+      async request(...args) {
+        if (args[0] === 'decision') {
+          const city = cities[args[1].filter((m) => m.role === 'tool').length]
+          if (city)
+            return {
+              kind: 'call',
+              providerCallId: 'clock-' + cities.indexOf(city),
+              toolId: 'clock.now',
+              params: { city },
+            }
+        }
+        return demoProvider.request(...args)
+      },
+    },
+    root,
+    plugins,
+  )
+  try {
+    await r.start()
+    const scope = { ...owner, conversationId: await r.commands.create(owner) }
+    const submit = (id: string, text: string, options?: StepOptions) =>
+      r.commands.submit(scope, id, text, undefined, 0, undefined, undefined, options)
+    for (const stepLimit of [0, 129, -1, 1.5, '2', null]) {
+      await expect(submit('bad', '北京几点', { stepLimit: stepLimit as number })).rejects.toThrow('INVALID_MESSAGE')
+    }
+    await submit('first', '北京几点', { stepLimit: 1 })
+    await r.idle()
+    const first = (await r.queries.snapshot(scope)).task!.stepBudget!.continueId!
+    await submit('second', '/continue', { continueId: first, stepLimit: 2 })
+    await r.idle()
+    const paused = await r.queries.snapshot(scope)
+    expect(paused.task?.stepBudget).toMatchObject({ used: 2, limit: 2 })
+    expect(paused.events.filter((e) => e.type === 'tool.attempt')).toHaveLength(3)
+    const second = paused.task!.stepBudget!.continueId!
+    expect(second).not.toEqual(first)
+    await expect(submit('stale', '/continue', { continueId: first })).rejects.toThrow('STALE_REVISION')
+    await submit('stop', '/stop')
+    await expect(submit('late', '/continue', { continueId: second })).rejects.toThrow('STALE_REVISION')
+    const stopped = await r.queries.snapshot(scope)
+    expect(stopped.task?.status).toBe('cancelled')
+    expect(stopped.task?.stepBudget).toBeUndefined()
+  } finally {
+    await r.stop()
+  }
+})
+test('本机和远端工作区均支持默认 8 步暂停、自定义超过 8 步及新消息替换暂停任务', async () => {
+  const cities = ['北京', '上海', '深圳', '广州', '香港', '伦敦', '东京', '巴黎']
+  const r = await createRuntime(
+    db,
+    {
+      ...demoProvider,
+      async request(...args) {
+        if (args[0] !== 'decision') return demoProvider.request(...args)
+        const city = cities[args[1].filter((m) => m.role === 'tool').length]
+        return city
+          ? { kind: 'call', providerCallId: 'clock-' + cities.indexOf(city), toolId: 'clock.now', params: { city } }
+          : { kind: 'finish', text: '全部查询完成' }
+      },
+    },
+    root,
+    plugins,
+  )
+  try {
+    await r.start()
+    for (const remote of [false, true]) {
+      const scope = { ...owner, conversationId: await r.commands.create(owner) }
+      const send = async (clientMessageId: string, text: string, options?: StepOptions) => {
+        await runWorkspace(
+          r,
+          scope.userId,
+          {
+            assistant: scope.assistantId,
+            url: 'conversations/' + scope.conversationId + '/messages',
+            method: 'POST',
+            modelRouteId: r.modelFor(scope.assistantId).modelRouteId,
+            body: { clientMessageId, text, ...options },
+          },
+          remote,
+        )
+        await r.idle()
+        return r.queries.snapshot(scope)
+      }
+      const paused = await send('first', '北京几点')
+      expect(paused.task?.stepBudget).toMatchObject({ used: 8, limit: 8 })
+      const continueId = paused.task!.stepBudget!.continueId!
+      expect((await send('summary', '/compact')).task?.stepBudget?.continueId).toBe(continueId)
+      const done = await send('continue', '/continue', { continueId, stepLimit: 1 })
+      expect(done.messages.at(-1)?.content).toBe('全部查询完成')
+      const before = await send('another', '现在上海几点？', { stepLimit: 1 })
+      expect(before.task?.stepBudget).toMatchObject({ used: 1, limit: 1 })
+      const after = await send('replace', '伦敦几点？', { stepLimit: 128 })
+      expect(after.task?.taskId).not.toBe(before.task?.taskId)
+      expect(after.events.some((e) => e.type === 'task.cancelled' && e.taskId === before.task?.taskId)).toBe(true)
+      expect(after.task?.status).toBe('completed')
+      expect(after.messages.at(-1)?.content).toBe('全部查询完成')
+    }
   } finally {
     await r.stop()
   }

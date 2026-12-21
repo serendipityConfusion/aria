@@ -445,3 +445,22 @@ test('历史读取只用本次成功回执的文件名和字节数，不从任�
   snapshot.fileReceipts = [{ callId: 'other', name: '不可见.md', bytes: 42 }]
   expect(JSON.stringify(projectDirect(snapshot))).not.toContain('不可见.md')
 })
+
+test('任务链路区分步数暂停和追问，继续后清除暂停状态，隐藏继续标识', () => {
+  const snapshot = direct(start, event(2, 'task.waiting_input', { reason: 'STEP_LIMIT', used: 1, limit: 1 }, 2, ''))
+  snapshot.task = {
+    taskId: 'task',
+    status: 'waiting_input',
+    retryAvailable: false,
+    mode: 'general',
+    skill: null,
+    stepBudget: { used: 1, limit: 1, continueId: 'private-id' },
+  }
+  const task = () => projectDirect(snapshot).find((e) => e.kind === 'task')
+  expect(task()).toMatchObject({ state: 'waiting', status: '已达步数上限', subject: '1 / 1 步', issue: false })
+  expect(JSON.stringify(task())).not.toContain('private-id')
+  snapshot.task.status = 'running'
+  snapshot.task.stepBudget = { used: 1, limit: 16 }
+  expect(task()).toMatchObject({ state: 'running', subject: '1 / 16 步' })
+  expect(task()?.code).toBeUndefined()
+})

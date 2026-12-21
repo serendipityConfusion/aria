@@ -58,6 +58,7 @@ export function useTrace(source: Source) {
   const requests = source.engine === 'direct' ? source.requests : undefined
   const task = direct?.task
   const pending = !!(
+    task?.stepBudget?.continueId ||
     task?.permission ||
     task?.write ||
     task?.fileChoices ||
@@ -137,7 +138,7 @@ export function useTrace(source: Source) {
     target.current = null
     const selector =
       event === 'approval'
-        ? '.approval,.agent-approval,.report-help'
+        ? '.approval,.agent-approval,.report-help,.step-pause'
         : event.isTool
           ? '[data-event="' + CSS.escape(event.id) + '"]'
           : '[data-turn="' + CSS.escape(event.turn) + '"]'
@@ -205,7 +206,7 @@ export function useTrace(source: Source) {
     >
       {pending && (
         <button className="trace-pending" onClick={() => jump('approval')}>
-          返回对话处理待确认操作
+          {task?.stepBudget?.continueId ? '返回对话继续执行' : '返回对话处理待确认操作'}
         </button>
       )}
       {source.engine === 'direct' && source.offline && <p role="status">正在重连，调用链路可能有延迟。</p>}

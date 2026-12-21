@@ -92,6 +92,8 @@ function AuditTrail({ records, callId }: { records: AuditItem[]; callId: string 
 }
 
 function taskStep(e: TimelineEvent) {
+  if (e.type === 'task.waiting_input' && e.data.reason === 'STEP_LIMIT') return '已达步数上限 · ' + e.data.limit + ' 步'
+  if (e.type === 'command.executed' && e.data.command === 'continue') return '继续执行'
   if (e.type === 'turn.started') return '开始处理'
   if (e.type === 'device.waiting') return '等待电脑上线'
   if (e.type === 'step.failed') return '步骤中断 · ' + errorText(e.data.reason)

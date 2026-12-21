@@ -414,6 +414,12 @@ export function Timeline({
           模型已切换 · {display(String(e.data.fromModel))} → {display(String(e.data.toModel))}
         </p>
       )
+    if (e.type === 'command.executed' && e.data.command === 'continue')
+      return (
+        <p className="notice" key={e.seq}>
+          已继续执行
+        </p>
+      )
     if (e.type === 'command.executed')
       return (
         <p className="notice" key={e.seq}>

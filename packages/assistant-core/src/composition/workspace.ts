@@ -182,6 +182,7 @@ export async function runWorkspace(
         fileVersion,
         body.reasoningEffort as import('@aria/contracts').ReasoningEffort | undefined,
         body.personal,
+        body as import('@aria/contracts').StepOptions,
       )
     default:
       throw Error('NOT_FOUND')

@@ -1,3 +1,4 @@
+import { validStepLimit } from '@aria/contracts/steps'
 import type { CodexProfile, ModelChoice, ModelPrefs, ModelRef } from '@aria/contracts'
 
 export type Scope = { host: string; workspace: string; user: string; assistant: string }
@@ -151,7 +152,20 @@ export function modelStore(scope: Scope, storage?: Storage) {
       /* Optional display preferences never block sending. */
     }
   }
-  return { read, save, prefs, update, recent }
+  const stepKey = 'aria.step-limit.' + suffix
+  function stepLimit() {
+    try {
+      const value = Number(db().getItem(stepKey))
+      return validStepLimit(value) ? value : undefined
+    } catch {
+      return undefined
+    }
+  }
+  function saveStepLimit(value: number | undefined) {
+    if (value === undefined) db().removeItem(stepKey)
+    else if (validStepLimit(value)) db().setItem(stepKey, String(value))
+  }
+  return { read, save, prefs, update, recent, stepLimit, saveStepLimit }
 }
 export function rankModels<T extends ModelRef & { providerName: string; label?: string }>(
   rows: T[],

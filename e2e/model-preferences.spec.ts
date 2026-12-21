@@ -193,3 +193,16 @@ test('损坏的提供方标识不能把带接收方绑定的默认值解释为�
   store.save({ providerId: 'server:one', model: 'same', binding: '["other","route"]' })
   expect(store.read()).toEqual({ providerId: 'unavailable', model: '' })
 })
+
+test('直连步数上限按客户端、账号、工作区和助手隔离，自动模式清除偏好', () => {
+  const storage = memory()
+  const store = modelStore(scope, storage)
+  expect(store.stepLimit()).toBeUndefined()
+  store.saveStepLimit(13)
+  expect(modelStore(scope, storage).stepLimit()).toBe(13)
+  for (const other of [{ host: 'web' }, { user: 'bob' }, { assistant: 'life' }, { workspace: 'a' }])
+    expect(modelStore({ ...scope, ...other }, storage).stepLimit()).toBeUndefined()
+  store.saveStepLimit(undefined)
+  expect(store.stepLimit()).toBeUndefined()
+  expect(modelStore(scope, { ...storage, getItem: () => '999' }).stepLimit()).toBeUndefined()
+})

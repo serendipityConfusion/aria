@@ -96,6 +96,12 @@ export function ChatMessages({
             <span className="agent-state" role="status">
               <LoaderCircle className="spin" />
               {deviceWaiting ? '等待电脑上线' : '正在处理'}
+              {running && snapshot.task?.stepBudget && (
+                <span>
+                  {' '}
+                  · {snapshot.task.stepBudget.used} / {snapshot.task.stepBudget.limit} 步
+                </span>
+              )}
             </span>
           )}
           {choices && <FilePicker key={choices.callId} choices={choices} send={send} sending={sending} />}

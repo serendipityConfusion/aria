@@ -331,10 +331,19 @@ export class ChatController {
     @Req() req: FastifyRequest,
     @Param('id') id: string,
     @Body()
-    body: { clientMessageId: string; text: string; reasoningEffort?: import('@aria/contracts').ReasoningEffort },
+    body: import('@aria/contracts').StepOptions & {
+      clientMessageId: string
+      text: string
+      reasoningEffort?: import('@aria/contracts').ReasoningEffort
+    },
   ) {
     const scope = this.scope(req, id)
-    if (!body || Object.keys(body).some((k) => !['clientMessageId', 'text', 'reasoningEffort'].includes(k)))
+    if (
+      !body ||
+      Object.keys(body).some(
+        (k) => !['clientMessageId', 'text', 'reasoningEffort', 'stepLimit', 'continueId'].includes(k),
+      )
+    )
       throw new Error('INVALID_MESSAGE')
     const route = req.headers['x-aria-model']
     if (Array.isArray(route)) throw Error('INVALID_MESSAGE')
@@ -348,6 +357,8 @@ export class ChatController {
       route,
       Number(fileVersion ?? 0),
       body.reasoningEffort,
+      undefined,
+      body,
     )
   }
   @Post('conversations/:id/local/:requestId/claim')

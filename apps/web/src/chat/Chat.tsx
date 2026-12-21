@@ -69,6 +69,14 @@ export function Chat({
   const listVersion = useRef(0)
   const [items, setItems] = useState<ConversationItem[]>([])
   const [id, setId] = useState(fromUrl)
+  const [stepLimit, setStepLimit] = useState(() => modelPreferences().stepLimit())
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (!e.key || e.key.startsWith('aria.step-limit.')) setStepLimit(modelPreferences().stepLimit())
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
   const [agentId, setAgentId] = useState(agentFromUrl)
   const onMac = localCore && !remote && !damagedWorkspace
   const agents = useAgentHistory(onMac)
@@ -610,6 +618,11 @@ export function Chat({
     if (locked || preference.loading || (id && !snapshot)) return
     const content = value.trim()
     if (!content || sending) return
+    const continueId = content === '/continue' ? snapshot?.task?.stepBudget?.continueId : undefined
+    if (content === '/continue' && !continueId) {
+      setError('当前没有因达到步数上限而暂停的任务。')
+      return
+    }
     if (needsModel(content)) {
       setError(
         profile === 'unavailable' && isLocal(conversationModel?.id)
@@ -665,7 +678,12 @@ export function Chat({
         localTurns.current.set(conversation, turn)
       }
       const references = regular(content) ? personal.references : {}
-      const retryKey = JSON.stringify([content, references])
+      const command = /^\/(?:new|stop|compact|retry|continue|choose|skill)(?:\s|$)/.test(content)
+      const steps = {
+        ...(continueId ? { continueId } : {}),
+        ...(stepLimit !== undefined && (!command || continueId) ? { stepLimit } : {}),
+      }
+      const retryKey = JSON.stringify([content, references, steps])
       const old = retry.current
       const clientMessageId =
         old?.conversation === conversation && old.text === retryKey ? old.clientMessageId : crypto.randomUUID()
@@ -677,9 +695,8 @@ export function Chat({
           clientMessageId,
           text: content,
           ...references,
-          ...(reasoningEffort && !/^\/(?:new|stop|compact|retry|choose|skill)(?:\s|$)/.test(content)
-            ? { reasoningEffort }
-            : {}),
+          ...steps,
+          ...(reasoningEffort && !command ? { reasoningEffort } : {}),
         },
         sendRoute,
         snapshot?.fileScope?.version,
@@ -981,6 +998,15 @@ export function Chat({
                 />
               </div>
               <ChatComposer
+                stepLimit={stepLimit}
+                saveStepLimit={(value) => {
+                  setStepLimit(value)
+                  try {
+                    modelPreferences().saveStepLimit(value)
+                  } catch {
+                    setError('无法保存步数上限，当前窗口仍会使用新设置。')
+                  }
+                }}
                 error={error}
                 clearError={() => setError('')}
                 canRetry={!!canRetry}

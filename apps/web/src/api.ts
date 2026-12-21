@@ -147,7 +147,7 @@ export async function removeConversation(id: string) {
 
 export async function sendMessage(
   id: string,
-  body: {
+  body: import('@aria/contracts').StepOptions & {
     clientMessageId: string
     text: string
     personal?: import('@aria/contracts').PersonalSelection

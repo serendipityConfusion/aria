@@ -24,6 +24,7 @@ export interface AgentCommands {
     fileVersion?: number,
     reasoningEffort?: import('@aria/contracts').ReasoningEffort,
     selection?: unknown,
+    steps?: import('@aria/contracts').StepOptions,
   ): Promise<Submission>
 }
 export interface AgentQueries {
