@@ -8,6 +8,7 @@ import { createPgliteDriver } from '@aria/assistant-core/platform/pglite'
 import { protect } from '@aria/assistant-core/platform/sealed'
 import type { ChatSnapshot, HandoffPreview, HandoffStatus } from '@aria/contracts'
 import { openHost } from '../host.js'
+import { Session } from '../codex/session.js'
 
 test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝不确定回执和接收方变化', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aria-transfer-'))
@@ -91,6 +92,13 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
     const status = (await request('handoff/start', input)) as HandoffStatus
     expect(status.status).toBe('departed')
     await expect(request('agent/configure', { id })).rejects.toThrow('HANDOFF_LOCKED')
+    // Server lists have Array.prototype.entries but are not conversation snapshots.
+    const servers = vi.spyOn(Session.prototype, 'servers').mockResolvedValueOnce([])
+    try {
+      expect(await request('agent/servers', { id })).toEqual([])
+    } finally {
+      servers.mockRestore()
+    }
     const path = 'conversations/' + status.to!.conversationId
     await host.close()
     host = await open()

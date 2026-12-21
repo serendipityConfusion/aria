@@ -204,7 +204,7 @@ export async function openHost(
         connection.assertWorkspace()
         return { ...result, items: result.items.map((item) => ({ ...item, ...links(item.id) })) }
       }
-      if (id && result && 'entries' in result) {
+      if (id && result && 'id' in result && result.id === id && 'entries' in result && Array.isArray(result.entries)) {
         const links = await handoffs.links(assistantId, 'codex', id)
         connection.assertWorkspace()
         return { ...result, ...links(id) }
