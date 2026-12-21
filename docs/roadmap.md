@@ -27,7 +27,7 @@
 
 | 状态 | # | 动作 | 交付与验收 | 预估 |
 | --- | --- | --- | --- | --- |
-| [x] | 1 | Codex 版本兼容提示 | 启动时读取 `codex --version` 与已验证版本矩阵对照，未知或过低版本给出明确中文提示与处理建议，而不是运行到一半失败；把协议解析收口到 `apps/desktop/src/codex/` 的适配层 | 2–4 人天 |
+| [x] | 1 | Codex 版本兼容提示 | 启动时读取 `codex --version`，未验证版本仅提示兼容风险。只要安装了 CLI 就可以尝试新回合。由 `apps/desktop/src/codex/` 校验实际协议、沙箱与审批能力 | 2–4 人天 |
 | [x] | 2 | 记忆容量与性能 | 存储上限从 300 条 / 1.5 MB（[personal.ts](../apps/desktop/src/plugins/memory/personal.ts)、[Personal.tsx](../apps/web/src/plugins/memory/Personal.tsx)）提高到例如 2000 条 / 10 MB；先实测解密、加载、检索在新上限下的耗时再定数字。区分：单次附带 8 条 / 6000 字是随消息预算（[personal.js](../packages/contracts/personal.js)），不要一并放大。验收：满额下检索仍流畅，UI 配额显示正确 | 3–5 人天 |
 | [x] | 3 | 显式导入 | 用户主动选择 `.md` / `.txt` 文件或文件夹 → 本机解析 → 预览、编辑、勾选 → 保存；不做任何自动扫描，内容不出本机。验收：导入 50 条有预览与配额校验 | 4–6 人天 |
 | [x] | 4 | 管理与去重 | 标签、合并重复（可用 `relatedPersonal` 给相似提示）、批量删除、来源始终可回看 | 3–4 人天 |

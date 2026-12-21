@@ -39,7 +39,6 @@ const messages: Record<string, string> = {
   CODEX_GATEWAY_REQUEST: '模型服务拒绝了 Responses 请求，请检查模型和工具调用参数是否受支持。',
   CODEX_GATEWAY_PROTOCOL: '模型服务未接受 Responses 流式请求，请检查地址、模型及协议支持。',
   CODEX_GATEWAY_TOOLS: '未收到完整的 Responses 工具调用，请确认模型支持流式函数调用。',
-  CODEX_OUTDATED: '本机 Codex CLI 版本过低，请按启动提示升级后重新打开 Aria。',
   CODEX_MISSING: '未找到本机 Codex CLI，请安装并登录后重新打开 Aria。',
   CODEX_PROJECT: '请选择具体的可信项目文件夹。选择超过十分钟后需重新授权。',
   CODEX_TIMEOUT: '未收到 Codex 回执，请先核对任务进展再决定是否重试。',

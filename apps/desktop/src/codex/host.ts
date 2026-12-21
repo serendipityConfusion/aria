@@ -274,12 +274,10 @@ export class CodexHost {
     if (this.closed) throw Error('CODEX_OFFLINE')
     if (method === 'GET' && url === 'agent/list')
       return {
-        available: !!this.native && this.cli?.status !== 'old',
+        available: !!this.native,
         compatibility: this.cli,
         items: await this.list(assistant),
       }
-    if (this.cli?.status === 'old' && !['agent/poll', 'agent/remove', 'agent/discard', 'agent/history'].includes(url))
-      throw Error('CODEX_OUTDATED')
     if (method !== 'POST') throw Error('INVALID_MESSAGE')
     if (url === 'agent/defaults' || url === 'agent/models') {
       const list = url === 'agent/models'

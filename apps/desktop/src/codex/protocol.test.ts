@@ -7,13 +7,13 @@ test('只认可已验收的完整 CLI 版本，未知输出不回显', async () 
   expect(compatibility('codex-cli 0.179.0\n').status).toBe('verified')
   expect(compatibility('codex-cli 0.99.10')).toMatchObject({
     status: 'old',
-    warning: expect.stringContaining('版本过低'),
+    warning: expect.stringContaining('尚未验证'),
   })
-  for (const text of ['codex-cli 0.179.0-beta.2', 'codex 1.0.0', 'private output']) {
+  for (const text of ['codex-cli 0.179.0-beta.2', 'codex 0.179.1', 'codex 1.0.0', 'private output']) {
     const result = compatibility(text)
     expect(result.status).toBe('unknown')
     expect(result.warning).not.toContain('private')
-    expect(result.warning).toContain('重启')
+    expect(result.warning).not.toMatch(/请安装|已暂停|重启/)
   }
   expect((await probeCodex({ binary: '/missing', home: '/', codexHome: '/' })).status).toBe('unknown')
 })

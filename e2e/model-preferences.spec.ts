@@ -293,7 +293,7 @@ test('直连步数上限按客户端、账号、工作区和助手隔离，自�
   expect(modelStore(scope, { ...storage, getItem: () => '999' }).stepLimit()).toBeUndefined()
 })
 
-test('CLI 缺失、兼容、过低、未知都不干扰直连，移除后保留已选偏好', async ({ page }) => {
+test('CLI 缺失、兼容、较早、未知都不干扰直连，移除后保留已选偏好', async ({ page }) => {
   let available = false,
     warning = ''
   const host = await localHost(page, ({ url }) =>
@@ -304,7 +304,7 @@ test('CLI 缺失、兼容、过低、未知都不干扰直连，移除后保留�
     for (const [enabled, message] of [
       [false, ''],
       [true, ''],
-      [false, 'Codex CLI 版本过低'],
+      [true, 'Codex CLI 0.80.0 尚未验证'],
       [true, 'Codex CLI 尚未验证'],
     ] as const) {
       available = enabled
@@ -331,7 +331,7 @@ test('CLI 缺失、兼容、过低、未知都不干扰直连，移除后保留�
       host.calls.filter((c) => c.url.startsWith('agent/') && !['agent/list', 'agent/models'].includes(c.url)),
     ).toEqual([])
     available = false
-    warning = 'Codex CLI 版本过低'
+    warning = '未找到本机 Codex CLI'
     await page.evaluate(() => localStorage.setItem('aria.chat.source.main', 'aria'))
     await page.reload()
     await expect(picker).toContainText('默认模型不可用')
@@ -342,9 +342,11 @@ test('CLI 缺失、兼容、过低、未知都不干扰直连，移除后保留�
     await expect(draft).toHaveValue('请勿改投')
     expect(host.calls.some((c) => /messages$|agent\/(create|send|login)/.test(c.url))).toBe(false)
     available = true
-    warning = ''
+    warning = 'Codex CLI 0.80.0 尚未验证'
     await page.reload()
     await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
+    await expect(page.locator('.agent-room .codex-compatibility')).toContainText(warning)
+    await expect(page.locator('.agent-room textarea')).toBeEditable()
   } finally {
     await host.close()
   }

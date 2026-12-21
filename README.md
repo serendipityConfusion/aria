@@ -112,7 +112,7 @@ Mac 本机工作区的「设置 → 个人记忆」可以保存个人资料、�
 
 ## 在 Mac 运行 Codex Agent
 
-在本机安装 Codex CLI，确认终端可以运行 `codex --version`。启动时会对照[已验证版本](apps/desktop/src/codex/protocol.ts)，目前为 0.179.0。版本过低会暂停新 Agent 回合，已有历史仍可查看。未知版本会提示兼容风险。按提示切换到已验证版本，运行 `codex --version` 核对并重启 Aria。Aria 启动时查找 `~/.local/bin/codex`、`/opt/homebrew/bin/codex`、`/usr/local/bin/codex` 和 `/usr/bin/codex`。安装后完全退出并重新打开 Aria。无需选择 Aria 对话模型或启动 Web 服务。
+在本机安装 Codex CLI，确认终端可以运行 `codex --version`。Aria 不要求安装指定版本。启动时会对照[已验证版本](apps/desktop/src/codex/protocol.ts)，目前已验证 0.179.0。较早、较新或无法识别的版本仅提示兼容风险，仍可发起新回合。实际运行需要 CLI 支持 App Server 及相应的权限与审批协议。若连接失败，请检查 CLI 支持的功能，更新后重启 Aria。Aria 启动时查找 `~/.local/bin/codex`、`/opt/homebrew/bin/codex`、`/usr/local/bin/codex` 和 `/usr/bin/codex`。安装后完全退出并重新打开 Aria。无需选择 Aria 对话模型或启动 Web 服务。
 
 在 Mac 本机工作区点击「新对话」，从输入框左下角选择 Codex 配置和模型，点「选用模型」。使用本机 Codex 或独立 Codex 时，直接说出需求即可。输入草稿时不会请求模型。发送后，Aria 只在当前 Codex 线程发起一个回合，Codex 根据这条消息和上下文直接处理。Aria 不按关键词分流，也不另外请求模型选择模式。
 

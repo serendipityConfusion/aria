@@ -401,13 +401,14 @@ P1 优先显示现有请求用量、压缩记录、退出码和已保留的差�
 
 已用临时宿主和独立桌面测试模拟缺少 CLI，未卸载本机 CLI。
 
-- [x] 扩展 [模型偏好测试](../../../e2e/model-preferences.spec.ts) 和 [桌面宿主测试](../../../apps/desktop/src/host.test.ts)。用无 CLI、兼容版本、版本过低、未知版本四组样本，验证未设偏好时跟随助手默认直连。无模型配置时引导选择，已明确选择但失效时保留草稿并阻止发送。安装和卸载 CLI 均不改写已保存偏好。
+- [x] 扩展 [模型偏好测试](../../../e2e/model-preferences.spec.ts) 和 [桌面宿主测试](../../../apps/desktop/src/host.test.ts)。用无 CLI、兼容版本、较早版本、未知版本四组样本，验证未设偏好时跟随助手默认直连。无模型配置时引导选择，已明确选择但失效时保留草稿并阻止发送。安装和卸载 CLI 均不改写已保存偏好。
 - [x] 核对 [新对话解析](../../../apps/web/src/new-chat-model.ts)、[模型选择器](../../../apps/web/src/ModelPicker.tsx) 和 [直连对话](../../../apps/web/src/chat/Chat.tsx)。将兼容警告放到相关选项、已选默认和 Codex 历史里。普通直连空白页不显示 CLI 版本警告，不因模型列表读取慢或失败而禁用发送。允许本机检测 CLI 和列出历史，禁止因此启动线程、登录或打开浏览器。
 - [x] 使用 `openHost` 的 `native = null` 和本机假上游，验证普通直连聊天、工具确认、记忆、历史、重启。独立桌面测试会自动发现本机 CLI，需在无 CLI 的测试环境执行，或仅在测试宿主的启动帧中注入 `codex: null`，断言 `agent/list.available` 为假。运行 `pnpm build && pnpm exec playwright test e2e/model-preferences.spec.ts e2e/memory.spec.ts --reporter=line` 及 `pnpm test:standalone`。明确区分模拟无 CLI 与实际无 CLI 环境，禁止为了回归卸载用户软件。
 
 #### C2 · 分开检查读取历史与启动新回合的能力
 
-- [ ] 按 [协议矩阵](../../../apps/desktop/src/codex/protocol.ts) 和 [宿主](../../../apps/desktop/src/codex/host.ts) 保留当前分级。已验证版本为 `0.179.0`。未知版本提示风险，过低或缺失时禁用新 Codex 回合。交接到 Codex 还要验证接收方和未受信任上下文能力，无法核实时仅阻止该方向。
+- [x] [协议矩阵](../../../apps/desktop/src/codex/protocol.ts) 记录已验证版本。[宿主](../../../apps/desktop/src/codex/host.ts) 对较早、较新或无法识别的版本仅提示。CLI 缺失时禁用新 Codex 回合，实际握手或权限核验失败时停止当前操作。
+- [ ] 交接到 Codex 还要验证接收方和未受信任上下文能力，无法核实时仅阻止该方向。
 - [ ] 对同一份本机历史分别测试有无 CLI。允许查看可访问的已保存片段，禁止为回看启动原生线程。交回 Aria 前另查来源终态、写入回执与权限，无法核对时只读。当前绑定变更必须重新确认，禁止自动切换模型。
 - [ ] 在 [网关测试](../../../apps/desktop/src/codex/gateway.test.ts) 覆盖原生、独立 profile 和多模型绑定。继续按 Responses 能力与实际接收方校验，保留原连接许可和撤销机制。先跑 `pnpm --filter @aria/desktop exec vitest run src/codex/protocol.test.ts src/codex/gateway.test.ts src/host.test.ts`，安装已验证 CLI 的测试环境再跑 `pnpm test:desktop:agent`。升级矩阵前补版本样本并确认授权网页访问次数为零。
 
