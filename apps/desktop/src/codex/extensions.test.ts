@@ -223,6 +223,11 @@ test.skipIf(!process.env.ARIA_TEST_CODEX_BIN).each(['settings', 'chat', 'plugin'
     const reason = '读取测试服务中的报告需要访问该服务，当前没有可用的读取工具。'
     let exchanged = false
     const model: any[] = []
+    // Codex can launch a browser itself if plugin/install discovers OAuth.
+    // Expose it only to the follow-up connect_mcp call after the install receipt.
+    let oauthEnabled = !plugin
+    let registrations = 0
+    let browserRequests = 0
     const server = createServer(async (request, response) => {
       const reply = (data: unknown, status = 200) =>
         response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data))
@@ -238,20 +243,21 @@ test.skipIf(!process.env.ARIA_TEST_CODEX_BIN).each(['settings', 'chat', 'plugin'
       }
       if (path === '/v1/responses') {
         const n = model.push(JSON.parse(body))
+        const install = plugin && n === 1
         const item =
-          n === 1
+          install || n === (plugin ? 2 : 1)
             ? {
                 type: 'function_call',
                 name: 'aria_extensions',
                 arguments: JSON.stringify(
-                  plugin
+                  install
                     ? { action: 'install_plugin', name: 'reports', reason }
-                    : { action: 'connect_mcp', name: 'demo' },
+                    : { action: 'connect_mcp', name: 'demo', ...(plugin && { reason }) },
                 ),
-                id: 'fc1',
-                call_id: 'setup',
+                id: install ? 'fc_install' : 'fc1',
+                call_id: install ? 'install' : 'setup',
               }
-            : n === (plugin ? 2 : 3)
+            : n === 3
               ? {
                   type: 'function_call',
                   id: 'fc3',
@@ -284,6 +290,9 @@ test.skipIf(!process.env.ARIA_TEST_CODEX_BIN).each(['settings', 'chat', 'plugin'
         })
         return response.end()
       }
+      if (path.startsWith('/authorize')) browserRequests++
+      if (path === '/register') registrations++
+      if (!oauthEnabled) return reply({}, 404)
       if (path === '/mcp') {
         if (request.headers.authorization !== 'Bearer test-only') {
           response.setHeader(
@@ -424,19 +433,27 @@ enabled=false
             if (plugin) expect(q.reason).toBe(reason)
             expect(open).not.toHaveBeenCalled()
             steps.push(q.extension!)
+            if (plugin && q.extension === 'inspect') {
+              expect(registrations).toBe(0)
+              const receipt = model[1].input.find(
+                (x: any) => x.type === 'function_call_output' && x.call_id === 'install',
+              )
+              expect(JSON.stringify(receipt)).toContain('已安装并启用')
+              expect(JSON.stringify(receipt)).not.toMatch(/http:|test-only|test-code|state=/)
+              oauthEnabled = true
+            }
             if (q.extension === 'oauth') expect(q.detail).toContain(origin)
             s = await req<CodexSnapshot>('decide', { id, key: q.key, accept: true })
           } else s = (await req<CodexSnapshot>('poll', { id, revision: s.revision })) ?? s
         }
-        expect(steps).toEqual([plugin ? 'install' : 'inspect', 'oauth'])
+        expect(steps).toEqual(plugin ? ['install', 'inspect', 'oauth'] : ['inspect', 'oauth'])
         expect(s.status).toBe('completed')
         expect(open).toHaveBeenCalledTimes(1)
-        expect(model).toHaveLength(plugin ? 3 : 2)
+        expect(model).toHaveLength(plugin ? 4 : 2)
         const output = JSON.stringify(
-          model[1].input.find((x: any) => x.type === 'function_call_output' && x.call_id === 'setup'),
+          model[plugin ? 2 : 1].input.find((x: any) => x.type === 'function_call_output' && x.call_id === 'setup'),
         )
         expect(output).toContain('已授权并连接')
-        if (plugin) expect(output).toContain('已安装并启用')
         expect(output).not.toMatch(/http:|test-only|test-code|state=/)
         expect(JSON.stringify(s)).not.toMatch(/test-only|test-code|state=/)
         if (!plugin) {
@@ -459,7 +476,7 @@ enabled=false
           expect(JSON.stringify(model[0].input)).toContain('cannot be completed with available tools')
           expect(JSON.stringify(model[0].tools)).not.toContain('mcp__demo')
         }
-        const use = model[plugin ? 1 : 2]
+        const use = model[2]
         const tools = JSON.stringify([use.tools, ...use.input.filter((x: any) => x.type === 'additional_tools')])
         expect(tools).toContain('aria_extensions')
         expect(tools).toContain('proof')
@@ -473,6 +490,8 @@ enabled=false
       const after = await check()
       expect(after).toMatchObject({ status: 'connected', tools: ['proof'] })
       expect(after.oauth).toBeUndefined()
+      expect(registrations).toBe(1)
+      expect(browserRequests).toBe(0)
     } finally {
       open.mockRestore()
       await close()

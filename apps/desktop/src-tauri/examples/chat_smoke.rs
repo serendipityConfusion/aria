@@ -1096,8 +1096,10 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
     expect(chat, "document.querySelector('.agent-approval[data-extension=install] .primary:enabled') && ['aria-in-chat@aria-tests','1.2.4','chat_mcp','本机 Codex','确认安装','暂不安装','读取今天的报告需要访问测试服务，目前缺少读取工具。'].every(t=>document.querySelector('.agent-approval').innerText.includes(t)) && !document.querySelector('.agent-resources')");
     chat.eval("document.querySelector('.agent-approval .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-approval[data-extension=inspect] .primary:enabled') && document.querySelector('.agent-approval').innerText.includes('chat_mcp')");
+    chat.eval("document.querySelector('.agent-approval[data-extension=inspect] .primary').click()").unwrap();
     expect(chat, "document.querySelector('.agent-approval[data-extension=oauth]')?.innerText.includes('http://127.0.0.1:') && document.querySelector('.agent-approval').innerText.includes('chat_mcp') && !document.querySelector('.agent-approval').innerText.includes('state=')");
-    chat.eval("document.querySelector('.agent-approval .agent-actions button').click()").unwrap();
+    chat.eval("Array.from(document.querySelectorAll('.agent-approval[data-extension=oauth] .agent-actions button')).find(b=>b.innerText.trim()==='暂不授权').click()").unwrap();
     expect(chat,"document.querySelector('article')?.innerText.includes('已跳过授权，暂时无法读取报告') && document.querySelector('.agent-tools:enabled')");
     chat.eval("document.querySelector('aside .new').click()").unwrap();
     expect(chat, "document.querySelector('.agent-tools:enabled') && !document.querySelector('.agent-room .answer')");

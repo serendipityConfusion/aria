@@ -20,11 +20,21 @@ const binary = execFileSync(
 const dir = await mkdtemp(join(tmpdir(), 'aria-agent-wk-'))
 const requests = []
 const gateways = []
+const toolOutput = (request, callId) =>
+  JSON.stringify(request.input.find((x) => x.type === 'function_call_output' && x.call_id === callId)) ?? ''
+// Codex may open a browser on its own when plugin/install discovers OAuth.
+// Allow one registration for settings, then keep OAuth offline until the install receipt.
+let oauthEnabled = true
+let browserRequests = 0
+let registrations = 0
 const server = createServer(async (req, res) => {
   if (!req.url.endsWith('/responses')) {
     const origin = 'http://127.0.0.1:' + server.address().port
     const reply = (value, status = 200) =>
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+    if (req.url.startsWith('/authorize')) browserRequests++
+    if (req.url === '/register') registrations++
+    if (!oauthEnabled) return reply({}, 404)
     if (req.url === '/mcp') {
       res.setHeader(
         'WWW-Authenticate',
@@ -45,6 +55,7 @@ const server = createServer(async (req, res) => {
         code_challenge_methods_supported: ['S256'],
       })
     if (req.url === '/register') {
+      oauthEnabled = false
       let data = ''
       for await (const chunk of req) data += chunk
       return reply({ ...JSON.parse(data), client_id: 'wk-test' }, 201)
@@ -121,21 +132,30 @@ const server = createServer(async (req, res) => {
     '临时任务完成',
     '解释完成',
     '',
+    '',
     '已跳过授权，暂时无法读取报告',
     '等待中断',
   ][n - 1]
+  const install = n === 6
+  const connect = n === 7
+  if (install) oauthEnabled = false
+  if (connect) oauthEnabled = toolOutput(payload, 'call_install').includes('已安装并启用')
   const item =
-    n === 6
+    install || connect
       ? {
           type: 'function_call',
-          id: 'fc_setup',
+          id: install ? 'fc_install' : 'fc_setup',
           name: 'aria_extensions',
-          call_id: 'call_setup',
-          arguments: JSON.stringify({
-            action: 'install_plugin',
-            name: 'aria-in-chat',
-            reason: '读取今天的报告需要访问测试服务，目前缺少读取工具。',
-          }),
+          call_id: install ? 'call_install' : 'call_setup',
+          arguments: JSON.stringify(
+            install
+              ? {
+                  action: 'install_plugin',
+                  name: 'aria-in-chat',
+                  reason: '读取今天的报告需要访问测试服务，目前缺少读取工具。',
+                }
+              : { action: 'connect_mcp', name: 'chat_mcp' },
+          ),
         }
       : n === 3
         ? {
@@ -163,7 +183,7 @@ const server = createServer(async (req, res) => {
   })
   if (item.type === 'message')
     emit('response.output_text.delta', { item_id: item.id, output_index: 0, content_index: 0, delta: answer })
-  if (n === 8) return // The UI waits for this delta before interrupting.
+  if (n === 9) return // The UI waits for this delta before interrupting.
   emit('response.output_item.done', { output_index: 0, item })
   emit('response.completed', {
     response: {
@@ -271,9 +291,11 @@ enabled = false
     timeout: 90000,
   })
   const [code] = await once(child, 'exit')
+  assert.equal(browserRequests, 0, 'The system browser visited the OAuth fixture')
   assert.equal(code, 0)
-  // Six messages plus the results of the command and extension calls.
-  assert.equal(requests.length, 8)
+  assert.equal(registrations, 2, 'One explicit OAuth request each from settings and chat')
+  // Six messages plus the command, installation and connection results.
+  assert.equal(requests.length, 9)
   assert.equal(gateways.length, 10)
   const blocked = gateways[9].payload.input.find(
     (x) => x.type === 'function_call_output' && x.call_id === 'call_blocked',
@@ -322,7 +344,7 @@ enabled = false
     ),
   )
   for (const request of requests) assert.notEqual(request.text?.format?.type, 'json_schema')
-  const [daily, plan, task, result, chat, setup, receipt, resumed] = requests
+  const [daily, plan, task, result, chat, setup, installed, receipt, resumed] = requests
   assert.equal(daily.reasoning?.effort, 'xhigh')
   assert.equal(gateways[1].payload.reasoning?.effort, 'xhigh')
   assert.equal(gateways[3].payload.reasoning?.effort, 'disabled')
@@ -352,15 +374,16 @@ enabled = false
   assert(input(setup).includes('cannot be completed with available tools'))
   assert(input(setup).includes('Never recommend for convenience'))
   assert(tools(setup).includes('Required for proactive setup only'))
-  const output = receipt.input.find((x) => x.type === 'function_call_output' && x.call_id === 'call_setup')
-  assert(JSON.stringify(output).includes('已安装并启用') && JSON.stringify(output).includes('declinedOrExpired'))
-  assert(!JSON.stringify(output).includes('state=') && !JSON.stringify(output).includes('http://'))
+  const install = toolOutput(installed, 'call_install')
+  const output = toolOutput(receipt, 'call_setup')
+  assert(install.includes('已安装并启用') && output.includes('declinedOrExpired'))
+  assert.doesNotMatch(install + output, /state=|http:\/\//)
   assert(input(resumed).includes('已跳过授权，暂时无法读取报告'))
   assert(tools(resumed).includes('aria_extensions'))
   assert(input(resumed).includes('解释完成'))
   assert(input(resumed).includes('执行临时项目测试'))
   console.log(
-    'Codex Agent · WKWebView 验证通过。已验证本机网关探测、关联项目、原生读文件、授权目录时同步启用文件检索、取消时保持停用、拒绝记录、读取和确认追加写入。另有 6 条消息，8 次模型请求，其中 2 次回传工具结果，0 次预判。已验证设置和对话安装、MCP 授权取消、技能、项目关联、审批、无模式切换、连续追问和停止。',
+    'Codex Agent · WKWebView 验证通过。已验证本机网关探测、关联项目、原生读文件、授权目录时同步启用文件检索、取消时保持停用、拒绝记录、读取和确认追加写入。另有 6 条消息，9 次模型请求，其中 3 次回传工具结果，0 次预判。已验证设置和对话安装、MCP 授权取消、授权页零访问、技能、项目关联、审批、无模式切换、连续追问和停止。',
   )
 } finally {
   server.closeAllConnections()
