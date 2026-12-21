@@ -96,6 +96,29 @@ impl Local {
             "未配对"
         };
     }
+    pub fn model_origins(&self) -> &std::collections::BTreeSet<String> {
+        &self.config.model_origins
+    }
+    pub fn set_model_origin(&mut self, origin: &str, allowed: bool) -> Result<()> {
+        let mut next = self.config.clone();
+        if allowed {
+            next.model_origins.insert(origin.to_owned());
+        } else {
+            next.model_origins.remove(origin);
+        }
+        // A local model decision must not reconnect the device or invalidate tool grants.
+        self.store.save(&next)?;
+        self.config = next;
+        Ok(())
+    }
+    pub fn local_state(&self) -> Value {
+        let mut info = self.state();
+        info["modelOrigins"] = json!(self.model_origins());
+        info["local"] = true.into();
+        info["url"] = "本机私有进程 · 无需配对".into();
+        info["paired"] = true.into();
+        info
+    }
     pub fn state(&self) -> Value {
         let fingerprint = hash(self.key.verifying_key().as_bytes());
         json!({

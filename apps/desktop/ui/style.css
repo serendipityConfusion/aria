@@ -519,3 +519,6 @@ dialog .row,
 .folder-row button {
   flex: none;
 }
+#model-origins button {
+  margin: 0;
+}

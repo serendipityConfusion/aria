@@ -117,11 +117,7 @@ async fn status(
     if web == Some(true) {
         return Ok(lock(&state)?.state());
     }
-    let mut info = lock(&host.local)?.state();
-    info["local"] = true.into();
-    info["url"] = "本机私有进程 · 无需配对".into();
-    info["paired"] = true.into();
-    Ok(info)
+    Ok(lock(&host.local)?.local_state())
 }
 #[tauri::command]
 fn share_web(state: State<Shared>, enabled: bool) -> Result<()> {
@@ -193,6 +189,7 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         model_http::model_http,
         model_http::cancel_model_http,
         status,
+        model_http::revoke_model_origin,
         pair,
         cancel_pair,
         open_web,
@@ -237,12 +234,9 @@ fn main() {
                 app.path().resource_dir()?
             }
             .join("runtime");
-            app.manage(Assistant::launch(
-                &runtime,
-                &directory.join("assistant"),
-                key,
-            )?);
-            app.manage(model_http::ModelHttp::default());
+            let assistant = Assistant::launch(&runtime, &directory.join("assistant"), key)?;
+            app.manage(model_http::ModelHttp::with_local(assistant.local.clone()));
+            app.manage(assistant);
             windows::create(app.handle(), windows::LOCAL_HOME.parse()?, false)?;
             let show = MenuItem::with_id(app, "show", "打开对话", true, None::<&str>)?;
             let device = MenuItem::with_id(app, "device", "本机管理", true, None::<&str>)?;

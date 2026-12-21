@@ -157,7 +157,33 @@ function folderStatus(folders, policy) {
   }
   text('folder-access', description)
 }
+let originKey = ''
+function renderModelOrigins(origins) {
+  const key = JSON.stringify(origins)
+  if (key === originKey) return
+  originKey = key
+  $('model-grants').hidden = !origins.length
+  $('model-origins').replaceChildren(
+    ...origins.map((origin) => {
+      const row = document.createElement('div')
+      row.className = 'folder-row'
+      const label = document.createElement('span')
+      label.textContent = origin
+      const revoke = document.createElement('button')
+      revoke.className = 'danger'
+      revoke.textContent = '撤销授权'
+      revoke.setAttribute('aria-label', '撤销授权 ' + origin)
+      revoke.onclick = () =>
+        confirmChange('撤销授权', `下次连接 ${origin} 时会重新询问。已保存的模型配置会保留。`, 'revoke_model_origin', {
+          origin,
+        })
+      row.append(label, revoke)
+      return row
+    }),
+  )
+}
 function render(next) {
+  renderModelOrigins(next.local ? (next.modelOrigins ?? []) : [])
   if (next.local || next.sharing !== undefined) {
     $('tool-source').hidden = false
     $('sharing').hidden = !web

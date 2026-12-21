@@ -63,7 +63,10 @@ use tauri::{AppHandle, LogicalSize, Manager, Webview};
 use url::Url;
 
 #[tauri::command]
-fn status() -> serde_json::Value {
+fn status(app: AppHandle) -> serde_json::Value {
+    if let Some(host) = app.try_state::<assistant::Assistant>() {
+        return client::lock(&host.local).unwrap().local_state();
+    }
     serde_json::json!({"paired":false,"fingerprint":"00000000","status":"未配对","connection":{"phase":"unpaired"}})
 }
 
@@ -137,9 +140,6 @@ fn check_published_model(chat: &Webview) {
 }
 
 // Exercise the real rfd sheet against the isolated fake gateway.
-fn respond_to_model_sheet(view: &Webview, accept: bool) {
-    respond_to_sheet(view, if accept { "允许" } else { "取消" })
-}
 fn respond_to_sheet(view: &Webview, title: &'static str) {
     use objc2::{msg_send, runtime::AnyObject};
     unsafe fn click_button(node: &AnyObject, title: &str) -> bool {
@@ -231,13 +231,14 @@ fn check_first_model_approval(app: &AppHandle, chat: &Webview) {
     // Use the actual IPC command and sheet without depending on IndexedDB setup.
     chat.eval(&probe).unwrap();
     windows::restore(app);
-    respond_to_model_sheet(chat, false);
+    respond_to_sheet(chat, "取消");
     expect(
         chat,
         "location.search.includes('page=models') && window.ariaProbeResult === 'native-denied'",
     );
     chat.eval(&probe).unwrap();
-    respond_to_model_sheet(chat, true);
+    let local = app.try_state::<assistant::Assistant>().is_some();
+    respond_to_sheet(chat, if local { "允许并记住" } else { "允许" });
     expect(chat, "location.search.includes('page=models') && window.ariaProbeResult?.some?.(event => event.kind === 'response' && event.status === 200) && window.ariaProbeResult?.some?.(event => event.kind === 'end')");
     if codex {
         expect(
@@ -255,6 +256,23 @@ fn check_first_model_approval(app: &AppHandle, chat: &Webview) {
         );
     }
     eprintln!("WKWebView 已验证首次授权取消与允许，提供方管理页未关闭。");
+    if local {
+        // A second request must finish without answering another sheet.
+        chat.eval(&probe).unwrap();
+        expect(chat, "window.ariaProbeResult?.some?.(e => e.kind === 'response' && e.status === 200)");
+        let device = app.get_webview("device").unwrap();
+        windows::open_device(app);
+        expect(&device, &format!("document.querySelector('#model-origins span')?.innerText === 'http://{host}:{port}'"));
+        device.eval("document.querySelector('#model-origins button').click()").unwrap();
+        expect(&device, "document.querySelector('#confirm:modal #proceed')");
+        device.eval("document.querySelector('#proceed').click()").unwrap();
+        expect(&device, "!document.querySelector('#model-origins button')");
+        windows::open_chat(app);
+        chat.eval(&probe).unwrap();
+        respond_to_sheet(chat, "取消");
+        expect(chat, "window.ariaProbeResult === 'native-denied'");
+        eprintln!("WKWebView 已验证记住模型地址、免重复询问和撤销后再次确认。");
+    }
 }
 
 fn check_local_model(chat: &Webview) {
@@ -1298,6 +1316,10 @@ fn standalone(app: &AppHandle, port: u16) {
     let chat = app.get_webview("chat").unwrap();
     expect_within(&chat,"window.__ARIA_LOCAL_CORE__ && document.documentElement.dataset.management==='ready' && document.querySelector('.composer textarea')",Duration::from_secs(30));
     assert_eq!(chat.url().unwrap().as_str(), windows::LOCAL_HOME);
+    if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_some() {
+        windows::show_models(app.clone()).unwrap();
+        return check_first_model_approval(app, &chat);
+    }
     if std::env::var_os("ARIA_TEST_CODEX_AGENT").is_some() {
         let root = skill_home().unwrap().join("reports");
         std::fs::create_dir(&root).unwrap();
@@ -1585,29 +1607,23 @@ fn main() {
             windows::show_workspace,
             model_http::model_http,
             model_http::cancel_model_http,
+            model_http::revoke_model_origin,
             status
         ])
         .setup(move |app| {
-            let state = model_http::ModelHttp::default();
-            // The normal smoke test covers the UI and streaming. The dedicated
-            // approval test leaves the fake destination unapproved.
-            if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_none() {
-                let host = std::env::var("ARIA_TEST_MODEL_HOST")?;
-                let port = std::env::var("ARIA_TEST_MODEL_PORT")?;
-                let model = Url::parse(&format!("http://{host}:{port}/"))?;
-                state.allow(&home, &model)?;
-            }
-            if local {
+            let state = if local {
                 let path = std::env::var_os("ARIA_TEST_RUNTIME")
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(|| {
                         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime")
                     });
-                app.manage(assistant::Assistant::launch(
+                let assistant = assistant::Assistant::launch(
                     &path,
                     temp.path(),
                     rand::random(),
-                )?);
+                )?;
+                let state = model_http::ModelHttp::with_local(assistant.local.clone());
+                app.manage(assistant);
                 let key = rand::random();
                 let store = store::Store::open(&temp.path().join("old-device.db"), key)?;
                 store.save(&store::Config {
@@ -1617,6 +1633,16 @@ fn main() {
                 })?;
                 app.manage(client::Local::new(store, key)?);
                 app.manage(temp);
+                state
+            } else {
+                model_http::ModelHttp::default()
+            };
+            // The dedicated approval test leaves the fake destination unapproved.
+            if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_none() {
+                let host = std::env::var("ARIA_TEST_MODEL_HOST")?;
+                let port = std::env::var("ARIA_TEST_MODEL_PORT")?;
+                let model = Url::parse(&format!("http://{host}:{port}/"))?;
+                state.allow(&home, &model)?;
             }
             app.manage(state);
             windows::create(app.handle(), home.clone(), true)?;

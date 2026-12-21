@@ -398,6 +398,12 @@ mod tests {
             assert!(Assistant::launch(&runtime, &data, key).is_err());
             assert_eq!(call(&host, "conversations", Value::Null).await, json!([]));
             online(&host, 0).await;
+            crate::model_http::ModelHttp::with_local(host.local.clone())
+                .allow(
+                    &crate::windows::LOCAL_HOME.parse().unwrap(),
+                    &"https://model.test/v1/models".parse().unwrap(),
+                )
+                .unwrap();
             let raw = crate::plugin_package::snapshot(
                 &Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/actions"),
                 true,
@@ -785,6 +791,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let reopened = Assistant::launch(&runtime, &data, key).unwrap();
             online(&reopened, 2).await;
+            assert_eq!(
+                lock(&reopened.local).unwrap().local_state()["modelOrigins"],
+                json!(["https://model.test"])
+            );
             let library = call(&reopened, "library", Value::Null).await;
             assert_eq!(library["installed"][0]["active"], true);
             assert_eq!(library["installed"][0]["digest"], digest);

@@ -100,6 +100,7 @@ fn main() {
             "show_models",
             "show_workspace",
             "status",
+            "revoke_model_origin",
             "pair",
             "cancel_pair",
             "open_web",

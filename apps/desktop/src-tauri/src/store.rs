@@ -20,6 +20,8 @@ pub struct Config {
     pub folder: Option<Folder>,
     #[serde(default)]
     pub additional: Vec<Folder>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub model_origins: std::collections::BTreeSet<String>,
     pub calendar: Option<crate::calendar::Selection>,
     pub device: Option<String>,
     pub revision: u32,

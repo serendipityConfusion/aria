@@ -6,6 +6,7 @@
     "allow-show-models",
     "allow-show-workspace",
     "allow-status",
+    "allow-revoke-model-origin",
     "allow-share-web",
     "allow-pair",
     "allow-cancel-pair",
