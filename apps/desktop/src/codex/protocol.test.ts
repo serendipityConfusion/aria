@@ -54,3 +54,27 @@ test.each(verified)('Codex CLI %s 的回合、增量、审批与最终回复契�
     ['answer', '最终答复'],
   ])
 })
+
+test('执行条目保留原生回合和已上报的零耗时，迟到增量不能覆盖终态', () => {
+  const view: Transcript = { entries: [], truncated: false }
+  const params = { turnId: 't', item: { id: 'c', type: 'commandExecution', command: 'pwd' } }
+  projectEvent(view, 'item/started', params)
+  projectEvent(view, 'item/commandExecution/outputDelta', { turnId: 't', itemId: 'c', delta: 'progress' })
+  projectEvent(view, 'item/completed', {
+    ...params,
+    item: { ...params.item, exitCode: 0, durationMs: 0, aggregatedOutput: 'done' },
+  })
+  projectEvent(view, 'item/commandExecution/outputDelta', { turnId: 't', itemId: 'c', delta: 'late' })
+  expect(view.entries).toMatchObject([{ turnId: 't', text: 'done', durationMs: 0, status: '退出码 0' }])
+  projectEvent(view, 'item/completed', { ...params, item: { ...params.item, id: 'legacy', exitCode: 1 } })
+  expect(view.entries[1]?.durationMs).toBeUndefined()
+})
+
+test('仅有单项耗时的回执不补造开始时间，重复回执保留已知计时', () => {
+  const view: Transcript = { entries: [], truncated: false }
+  const item = { id: 'c', type: 'commandExecution', command: 'pwd', exitCode: 0 }
+  projectEvent(view, 'item/completed', { turnId: 't', item: { ...item, durationMs: 123 } })
+  expect(view.entries[0]?.startedAtMs).toBeUndefined()
+  projectEvent(view, 'item/completed', { turnId: 't', item })
+  expect(view.entries[0]?.durationMs).toBe(123)
+})

@@ -52,6 +52,7 @@ export type PriorRead = {
   content: string
 }
 export interface ToolExecution {
+  fileReceipts(scope: Scope): Promise<import('@aria/contracts').FileReceipt[]>
   writePreview(
     scope: Scope,
     card: import('@aria/contracts').PermissionCard,

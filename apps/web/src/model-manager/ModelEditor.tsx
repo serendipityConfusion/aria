@@ -139,7 +139,6 @@ export function ModelEditor({
         </label>
         {(current || localKey) && <p>更换接口格式、根地址或代理后须重新输入 API Key。</p>}
         <ModelCatalog
-          mode="editor"
           efforts={efforts}
           setEffort={(model, effort) => {
             const next = new Map(efforts)
@@ -243,9 +242,7 @@ export function ModelEditor({
             按当前地址配置 Codex
           </button>
         )}
-        {canTryResponses && (
-          <p>可使用此入口保存的密钥向当前同源地址发送一条固定测试消息。测试不会保存或发布修改。</p>
-        )}
+        {canTryResponses && <p>可使用此入口保存的密钥向当前同源地址发送一条固定测试消息。测试不会保存或发布修改。</p>}
         {feedback}
         <div className="model-actions">
           {canTryResponses && (

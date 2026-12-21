@@ -68,7 +68,10 @@ export type ConversationFiles = {
   root?: RootInfo
   path?: string
 }
+export type FileReceipt = { callId: string; name: string; bytes: number }
 export type ChatSnapshot = {
+  /** Successful file operations only. No directory, candidate list or file contents. */
+  fileReceipts?: readonly FileReceipt[]
   fileScope?: ConversationFiles
   conversationModel?: ConversationModel
   messages: readonly ChatMessage[]
@@ -135,6 +138,8 @@ export type SessionInfo = {
 }
 export type Submission = { taskId: string | null; messageSeq: number | null }
 export type ModelAttempt = {
+  /** Stable log row ID. Absent from snapshots produced by older servers. */
+  requestId?: string
   reasoningEffort?: ReasoningEffort
   startedAt: string
   errorCode: string | null
@@ -480,6 +485,12 @@ export type RegistryResult = { panel: RegistryPanel; template?: ModelTemplate }
 // Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
 export type CodexProject = { grant: string; path: string }
 export type CodexEntry = {
+  /** Optional host metadata. Older transcripts contain only entry IDs and display fields. */
+  turnId?: string
+  startedAtMs?: number
+  durationMs?: number
+  /** Only set when a native approval explicitly identifies the tool item. */
+  toolEntryId?: string
   personalRefs?: PersonalRef[]
   id: string
   kind: 'user' | 'answer' | 'command' | 'file' | 'plan' | 'diff' | 'notice' | 'tool' | 'commentary' | 'approval'
@@ -489,6 +500,9 @@ export type CodexEntry = {
   agent?: string
 }
 export type CodexApproval = {
+  turnId?: string
+  toolEntryId?: string
+  startedAtMs?: number
   extension?: 'install' | 'app' | 'check' | 'inspect' | 'oauth' | 'waiting'
   reason?: string
   key: string
@@ -649,3 +663,4 @@ export type UsageCounts = Record<
   LocalMetric | 'enabled' | 'disabled' | 'turns' | 'files' | 'calendar' | 'memories',
   number
 >
+export type { ModelChoice, ProviderDescriptor, ModelPrefs, ModelRef, CodexModels } from './providers.js'

@@ -1,4 +1,4 @@
-import type { RefObject } from 'react'
+import type { RefObject, ReactNode } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { ChatSnapshot } from '@aria/contracts'
 import { Answer } from '../Answer'
@@ -29,6 +29,7 @@ export function ChatMessages({
   openDirectory,
   openDevices,
   bottom,
+  summary,
 }: {
   id: string
   snapshot: ChatSnapshot | undefined
@@ -48,6 +49,7 @@ export function ChatMessages({
   send: (value: string) => Promise<void>
   openDirectory: () => void
   openDevices: () => void
+  summary: (turn: string) => ReactNode
   bottom: RefObject<HTMLDivElement | null>
 }) {
   const messages = new Map(snapshot?.messages.map((m) => [m.seq, m]))
@@ -62,9 +64,12 @@ export function ChatMessages({
             renderMessage={(seq) => {
               const m = messages.get(seq)
               return !m ? null : m.role === 'user' ? (
-                <div className="user">
-                  <p>{m.content}</p>
-                </div>
+                <>
+                  <div className="user" data-turn={m.seq}>
+                    <p>{m.content}</p>
+                  </div>
+                  {summary(String(m.seq))}
+                </>
               ) : (
                 <>
                   <Answer

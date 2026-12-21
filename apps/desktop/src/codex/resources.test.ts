@@ -101,6 +101,20 @@ test('发送前只读当前配置的模型和强度，不启动对话或加载�
       'config/read',
     ])
     expect(await defaults({ profile: 'aria' })).toEqual({ model: 'custom', effortPreset: 'ultra', effectiveEffort: '' })
+    const catalog = await host.request({
+      assistant: 'main',
+      url: 'agent/models',
+      method: 'POST',
+      body: { profile: 'local' },
+    })
+    expect(catalog).toMatchObject({
+      defaultModel: 'first',
+      defaultEffort: 'ultra',
+      models: [{ id: 'first', ultraEffort: 'xhigh' }, { id: 'second' }],
+      gateways: [],
+    })
+    expect(JSON.stringify(catalog)).not.toContain('secret')
+    expect(await readFile(join(native.codexHome, 'activity'), 'utf8')).not.toMatch(/account|skills|thread/)
     await writeFile(config, '{}')
     expect(await local()).toEqual({ model: 'second', effortPreset: 'high', effectiveEffort: 'high' })
     await writeFile(config, JSON.stringify({ model: 'first' }))

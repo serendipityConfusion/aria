@@ -39,6 +39,7 @@ export interface HistoryReader {
 
 export const EVENT_TYPES = [
   'message.created',
+  'model.changed',
   'turn.started',
   'turn.ended',
   'step.started',

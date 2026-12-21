@@ -4,7 +4,6 @@ import {
   ShieldCheck,
   Terminal,
   Check,
-  ChevronDown,
   ExternalLink,
   GitFork,
   ImagePlus,
@@ -21,11 +20,15 @@ import {
   Puzzle,
   X,
 } from 'lucide-react'
+import { ModelPicker, type PickerControl } from './ModelPicker'
+import { codexChoice } from './model-options'
+import { modelPreferences } from './chat/source'
 import { effortHint, ResourcePanel, type ResourceTab } from './CodexResources'
 import { codexRequestEffort } from '@aria/contracts/reasoning'
 import type {
   AgentSkill,
   CodexProfile,
+  CodexSettings,
   CodexModelDisplay,
   CodexApproval,
   CodexEntry,
@@ -44,8 +47,9 @@ import { ScenarioPrompts } from './chat/ChatWelcome'
 import { CalendarCard } from './CalendarCard'
 import { Approval as DeviceApproval } from './Devices'
 import { DirectoryPicker, FilePluginNotice, type FilePlugins } from './DirectoryPicker'
-import { ActivityTrigger } from './ActivityPanel'
-import { blockedPermission, CodexActivity, inChat } from './CodexActivity'
+import { useTrace } from './trace/useTrace'
+import { display } from './trace/display'
+import { blockedPermission, inChat } from './trace/codex-chat'
 import { HistoryActions, type HistoryControls } from './chat/HistoryActions'
 import { QuickMenu } from './QuickMenu'
 import './codex-agent.css'
@@ -133,7 +137,7 @@ export function AgentButton({
 function Entry({ entry: e, remember }: { entry: CodexEntry; remember: (() => void) | undefined }) {
   if (e.kind === 'user')
     return (
-      <div className="user">
+      <div className="user" data-turn={e.id}>
         <p>
           {e.title && <small>{e.title} · </small>}
           {e.text}
@@ -141,7 +145,7 @@ function Entry({ entry: e, remember }: { entry: CodexEntry; remember: (() => voi
       </div>
     )
   if (e.kind === 'answer') return <Answer remember={remember} text={e.text} streaming={e.status === 'inProgress'} />
-  if (e.kind === 'notice') return <p className="agent-notice">{e.text}</p>
+  if (e.kind === 'notice') return <p className="agent-notice">{e.title === '模型切换' ? display(e.text) : e.text}</p>
   if (e.kind === 'plan')
     return (
       <div className="agent-proposal">
@@ -283,6 +287,9 @@ function useModelDefaults(
 }
 
 export function CodexAgent({
+  picker,
+  initialSettings,
+  checkDefault,
   controls,
   personal,
   openPersonal,
@@ -301,6 +308,9 @@ export function CodexAgent({
   outerError,
   clearError,
 }: {
+  picker: PickerControl
+  initialSettings: CodexSettings | undefined
+  checkDefault: () => void
   id: string
   side: boolean
   controls: HistoryControls
@@ -333,7 +343,16 @@ export function CodexAgent({
   }, [id, directoryVersion, lastBlocked, refresh])
   const [panel, setPanel] = useState<ResourceTab>()
   const [skills, setSkills] = useState<AgentSkill[]>([])
-  const [activity, setActivity] = useState(false)
+  const [showTrace, setShowTrace] = useState(false)
+  const trace = useTrace({
+    engine: 'codex',
+    id,
+    snapshot,
+    error: error || outerError,
+    hasTabs: !fresh && !!snapshot,
+    active: showTrace,
+    setActive: setShowTrace,
+  })
   const composer = useRef<HTMLTextAreaElement>(null)
   const directoryPicker = useRef<{ open: () => void }>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
@@ -426,13 +445,42 @@ export function CodexAgent({
     skills: skills.map((s) => s.id),
     messageId: crypto.randomUUID(),
   })
+  // Prepare a private scratch only when a user action needs it. Validate the
+  // exact binding before granting a directory, connecting a project or sending.
+  async function configure(current: CodexSnapshot, settings: CodexSettings) {
+    return api<CodexSnapshot>('agent/configure', { id: current.id, revision: current.revision, settings })
+  }
+  async function prepareDraft(settings = initialSettings) {
+    if (snapshot) return snapshot
+    if (fresh) checkDefault()
+    const draft = await api<CodexSnapshot>('agent/create', { profile, workspace: 'scratch' })
+    try {
+      const next = settings ? await configure(draft, settings) : draft
+      if (!live.current) throw Error('会话已切换。')
+      draftId.current = draft.id
+      apply(next)
+      return next
+    } catch (e) {
+      void api('agent/discard', { id: draft.id }).catch(() => {})
+      throw e
+    }
+  }
+  async function changeModel(settings: CodexSettings) {
+    setBusy(true)
+    try {
+      if (snapshot) apply(await configure(snapshot, settings))
+      else await prepareDraft(settings)
+    } finally {
+      setBusy(false)
+    }
+  }
   async function prepare(action: 'send' | 'attach' | ResourceTab) {
     if (busy) return
     setBusy(true)
     setError('')
     clearError()
     try {
-      if (action === 'attach' && !snapshot) {
+      if (action === 'attach' && !snapshot && !initialSettings) {
         const linked = await api<CodexSummary>('agent/create', {
           profile,
           grant: project?.grant,
@@ -445,15 +493,7 @@ export function CodexAgent({
         changed()
         return
       }
-      const current = snapshot ?? (await api<CodexSnapshot>('agent/create', { profile, workspace: 'scratch' }))
-      if (!live.current) {
-        if (!snapshot) void api('agent/discard', { id: current.id }).catch(() => {})
-        return
-      }
-      if (!snapshot) {
-        draftId.current = current.id
-        apply(current)
-      }
+      const current = await prepareDraft()
       if (action !== 'attach' && action !== 'send') {
         setPanel(action)
         return
@@ -471,6 +511,7 @@ export function CodexAgent({
         setSkills([])
         if (action === 'attach') setProject(undefined)
         else {
+          modelPreferences().recent(codexChoice(result.profile ?? profile, result.settings))
           personal.reset()
           setText('')
           setImages([])
@@ -489,15 +530,7 @@ export function CodexAgent({
     if (busy) return
     setBusy(true)
     try {
-      const current = snapshot ?? (await api<CodexSnapshot>('agent/create', { profile, workspace: 'scratch' }))
-      if (!snapshot) {
-        if (!live.current) {
-          void api('agent/discard', { id: current.id }).catch(() => {})
-          return
-        }
-        draftId.current = current.id
-        apply(current)
-      }
+      const current = await prepareDraft()
       apply(await api<CodexSnapshot>('agent/directory', { id: current.id, revision: current.revision, change }))
     } finally {
       setBusy(false)
@@ -553,6 +586,7 @@ export function CodexAgent({
       if (action === 'send' || action === 'steer') {
         setText('')
         if (action === 'send') {
+          modelPreferences().recent(codexChoice(snapshot.profile ?? profile, snapshot.settings))
           personal.reset()
           setSkills([])
           setImages([])
@@ -578,15 +612,16 @@ export function CodexAgent({
     }
   }
   const blank = (fresh || !!snapshot) && !snapshot?.entries.length
-  const gateway = snapshot?.settings?.gateway
+  const settings = snapshot ? snapshot.settings : initialSettings
+  const gateway = settings?.gateway
   const source = gateway
     ? 'Codex · ' + gateway.name + ' · ' + new URL(gateway.baseUrl).host
     : (snapshot?.profile ?? profile) === 'aria'
       ? '独立 Codex'
       : '本机 Codex'
-  const defaults = useModelDefaults(snapshot?.profile ?? profile, fresh, snapshot, !!panel)
-  const model = defaults?.model || snapshot?.model || snapshot?.settings?.model
-  const preset = defaults?.effortPreset ?? (snapshot?.effortPreset || snapshot?.settings?.effort || gateway?.effort)
+  const defaults = useModelDefaults(snapshot?.profile ?? profile, fresh && !initialSettings, snapshot, !!panel)
+  const model = defaults?.model || snapshot?.model || settings?.model
+  const preset = defaults?.effortPreset ?? (snapshot?.effortPreset || settings?.effort || gateway?.effort)
   const level = (defaults ?? snapshot)?.effectiveEffort || codexRequestEffort(preset)
   const hint = effortHint(preset, level)
   const effort = preset || (level !== 'disabled' && level)
@@ -606,7 +641,7 @@ export function CodexAgent({
               <span className="title" title={snapshot.title}>
                 {snapshot.title}
               </span>
-              <ActivityTrigger open={activity} toggle={() => setActivity((open) => !open)} />
+              {trace.tabs}
               <QuickMenu className="agent-details" label="对话详情" below trigger={<Ellipsis />}>
                 <div className="menu-info">
                   {statusLabel(snapshot)}
@@ -663,7 +698,9 @@ export function CodexAgent({
             </>
           )}
         </header>
-        <>
+        {trace.panel}
+        <div {...trace.chatProps}>
+          {trace.notice}
           {project && (
             <div className="agent-scope">
               <strong>关联可信项目</strong>
@@ -743,6 +780,7 @@ export function CodexAgent({
                       }
                     />
                     <MemoryReferences personal={personal} refs={e.personalRefs} />
+                    {e.kind === 'user' && trace.summary(e.id)}
                   </Fragment>
                 ))}
                 {running && (
@@ -890,19 +928,21 @@ export function CodexAgent({
                     选择技能
                   </button>
                 </QuickMenu>
-                <button
-                  className="model-trigger agent-options"
-                  aria-label={'选择会话模型 · ' + modelLabel}
-                  aria-expanded={panel === '模型与账号'}
-                  aria-haspopup="dialog"
-                  title={[modelLabel, hint, '模型与账号'].filter(Boolean).join('\n')}
+                <ModelPicker
+                  control={picker}
+                  codex={{
+                    profile: snapshot?.profile ?? profile,
+                    snapshot,
+                    settings,
+                    title: [modelLabel, hint].filter(Boolean).join('\n'),
+                    account: () => resources('账号'),
+                    change: changeModel,
+                    hasAttachments: !!images.length || !!skills.length,
+                  }}
+                  fallback={[model || '跟随 Codex', effort].filter(Boolean).join(' · ')}
                   disabled={locked}
-                  onClick={() => resources('模型与账号')}
-                >
-                  <span>{model || '跟随 Codex'}</span>
-                  {effort && <small> · {effort}</small>}
-                  <ChevronDown />
-                </button>
+                  active={!!running}
+                />
                 {snapshot?.deviceTools === false ? (
                   <button className="directory-trigger" disabled title="新建 Codex 对话后可授权目录">
                     <FolderCheck />
@@ -970,9 +1010,8 @@ export function CodexAgent({
               </span>
             </div>
           </div>
-        </>
+        </div>
       </section>
-      {activity && !fresh && snapshot && <CodexActivity snapshot={snapshot} close={() => setActivity(false)} />}
     </>
   )
 }

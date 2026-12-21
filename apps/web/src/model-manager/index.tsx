@@ -44,7 +44,7 @@ export function ModelManager({
 }: {
   onSession: (s: SessionInfo) => void
   currentModel: ConversationModel | undefined
-  defaultBinding: string | null
+  defaultBinding: import('@aria/contracts').ModelChoice | null
   codex: boolean
   chooseModel: (id?: string) => void
   localChanged: () => void
@@ -229,7 +229,7 @@ export function ModelManager({
           })
           setDrafts(drafts.map((d) => (d.localId === copy.localId ? copy : d)))
         } catch {
-          setError('发布成功，本机副本已变化或无法更新。请重新打开模型管理核对。')
+          setError('发布成功，本机副本已变化或无法更新。请重新打开提供方管理核对。')
         }
       } else setStatus(change.kind === 'delete' ? '模型已删除' : '配置已生效')
       try {
@@ -306,9 +306,8 @@ export function ModelManager({
     scroll()
   }
   function importLegacy() {
-    const bridge = (
-      window as unknown as Window & { __TAURI__: { core: { invoke: (cmd: string) => Promise<void> } } }
-    ).__TAURI__.core
+    const bridge = (window as unknown as Window & { __TAURI__: { core: { invoke: (cmd: string) => Promise<void> } } })
+      .__TAURI__.core
     void bridge.invoke('open_migration').catch((e) => setError(String(e)))
   }
   const feedback = (
@@ -364,10 +363,7 @@ export function ModelManager({
       ) : (
         <>
           {codex ? (
-            <p>
-              当前使用 Codex。点输入框下方的模型名称可调整 Codex 模型。选择这里的模型会打开原有模型的新对话，Codex
-              历史保留在原会话中。
-            </p>
+            <p>当前使用 Codex。可在模型选择器中设置直连模型作为新对话默认值。已绑定的会话保留原配置。</p>
           ) : (
             <div className="model-overview">
               <div>

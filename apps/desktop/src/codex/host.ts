@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { mkdir, realpath, lstat, rmdir } from 'node:fs/promises'
 import type { Database } from '@aria/assistant-core/platform/db'
 import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
-import type { CodexModelDisplay, CodexProfile, CodexSummary, WorkspaceRequest } from '@aria/contracts'
+import type { CodexModels, CodexModelDisplay, CodexProfile, CodexSummary, WorkspaceRequest } from '@aria/contracts'
 import { McpAuthorization } from './oauth.js'
 import { AccountChange } from './account.js'
-import { effectiveSettings, modelDisplay, type TextSkills } from './resources.js'
+import { effectiveSettings, modelChoices, modelDisplay, type TextSkills } from './resources.js'
 import { CodexRpc, type NativeCodex } from './rpc.js'
 import type { Gateways } from './gateway.js'
 import { active, identity, Session, summary, type Saved } from './session.js'
@@ -23,7 +23,7 @@ const draft = (s: Saved) => s.scratch && !s.threadId && !s.lastMessageId && s.st
 type Grant = { grant: string; path: string; identity: string; expires: number }
 
 export class CodexHost {
-  private previews = new Map<string, { client: CodexRpc; result: Promise<CodexModelDisplay> }>()
+  private previews = new Map<string, { client: CodexRpc; result: Promise<CodexModelDisplay | CodexModels> }>()
   private grants = new Map<string, Grant>()
   private sessions = new Map<string, Session>()
   private closed = false
@@ -132,7 +132,7 @@ export class CodexHost {
   }
   // A preview must not reserve the session or delay a send. Share only concurrent
   // reads, never a stale result from another project or CODEX_HOME.
-  private async defaults(profile: CodexProfile, state?: Saved) {
+  private async preview(profile: CodexProfile, list: boolean, state?: Saved) {
     const native = await this.profile(profile)
     if (!native) throw Error('CODEX_MISSING')
     const cwd = state?.path ?? (await this.workspaceRoot())
@@ -141,7 +141,7 @@ export class CodexHost {
     if (this.closed) throw Error('CODEX_OFFLINE')
     if (this.changing.has(profile) || (profile === 'aria' && this.account)) throw Error('CODEX_BUSY')
     const settings = state?.settings ?? { model: '', effort: '', disabled: [] }
-    const key = JSON.stringify([profile, cwd, settings.model, settings.effort])
+    const key = JSON.stringify([list, profile, cwd, settings.model, settings.effort])
     const current = this.previews.get(key)
     if (current) return current.result
     if (this.previews.size >= 4) throw Error('CODEX_BUSY')
@@ -157,8 +157,14 @@ export class CodexHost {
     const timeout = setTimeout(() => void client.close(), 5000)
     const result = client
       .initialize()
-      .then(() => effectiveSettings(client, cwd, settings))
-      .then(({ model, effort }) => modelDisplay(native, model, effort))
+      .then(async () => {
+        if (list) {
+          const choices = await modelChoices(client, native, cwd)
+          return { ...choices, gateways: await this.gateways.list() }
+        }
+        const { model, effort } = await effectiveSettings(client, cwd, settings)
+        return modelDisplay(native, model, effort)
+      })
       .finally(async () => {
         clearTimeout(timeout)
         this.previews.delete(key)
@@ -256,16 +262,17 @@ export class CodexHost {
     if (this.cli?.status === 'old' && !['agent/poll', 'agent/remove', 'agent/discard', 'agent/history'].includes(url))
       throw Error('CODEX_OUTDATED')
     if (method !== 'POST') throw Error('INVALID_MESSAGE')
-    if (url === 'agent/defaults') {
+    if (url === 'agent/defaults' || url === 'agent/models') {
+      const list = url === 'agent/models'
       if (b.path !== undefined) throw Error('INVALID_MESSAGE')
       if (b.id === undefined) {
         if (b.profile !== 'aria' && b.profile !== 'local') throw Error('INVALID_MESSAGE')
-        return this.defaults(b.profile)
+        return this.preview(b.profile, list)
       }
       if (!uuid(b.id) || b.profile !== undefined) throw Error('INVALID_MESSAGE')
       const { state } = await this.load(assistant, b.id)
-      if (state.settings?.gateway) throw Error('INVALID_MESSAGE')
-      return this.defaults(state.profile ?? 'local', state)
+      if (!list && state.settings?.gateway) throw Error('INVALID_MESSAGE')
+      return this.preview(state.profile ?? 'local', list, state)
     }
     if (url === 'agent/project') {
       if (!this.native) throw Error('CODEX_MISSING')

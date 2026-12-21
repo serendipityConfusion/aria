@@ -30,41 +30,47 @@ export function ScenarioPrompts({
   available,
   openDirectory,
   directorySelected,
+  templatesOnly = false,
 }: {
   fill: (value: string) => void
   disabled?: boolean
   available: Partial<Record<ScenarioId, boolean>>
   openDirectory?: () => void
   directorySelected?: boolean
+  templatesOnly?: boolean
 }) {
   const templates = workflows.filter((w) => available[w.requires])
   const list = scenarios.filter((s) => available[s.id])
   if (!list.length) return null
   return (
     <>
-      <p>
-        点一个示例填入输入框，按回车发送。需要授权或写入时会先请你确认。
-        {available.memory && '回复下方点书签可保存到个人记忆。'}
-      </p>
-      <div className="prompts scenarios">
-        {list.map((s) => (
-          <button
-            key={s.id}
-            disabled={disabled}
-            onClick={() => {
-              fill(s.text)
-              if (s.id === 'files' && !directorySelected) openDirectory?.()
-            }}
-          >
-            <span>
-              <s.icon />
-              {s.title}
-              <ArrowUpRight />
-            </span>
-            {s.text}
-          </button>
-        ))}
-      </div>
+      {!templatesOnly && (
+        <>
+          <p>
+            点一个示例填入输入框，按回车发送。需要授权或写入时会先请你确认。
+            {available.memory && '回复下方点书签可保存到个人记忆。'}
+          </p>
+          <div className="prompts scenarios">
+            {list.map((s) => (
+              <button
+                key={s.id}
+                disabled={disabled}
+                onClick={() => {
+                  fill(s.text)
+                  if (s.id === 'files' && !directorySelected) openDirectory?.()
+                }}
+              >
+                <span>
+                  <s.icon />
+                  {s.title}
+                  <ArrowUpRight />
+                </span>
+                {s.text}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {!!templates.length && (
         <details className="workflow-templates">
           <summary>工作流模板</summary>
@@ -141,13 +147,13 @@ export function ChatWelcome({
                 ? '服务器未设置默认模型，请选择可用模型或联系管理员。'
                 : localCore
                   ? '请先选择或添加本机模型，也可以登录服务器使用远端工作区。'
-                  : '尚未设置默认模型，请选择模型或前往模型管理。'}
+                  : '尚未设置默认模型，请选择模型或前往提供方管理。'}
           </p>
           <div className="workspace-actions">
             {!remote && (
               <button className="primary" onClick={() => openPage('models')}>
                 <Plus />
-                模型管理
+                提供方管理
               </button>
             )}
             {localCore && (
@@ -157,6 +163,9 @@ export function ChatWelcome({
               </button>
             )}
           </div>
+          {localCore && !remote && (
+            <ScenarioPrompts templatesOnly fill={fill} disabled={sending} available={{ files, calendar }} />
+          )}
         </>
       ) : localCore ? (
         remote ? null : (

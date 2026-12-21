@@ -472,6 +472,12 @@ test('会话模型只影响本会话，保留选择、校验旧入口并随删�
   ).toContainEqual({ invalid_reason: 'PROFILE_CHANGED' })
   expect((await get()).profiles.at(-1).conversationCount).toBe(0)
   expect((await post(pick, 'main', url + '/model')).json()).toEqual(selected)
+  const changes = (await runtime.queries.snapshot(scope)).events.filter((e) => e.type === 'model.changed')
+  expect(changes.map((e) => [e.data.fromModel, e.data.toModel])).toEqual([
+    ['solo', defaults.model],
+    [defaults.model, 'solo'],
+  ])
+  expect(JSON.stringify(changes)).not.toContain(profile.apiKey)
   const del = { kind: 'delete', id, revision: panel.revision, confirm: true }
   expect((await post(del)).json().code).toBe('MODEL_IN_USE')
   expect((await post({ ...del, replacementId: 'demo' })).statusCode).toBe(200)

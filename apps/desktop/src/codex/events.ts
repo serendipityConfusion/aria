@@ -52,6 +52,16 @@ export function projectEvent(view: Transcript, method: string, p: Params, agent?
   const id = p.turnId + ':' + (item?.id ?? p.itemId)
   const prev = view.entries.find((e) => e.id === id)
   function add(entry: CodexEntry) {
+    if (entry.id === id && prev?.status && prev.status !== 'inProgress' && method !== 'item/completed') return
+    if (typeof p.turnId === 'string') entry.turnId = p.turnId
+    // CLI durations are execution time. Receiving item/started can precede an approval,
+    // so never use the time between those notifications as execution time.
+    const source = method.startsWith('hook/') ? p.run : item
+    const previous = entry.id === id ? prev : view.entries.find((e) => e.id === entry.id)
+    const duration = source?.durationMs ?? previous?.durationMs
+    if (Number.isSafeInteger(duration) && duration >= 0) entry.durationMs = duration
+    const start = source?.startedAtMs ?? previous?.startedAtMs
+    if (Number.isSafeInteger(start) && start >= 0) entry.startedAtMs = start
     if (agent) entry.agent = agent
     put(view, entry)
   }

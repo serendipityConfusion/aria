@@ -707,30 +707,8 @@ textarea::placeholder {
 }
 
 .tool-details {
-  margin: 2px 0 6px 21px;
   color: #53544e;
   overflow-wrap: anywhere;
-}
-.tool-details > button {
-  background: var(--soft);
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  max-width: 100%;
-}
-.tool-details > button span {
-  color: var(--accent);
-  white-space: nowrap;
-}
-.tool-details > button svg:first-child {
-  color: #736d63;
-}
-.tool-details section {
-  background: #fffefa;
-  margin: 7px 0 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
   line-height: 1.75;
 }
 .tool-details h4 {
@@ -760,12 +738,6 @@ textarea::placeholder {
   color: #6b6b65;
   font-size: 12px;
 }
-@media (max-width: 540px) {
-  .tool-details {
-    margin-left: 0;
-  }
-}
-
 .history-tabs {
   display: flex;
   gap: 6px;
@@ -1059,170 +1031,25 @@ button.grant:hover:not(:disabled) {
   }
 }
 
-.activity-trigger {
-  flex: none;
-  font-size: 13px;
-  gap: 6px;
-}
-.activity-panel {
-  inset: 0 0 0 auto;
-  margin: 0;
-  border: none;
-  border-left: 1px solid var(--line);
-  padding: 0;
-  width: min(460px, 100%);
-  height: 100dvh;
-  max-width: 100%;
-  max-height: 100dvh;
-  color: inherit;
-  background: #fffefa;
-  box-shadow: -12px 0 50px #42322816;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.activity-panel[open] {
-  display: flex;
-  flex-direction: column;
-}
-.activity-panel::backdrop {
-  background: #28251f40;
-}
-.activity-heading,
-.activity-heading h2,
-.activity-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.activity-heading {
-  padding: 16px 16px 0 22px;
-  justify-content: space-between;
-}
-.activity-heading h2 {
-  font-size: 19px;
-}
-.activity-heading h2 svg,
-.activity-meta svg {
-  color: var(--accent);
-}
-.activity-title {
-  margin: 4px 22px 18px;
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-}
-.activity-filters {
-  display: flex;
-  gap: 2px;
-  padding: 4px;
-  margin: 0 20px 12px;
-  background: var(--soft);
-  border-radius: 12px;
-}
-.activity-filters button {
-  flex: 1;
-  font-size: 13px;
-  padding: 7px 2px;
-}
-.activity-filters button[aria-pressed='true'] {
-  color: var(--accent);
-  font-weight: 600;
-  background: #fffefa;
-  box-shadow: 0 1px 4px #30271a19;
-}
-.activity-return {
-  background: var(--tint);
-  color: var(--accent);
-  margin: 0 20px 10px;
-  font-size: 13px;
-}
-.activity-body {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 22px 24px;
-  scrollbar-width: thin;
-  line-height: 1.7;
-  font-size: 14px;
-}
-.activity-body > ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.activity-body > ol > li {
-  padding: 14px 0;
-}
-.activity-body > ol > li + li {
-  border-top: 1px solid var(--line);
-}
-.activity-meta {
-  font-size: 12px;
-  color: #6a675e;
-  margin-bottom: 5px;
-}
-.activity-meta svg {
-  width: 15px;
-}
-.activity-meta time {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-}
-.activity-body p,
-.activity-body li > div:not(.activity-meta) {
-  font-size: 13px;
-  color: #64645c;
-}
-.activity-body summary {
-  font-size: 13px;
-  color: var(--accent);
-  cursor: pointer;
-  margin-top: 5px;
-}
 .audit-trail > div {
   font-size: 13px;
   margin-top: 8px;
   padding-left: 10px;
   border-left: 2px solid var(--line);
 }
-.activity-body .progress {
+.trace-inspector .progress {
   margin: 6px 0;
 }
-.activity-body .progress button {
+.trace-inspector .progress button {
   line-height: 1.6;
 }
-.activity-body .progress li {
+.trace-inspector .progress li {
   padding-block: 3px;
-}
-.activity-body .tool-details {
-  margin: 8px 0 0;
-}
-.activity-body .activity-empty {
-  text-align: center;
-  margin-top: 18vh;
-}
-.activity-body [role='alert'] {
-  color: var(--accent);
-}
-
-.activity-trigger[aria-expanded='true'] {
-  background: var(--soft);
-  color: var(--accent);
-}
-.activity-panel[open]:not(:modal) {
-  position: static;
-  flex: none;
-  width: clamp(350px, 33vw, 460px);
-  box-shadow: none;
 }
 @container (max-width: 640px) {
   .room header {
     padding: 0 12px;
     gap: 6px;
-  }
-  .activity-trigger span {
-    display: none;
   }
 }
 @container (max-width: 480px) {
@@ -1231,9 +1058,6 @@ button.grant:hover:not(:disabled) {
   }
   .controls .compact-action .label {
     display: none;
-  }
-  .tool-details {
-    margin-left: 0;
   }
 }
 .legacy-import {

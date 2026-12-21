@@ -488,31 +488,6 @@ footer .personal-space > svg {
   justify-content: space-between;
   font-weight: 400;
 }
-.quick-menu .chat-source-choice {
-  padding: 8px 11px 4px;
-  font-size: 13px;
-  color: #45453f;
-}
-.quick-menu .chat-source-choice > p {
-  margin: 0 0 4px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.quick-menu .chat-source-choice summary {
-  padding: 4px 0;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-.quick-menu .chat-source-choice details label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 0 4px;
-}
 .quick-menu .assistant-picker {
   background-color: var(--soft);
   border: 0;
@@ -588,7 +563,7 @@ footer .sidebar-settings {
 }
 .agent-resources select,
 .quick-menu .assistant-picker,
-.controls .chat-effort {
+.provider-picker .chat-effort {
   appearance: none;
   -webkit-appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23716a61' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
@@ -598,10 +573,10 @@ footer .sidebar-settings {
 }
 .agent-resources select:disabled,
 .quick-menu .assistant-picker:disabled,
-.controls .chat-effort:disabled {
+.provider-picker .chat-effort:disabled {
   cursor: default;
 }
-.controls .chat-effort {
+.provider-picker .chat-effort {
   padding-inline: 5px 19px;
   background-position: right 2px center;
 }

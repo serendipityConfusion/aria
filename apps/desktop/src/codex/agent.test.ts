@@ -9,7 +9,7 @@ import type { CodexSnapshot, CodexSummary, CodexProject, CodexResources, AgentSe
 import { openHost } from '../host.js'
 import { approval, projectEvent, type Transcript } from './events.js'
 
-test('过程说明在流式更新和完成后仍归入会话活动，未标阶段的正常回复照常显示', () => {
+test('过程说明在流式更新和完成后仍归入调用链路，未标阶段的正常回复照常显示', () => {
   const view: Transcript = { entries: [], truncated: false }
   const turnId = 'turn'
   const item = { id: 'step', type: 'agentMessage' }
@@ -464,6 +464,11 @@ enabled = false
         settings: { model: '', effort: '', disabled: ['aria_demo'] },
       })
       expect(state.model).toBe('gpt-5.4')
+      expect(state.entries.at(-1)).toMatchObject({
+        kind: 'notice',
+        title: '模型切换',
+        text: expect.stringContaining(model.id + ' → gpt-5.4'),
+      })
       const disabled = await req<AgentServerStatus[]>('servers', { id })
       expect(disabled.find((s) => s.name === 'aria_demo')?.status).toBe('disabled')
       state = await req('send', { id, revision: state.revision, messageId: randomUUID(), text: '继续' })

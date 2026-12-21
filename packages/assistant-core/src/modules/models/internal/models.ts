@@ -109,7 +109,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
   }
   async search(scope: Scope) {
     const rows = await this.db.sql().query<ModelAttempt>(
-      `SELECT started_at AS "startedAt", error_code AS "errorCode", step_id AS "stepId", profile_id AS "profileId", model, status, manifest->>'purpose' AS purpose, attempt, action, destination,
+      `SELECT id AS "requestId", started_at AS "startedAt", error_code AS "errorCode", step_id AS "stepId", profile_id AS "profileId", model, status, manifest->>'purpose' AS purpose, attempt, action, destination,
        manifest->>'reasoningEffort' AS "reasoningEffort",manifest->'messageSeqs' AS "messageSeqs",manifest->'toolVersions' AS "toolVersions",manifest->'resultRefs' AS "resultRefs",
        round(extract(epoch from ended_at-started_at)*1000)::int AS "durationMs",
        input_tokens AS "inputTokens",output_tokens AS "outputTokens" 

@@ -1,0 +1,89 @@
+import { useState } from 'react'
+import {
+  AlertCircle,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronRight,
+  Clock,
+  FileDiff,
+  FileText,
+  ListChecks,
+  LoaderCircle,
+  Search,
+  SquareTerminal,
+  Wrench,
+} from 'lucide-react'
+import { RecordDetail } from './RecordDetail'
+import { describeTools } from './summary'
+import type { TraceEvent } from './types'
+
+type Navigation = { id: string; inspect: (event: TraceEvent) => void }
+
+function ToolRow({ id, record, inspect }: Navigation & { record: TraceEvent }) {
+  const [open, setOpen] = useState(false)
+  const Icon =
+    record.kind === 'command'
+      ? SquareTerminal
+      : record.kind === 'file' || record.toolId === 'files.write'
+        ? FileDiff
+        : record.toolId?.endsWith('.search')
+          ? Search
+          : record.toolId?.endsWith('.read')
+            ? FileText
+            : Wrench
+  return (
+    <details className="tool-row" data-event={record.id} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <Icon />
+        <strong>{record.title}</strong>
+        <span title={record.subject}>{[record.subject, record.summary].filter(Boolean).join(' · ')}</span>
+        <small data-state={record.state}>{record.status}</small>
+        <ChevronRight />
+      </summary>
+      {open && (
+        <div className="tool-inline">
+          <RecordDetail id={id} record={record} tab={record.entry ? '概览' : '结果'} inline />
+          <button onClick={() => inspect(record)}>
+            查看此调用的链路 <ArrowUpRight />
+          </button>
+        </div>
+      )}
+    </details>
+  )
+}
+
+export function ToolSummary({ id, records, inspect }: Navigation & { records: TraceEvent[] }) {
+  const summary = describeTools(records)
+  const first = records[0]
+  if (!summary || !first) return null
+  const Icon =
+    summary.tone === 'done'
+      ? CheckCircle2
+      : summary.tone === 'running'
+        ? LoaderCircle
+        : summary.tone === 'wait'
+          ? Clock
+          : summary.tone === 'error'
+            ? AlertCircle
+            : ListChecks
+  return (
+    <details className="tool-group" data-tone={summary.tone}>
+      <summary>
+        <Icon className={summary.tone === 'running' ? 'spin' : ''} />
+        <strong>{summary.title}</strong>
+        <span>{summary.brief && '· ' + summary.brief}</span>
+        <small className="expand">展开</small>
+        <small className="collapse">收起</small>
+        <ChevronRight />
+      </summary>
+      <div className="tool-steps">
+        {records.map((record) => (
+          <ToolRow key={record.id} id={id} record={record} inspect={inspect} />
+        ))}
+        <button onClick={() => inspect(first)}>
+          查看本轮链路 <ArrowUpRight />
+        </button>
+      </div>
+    </details>
+  )
+}

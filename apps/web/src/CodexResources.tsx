@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Check,
   Cpu,
@@ -24,12 +24,11 @@ import type {
   CodexSnapshot,
 } from '@aria/contracts'
 import { CodexExtensions } from './CodexExtensions'
-import { codexGatewayEfforts, codexRequestEffort } from '@aria/contracts/reasoning'
 import { api, message } from './api'
 
-const tabs = ['模型与账号', '技能', '原生能力', 'MCP'] as const
+const tabs = ['账号', '技能', '原生能力', 'MCP'] as const
 export type ResourceTab = (typeof tabs)[number]
-const tabIcons = { 模型与账号: Cpu, 技能: Puzzle, 原生能力: SlidersHorizontal, MCP: Plug }
+const tabIcons = { 账号: Cpu, 技能: Puzzle, 原生能力: SlidersHorizontal, MCP: Plug }
 const status: Record<string, string> = {
   connected: '已连接',
   starting: '连接中',
@@ -142,19 +141,12 @@ export function ResourcePanel({
 }) {
   const { id, profile, revision } = snapshot
   const dialog = useRef<HTMLDialogElement>(null)
-  const revealEffort = useRef(false)
   const [tab, setTab] = useState(initial)
   const [data, setData] = useState<CodexResources>()
   const [checks, setChecks] = useState<AgentServerStatus[]>()
   const [native, setNative] = useState<CodexNative>()
   const [copied, setCopied] = useState(false)
   const [settings, setSettings] = useState(snapshot.settings ?? empty)
-  useLayoutEffect(() => {
-    // Keep gateway warnings visible on model changes. Scroll only after a direct choice.
-    if (!revealEffort.current) return
-    revealEffort.current = false
-    dialog.current?.querySelector('#codex-effort-hint')?.scrollIntoView({ block: 'nearest' })
-  }, [settings.effort])
   const [skills, setSkills] = useState(selected)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState('resources')
@@ -169,29 +161,7 @@ export function ResourcePanel({
   const [cancel, setCancel] = useState(false)
   const dirty = JSON.stringify(settings) !== JSON.stringify(snapshot.settings ?? empty)
   const gateway = settings.gateway
-  const pinned = !!snapshot.canResume || !!snapshot.runId || snapshot.fileScope?.state === 'selected'
-  const model = data?.models.find((m) => m.id === (settings.model || data.defaultModel))
-  const efforts = gateway ? codexGatewayEfforts(model?.efforts) : (model?.efforts ?? [])
-  const effortChoices = [...new Set(['', ...efforts, settings.effort])]
-  const defaultEffort = gateway?.effort || data?.defaultEffort || model?.defaultEffort
-  const preset = settings.effort || defaultEffort
-  const predicted = codexRequestEffort(preset, model?.ultraEffort)
-  const previous =
-    gateway &&
-    gateway.id === snapshot.settings?.gateway?.id &&
-    settings.effort === snapshot.settings.effort &&
-    snapshot.canResume
-      ? snapshot.effectiveEffort
-      : undefined
-  const hint = effortHint(preset, predicted || previous, !predicted)
   const missing = gateway && data && !data.gateways?.some((g) => g.id === gateway.id)
-  function selectModel(value: string) {
-    setError('')
-    setNotice('')
-    const picked = data?.gateways?.find((g) => 'gateway:' + g.id === value)
-    const { gateway: _, ...rest } = settings
-    setSettings({ ...rest, model: picked?.model ?? value, effort: '', ...(picked && { gateway: picked }) })
-  }
   const account = data?.account
   async function refresh() {
     const catalog = await api<CodexResources>('agent/resources', { id })
@@ -355,42 +325,8 @@ export function ResourcePanel({
           </p>
         )}
         {data?.warnings.length ? <p role="alert">{data.warnings.join('，')}。可刷新重试。</p> : null}
-        {data && tab === '模型与账号' && (
+        {data && tab === '账号' && (
           <>
-            <label>
-              模型
-              <select
-                aria-label="Codex 模型"
-                disabled={locked || (pinned && !!gateway)}
-                value={gateway ? 'gateway:' + gateway.id : settings.model}
-                onChange={(e) => selectModel(e.target.value)}
-              >
-                <option value="">跟随配置{data.defaultModel ? ' · ' + data.defaultModel : ''}</option>
-                {missing && (
-                  <option value={'gateway:' + gateway.id}>
-                    {gateway.name} · {gateway.model}（已失效）
-                  </option>
-                )}
-                {!!data.gateways?.length && (!pinned || gateway) && (
-                  <optgroup label="本机模型 · 通过 Codex 使用 Responses">
-                    {data.gateways.map((g) => (
-                      <option key={g.id} value={'gateway:' + g.id}>
-                        {g.name} · {g.model}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {settings.model && !gateway && !model && (
-                  <option value={settings.model}>{settings.model}（不在当前列表）</option>
-                )}
-                {data.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {pinned && !!data.gateways?.length && <small>如需更换模型服务，请新建 Codex 对话。</small>}
             {gateway ? (
               <div className="resource-account gateway">
                 <strong>
@@ -494,34 +430,6 @@ export function ResourcePanel({
                 </div>
               </div>
             )}
-            <fieldset
-              className="effort-options"
-              aria-label="Codex reasoning effort"
-              aria-describedby="codex-effort-hint"
-              disabled={locked || (!efforts.length && !settings.effort)}
-            >
-              <legend>Reasoning effort</legend>
-              <div className="effort-grid">
-                {effortChoices.map((value) => (
-                  <label key={value}>
-                    <input
-                      type="radio"
-                      name="codex-effort"
-                      value={value}
-                      checked={settings.effort === value}
-                      onChange={() => {
-                        revealEffort.current = true
-                        setSettings({ ...settings, effort: value })
-                      }}
-                    />
-                    {value || (defaultEffort ? 'Default · ' + defaultEffort : 'Default')}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <small id="codex-effort-hint" aria-live="polite">
-              {hint || '模型和推理强度仅用于当前对话。实际可用范围由账号和服务商决定。'}
-            </small>
           </>
         )}
         {data && tab === '原生能力' && (

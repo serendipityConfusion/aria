@@ -29,6 +29,9 @@ test('城市时间经真实只读执行器和二次决策返回，时间线与�
     expect(calls[2]?.data).toMatchObject({ toolId: 'clock.now', status: 'succeeded', attempt: 1 })
     const log = await r.log.search(s)
     expect(log.map((x) => x.action)).toEqual(['intent', 'call', 'finish'])
+    expect(new Set(log.map((x) => x.requestId)).size).toBe(3)
+    expect((await r.log.search(s)).map((x) => x.requestId)).toEqual(log.map((x) => x.requestId))
+    expect(log[1]?.stepId).toBe(calls[0]?.stepId)
     expect(log.at(-1)).toMatchObject({
       toolVersions: ['clock.now@1.0.0'],
       resultRefs: [{ callId: calls[0]!.data.callId, attempt: 1 }],

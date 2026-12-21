@@ -75,12 +75,6 @@
 .agent-room .controls .key-hint {
   margin-left: 0;
 }
-.agent-step[data-failed='true'] small {
-  color: var(--accent);
-}
-.agent-count {
-  margin-bottom: 12px;
-}
 .agent-room .agent-project {
   max-width: 40%;
   white-space: nowrap;
@@ -94,47 +88,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.agent-step {
-  background: #f6f4ee;
-  border-radius: 11px;
-  margin: 8px 0;
-  font-size: 13px;
-}
-.agent-step > div,
-.agent-step summary {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 12px;
-  color: #55554c;
-  cursor: pointer;
-  list-style: none;
-}
-.agent-step summary::-webkit-details-marker {
-  display: none;
-}
-.agent-step[open] summary svg:first-child {
-  transform: rotate(90deg);
-}
-.agent-step > div span,
-.agent-step summary span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-.agent-step > div span,
-.agent-step[open] summary span {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.agent-step > div {
-  cursor: auto;
-}
-.agent-step small {
-  font-size: 12px;
-}
-.agent-step pre,
 .agent-approval pre {
   font:
     13px/1.6 ui-monospace,

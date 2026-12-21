@@ -1,12 +1,5 @@
 import type { ComponentProps, RefObject } from 'react'
-import {
-  ArrowUp,
-  ChevronRight,
-  FoldVertical,
-  LoaderCircle,
-  Square,
-  X,
-} from 'lucide-react'
+import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle, Square, X } from 'lucide-react'
 import type {
   ChatSnapshot,
   ConversationModel,
@@ -17,8 +10,7 @@ import type {
   Workspace,
 } from '@aria/contracts'
 import { DirectoryPicker, FilePluginNotice } from '../DirectoryPicker'
-import { EffortSelect } from '../EffortSelect'
-import { ModelPicker } from '../ModelPicker'
+import { ModelPicker, type PickerControl } from '../ModelPicker'
 import { SkillSuggestions } from '../CodexSkills'
 import { MemoryBadge, type Personal } from '../plugins/memory'
 import type { SpacePage } from '../space'
@@ -60,24 +52,17 @@ export function ChatComposer({
   conversationModel,
   demo,
   fallback,
-  modelRouteId,
+  picker,
   snapshot,
   offline,
   selectModel,
-  requestedModel,
-  clearRequest,
-  openModels,
   openDevices,
   profile,
   effort,
-  savedEffort,
-  setTemporary,
   directoryPicker,
   filePlugins,
   selectDirectory,
   destinations,
-  defaultBinding,
-  saveDefault,
   localCore,
   needsModel,
 }: {
@@ -114,24 +99,21 @@ export function ChatComposer({
   conversationModel: ConversationModel | undefined
   demo: boolean
   fallback: string
-  modelRouteId: string | undefined
+  picker: PickerControl
   snapshot: ChatSnapshot | undefined
   offline: boolean
-  selectModel: (change: ConversationModelChange) => Promise<void>
-  requestedModel: { id: string | undefined } | null
-  clearRequest: () => void
-  openModels: () => void
+  selectModel: (
+    change: ConversationModelChange | undefined,
+    effort: ReasoningEffort | undefined,
+    target: import('../model-options').Option,
+  ) => Promise<void>
   openDevices: () => void
   profile: string
   effort: ReasoningEffort | undefined
-  savedEffort: ReasoningEffort | undefined
-  setTemporary: (value: ReasoningEffort | undefined) => void
   directoryPicker: RefObject<{ open: () => void } | null>
   filePlugins: DirectoryPlugins
   selectDirectory: (change: FileScopeChange) => Promise<void>
   destinations: string[]
-  defaultBinding: string | null
-  saveDefault: (binding: string | null) => void
   localCore: boolean
   needsModel: (input: string) => boolean
 }) {
@@ -231,28 +213,12 @@ export function ChatComposer({
           {!page && (
             <ModelPicker
               key={id}
-              current={conversationModel}
-              defaultBinding={defaultBinding}
-              saveDefault={saveDefault}
+              control={picker}
+              direct={{ current: conversationModel, effort, change: selectModel }}
               fallback={loading ? '读取默认模型…' : demo ? '本地演示' : fallback}
-              routeId={modelRouteId}
               disabled={sending || loading || (!!id && !snapshot)}
               active={running || waiting || deviceWaiting || !!write || !!card}
               offline={offline}
-              select={selectModel}
-              requested={requestedModel}
-              clearRequest={clearRequest}
-              manage={openModels}
-            />
-          )}
-          {!page && !remote && (
-            <EffortSelect
-              temporary
-              format={profile}
-              value={effort}
-              saved={savedEffort}
-              disabled={sending || running || waiting || deviceWaiting || !!write || !!card || (!!id && !snapshot)}
-              change={(v) => setTemporary(v)}
             />
           )}
           {!page && !remote && (

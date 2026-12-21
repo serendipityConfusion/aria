@@ -145,6 +145,7 @@ export type ReadDetail = {
   attempts: import('@aria/contracts').ToolAttempt[]
 }
 export interface ReadLedger {
+  fileReceipts(scope: Scope): Promise<import('@aria/contracts').FileReceipt[]>
   redact(scope: Scope, taskId: string): Promise<void>
   detail(scope: Scope, callId: string): Promise<ReadDetail | null>
   register(input: ReadSpec): Promise<ReadCall>

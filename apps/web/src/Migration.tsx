@@ -17,7 +17,7 @@ export function Migration() {
         __TAURI__: { core: { invoke: (name: string, args: object) => Promise<void> } }
       }
       await host.__TAURI__.core.invoke('import_draft', { item })
-      setStatus('已导入「' + item.profile.name + '」，请回到本机模型管理中选择。')
+      setStatus('已导入「' + item.profile.name + '」，请回到本机提供方管理中选择。')
       setItems(items?.filter((x) => x.localId !== item.localId))
     } catch (e) {
       setStatus(String(e))

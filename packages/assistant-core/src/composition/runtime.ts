@@ -445,6 +445,8 @@ export async function createRuntime(
             if (changed && conversationId) {
               if (await access.blocksModelChange(scope)) throw Error('MODEL_PROTECTED')
               await context.invalidate(scope, 'PROFILE_CHANGED')
+              const recorded = await conversations.record({ scope, type: 'model.changed', data: changed })
+              if (!recorded.ok) throw Error(recorded.code)
             }
           },
           swap,

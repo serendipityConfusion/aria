@@ -68,7 +68,7 @@ function gatewayFailure(code: string) {
     case 'CODEX_GATEWAY_NETWORK':
       return '无法连接本机配置的网关，请检查网络和服务状态。'
     default:
-      return 'Codex 未能完成任务，请在「模型与账号」中检查网关的 Responses 流式输出和工具调用兼容性。'
+      return 'Codex 未能完成任务，请在「账号」中检查网关的 Responses 流式输出和工具调用兼容性。'
   }
 }
 type Skills = Awaited<ReturnType<typeof skillInputs>>
@@ -483,6 +483,11 @@ export class Session {
         approval({ ...frame, params }, this.state)
       if (request) {
         if (child) request.view.agent = child.label
+        request.view.startedAtMs = Date.now()
+        if (typeof params.turnId === 'string') {
+          request.view.turnId = params.turnId
+          if (typeof params.itemId === 'string') request.view.toolEntryId = params.turnId + ':' + params.itemId
+        }
         this.requests.set(request.view.key, { ...request, thread: p.threadId })
         this.changed()
       } else {
@@ -565,6 +570,8 @@ export class Session {
       }
       this.startingTurn = false
       this.turn = turn
+      const message = this.state.entries.find((e) => e.kind === 'user' && e.id === this.state.lastMessageId)
+      if (message) message.turnId = turn
       if (this.action === 'review') this.reviewTurn = p.turn.id
       if (this.state.status === 'stopping') {
         this.interrupt(client)
@@ -795,8 +802,18 @@ export class Session {
     if ((s.threadId || s.lastMessageId || this.devices?.bound) && settings.gateway?.id !== s.settings?.gateway?.id)
       throw Error('CODEX_GATEWAY_LOCKED')
     if (this.closing || revision !== s.revision) throw Error('STALE_REVISION')
+    const nextModel = settings.model || data.defaultModel
+    if (s.model && s.model !== nextModel && s.entries.some((e) => e.kind === 'user')) {
+      put(s, {
+        id: randomUUID(),
+        kind: 'notice',
+        title: '模型切换',
+        startedAtMs: Date.now(),
+        text: '模型已切换 · ' + s.model + ' → ' + nextModel,
+      })
+    }
     s.settings = settings
-    s.model = settings.model || data.defaultModel
+    s.model = nextModel
     const model = data.models.find((m) => m.id === (settings.model || data.defaultModel))
     s.effortPreset = settings.effort || settings.gateway?.effort || data.defaultEffort || model?.defaultEffort || ''
     s.effectiveEffort = codexRequestEffort(s.effortPreset, model?.ultraEffort)
@@ -1116,7 +1133,7 @@ export class Session {
       )
       if (result.turnId !== turn || this.closing || s.lastMessageId !== runId) throw Error('STALE_REVISION')
       this.devices?.corrected()
-      put(s, { id: messageId, kind: 'user', title: '补充要求', text })
+      put(s, { id: messageId, turnId: turn, kind: 'user', title: '补充要求', text })
       this.changed()
       if (!this.busy) await this.flush()
     } finally {
@@ -1133,8 +1150,12 @@ export class Session {
     if (!request || !this.rpc || this.state.status !== 'running') throw Error('STALE_REVISION')
     this.rpc.respond(request.id, request.reply(accept, answers))
     this.requests.delete(key)
+    const { startedAtMs, turnId, toolEntryId } = request.view
     put(this.state, {
-      id: randomUUID(),
+      id: key,
+      ...(turnId && { turnId }),
+      ...(toolEntryId && { toolEntryId }),
+      ...(startedAtMs !== undefined && { startedAtMs, durationMs: Math.max(0, Date.now() - startedAtMs) }),
       kind: 'approval',
       title: request.view.title,
       ...(request.view.agent && { agent: request.view.agent }),

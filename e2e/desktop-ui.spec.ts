@@ -181,10 +181,10 @@ test('未配对也能从本机管理返回对话', async ({ page }) => {
 })
 
 for (const paired of [true, false]) {
-  test((paired ? '已配对' : '未配对') + '的本机管理可打开模型管理', async ({ page }) => {
+  test((paired ? '已配对' : '未配对') + '的本机管理可打开提供方管理', async ({ page }) => {
     await page.setViewportSize({ width: 450, height: 520 })
     await launch(page, paired)
-    await button(page, '模型管理').click()
+    await button(page, '提供方管理').click()
     expect(await calls(page)).toEqual(['show_models'])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
@@ -194,7 +194,7 @@ test('本机管理在缩放后保留标签顺序、当前页面和表单', async
   await page.setViewportSize({ width: 1080, height: 760 })
   await launch(page)
   const tabs = page.getByRole('navigation', { name: '本机管理' })
-  const names = ['连接概览', '文件目录', '设备活动', '模型管理']
+  const names = ['连接概览', '文件目录', '设备活动', '提供方管理']
   await expect(tabs.getByRole('button')).toHaveText(names)
   await tabs.getByRole('button', { name: '文件目录' }).click()
   const alias = page.getByLabel('目录别名')

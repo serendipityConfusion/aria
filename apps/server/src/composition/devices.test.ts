@@ -420,6 +420,8 @@ test('未给文件名时自动检索并读取唯一匹配，列表不进入模�
   const log = await r.log.search(s)
   expect(log.flatMap((x) => x.resultRefs)).toHaveLength(1)
   expect(JSON.stringify([snap.events, log, await r.audit.search(s)])).not.toContain('工作记录.md')
+  const read = snap.events.find((e) => e.type === 'tool.call' && e.data.toolId === 'reports.read')!
+  expect(snap.fileReceipts).toEqual([{ callId: read.data.callId, name: '工作记录.md', bytes: expect.any(Number) }])
   expect((await r.audit.search(s)).filter((x) => x.event === 'tool.succeeded').map((x) => x.toolId)).toEqual([
     'reports.search',
     'reports.read',
@@ -575,6 +577,7 @@ test('通用文件检索独立授权，按首个命中行展示，读取不使�
   const callId = String(snap.events.find((e) => e.type === 'tool.call')?.data.callId)
   expect(snap.task?.fileChoices).toBeUndefined()
   expect(snap.task?.permission?.toolId).toBe('files.read')
+  expect(snap.fileReceipts).toBeUndefined()
   expect(JSON.stringify([snap.events, await r.log.search(s), await r.audit.search(s)])).not.toContain('订单.ts')
   expect(await r.queries.toolCall(s, callId)).toMatchObject({
     params: { keyword: '退款', extension: 'ts' },

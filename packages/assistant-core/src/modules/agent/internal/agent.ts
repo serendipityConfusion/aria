@@ -254,6 +254,7 @@ export class Agent implements AgentCommands, AgentQueries {
         await write()
       })
       swap?.()
+      if (!create) this.bus.emit('events:' + scope.conversationId)
     })
   }
   organize(scope: Scope, input: unknown) {
@@ -311,7 +312,16 @@ export class Agent implements AgentCommands, AgentQueries {
         if (!page.length) throw new Error('EVENT_GAP')
         events.push(...page)
       }
+      const receipts = events.some(
+        (e) =>
+          e.type === 'tool.result' &&
+          e.data.status === 'succeeded' &&
+          ['reports.read', 'files.read', 'files.write'].includes(String(e.data.toolId)),
+      )
+        ? await this.tools.fileReceipts(scope)
+        : []
       return {
+        ...(receipts.length ? { fileReceipts: receipts } : {}),
         ...(fileScope ? { fileScope } : {}),
         messages: snapshot.messages,
         lastEventSeq: snapshot.lastEventSeq,

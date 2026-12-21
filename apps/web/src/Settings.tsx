@@ -54,7 +54,7 @@ function DesktopManagementHeader({ back }: { back: () => void }) {
         </button>
         <button aria-current="page">
           <SlidersHorizontal />
-          模型管理
+          提供方管理
         </button>
       </nav>
     </div>
@@ -65,7 +65,7 @@ const pages = {
   usage: { title: '本机使用统计', icon: History },
   personal: { title: '个人记忆', icon: Bookmark },
   workspace: { title: '账号与服务器', icon: Server },
-  models: { title: '模型管理', icon: SlidersHorizontal },
+  models: { title: '提供方管理', icon: SlidersHorizontal },
   devices: { title: '设备与权限', icon: Laptop },
   plugins: { title: '插件管理', icon: Puzzle },
 }
@@ -89,7 +89,7 @@ export function Settings({
   personal: Personal
   page: SpacePage
   currentModel: ConversationModel | undefined
-  defaultBinding: string | null
+  defaultBinding: import('@aria/contracts').ModelChoice | null
   codex: boolean
   chooseModel: (id?: string) => void
   localChanged: () => void
