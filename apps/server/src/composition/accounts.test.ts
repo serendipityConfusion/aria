@@ -54,6 +54,7 @@ test('预设账号、远端会话与模型隔离，退出和过期撤销，旧�
         payload,
         headers: {
           host: 'aria.example',
+          'x-forwarded-host': 'aria.example',
           'x-aria-client': 'workspace-v1',
           ...(token ? { authorization: 'Bearer ' + token } : {}),
           ...extra,
@@ -67,6 +68,8 @@ test('预设账号、远端会话与模型隔离，退出和过期撤销，旧�
       (await app.inject({ method: 'GET', url: '/api/session', headers: { host: 'aria.example' } })).statusCode,
     ).toBe(403)
     expect((await post('login', { username: 'alice', password: 'wrong' })).statusCode).toBe(401)
+    expect((await post('login', { username: 'alice' })).statusCode).toBe(401)
+    expect((await post('login', { password })).statusCode).toBe(401)
     expect(
       (await post('login', { username: 'alice', password }, undefined, { origin: 'https://aria.example' })).statusCode,
     ).toBe(403)

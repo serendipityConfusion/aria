@@ -129,8 +129,13 @@ export async function modelChoices(client: CodexRpc, native: NativeCodex, cwd: s
       if (level) model.ultraEffort = level
     }
   }
+  const provider = label(config?.model_provider) || 'openai'
+  const wire = config?.model_providers?.[provider]?.wire_api
+  // Never expose the provider settings (headers, credentials or environment).
+  const wireApi = wire === 'responses' ? 'openai-responses' : wire === 'chat' ? 'openai' : undefined
   return {
-    provider: label(config?.model_provider) || 'openai',
+    provider,
+    ...(wireApi && { wireApi }),
     defaultModel: label(config?.model) || available.fallback || '',
     defaultEffort,
     models: available.list,

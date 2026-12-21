@@ -44,23 +44,6 @@ export interface AccessPolicy {
   check(input: AccessCheck): Promise<AccessDecision>
 }
 
-export const IDENTITY = Symbol('access.identity')
-export type Session = { csrf: string; authenticated: boolean; registered: boolean }
-export type Identity = {
-  session(id: string): Session | undefined
-  authenticate(id: string): Pick<Scope, 'userId' | 'assistantId'> | null
-} & (
-  | { mode: 'local' }
-  | {
-      mode: 'passkey'
-      recent(id: string): boolean
-      open(): string
-      options(id: string, code: unknown): Promise<object>
-      verify(id: string, answer: unknown): Promise<string>
-      logout(id: string): void
-    }
-)
-
 import type {
   DeviceChange,
   DeviceStatus,

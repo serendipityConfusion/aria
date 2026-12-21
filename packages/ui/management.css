@@ -17,7 +17,7 @@
   justify-self: start;
   white-space: nowrap;
   font-size: 13px;
-  color: #55554f;
+  color: var(--text);
 }
 .management-identity {
   display: flex;
@@ -33,7 +33,7 @@
 }
 .management-action {
   justify-self: end;
-  color: #55554f;
+  color: var(--text);
 }
 .management-tabs {
   display: grid;
@@ -47,14 +47,14 @@
   min-height: 36px;
   padding: 6px 4px;
   gap: 5px;
-  color: #55554f;
+  color: var(--text);
   font-size: 13px;
   white-space: nowrap;
 }
 .management-tabs button[aria-current='page'] {
-  background: #fffefa;
-  color: #a33d24;
-  box-shadow: 0 1px 3px #302c2615;
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #142c5015;
   font-weight: 600;
 }
 .management-head svg {

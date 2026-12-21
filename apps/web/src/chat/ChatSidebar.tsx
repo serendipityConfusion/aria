@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, Ellipsis, LogOut, MessageCircle, PanelLeft, Plus, Settings2 } from 'lucide-react'
-import type { CodexSummary, ConversationItem, SessionInfo } from '@aria/contracts'
+import { Archive, Ellipsis, MessageCircle, PanelLeft, Plus, Settings2 } from 'lucide-react'
+import type { CodexSummary, ConversationItem } from '@aria/contracts'
 import { AgentButton, working } from '../CodexAgent'
 import { QuickMenu } from '../QuickMenu'
 import { HistoryActions, type HistoryControls } from './HistoryActions'
+import { Appearance } from '../Appearance'
 import { Brand } from '../Brand'
 
 export function ChatSidebar({
@@ -25,8 +26,6 @@ export function ChatSidebar({
   macSettings,
   hasSettings,
   openDevices,
-  authMode,
-  leave,
 }: {
   side: boolean
   close: () => void
@@ -46,8 +45,6 @@ export function ChatSidebar({
   macSettings: ReactNode
   hasSettings: boolean
   openDevices: () => void
-  authMode: SessionInfo['authMode']
-  leave: () => void
 }) {
   const [archived, setArchived] = useState(false)
   if (!side) return null
@@ -145,11 +142,7 @@ export function ChatSidebar({
               <Settings2 />
             </button>
           )}
-          {authMode === 'passkey' && (
-            <button title="退出登录" aria-label="退出登录" onClick={leave}>
-              <LogOut />
-            </button>
-          )}
+          <Appearance />
         </footer>
       </aside>
     </>

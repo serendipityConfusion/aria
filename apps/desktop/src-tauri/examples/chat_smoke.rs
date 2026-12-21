@@ -358,9 +358,9 @@ fn check_local_model(chat: &Webview) {
         expect(chat, "document.querySelector('.model-trigger:enabled')?.innerText.includes('本机 · aria-test-model') && document.querySelector('.composer textarea')?.value===''");
         chat.eval("document.querySelector('.model-trigger').click()").unwrap();
         // The saved low effort belongs to the original model, not aria-test-model.
-        expect(chat, "document.querySelector('.chat-effort:enabled')?.value==='' && document.querySelector('.chat-effort option:checked')?.text==='Default'");
-        chat.eval(" { const effort=document.querySelector('.chat-effort'); effort.value='high'; effort.dispatchEvent(new Event('change',{bubbles:true})) }").unwrap();
-        expect(chat, "document.querySelector('.chat-effort')?.value==='high' && document.querySelector('.chat-effort option:checked')?.text==='high'");
+        expect(chat, r#"document.querySelector('[aria-label="Chat reasoning effort"] input:checked')?.value==='' && document.querySelector('.effort-grid input:checked').parentElement.textContent==='Default'"#);
+        chat.eval("document.querySelector('.effort-grid input[value=high]').click()").unwrap();
+        expect(chat, "document.querySelector('.effort-grid input:checked')?.value==='high'");
         chat.eval("document.querySelector('.apply-model').click()").unwrap();
         expect(chat, "!document.querySelector('.provider-picker')");
         eprintln!("WKWebView 已验证保存默认模型不创建对话，刷新后保留选择，临时强度可调整。");
@@ -785,9 +785,9 @@ fn check_memories(chat: &Webview) {
     chat.eval("fillMemory('.memory-tools input','private note')").unwrap();
     expect(chat, "document.querySelector('.memory-row').innerText.includes('WK_PRIVATE_NOTE')");
     chat.eval("document.querySelector('.memory-actions button').click()").unwrap();
-    expect(chat, "!document.querySelector('.space') && document.querySelector('.memory-badge')?.innerText.includes('2 条') && document.querySelector('.memory-pending')?.innerText.includes('1 项')");
+    expect(chat, "!document.querySelector('.space') && document.querySelector('.memory-badge > button:enabled') && document.querySelector('.memory-pending')?.innerText.includes('1 项')");
     chat.eval("document.querySelector('.memory-badge button').click()").unwrap();
-    expect(chat, "document.querySelector('.memory-sheet:modal')?.innerText.includes('WK_PRIVATE_NOTE')");
+    expect(chat, "document.querySelectorAll('.memory-preview').length===2 && document.querySelector('.memory-sheet:modal')?.innerText.includes('WK_PRIVATE_NOTE')");
     expect(chat, "document.querySelector('.memory-sheet .memory-check input:checked')");
     chat.eval("document.querySelector('.memory-sheet .memory-check input').click()").unwrap();
     expect(chat, "document.querySelector('.memory-badge button').innerText.includes('本次不记')");
@@ -796,26 +796,39 @@ fn check_memories(chat: &Webview) {
     chat.eval("[...document.querySelectorAll('.memory-preview')].find(x=>x.innerText.includes('WK_PRIVATE_NOTE')).querySelector('button').click()").unwrap();
     expect(chat, "document.querySelectorAll('.memory-preview').length===1 && document.querySelector('.memory-sheet').innerText.includes('WK_PERSONAL_PIN')");
     chat.eval("document.querySelector('.memory-sheet header button').click()").unwrap();
-    expect(chat, "!document.querySelector('.memory-sheet') && document.querySelector('.memory-badge')?.innerText.includes('1 条')");
+    expect(chat, "!document.querySelector('.memory-sheet') && document.querySelector('.memory-badge > button:enabled')");
+    check_memory_preview(chat, 1);
     eprintln!("WKWebView 已验证个人记忆分类、待办、检索、引用及本次移除。");
 }
 
+fn check_memory_preview(chat: &Webview, count: usize) {
+    expect(chat, "!document.querySelector('.memory-badge > button').innerText.includes('条')");
+    chat.eval("document.querySelector('.memory-badge > button').click()").unwrap();
+    expect(chat, &format!("document.querySelectorAll('.memory-sheet:modal .memory-preview').length==={count}"));
+    chat.eval("document.querySelector('.memory-sheet header button').click()").unwrap();
+    expect(chat, "!document.querySelector('.memory-sheet')");
+}
+
 fn undo_automatic_memory(chat: &Webview) {
-    expect(chat, "document.querySelector('.memory-references summary')");
+    expect(chat, "document.querySelector('.memory-references summary')?.innerText==='本条使用的个人记忆'");
     chat.eval("document.querySelector('.memory-references summary').click()").unwrap();
     expect(chat, "document.querySelector('.memory-references')?.innerText.includes('WK_PERSONAL_PIN')");
     chat.eval("[...document.querySelectorAll('.memory-references button')].find(b=>b.innerText==='本对话不再使用' && b.parentElement.innerText.includes('WK_PERSONAL_PIN')).click()").unwrap();
-    expect(chat, "document.querySelector('.memory-references')?.innerText.includes('恢复本对话使用') && document.querySelector('.memory-badge')?.innerText.includes('1 条')");
+    expect(chat, "document.querySelector('.memory-references')?.innerText.includes('恢复本对话使用') && document.querySelector('.memory-badge > button:enabled')");
+    check_memory_preview(chat, 1);
     chat.eval("[...document.querySelectorAll('.memory-references button')].find(b=>b.innerText==='恢复本对话使用').click()").unwrap();
-    expect(chat, "document.querySelector('.memory-undo')?.innerText.includes('我习惯先看结论') && document.querySelector('.memory-badge')?.innerText.includes('2 条') && !document.querySelector('article').innerText.includes('<!--aria-')");
+    expect(chat, "document.querySelector('.memory-undo')?.innerText.includes('我习惯先看结论') && document.querySelector('.memory-badge > button:enabled') && !document.querySelector('article').innerText.includes('<!--aria-')");
+    check_memory_preview(chat, 2);
     chat.eval("document.querySelector('.memory-undo button').click()").unwrap();
-    expect(chat, "!document.querySelector('.memory-undo') && document.querySelector('.memory-badge')?.innerText.includes('1 条')");
+    expect(chat, "!document.querySelector('.memory-undo') && document.querySelector('.memory-badge > button:enabled')");
+    check_memory_preview(chat, 1);
     open_memories(chat);
     expect(chat, "document.querySelector('.memory-auto [aria-checked=true]:enabled') && !document.querySelector('.memory-source')");
     chat.eval("document.querySelector('.memory-auto button').click()").unwrap();
     expect(chat, "document.querySelector('.memory-auto [aria-checked=false]:enabled')");
     chat.eval("document.querySelector('[aria-label=返回对话]').click()").unwrap();
-    expect(chat, "!document.querySelector('.space') && document.querySelector('.memory-badge')?.innerText.includes('1 条') && !document.querySelector('.memory-badge').innerText.includes('自动记忆')");
+    expect(chat, "!document.querySelector('.space') && document.querySelector('.memory-badge > button:enabled') && !document.querySelector('.memory-badge').innerText.includes('自动记忆')");
+    check_memory_preview(chat, 1);
     eprintln!("WKWebView 已验证自动保存、撤销、关闭和保留手动引用。");
     for (before, after) in [("true", "false"), ("false", "true")] {
         open_quick_menu(chat, ".sidebar-settings");
@@ -828,7 +841,8 @@ fn undo_automatic_memory(chat: &Webview) {
         chat.eval("document.querySelector('[aria-label=返回对话]').click()").unwrap();
         expect(chat, &format!("!document.querySelector('.space') && Boolean(document.querySelector('.memory-save'))==={after} && Boolean(document.querySelector('.memory-badge'))==={after}"));
     }
-    expect(chat, "document.querySelector('.memory-badge').innerText.includes('1 条') && !document.querySelector('.memory-badge').innerText.includes('自动记忆')");
+    expect(chat, "document.querySelector('.memory-badge > button:enabled') && !document.querySelector('.memory-badge').innerText.includes('自动记忆')");
+    check_memory_preview(chat, 1);
     eprintln!("WKWebView 已验证插件停用、隐藏入口、重启用和手动记忆恢复。");
 }
 
@@ -852,6 +866,18 @@ fn check_saved_reply(chat: &Webview, text: &str) {
     expect(chat, &format!("!document.querySelector('.space') && document.querySelector('.answer')?.innerText.includes('{text}')"));
 }
 
+fn set_appearance(chat: &Webview, theme: &str, simple: bool) {
+    open_quick_menu(chat, ".appearance-trigger");
+    chat.eval(format!(r#"
+        document.querySelector('.theme-grid label:has([data-theme="{theme}"]) input').click();
+        if (document.querySelector('.simple-option input').checked !== {simple})
+            document.querySelector('.simple-option input').click();
+    "#)).unwrap();
+    expect(chat, &format!("document.documentElement.dataset.theme === '{theme}' && document.documentElement.hasAttribute('data-simple') === {simple}"));
+    chat.eval("document.querySelector('.appearance-heading button').click()").unwrap();
+    expect(chat, "!document.querySelector('.quick-menu')");
+}
+
 fn codex_agent(chat: &Webview, port: u16) {
     let switch_source = |source: &str| {
         expect(chat, "document.querySelector('.model-trigger:enabled') && !document.querySelector('.chat-source')");
@@ -869,6 +895,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     expect(chat, r#"document.querySelector('[data-provider="codex:local"]:has([data-model=""]) .set-default:enabled')"#);
     chat.eval(r#"document.querySelector('[data-provider="codex:local"]:has([data-model=""]) .set-default').click()"#).unwrap();
     expect(chat, "!document.querySelector('.provider-picker,.agent-room')");
+    set_appearance(chat, "night", true);
     chat.eval("location.reload()").unwrap();
     let open_account = || {
         chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
@@ -877,6 +904,10 @@ fn codex_agent(chat: &Webview, port: u16) {
     };
     expect(chat, "!document.querySelector('.agent-mode') && document.querySelector('.agent-room .note')?.innerText.includes('可写入临时工作区') && document.querySelector('.controls > .agent-options:enabled') && document.querySelector('.controls > .directory-trigger:enabled')?.innerText.includes('授权目录') && document.querySelector('.sidebar-settings:enabled') && document.querySelectorAll('.prompts.scenarios button').length===3 && !document.querySelector('.agent-new,.conversation-row,.chat-source,.agent-folder,.agent-skills,.plugins-shortcut,.device-window') && document.querySelector('.chat-start .composer').getBoundingClientRect().bottom < innerHeight-50");
     expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra') && !document.querySelector('.codex-row,.agent-resources')");
+    expect(chat, "getComputedStyle(document.documentElement).colorScheme === 'dark' && !document.querySelector('.prompts').getClientRects().length");
+    set_appearance(chat, "glacier", false);
+    expect(chat, "getComputedStyle(document.documentElement).colorScheme === 'light' && document.querySelector('.prompts').getClientRects().length");
+    eprintln!("WKWebView 已验证配色与精简首页在刷新后保留并可恢复默认。");
     expect(chat, r#"(() => {
         const hero=document.querySelector('.chat-start .welcome img')
         const file=document.querySelector('.composer input[type=file]')
@@ -908,7 +939,8 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("fillMemory('.memory-tools input','shared once')").unwrap();
     expect(chat,"document.querySelector('.memory-row')?.innerText.includes('WK_SHARED_ONCE')");
     chat.eval("document.querySelector('.memory-actions button').click()").unwrap();
-    expect(chat,"!document.querySelector('.space') && document.querySelector('.memory-badge')?.innerText.includes('2 条')");
+    expect(chat,"!document.querySelector('.space') && document.querySelector('.memory-badge > button:enabled')");
+    check_memory_preview(chat, 2);
     let open_tools = || {
         open_quick_menu(chat, ".agent-tools");
         expect(chat, "document.querySelector('.quick-menu .agent-skills') && !document.querySelector('.quick-menu .agent-options,.quick-menu .directory-trigger,.quick-menu .agent-directory') && !document.querySelector('.quick-menu select,.agent-override') && !document.querySelector('.quick-menu').innerText.includes('仅本条')");
@@ -969,7 +1001,8 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
     expect(chat,"document.querySelector('.agent-room .answer')?.innerText.includes('日常问答完成') && document.querySelector('.agent-tools:enabled') && document.querySelectorAll('.codex-row').length===1");
     expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra')");
-    expect(chat, "document.querySelector('.memory-badge')?.innerText.includes('1 条') && !document.querySelector('.user').innerText.includes('WK_')");
+    expect(chat, "document.querySelector('.memory-badge > button:enabled') && !document.querySelector('.user').innerText.includes('WK_')");
+    check_memory_preview(chat, 1);
     check_saved_reply(chat, "日常问答完成");
     open_quick_menu(chat, ".agent-details");
     expect(chat, "document.querySelector('.quick-menu')?.innerText.includes('请求档位为 xhigh')");
@@ -1202,7 +1235,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     }"#.replace("PORT", &port.to_string())).unwrap();
     expect(chat, "window.gatewaySaved");
     chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
-    expect(chat, r#"document.querySelector('[data-provider^="gateway:local:"] [data-model]')?.innerText.includes('WK Gateway')"#);
+    expect(chat, r#"document.querySelector('[data-provider^="gateway:local:"] [data-model]')?.getAttribute('aria-label').includes('WK Gateway')"#);
     chat.eval(r#"document.querySelector('[data-provider^="gateway:local:"] [data-model]').click()"#).unwrap();
     expect(chat, "document.querySelector('.picker-impact')?.innerText.includes('/custom/v1/responses') && !document.querySelector('.provider-picker').innerText.includes('wk-test-only')");
     expect(chat, r#"document.querySelector('.effort-grid input:checked')?.parentElement.textContent==='Default · ultra' && document.querySelector('#codex-effort-hint')?.innerText.includes('请求档位为 xhigh')"#);
@@ -1351,6 +1384,7 @@ fn standalone(app: &AppHandle, port: u16) {
         }
         return codex_agent(&chat, port);
     }
+    expect(&chat, "document.querySelector('.welcome')?.innerText.includes('本机无需登录') && !document.querySelector('input[name=username],input[name=origin],input[type=password]')");
     expect(&chat,"document.querySelector('.model-trigger')?.innerText.includes('选择模型') && !document.body.innerText.includes('演示') && !document.body.innerText.includes('Web 推理')");
     chat.eval(r#"{
         const input=document.querySelector('.composer textarea')
@@ -1491,7 +1525,7 @@ fn standalone(app: &AppHandle, port: u16) {
     windows::show_workspace(app.clone()).unwrap();
     expect(
         &chat,
-        "document.querySelector('.account-settings input[type=url]')",
+        "document.querySelector('.account-settings input[name=origin]:required') && document.querySelector('.account-settings input[name=username]:required') && document.querySelector('.account-settings input[type=password]:required') && document.querySelector('.account-settings .primary:disabled')",
     );
     chat.eval(format!(r#"{{
       const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set

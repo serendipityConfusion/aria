@@ -140,7 +140,7 @@ impl Local {
         let scheme = if url.scheme() == "wss" {
             "https"
         } else {
-            // The local web server and passkey origin both require localhost.
+            // The local web server accepts the localhost hostname only.
             url.set_host(Some("localhost")).map_err(|_| INVALID)?;
             "http"
         };

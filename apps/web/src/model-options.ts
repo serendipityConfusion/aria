@@ -8,6 +8,7 @@ import type {
   ProviderDescriptor,
 } from '@aria/contracts'
 import { codexGatewayEfforts, effortsFor } from '@aria/contracts/reasoning'
+import { describeProtocol } from './provider-protocol'
 import { remote } from './api'
 import { localProblem } from './local-model'
 import { modelBindings, type LocalDraft } from './model-drafts'
@@ -19,6 +20,8 @@ export function serverBinding(entry: Pick<Profile, 'id' | 'modelRouteId'>) {
 export type Option = ModelChoice & {
   providerName: string
   provider: ProviderDescriptor
+  protocol: ReturnType<typeof describeProtocol>
+  source: string
   label: string
   efforts: string[]
   saved: string
@@ -51,11 +54,14 @@ export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[]
         ...(reasoningEffort && { defaultEffort: reasoningEffort }),
       })),
     }
+    const protocol = describeProtocol(provider)
     for (const { model, binding, reasoningEffort } of models) {
       rows.push({
         providerId,
         providerName,
         provider,
+        protocol,
+        source: providerId,
         model,
         ...(binding && { binding }),
         label: direct.id === null ? '跟随助手默认' : model,
@@ -116,10 +122,13 @@ export function codexOptions(profile: CodexProfile, data: CodexModels): Option[]
     defaultEffort: primary?.defaultEffort ?? '',
     ultraEffort: primary?.ultraEffort,
   }
+  const protocol = describeProtocol(native, data)
   const options: Option[] = [follow, ...data.models].map((m) => ({
     providerId,
     providerName,
     provider: native,
+    protocol,
+    source: providerId,
     model: m.id,
     label: m.label,
     efforts: m.efforts,
@@ -144,6 +153,9 @@ export function codexOptions(profile: CodexProfile, data: CodexModels): Option[]
       providerId: id,
       providerName: name,
       provider,
+      protocol: describeProtocol(provider),
+      // A gateway binding identifies one model. Only group its display rows.
+      source: JSON.stringify([profile, gateway.name, gateway.baseUrl, gateway.format]),
       model: gateway.model,
       binding: gateway.id,
       gateway,

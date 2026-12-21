@@ -18,9 +18,9 @@
   gap: 5px;
 }
 .conversation-tabs button[aria-selected='true'] {
-  background: white;
-  color: #312e28;
-  box-shadow: 0 1px 4px #382a1c18;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #142c5018;
   font-weight: 550;
 }
 .conversation-tabs span {
@@ -79,7 +79,7 @@
 }
 .tool-group summary strong {
   font-weight: 500;
-  color: #4a4943;
+  color: var(--text);
   max-width: 52%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -111,7 +111,7 @@
 }
 .tool-group[data-tone='done'] > summary svg:first-child,
 .tool-row small[data-state='succeeded'] {
-  color: #427961;
+  color: var(--success);
 }
 .tool-group:is([data-tone='error'], [data-tone='wait']) > summary :is(strong, svg:first-child),
 .tool-row
@@ -122,7 +122,11 @@
     [data-state='denied'],
     [data-state='interrupted']
   ) {
-  color: var(--accent);
+  color: var(--warning);
+}
+.tool-group[data-tone='error'] > summary :is(strong, svg:first-child),
+.tool-row small:is([data-state='failed'], [data-state='denied']) {
+  color: var(--danger);
 }
 .tool-steps {
   margin: 4px 0 10px 13px;
@@ -163,10 +167,10 @@
   background: var(--soft);
 }
 .tool-output .added {
-  color: #276746;
+  color: var(--success);
 }
 .tool-output .removed {
-  color: #a63625;
+  color: var(--danger);
 }
 @container (max-width:540px) {
   .conversation-tabs button[role='tab'] {

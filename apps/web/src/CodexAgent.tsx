@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   ShieldCheck,
@@ -12,7 +12,6 @@ import {
   FolderOpen,
   FolderCheck,
   LoaderCircle,
-  Menu,
   MessageCircle,
   Ellipsis,
   Plus,
@@ -295,8 +294,7 @@ export function CodexAgent({
   openPersonal,
   plugins,
   id,
-  side,
-  showSide,
+  navigation,
   manageDevices,
   select,
   profile,
@@ -312,9 +310,8 @@ export function CodexAgent({
   initialSettings: CodexSettings | undefined
   checkDefault: () => void
   id: string
-  side: boolean
+  navigation: ReactNode
   controls: HistoryControls
-  showSide: () => void
   personal: Personal
   openPersonal: () => void
   plugins: FilePlugins
@@ -631,11 +628,7 @@ export function CodexAgent({
     <>
       <section className={'room agent-room' + (blank && !project ? ' chat-start' : '')}>
         <header>
-          {!side && (
-            <button aria-label="展开侧栏" onClick={showSide}>
-              <Menu />
-            </button>
-          )}
+          {navigation}
           {!fresh && snapshot && (
             <>
               <span className="title" title={snapshot.title}>

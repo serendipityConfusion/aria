@@ -1,7 +1,3 @@
-import type {
-  PublicKeyCredentialRequestOptionsJSON,
-  PublicKeyCredentialCreationOptionsJSON,
-} from '@simplewebauthn/browser'
 import type { WorkspaceStatus, Workspace, SessionInfo } from '@aria/contracts'
 
 type Host = {
@@ -109,9 +105,8 @@ const messages: Record<string, string> = {
   DEVICE_OFFLINE: '电脑尚未同步策略，请等待连接后重试。',
   PERMISSIONS_DISABLED: '助手级授权已关闭，原申请已失效。',
   AUDIT_FAILED: '审计记录保存失败，已阻止本次操作。',
-  AUTH_EXPIRED: '请退出后重新验证通行密钥，再修改设置。',
   ALREADY_PAIRED: '已配对一台电脑，请先撤销原设备。',
-  AUTH_FAILED: '验证未通过，请核对绑定码或通行密钥。',
+  AUTH_FAILED: '验证未通过，请检查连接配置。',
   FORBIDDEN: '请求校验未通过，请刷新页面后重试。',
   LOCAL_CSRF_STALE: '服务已重启，请刷新页面并确认模型配置后重试。',
   RATE_LIMITED: '尝试次数过多，请稍后再试。',
@@ -214,29 +209,18 @@ async function request(
         return request(url, method, body, false, modelRouteId, fileVersion)
       }
     }
-    if (response.status === 401 && !url.startsWith('auth/')) window.dispatchEvent(new Event('signed-out'))
     throw new ApiError(error.code ?? 'REQUEST_ERROR')
   }
   return response
 }
 
-export async function session(action: 'session' | 'logout' | 'auth/verify' = 'session', body?: unknown) {
-  const result = await api<SessionInfo>(action, body)
-  current = result
-  return result
+export async function session() {
+  current = await api<SessionInfo>('session')
+  return current
 }
 
-export async function login(registered: boolean, code: string) {
-  const { startAuthentication, startRegistration } = await import('@simplewebauthn/browser')
-  const answer = registered
-    ? await startAuthentication({ optionsJSON: await api<PublicKeyCredentialRequestOptionsJSON>('auth/options', {}) })
-    : await startRegistration({
-        optionsJSON: await api<PublicKeyCredentialCreationOptionsJSON>('auth/options', { code }),
-      })
-  return session('auth/verify', answer)
-}
 export function message(error: unknown) {
-  if (error instanceof DOMException) return '验证已取消或设备不支持通行密钥，请重试。'
+  if (error instanceof DOMException) return '操作已取消或当前设备不支持，请重试。'
   return error instanceof Error && error.message !== 'Failed to fetch'
     ? error.message
     : '服务暂时无法连接，请稍后重试。'

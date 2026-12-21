@@ -35,346 +35,296 @@ test('端口已占用时说明如何停止旧服务，且不初始化数据目�
   }
 })
 
-for (const passkey of [false, true]) {
-  test(
-    (passkey ? '通行密钥' : '默认免登录') + ' → 邮件润色追问 → 刷新续接 → 重启回放 → 通用问答',
-    async ({ page, context }) => {
-      const dir = await mkdtemp(join(tmpdir(), 'aria-e2e-'))
-      const socket = createServer()
-      socket.listen(0, '127.0.0.1')
-      await once(socket, 'listening')
-      const address = socket.address()
-      if (!address || typeof address === 'string') throw Error('NO_PORT')
-      const port = String(address.port)
-      await new Promise<void>((r) => socket.close(() => r()))
-      const origin = 'http://localhost:' + port
-      const boot = (usePasskey = passkey, overrides: Record<string, string> = {}) =>
-        spawn(process.execPath, ['apps/server/dist/main.js'], {
-          env: {
-            ...(usePasskey ? { ARIA_AUTH_MODE: 'passkey' } : {}),
-            PATH: process.env.PATH,
-            ARIA_MODEL_MODE: 'demo',
-            ARIA_PLUGINS: 'writing,clock,weather',
-            ARIA_COMPACT_KEEP_RECENT_TURNS: '1',
-            ARIA_PORT: port,
-            ARIA_DATA_DIR: dir,
-            ...overrides,
-          },
-          stdio: ['ignore', 'pipe', 'inherit'],
-        })
-      let proc = boot()
-      async function ready() {
-        let code = ''
-        for await (const line of createInterface({ input: proc.stdout })) {
-          if (line.startsWith('ARIA_SETUP ')) code = line.slice(11)
-          if (line.startsWith('ARIA_READY ')) return code
+test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 → 通用问答', async ({ page, context }) => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-e2e-'))
+  const socket = createServer()
+  socket.listen(0, '127.0.0.1')
+  await once(socket, 'listening')
+  const address = socket.address()
+  if (!address || typeof address === 'string') throw Error('NO_PORT')
+  const port = String(address.port)
+  await new Promise<void>((r) => socket.close(() => r()))
+  const origin = 'http://localhost:' + port
+  const boot = (overrides: Record<string, string> = {}) =>
+    spawn(process.execPath, ['apps/server/dist/main.js'], {
+      env: {
+        PATH: process.env.PATH,
+        ARIA_MODEL_MODE: 'demo',
+        ARIA_PLUGINS: 'writing,clock,weather',
+        ARIA_COMPACT_KEEP_RECENT_TURNS: '1',
+        ARIA_PORT: port,
+        ARIA_DATA_DIR: dir,
+        ...overrides,
+      },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+  let proc = boot()
+  async function ready() {
+    for await (const line of createInterface({ input: proc.stdout })) {
+      expect(line).not.toMatch(/^ARIA_SETUP /)
+      if (line.startsWith('ARIA_READY ')) return
+    }
+    throw Error('server failed before becoming ready')
+  }
+  async function stop() {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const done = once(proc, 'exit')
+      proc.kill('SIGTERM')
+      await done
+    }
+  }
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  try {
+    await ready()
+    const api = context.request
+    await page.goto(origin)
+    const box = page.getByRole('textbox', { name: '发送消息' })
+    await expect(box).toBeVisible()
+    await expect(page.getByLabel('初始绑定码')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0)
+    await expect(page.locator('input[name=username], input[type=password], input[name=origin]')).toHaveCount(0)
+    const send = async (text: string) => {
+      await box.fill(text)
+      await box.press('Enter')
+    }
+    await send('帮我润色邮件')
+    await expect(page.getByText(/请把邮件原文发给我/)).toBeVisible()
+    const first = page.url()
+    const id = new URL(first).searchParams.get('chat')
+    expect(id).toBeTruthy()
+    const url = origin + '/api/conversations/' + id
+    const before = await (await api.get(url)).json()
+    expect(before.task.status).toBe('waiting_input')
+    await page.reload()
+    await expect(page.getByText(/请把邮件原文发给我/)).toBeVisible()
+    await send('明天把报表发给我。')
+    await expect(page.getByText(/烦请您明天把报表/)).toBeVisible()
+    const after = await (await api.get(url)).json()
+    expect(after.task.taskId).toBe(before.task.taskId)
+    expect(after.task.status).toBe('completed')
+    expect(after.messages).toHaveLength(4)
+    const cursor = after.lastEventSeq
+    const replay = await page.evaluate(
+      async ({ url, start, end }) => {
+        const stream = await fetch(url + '/events?after=0', { headers: { 'Last-Event-ID': String(start) } })
+        const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
+        let history = ''
+        while (!history.includes('id: ' + end + '\n')) {
+          const { value, done } = await reader.read()
+          if (done) break
+          history += value
         }
-        throw Error('server failed before becoming ready')
-      }
-      async function stop() {
-        if (proc.exitCode === null && proc.signalCode === null) {
-          const done = once(proc, 'exit')
-          proc.kill('SIGTERM')
-          await done
-        }
-      }
-      const errors: string[] = []
-      page.on('pageerror', (e) => errors.push(e.message))
-      try {
-        const code = await ready()
-        const api = context.request
-        if (passkey) {
-          expect(code).toBeTruthy()
-          const cdp = await context.newCDPSession(page)
-          await cdp.send('WebAuthn.enable')
-          await cdp.send('WebAuthn.addVirtualAuthenticator', {
-            options: {
-              protocol: 'ctap2',
-              transport: 'internal',
-              hasResidentKey: true,
-              hasUserVerification: true,
-              isUserVerified: true,
-              automaticPresenceSimulation: true,
-            },
-          })
-          expect((await api.get(origin + '/api/conversations')).status()).toBe(401)
-          await page.goto(origin)
-          await page.getByLabel('初始绑定码').fill(code)
-          await page.getByRole('button', { name: '创建通行密钥' }).click()
-        } else {
-          expect(code).toBe('')
-          await page.goto(origin)
-        }
-        const box = page.getByRole('textbox', { name: '发送消息' })
-        await expect(box).toBeVisible()
-        if (!passkey) {
-          await expect(page.getByLabel('初始绑定码')).toHaveCount(0)
-          await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0)
-        }
-        const send = async (text: string) => {
-          await box.fill(text)
-          await box.press('Enter')
-        }
-        await send('帮我润色邮件')
-        await expect(page.getByText(/请把邮件原文发给我/)).toBeVisible()
-        const first = page.url()
-        const id = new URL(first).searchParams.get('chat')
-        expect(id).toBeTruthy()
-        const url = origin + '/api/conversations/' + id
-        const before = await (await api.get(url)).json()
-        expect(before.task.status).toBe('waiting_input')
-        await page.reload()
-        await expect(page.getByText(/请把邮件原文发给我/)).toBeVisible()
-        await send('明天把报表发给我。')
-        await expect(page.getByText(/烦请您明天把报表/)).toBeVisible()
-        const after = await (await api.get(url)).json()
-        expect(after.task.taskId).toBe(before.task.taskId)
-        expect(after.task.status).toBe('completed')
-        expect(after.messages).toHaveLength(4)
-        const cursor = after.lastEventSeq
-        const replay = await page.evaluate(
-          async ({ url, start, end }) => {
-            const stream = await fetch(url + '/events?after=0', { headers: { 'Last-Event-ID': String(start) } })
-            const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader()
-            let history = ''
-            while (!history.includes('id: ' + end + '\n')) {
-              const { value, done } = await reader.read()
-              if (done) break
-              history += value
-            }
-            await reader.cancel()
-            return [...history.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]))
-          },
-          { url, start: before.lastEventSeq, end: cursor },
-        )
-        expect(replay).toEqual(
-          after.events.filter((e: { seq: number }) => e.seq > before.lastEventSeq).map((e: { seq: number }) => e.seq),
-        )
-        if (passkey) {
-          await page.getByRole('button', { name: '退出登录' }).click()
-          await expect(page.getByRole('button', { name: '使用通行密钥登录' })).toBeVisible()
-          expect((await api.get(url)).status()).toBe(401)
-        }
-        if (passkey) await page.goto('about:blank')
-        await stop()
-        if (passkey) {
-          // 使用已绑定的数据库临时关闭验证，再恢复后应仍可用原通行密钥登录。
-          proc = boot(false)
-          expect(await ready()).toBe('')
-          await page.goto(first)
-          await expect(page.getByText(/烦请您明天把报表/)).toBeVisible()
-          await expect(page.getByRole('button', { name: '退出登录' })).toHaveCount(0)
-          await page.goto('about:blank')
-          await stop()
-        }
-        proc = boot()
-        expect(await ready()).toBe('')
-        if (passkey) expect((await api.get(url)).status()).toBe(401)
-        if (passkey) {
-          await page.goto(first)
-          await page.getByRole('button', { name: '使用通行密钥登录' }).click()
-        }
-        await expect(page.getByText(/烦请您明天把报表/)).toBeVisible()
-        expect((await (await api.get(url)).json()).lastEventSeq).toBe(cursor)
-        await page.setViewportSize({ width: 390, height: 844 })
-        await send('为什么天空是蓝色的？')
-        await expect(page.getByText(/瑞利散射/)).toBeVisible()
-        await expect(page.locator('article')).not.toContainText('未匹配技能')
-        const traceTab = page.getByRole('tab', { name: '调用链路' })
-        const trace = page.getByRole('tabpanel', { name: '调用链路' })
-        await expect(page.locator('.tool-group')).toHaveCount(0)
-        await traceTab.click()
-        await trace.getByRole('button', { name: '步骤', exact: true }).click()
-        await expect(page.getByText('未匹配技能', { exact: false }).first()).toBeVisible()
-        await page.keyboard.press('Escape')
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-        const result = await (await api.get(url)).json()
-        expect(result.messages).toHaveLength(6)
-        expect(result.task.mode).toBe('general')
-        expect(result.task.taskId).not.toBe(before.task.taskId)
-        await send('伦敦现在几点')
-        await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
-        await expect(page.locator('article .tool-details, article .progress')).toHaveCount(0)
-        await traceTab.click()
-        await trace.getByRole('button', { name: '步骤', exact: true }).click()
-        await trace.locator('.trace-row').filter({ hasText: '世界时钟 · 读取成功' }).click()
-        await expect(page.getByText(/clock.now · 服务端 · 第 1 次/)).toBeVisible()
-        await page.keyboard.press('Escape')
-        await page.getByRole('button', { name: '展开侧栏' }).click()
-        await page.getByRole('button', { name: '本机管理' }).click()
-        const dialog = page.getByRole('dialog')
-        const space = page.getByRole('main', { name: '提供方管理' })
-        await expect(space.getByRole('button', { name: '本机模型' })).toBeVisible()
-        await expect(space.getByRole('button', { name: /调用明细/ })).toHaveCount(0)
-        await space.getByRole('button', { name: '返回对话' }).click()
-        await page.getByRole('button', { name: '展开侧栏' }).click()
-        await page.getByRole('button', { name: '插件管理' }).click()
-        await expect(
-          page
-            .getByRole('region', { name: '插件管理' })
-            .getByText(/未绑定/)
-            .first(),
-        ).toBeVisible()
-        await page.keyboard.press('Escape')
-        await traceTab.click()
-        await expect(trace).toContainText('帮我润色邮件')
-        const backToList = trace.getByRole('button', { name: '返回列表' })
-        await backToList.click()
-        await trace.getByRole('button', { name: '工具', exact: true }).click()
-        await expect(trace.getByText('读取成功', { exact: true }).filter({ visible: true })).toBeVisible()
-        const auditDetails = trace.getByRole('button', { name: /调用明细/ })
-        await expect(auditDetails).toHaveCount(1)
-        await auditDetails.click()
-        await expect(trace.getByRole('region', { name: 'clock.now 调用明细' })).toContainText('Europe/London')
-        expect(await trace.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-        await page.keyboard.press('Escape')
-        await page.getByRole('button', { name: '压缩上下文' }).click()
-        await expect(page.getByText(/已压缩历史对话/)).toBeVisible()
-        await traceTab.click()
-        await backToList.click()
-        await trace.getByRole('button', { name: '模型', exact: true }).click()
-        await expect(trace).toContainText('压缩模型')
-        await trace.getByRole('button', { name: '压缩', exact: true }).click()
-        await expect(trace).toContainText('已压缩上下文')
-        await page.reload()
-        await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
-        const details = page.getByRole('button', { name: /调用明细/ })
-        await expect(details).toHaveCount(0)
-        await traceTab.click()
-        await trace.getByRole('button', { name: '工具', exact: true }).click()
-        await expect(details).toBeVisible()
-        await details.click()
-        const panel = page.getByRole('region', { name: 'clock.now 调用明细' })
-        await expect(panel).toContainText('"city": "伦敦"')
-        await expect(panel).toContainText('"zone": "Europe/London"')
-        await expect(panel).toContainText('第 1 次')
-        await expect(panel).toContainText('调用编号')
-        expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-        await trace.getByRole('button', { name: '返回列表' }).click()
-        await expect(panel).toHaveCount(0)
-        await expect(details).toBeFocused()
-        await page.keyboard.press('Escape')
-        expect((await (await api.get(url + '/audit')).json()).map((a: { event: string }) => a.event)).toEqual([
-          'tool.allowed',
-          'tool.dispatched',
-          'tool.succeeded',
-        ])
-        await send('伦敦天气')
-        await expect(page.getByText(/工具未绑定/)).toBeVisible()
-        await expect(page.locator('article')).not.toContainText('weather.query')
-        await traceTab.click()
-        await trace.getByRole('button', { name: '工具', exact: true }).click()
-        await expect(trace.locator('.trace-row').filter({ hasText: 'weather.query' })).toContainText('未派发')
-        await page.keyboard.press('Escape')
-        await expect(page.getByRole('button', { name: '重试当前步骤' })).toBeVisible()
-        await page.getByRole('button', { name: '结束任务' }).click()
-        await expect(page.getByRole('button', { name: '重试当前步骤' })).toHaveCount(0)
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-        if (!passkey) {
-          const count = (await (await api.get(url)).json()).messages.length
-          await stop()
-          proc = boot(false, { ARIA_PLUGINS: 'weather', ARIA_TOOL_BINDINGS: 'weather.query' })
-          await ready()
-          await send('这条消息不能由旧页面自动重发')
-          await expect(page.getByRole('alert')).toContainText('请刷新页面')
-          expect((await (await api.get(url)).json()).messages).toHaveLength(count)
-          await page.reload()
-          await box.fill('/')
-          await expect(page.getByRole('button', { name: /指定实时天气/ })).toBeVisible()
-          await expect(page.getByRole('button', { name: /指定邮件润色|指定世界时钟/ })).toHaveCount(0)
-          await expect(page.getByText(/天气查询会向 Open-Meteo 发送城市坐标/)).toBeVisible()
-        }
-        await page.getByRole('button', { name: '展开侧栏' }).click()
-        const menu = page.getByRole('button', { name: '对话操作 帮我润色邮件' })
-        const remove = dialog.getByRole('button', { name: '删除对话' })
-        await page.getByRole('button', { name: '帮我润色邮件', exact: true }).focus()
-        await page.keyboard.press('Tab')
-        await expect(menu).toBeFocused()
-        await expect(menu).toHaveCSS('opacity', '1')
-        await menu.press('Enter')
-        await remove.click()
-        await expect(dialog).toContainText('帮我润色邮件')
-        await dialog.getByRole('button', { name: '取消' }).click()
-        await expect(menu).toBeVisible()
-        expect((await api.get(url)).status()).toBe(200)
-        await page.getByRole('button', { name: '新对话' }).click()
-        await send('为什么天空是蓝色的？')
-        await expect(page.getByText(/瑞利散射/)).toBeVisible()
-        const current = page.url()
-        await page.setViewportSize({ width: 1200, height: 850 })
-        await page.getByRole('button', { name: '展开侧栏' }).click()
-        const secondTab = await context.newPage()
-        await secondTab.goto(first)
-        await expect(secondTab.getByText(/伦敦当地时间为/)).toBeVisible()
-        await secondTab.getByRole('tab', { name: '调用链路' }).click()
-        await expect(secondTab.getByRole('tabpanel', { name: '调用链路' })).toContainText('weather.query')
-        await expect(secondTab.getByRole('tabpanel', { name: '调用链路' })).toContainText('未派发')
-        await page.getByRole('button', { name: '帮我润色邮件', exact: true }).hover()
-        await expect(menu).toHaveCSS('opacity', '1')
-        await menu.click()
-        await dialog.getByRole('button', { name: '归档对话' }).click()
-        await expect(menu).toHaveCount(0)
-        await expect(page).toHaveURL(current)
-        await page.getByRole('button', { name: /已归档/ }).click()
-        await page.getByRole('button', { name: '帮我润色邮件', exact: true }).hover()
-        await menu.click()
-        await dialog.getByRole('button', { name: '重命名' }).click()
-        const name = dialog.getByRole('textbox', { name: '对话名称' })
-        await name.fill('   ')
-        await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled()
-        await name.fill('  邮件存档  ')
-        await name.press('Enter')
-        await expect(secondTab.locator('.room header .title')).toHaveText('邮件存档')
-        await page.reload()
-        await expect(page.getByRole('button', { name: '邮件存档', exact: true })).toHaveCount(0)
-        await page.getByRole('button', { name: /已归档/ }).click()
-        const archived = page.getByRole('button', { name: '邮件存档', exact: true })
-        const renamedMenu = page.getByRole('button', { name: '对话操作 邮件存档' })
-        await box.fill('尚未发送的草稿')
-        await archived.click({ button: 'right', position: { x: 32, y: 16 } })
-        await expect(dialog).toBeInViewport({ ratio: 1 })
-        const rowRect = await archived.boundingBox()
-        const menuRect = await dialog.boundingBox()
-        expect(Math.abs(menuRect!.x - rowRect!.x - 32)).toBeLessThan(2)
-        await remove.click()
-        await expect(dialog).toContainText('邮件存档')
-        await page.keyboard.press('Escape')
-        await expect(archived).toBeVisible()
-        await expect(page).toHaveURL(current)
-        await expect(box).toHaveValue('尚未发送的草稿')
-        await archived.hover()
-        await renamedMenu.click()
-        await dialog.getByRole('button', { name: '取消归档' }).click()
-        await expect(archived).toHaveCount(0)
-        await page.getByRole('button', { name: '最近对话' }).click()
-        await archived.click({ button: 'right' })
-        await remove.click()
-        await dialog.getByRole('button', { name: '确认删除' }).click()
-        await expect(archived).toHaveCount(0)
-        await expect(box).toHaveValue('尚未发送的草稿')
-        await expect(page).toHaveURL(current)
-        await expect(page.getByText(/瑞利散射/)).toBeVisible()
-        await expect(secondTab).toHaveURL(origin + '/', { timeout: 10000 })
-        await expect(secondTab.getByRole('tabpanel', { name: '调用链路' })).toHaveCount(0)
-        await expect(secondTab.getByText(/伦敦当地时间为/)).toHaveCount(0)
-        await secondTab.close()
-        expect((await api.get(url)).status()).toBe(404)
-        await page.getByRole('button', { name: /^为什么天空/ }).hover()
-        await page.getByRole('button', { name: /对话操作 为什么天空/ }).click()
-        await remove.click()
-        await dialog.getByRole('button', { name: '确认删除' }).click()
-        await expect(page).toHaveURL(origin + '/')
-        await expect(page.getByText('今天想聊点什么？')).toBeVisible()
-        await page.reload()
-        await expect(page.getByText('对话会保存在这里')).toBeVisible()
-        expect(errors).toEqual([])
-      } finally {
-        await stop()
-        await rm(dir, { recursive: true, force: true })
-      }
-    },
-  )
-}
+        await reader.cancel()
+        return [...history.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]))
+      },
+      { url, start: before.lastEventSeq, end: cursor },
+    )
+    expect(replay).toEqual(
+      after.events.filter((e: { seq: number }) => e.seq > before.lastEventSeq).map((e: { seq: number }) => e.seq),
+    )
+    await stop()
+    // 旧配置升级后也直接打开原工作区，旧标签页能续用新的 CSRF 令牌。
+    proc = boot({ ARIA_AUTH_MODE: 'passkey' })
+    await ready()
+    expect((await (await api.get(origin + '/api/session')).json()).authMode).toBe('local')
+    await expect(page.getByText(/烦请您明天把报表/)).toBeVisible()
+    expect((await (await api.get(url)).json()).lastEventSeq).toBe(cursor)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await send('为什么天空是蓝色的？')
+    await expect(page.getByText(/瑞利散射/)).toBeVisible()
+    await expect(page.locator('article')).not.toContainText('未匹配技能')
+    const traceTab = page.getByRole('tab', { name: '调用链路' })
+    const trace = page.getByRole('tabpanel', { name: '调用链路' })
+    await expect(page.locator('.tool-group')).toHaveCount(0)
+    await traceTab.click()
+    await trace.getByRole('button', { name: '步骤', exact: true }).click()
+    await expect(page.getByText('未匹配技能', { exact: false }).first()).toBeVisible()
+    await page.keyboard.press('Escape')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    const result = await (await api.get(url)).json()
+    expect(result.messages).toHaveLength(6)
+    expect(result.task.mode).toBe('general')
+    expect(result.task.taskId).not.toBe(before.task.taskId)
+    await send('伦敦现在几点')
+    await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
+    await expect(page.locator('article .tool-details, article .progress')).toHaveCount(0)
+    await traceTab.click()
+    await trace.getByRole('button', { name: '步骤', exact: true }).click()
+    await trace.locator('.trace-row').filter({ hasText: '世界时钟 · 读取成功' }).click()
+    await expect(page.getByText(/clock.now · 服务端 · 第 1 次/)).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '展开侧栏' }).click()
+    await page.getByRole('button', { name: '本机管理' }).click()
+    const dialog = page.getByRole('dialog')
+    const space = page.getByRole('main', { name: '提供方管理' })
+    await expect(space.getByRole('button', { name: '本机模型' })).toBeVisible()
+    await expect(space.getByRole('button', { name: /调用明细/ })).toHaveCount(0)
+    await space.getByRole('button', { name: '返回对话' }).click()
+    await page.getByRole('button', { name: '展开侧栏' }).click()
+    await page.getByRole('button', { name: '插件管理' }).click()
+    await expect(
+      page
+        .getByRole('region', { name: '插件管理' })
+        .getByText(/未绑定/)
+        .first(),
+    ).toBeVisible()
+    await page.keyboard.press('Escape')
+    await traceTab.click()
+    await expect(trace).toContainText('帮我润色邮件')
+    const backToList = trace.getByRole('button', { name: '返回列表' })
+    await backToList.click()
+    await trace.getByRole('button', { name: '工具', exact: true }).click()
+    await expect(trace.getByText('读取成功', { exact: true }).filter({ visible: true })).toBeVisible()
+    const auditDetails = trace.getByRole('button', { name: /调用明细/ })
+    await expect(auditDetails).toHaveCount(1)
+    await auditDetails.click()
+    await expect(trace.getByRole('region', { name: 'clock.now 调用明细' })).toContainText('Europe/London')
+    expect(await trace.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '压缩上下文' }).click()
+    await expect(page.getByText(/已压缩历史对话/)).toBeVisible()
+    await traceTab.click()
+    await backToList.click()
+    await trace.getByRole('button', { name: '模型', exact: true }).click()
+    await expect(trace).toContainText('压缩模型')
+    await trace.getByRole('button', { name: '压缩', exact: true }).click()
+    await expect(trace).toContainText('已压缩上下文')
+    await page.reload()
+    await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
+    const details = page.getByRole('button', { name: /调用明细/ })
+    await expect(details).toHaveCount(0)
+    await traceTab.click()
+    await trace.getByRole('button', { name: '工具', exact: true }).click()
+    await expect(details).toBeVisible()
+    await details.click()
+    const panel = page.getByRole('region', { name: 'clock.now 调用明细' })
+    await expect(panel).toContainText('"city": "伦敦"')
+    await expect(panel).toContainText('"zone": "Europe/London"')
+    await expect(panel).toContainText('第 1 次')
+    await expect(panel).toContainText('调用编号')
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await trace.getByRole('button', { name: '返回列表' }).click()
+    await expect(panel).toHaveCount(0)
+    await expect(details).toBeFocused()
+    await page.keyboard.press('Escape')
+    expect((await (await api.get(url + '/audit')).json()).map((a: { event: string }) => a.event)).toEqual([
+      'tool.allowed',
+      'tool.dispatched',
+      'tool.succeeded',
+    ])
+    await send('伦敦天气')
+    await expect(page.getByText(/工具未绑定/)).toBeVisible()
+    await expect(page.locator('article')).not.toContainText('weather.query')
+    await traceTab.click()
+    await trace.getByRole('button', { name: '工具', exact: true }).click()
+    await expect(trace.locator('.trace-row').filter({ hasText: 'weather.query' })).toContainText('未派发')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: '重试当前步骤' })).toBeVisible()
+    await page.getByRole('button', { name: '结束任务' }).click()
+    await expect(page.getByRole('button', { name: '重试当前步骤' })).toHaveCount(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    const count = (await (await api.get(url)).json()).messages.length
+    await stop()
+    proc = boot({ ARIA_PLUGINS: 'weather', ARIA_TOOL_BINDINGS: 'weather.query' })
+    await ready()
+    await send('这条消息不能由旧页面自动重发')
+    await expect(page.getByRole('alert')).toContainText('请刷新页面')
+    expect((await (await api.get(url)).json()).messages).toHaveLength(count)
+    await page.reload()
+    await box.fill('/')
+    await expect(page.getByRole('button', { name: /指定实时天气/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /指定邮件润色|指定世界时钟/ })).toHaveCount(0)
+    await expect(page.getByText(/天气查询会向 Open-Meteo 发送城市坐标/)).toBeVisible()
+    await page.getByRole('button', { name: '展开侧栏' }).click()
+    const menu = page.getByRole('button', { name: '对话操作 帮我润色邮件' })
+    const remove = dialog.getByRole('button', { name: '删除对话' })
+    await page.getByRole('button', { name: '帮我润色邮件', exact: true }).focus()
+    await page.keyboard.press('Tab')
+    await expect(menu).toBeFocused()
+    await expect(menu).toHaveCSS('opacity', '1')
+    await menu.press('Enter')
+    await remove.click()
+    await expect(dialog).toContainText('帮我润色邮件')
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await expect(menu).toBeVisible()
+    expect((await api.get(url)).status()).toBe(200)
+    await page.getByRole('button', { name: '新对话' }).click()
+    await send('为什么天空是蓝色的？')
+    await expect(page.getByText(/瑞利散射/)).toBeVisible()
+    const current = page.url()
+    await page.setViewportSize({ width: 1200, height: 850 })
+    await page.getByRole('button', { name: '展开侧栏' }).click()
+    const secondTab = await context.newPage()
+    await secondTab.goto(first)
+    await expect(secondTab.getByText(/伦敦当地时间为/)).toBeVisible()
+    await secondTab.getByRole('tab', { name: '调用链路' }).click()
+    await expect(secondTab.getByRole('tabpanel', { name: '调用链路' })).toContainText('weather.query')
+    await expect(secondTab.getByRole('tabpanel', { name: '调用链路' })).toContainText('未派发')
+    await page.getByRole('button', { name: '帮我润色邮件', exact: true }).hover()
+    await expect(menu).toHaveCSS('opacity', '1')
+    await menu.click()
+    await dialog.getByRole('button', { name: '归档对话' }).click()
+    await expect(menu).toHaveCount(0)
+    await expect(page).toHaveURL(current)
+    await page.getByRole('button', { name: /已归档/ }).click()
+    await page.getByRole('button', { name: '帮我润色邮件', exact: true }).hover()
+    await menu.click()
+    await dialog.getByRole('button', { name: '重命名' }).click()
+    const name = dialog.getByRole('textbox', { name: '对话名称' })
+    await name.fill('   ')
+    await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled()
+    await name.fill('  邮件存档  ')
+    await name.press('Enter')
+    await expect(secondTab.locator('.room header .title')).toHaveText('邮件存档')
+    await page.reload()
+    await expect(page.getByRole('button', { name: '邮件存档', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: /已归档/ }).click()
+    const archived = page.getByRole('button', { name: '邮件存档', exact: true })
+    const renamedMenu = page.getByRole('button', { name: '对话操作 邮件存档' })
+    await box.fill('尚未发送的草稿')
+    await archived.click({ button: 'right', position: { x: 32, y: 16 } })
+    await expect(dialog).toBeInViewport({ ratio: 1 })
+    const rowRect = await archived.boundingBox()
+    const menuRect = await dialog.boundingBox()
+    expect(Math.abs(menuRect!.x - rowRect!.x - 32)).toBeLessThan(2)
+    await remove.click()
+    await expect(dialog).toContainText('邮件存档')
+    await page.keyboard.press('Escape')
+    await expect(archived).toBeVisible()
+    await expect(page).toHaveURL(current)
+    await expect(box).toHaveValue('尚未发送的草稿')
+    await archived.hover()
+    await renamedMenu.click()
+    await dialog.getByRole('button', { name: '取消归档' }).click()
+    await expect(archived).toHaveCount(0)
+    await page.getByRole('button', { name: '最近对话' }).click()
+    await archived.click({ button: 'right' })
+    await remove.click()
+    await dialog.getByRole('button', { name: '确认删除' }).click()
+    await expect(archived).toHaveCount(0)
+    await expect(box).toHaveValue('尚未发送的草稿')
+    await expect(page).toHaveURL(current)
+    await expect(page.getByText(/瑞利散射/)).toBeVisible()
+    await expect(secondTab).toHaveURL(origin + '/', { timeout: 10000 })
+    await expect(secondTab.getByRole('tabpanel', { name: '调用链路' })).toHaveCount(0)
+    await expect(secondTab.getByText(/伦敦当地时间为/)).toHaveCount(0)
+    await secondTab.close()
+    expect((await api.get(url)).status()).toBe(404)
+    await page.getByRole('button', { name: /^为什么天空/ }).hover()
+    await page.getByRole('button', { name: /对话操作 为什么天空/ }).click()
+    await remove.click()
+    await dialog.getByRole('button', { name: '确认删除' }).click()
+    await expect(page).toHaveURL(origin + '/')
+    await expect(page.getByText('今天想聊点什么？')).toBeVisible()
+    await page.reload()
+    await expect(page.getByText('对话会保存在这里')).toBeVisible()
+    expect(errors).toEqual([])
+  } finally {
+    await stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('桌面主窗口可直接对话，与独立网页共享历史，支持快捷键、助手和本机管理', async ({ page, browser }) => {
   const dir = await mkdtemp(join(tmpdir(), 'aria-desktop-chat-'))

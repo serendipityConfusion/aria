@@ -101,7 +101,6 @@ export type ChatSnapshot = {
     skill: { id: string; version: string } | null
   }
 }
-export type AuthMode = 'local' | 'passkey'
 export type RuntimeSettings = {
   configurationId: string
   plugins: string[]
@@ -132,9 +131,8 @@ export type SessionInfo = {
   reasoningEffort?: ReasoningEffort
   modelRouteId?: string
   settings?: RuntimeSettings
-  authMode: AuthMode | 'account'
+  authMode: 'local' | 'account'
   authenticated: boolean
-  registered: boolean
   csrf: string
   profile: string
   model: string

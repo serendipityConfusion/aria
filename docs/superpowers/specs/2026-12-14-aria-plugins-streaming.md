@@ -17,7 +17,7 @@
 
 ## 2. 契约和提交边界
 
-- Channels 经 `PLUGIN_MANAGEMENT` 仅调用 `list` 和 `change`。GET 和 POST 共用 `/api/plugins?assistant=main` 或 `assistant=life`。身份来自会话。POST 必须校验同源和 CSRF，通行密钥模式还要求近期验证。
+- Channels 经 `PLUGIN_MANAGEMENT` 仅调用 `list` 和 `change`。GET 和 POST 共用 `/api/plugins?assistant=main` 或 `assistant=life`。本机网页使用固定的所有者身份。POST 必须校验同源和 CSRF。
 - POST 仅接受 `{"id":"files.read","enabled":false,"revision":7}`。成功返回当前 [PluginPanel](../../../packages/contracts/index.d.ts)。重复提交当前状态不增版本。旧版本返回 409，客户端取回最新状态，用户重新决定。未安装插件、未绑定工具、父插件停用时修改子工具均被拒绝。
 - Access 给现有策略新增 `disabled` 字段，按助手保存停用 ID，已有用户迁移时默认为空。策略行加锁后核对版本，在同一事务更新开关、撤销该助手受影响的授权、递增版本并追加审计。若审计失败，整笔回滚。审计事件为 `plugin.enabled`、`plugin.disabled`、`tool.enabled`、`tool.disabled`。先按用户和助手过滤，再取最近 50 条。日志不保存对话、文件、模型密钥或工具参数。
 - Plugins 在搜索和加载时读取偏好。Access 在工具授权时再次拦截，助手级权限默认关闭也不能跳过。策略更新后同步设备并重新检查待处理的卡片。版本由两个助手共享，旧审批和未派发的写入确认可失效。已发出的请求无法撤回，已派发的写入仍按原调用核对回执。

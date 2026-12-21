@@ -14,7 +14,7 @@
 }
 .model-list-heading button {
   color: var(--accent);
-  background: #f8ece5;
+  background: var(--tint);
   font-weight: 550;
 }
 .model-list-heading,
@@ -57,7 +57,7 @@
   gap: 4px;
 }
 .model-item span {
-  color: #496758;
+  color: var(--success);
   margin-left: 7px;
   font-size: 12px;
 }
@@ -83,7 +83,7 @@
   padding: 10px 14px 14px;
   border-radius: 14px;
   min-width: 0;
-  background: #f9f7f1;
+  background: var(--soft);
 }
 .model-manager legend {
   font-size: 14px;
@@ -104,10 +104,10 @@
   min-width: 0;
   max-width: 100%;
   width: 100%;
-  border: 1px solid #dcd9cf;
+  border: 1px solid var(--edge);
   border-radius: 9px;
   padding: 0 10px;
-  background: white;
+  background: var(--surface);
   height: 39px;
   margin: 4px 0 8px;
   text-overflow: ellipsis;
@@ -132,23 +132,23 @@
   flex-wrap: wrap;
 }
 .model-manager .model-actions button {
-  background: #edeae2;
+  background: var(--hover);
 }
 .model-manager .model-actions button:first-child {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 .model-manager .model-actions button:first-child:enabled:hover {
-  background: #983a20;
+  background: var(--accent-hover);
 }
 .model-manager [role='alert'],
 .model-manager [role='status'] {
   margin-top: 10px;
   font-weight: 500;
-  color: #397057;
+  color: var(--success);
 }
 .model-manager [role='alert'] {
-  color: #aa3e28;
+  color: var(--danger);
 }
 @media (min-width: 650px) {
   .model-manager .routing {
@@ -178,17 +178,18 @@
   padding: 6px 8px;
 }
 .model-manager .local-draft span {
-  background: #f6eadc;
-  color: #904526;
+  background: var(--caution);
+  color: var(--accent);
   border-radius: 6px;
   display: inline-block;
   padding: 0 5px;
 }
 .model-item .remove-model {
-  color: #a73728;
+  color: var(--danger);
 }
 .model-manager .model-actions .model-save.danger {
-  background: #aa392b;
+  background: var(--danger);
+  color: var(--on-accent);
 }
 .model-confirm select {
   margin-top: 6px;
@@ -203,11 +204,11 @@
 }
 .model-overview > div + div {
   padding-left: 20px;
-  border-left: 1px solid #dedbd1;
+  border-left: 1px solid var(--line);
 }
 .model-overview small {
   display: block;
-  color: #696860;
+  color: var(--muted);
   font-size: 12px;
 }
 .model-overview strong {
@@ -225,7 +226,7 @@
 }
 :is(.model-tabs, .plugin-tabs) button {
   gap: 7px;
-  color: #67665f;
+  color: var(--muted);
   padding: 10px 4px;
   border-radius: 0;
   font-size: 14px;
@@ -251,7 +252,7 @@
   margin: 24px 0 10px;
   padding: 36px 14px;
   border-radius: 14px;
-  border: 1px dashed #dbd8cf;
+  border: 1px dashed var(--edge);
   text-align: center;
 }
 .model-empty svg {
@@ -263,19 +264,19 @@
   font-size: 15px;
 }
 .model-item .use-model {
-  background: #f9e8de;
-  color: #993c20;
+  background: var(--negative);
+  color: var(--danger);
   font-weight: 550;
 }
 .model-item .use-model:hover:enabled {
-  background: #f4dccc;
+  background: var(--negative);
 }
 .model-manager .model-advanced {
   margin: 14px 0 8px;
   padding: 8px 0;
 }
 .model-advanced summary {
-  color: #514d47;
+  color: var(--text);
   font-weight: 500;
 }
 .model-manager .model-editor .model-actions {
@@ -357,7 +358,7 @@
 }
 .model-space .device-shortcut {
   font-size: 14px;
-  color: #5e6059;
+  color: var(--text);
   padding: 10px;
   gap: 8px;
 }
@@ -404,4 +405,21 @@
   width: 16px;
   height: 16px;
   flex: none;
+}
+.model-editor .protocol-guide {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.model-editor .protocol-guide button {
+  color: var(--accent);
+  padding: 3px 6px;
+  font-size: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
 }

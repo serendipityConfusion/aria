@@ -1,6 +1,6 @@
 import { recordUsage } from '../usage-metric'
 import { workflows } from '@aria/contracts/workflows'
-import { ArrowUpRight, Bookmark, CalendarClock, CircleHelp, Clock3, FolderOpen, Mail, Plus, Server } from 'lucide-react'
+import { Code2, Bookmark, CalendarClock, CircleHelp, Clock3, FolderOpen, Mail, Plus, Server } from 'lucide-react'
 import { PendingItems, type Personal } from '../plugins/memory'
 import { Welcome } from '../Welcome'
 import type { SpacePage } from '../space'
@@ -45,31 +45,22 @@ export function ScenarioPrompts({
   return (
     <>
       {!templatesOnly && (
-        <>
-          <p>
-            点一个示例填入输入框，按回车发送。需要授权或写入时会先请你确认。
-            {available.memory && '回复下方点书签可保存到个人记忆。'}
-          </p>
-          <div className="prompts scenarios">
-            {list.map((s) => (
-              <button
-                key={s.id}
-                disabled={disabled}
-                onClick={() => {
-                  fill(s.text)
-                  if (s.id === 'files' && !directorySelected) openDirectory?.()
-                }}
-              >
-                <span>
-                  <s.icon />
-                  {s.title}
-                  <ArrowUpRight />
-                </span>
-                {s.text}
-              </button>
-            ))}
-          </div>
-        </>
+        <div className="prompts scenarios">
+          {list.map((s) => (
+            <button
+              key={s.id}
+              title={s.text}
+              disabled={disabled}
+              onClick={() => {
+                fill(s.text)
+                if (s.id === 'files' && !directorySelected) openDirectory?.()
+              }}
+            >
+              <s.icon />
+              {s.title}
+            </button>
+          ))}
+        </div>
       )}
       {!!templates.length && (
         <details className="workflow-templates">
@@ -146,7 +137,7 @@ export function ChatWelcome({
               : remote
                 ? '服务器未设置默认模型，请选择可用模型或联系管理员。'
                 : localCore
-                  ? '请先选择或添加本机模型，也可以登录服务器使用远端工作区。'
+                  ? '本机无需登录。选择或添加一个模型即可开始对话。'
                   : '尚未设置默认模型，请选择模型或前往提供方管理。'}
           </p>
           <div className="workspace-actions">
@@ -178,34 +169,22 @@ export function ChatWelcome({
           />
         )
       ) : (
-        <>
-          <p>
-            {demo ? (
-              <>
-                试试下面的示例，或
-                <button className="demo-preview" disabled={sending} onClick={() => void send('演示 Markdown')}>
-                  预览 Markdown 回复
-                </button>
-              </>
-            ) : (
-              '告诉我你的目标，或从下面的例子开始。'
-            )}
-          </p>
-          <div className="prompts">
-            {prompts
-              .filter((p) => (clock || p.icon !== Clock3) && (writing || p.icon !== Mail))
-              .map((p) => (
-                <button key={p.title} disabled={sending} onClick={() => void send(p.text)}>
-                  <span>
-                    <p.icon />
-                    {p.title}
-                    <ArrowUpRight />
-                  </span>
-                  {p.text}
-                </button>
-              ))}
-          </div>
-        </>
+        <div className="prompts">
+          {prompts
+            .filter((p) => (clock || p.icon !== Clock3) && (writing || p.icon !== Mail))
+            .map((p) => (
+              <button key={p.title} title={p.text} disabled={sending} onClick={() => void send(p.text)}>
+                <p.icon />
+                {p.title}
+              </button>
+            ))}
+          {demo && (
+            <button disabled={sending} onClick={() => void send('演示 Markdown')}>
+              <Code2 />
+              预览 Markdown 回复
+            </button>
+          )}
+        </div>
       )}
     </Welcome>
   )

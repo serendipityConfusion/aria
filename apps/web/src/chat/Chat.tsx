@@ -6,6 +6,7 @@ import {
   Ellipsis,
   LoaderCircle,
   Menu,
+  SquarePen,
   Puzzle,
   Server,
   Settings as SettingsIcon,
@@ -13,7 +14,7 @@ import {
 import type { ReasoningEffort } from '@aria/contracts'
 import { countExtension } from '@aria/contracts/file-count'
 import { CodexAgent, useAgentHistory } from '../CodexAgent'
-import { localCore, remote, damagedWorkspace } from '../api'
+import { localCore, remote } from '../api'
 import { conversationEvents } from '../conversation-events'
 import { HistoryDialog, HistoryActions, organize, type HistoryAction, type HistoryControls } from './HistoryActions'
 import { displayModel, findLocal, isLocal, localListener, localProblem } from '../local-model'
@@ -48,22 +49,14 @@ import { ChatComposer } from './ChatComposer'
 
 const Settings = lazy(() => import('../Settings').then(({ Settings }) => ({ default: Settings })))
 
-export function Chat({
-  info,
-  leave,
-  onSession,
-}: {
-  info: SessionInfo
-  leave: () => void
-  onSession: (s: SessionInfo) => void
-}) {
+export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: SessionInfo) => void }) {
   const [panel, setPanel] = useState<PluginPanel>()
   const updatePanel = useCallback((next: PluginPanel) => {
     setPanel((current) => (current && current.revision > next.revision ? current : next))
   }, [])
   const [preview, setPreview] = useState<(AnswerPreview & { id: string }) | null>(null)
   const follow = useRef(true)
-  const [page, setPage] = useState<SpacePage | null>(() => (damagedWorkspace ? 'workspace' : currentPage()))
+  const [page, setPage] = useState<SpacePage | null>(currentPage)
   const [editing, setEditing] = useState<HistoryAction | null>(null)
   const changes = useRef<BroadcastChannel | null>(null)
   const listVersion = useRef(0)
@@ -78,7 +71,7 @@ export function Chat({
     return () => window.removeEventListener('storage', sync)
   }, [])
   const [agentId, setAgentId] = useState(agentFromUrl)
-  const onMac = localCore && !remote && !damagedWorkspace
+  const onMac = localCore && !remote
   const agents = useAgentHistory(onMac)
   const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id)
   const resetPersonal = personal.reset
@@ -841,6 +834,18 @@ export function Chat({
     manage: () => openPage('models'),
     routeId: modelRouteId,
   }
+  const navigation = !side && (
+    <>
+      <button ref={sidebarButton} aria-label="展开侧栏" onClick={() => setSide(true)}>
+        <Menu />
+      </button>
+      {!empty && (
+        <button aria-label="新对话" title="新对话" disabled={sending} onClick={() => select('')}>
+          <SquarePen />
+        </button>
+      )}
+    </>
+  )
   const hasMessages = !!snapshot?.events.length
   return (
     <>
@@ -888,8 +893,6 @@ export function Chat({
           macSettings={macSettings}
           hasSettings={!!settings}
           openDevices={() => openPage('devices')}
-          authMode={info.authMode}
-          leave={leave}
         />
         {codex ? (
           <CodexAgent
@@ -899,8 +902,7 @@ export function Chat({
             key={agentKey}
             plugins={filePlugins}
             id={agentId || 'new'}
-            side={side}
-            showSide={() => setSide(true)}
+            navigation={navigation}
             select={selectAgent}
             manageDevices={() => openPage('devices')}
             profile={source ?? 'local'}
@@ -916,16 +918,14 @@ export function Chat({
             clearError={() => setError('')}
           />
         ) : (
-          <section className={localCore && empty && !noModel ? 'room chat-start' : 'room'}>
+          <section className={empty ? 'room chat-start' : 'room'}>
             <header>
-              {!side && (
-                <button ref={sidebarButton} aria-label="展开侧栏" onClick={() => setSide(true)}>
-                  <Menu />
-                </button>
-              )}
+              {navigation}
               {(!localCore || !empty) && (
                 <>
-                  <span className="title">{title}</span>
+                  <span className="title" title={title}>
+                    {title}
+                  </span>
                   {!localCore && assistantPicker}
                   {trace.tabs}
                   {currentItem && (

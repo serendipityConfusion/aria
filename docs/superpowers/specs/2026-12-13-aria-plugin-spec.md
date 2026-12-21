@@ -356,7 +356,7 @@ revision: 1
 - 客户端通过 Web Crypto 生成不可导出的 AES-256-GCM 密钥，随机 IV 加密整份配置，附加认证数据绑定站点、所有者、草稿编号和本地版本。草稿不写入 URL、localStorage、会话历史、服务端日志或审计。存储失败保留表单并报错。发布前显示目标服务和影响并复核本地版本，发布失败或取消时保留草稿。成功后为同一版本的本机配置标记发布关联，其他窗口的新编辑不受影响。新增发布不会更改会话或默认设置，覆盖已有入口会更新原有引用的连接。
 - HTTP 层只通过 `ModelSettings.list/change/probe/select` 访问配置，Agent 与 Context 通过各自的模型契约按用户、助手、会话解析对话和压缩模型。插件和模型输出无配置变更入口。
 - `GET /api/models?assistant=main|life` 返回入口列表、当前版本、启动配置、服务端默认、当前助手覆盖、生效组合、允许的来源和最近 50 条变更。内置和环境入口只读，用户发布的入口可编辑和删除，仅返回凭据存在标记。每个入口的 `usage` 按生效值列出服务端默认和各助手的使用情况，`scope` 为 `default`、`main` 或 `life`，`main`、`compact` 分别表示用于对话、压缩。
-- `POST /api/models` 接受 `save`、`delete`、`default` 和 `assistant` 四种操作，均需当前 `revision`。`save` 对应手动发布。发布、删除、服务端默认和助手覆盖均需 `confirm: true`。修改和测试指定入口校验同源、CSRF 和所有者，通行密钥模式还要求最近验证。写入冲突返回 `STALE_REVISION`。配置、接收方策略和审计同事务提交，成功后替换运行时入口。
+- `POST /api/models` 接受 `save`、`delete`、`default` 和 `assistant` 四种操作，均需当前 `revision`。`save` 对应手动发布。发布、删除、服务端默认和助手覆盖均需 `confirm: true`。修改和测试指定入口校验同源、CSRF 和所有者。写入冲突返回 `STALE_REVISION`。配置、接收方策略和审计同事务提交，成功后替换运行时入口。
 - 删除请求为 `POST /api/models`，内容为 `{ kind: "delete", id, revision, confirm: true, replacementId? }`。仅允许删除用户发布的入口。未使用时不传 `replacementId`。使用中未提供替代入口返回 `MODEL_IN_USE`，不可选择自身或不存在的入口。确认页展示受影响的用途及替代地址，不预选替代模型。使用中有任务未结束时拒绝变更并返回 `MODEL_BUSY`。
 - 同一事务更新服务端默认、所有助手及会话的直接引用，保留 `null` 和 `follow` 的继承关系，从当前加密配置移除入口和对应凭据，并记录 `model.deleted`、入口编号、可选的替代编号和受影响范围。接收方改变时同事务撤销旧授权及目录绑定。任何一步失败均回滚。删除不影响会话、独立本地草稿或已有备份，也不撤销供应商处的密钥。关联草稿须另存为新入口后才能重新发布。
 - `POST /api/models/probe` 仅接受已发布入口的 `id` 和 `revision`，拒绝携带表单或凭据，`POST /api/models/test` 测试当前生效的 `main` 或 `compact`。修改使用中入口的连接时要先通过短消息测试。保存未使用的新入口、选择已保存的默认入口不会自动请求远端。

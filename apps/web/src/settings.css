@@ -5,7 +5,7 @@ aside .plugins-shortcut {
   justify-content: flex-start;
   padding: 11px;
   font-size: 14px;
-  color: #4e4e48;
+  color: var(--text);
   gap: 10px;
   margin: 8px 0;
 }
@@ -24,7 +24,7 @@ footer .personal-space {
 }
 footer .personal-space > svg {
   margin-left: auto;
-  color: #77756b;
+  color: var(--muted);
 }
 .workspace-link .avatar {
   flex: none;
@@ -36,13 +36,13 @@ footer .personal-space > svg {
   overflow: hidden;
 }
 .space-side {
-  background: var(--soft);
+  background: var(--sidebar);
   border-right: 1px solid var(--line);
   padding: 18px 16px;
   overflow: auto;
 }
 .space-heading button {
-  color: #5e6059;
+  color: var(--text);
   font-size: 14px;
   gap: 10px;
   padding: 10px 12px;
@@ -66,7 +66,7 @@ footer .personal-space > svg {
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #514f49;
+  color: var(--text);
   font-size: 14px;
   padding: 12px 14px;
   text-decoration: none;
@@ -74,15 +74,15 @@ footer .personal-space > svg {
   margin: 3px 0;
 }
 .space-side nav a:hover {
-  background: #eae7df;
+  background: var(--hover);
 }
 .space-side nav a[aria-current] {
-  color: #a93d20;
-  background: #f6e4d9;
+  color: var(--accent);
+  background: var(--tint);
   font-weight: 550;
 }
 .space-side nav a:focus-visible {
-  outline: 2px solid #ce785d;
+  outline: 2px solid var(--focus);
 }
 .space-scroll {
   overflow: auto;
@@ -116,7 +116,7 @@ footer .personal-space > svg {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: #66645c;
+  color: var(--muted);
   font-size: 13px;
 }
 .settings h3 {
@@ -128,7 +128,7 @@ footer .personal-space > svg {
   margin: 0 0 10px;
 }
 .settings p {
-  color: #696962;
+  color: var(--muted);
   font-size: 13px;
 }
 .active-models {
@@ -138,7 +138,7 @@ footer .personal-space > svg {
 }
 .active-models > div,
 .settings .plugin-list {
-  background: #fffefa;
+  background: var(--surface);
   border-radius: 14px;
   border: 1px solid var(--line);
 }
@@ -151,7 +151,7 @@ footer .personal-space > svg {
 }
 .active-models h3 {
   font-size: 14px;
-  color: #615e57;
+  color: var(--text);
   margin-bottom: 4px;
 }
 .active-models strong {
@@ -162,7 +162,7 @@ footer .personal-space > svg {
   font-size: 13px;
   margin: 8px 0 0;
   color: var(--accent);
-  background: #f8ece5;
+  background: var(--tint);
 }
 .settings .probe-result {
   margin-top: 8px;
@@ -277,14 +277,14 @@ footer .personal-space > svg {
   margin-bottom: 12px;
 }
 .local-install summary {
-  color: #4e4e48;
+  color: var(--text);
   font-size: 14px;
 }
 .local-install pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   background: var(--soft);
-  color: #292c29;
+  color: var(--ink);
   padding: 10px 12px;
   max-height: 240px;
   overflow: auto;
@@ -296,7 +296,7 @@ footer .personal-space > svg {
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--panel, #fff);
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
 .library [role='status'],
@@ -304,7 +304,7 @@ footer .personal-space > svg {
   margin-bottom: 16px;
 }
 .library [role='status'] {
-  color: #39634d;
+  color: var(--success);
 }
 .library form,
 .library label {
@@ -384,7 +384,7 @@ footer .personal-space > svg {
   cursor: pointer;
 }
 .library [role='alert'] {
-  color: #a83d25;
+  color: var(--danger);
 }
 .library .local-install .package-tool {
   display: block;
@@ -462,11 +462,11 @@ footer .personal-space > svg {
   border-radius: 16px;
   color: inherit;
   font-size: 14px;
-  background: #fffefc;
+  background: var(--surface);
   padding: 6px;
   box-shadow:
-    0 10px 40px #38281c1c,
-    0 2px 5px #2820150d;
+    0 10px 40px #142c501c,
+    0 2px 5px #142c500d;
 }
 .quick-menu::backdrop {
   background: transparent;
@@ -481,7 +481,7 @@ footer .personal-space > svg {
   gap: 12px;
   width: 100%;
   text-align: left;
-  color: #45453f;
+  color: var(--text);
   min-height: 42px;
 }
 .quick-menu > label {
@@ -498,7 +498,7 @@ footer .personal-space > svg {
   opacity: 0.5;
 }
 .quick-menu button svg {
-  color: #77756b;
+  color: var(--muted);
   width: 17px;
   height: 17px;
 }
@@ -528,7 +528,12 @@ footer .personal-space > svg {
 }
 .quick-menu .remove-chat,
 .quick-menu .remove-chat svg {
-  color: var(--accent);
+  color: var(--danger);
+}
+.quick-menu .remove-chat:hover:not(:disabled),
+.quick-menu .remove-chat:hover:not(:disabled) svg {
+  color: var(--danger);
+  background-color: var(--negative);
 }
 footer .sidebar-settings {
   display: flex;
@@ -536,7 +541,7 @@ footer .sidebar-settings {
   min-width: 0;
   gap: 8px;
   font-size: 14px;
-  color: #45453f;
+  color: var(--text);
   padding: 11px;
 }
 .sidebar-settings span {
@@ -554,35 +559,28 @@ footer .sidebar-settings {
   color: var(--muted);
 }
 .sidebar-settings[aria-expanded='true'] {
-  background: #ece9e2;
+  background: var(--hover);
 }
 .quick-menu > button:hover:not(:disabled),
 .quick-menu > button:hover:not(:disabled) svg {
   color: var(--accent);
-  background-color: #faf1ea;
+  background-color: var(--tint);
 }
 .agent-resources select,
-.quick-menu .assistant-picker,
-.provider-picker .chat-effort {
+.quick-menu .assistant-picker {
   appearance: none;
   -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23716a61' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%2375859b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 9px center;
   cursor: pointer;
 }
 .agent-resources select:disabled,
-.quick-menu .assistant-picker:disabled,
-.provider-picker .chat-effort:disabled {
+.quick-menu .assistant-picker:disabled {
   cursor: default;
 }
-.provider-picker .chat-effort {
-  padding-inline: 5px 19px;
-  background-position: right 2px center;
-}
-
 .workflow-templates {
-  margin: 12px auto;
+  margin: 8px auto 0;
   font-size: 13px;
   color: var(--muted);
   text-align: center;
@@ -590,8 +588,14 @@ footer .sidebar-settings {
 .workflow-templates summary {
   cursor: pointer;
   padding: 5px;
+  width: fit-content;
+  margin: auto;
+}
+.workflow-templates summary:hover {
+  color: var(--accent);
 }
 .workflow-templates div {
+  margin-top: 5px;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -619,7 +623,7 @@ footer .sidebar-settings {
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #fffefa;
+  background: var(--surface);
 }
 .usage-page dt {
   color: var(--muted);

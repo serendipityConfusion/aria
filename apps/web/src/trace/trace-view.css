@@ -54,9 +54,9 @@
   opacity: 0.55;
 }
 .trace-options button[aria-pressed='true'] {
-  background: white;
+  background: var(--surface);
   color: inherit;
-  box-shadow: 0 1px 4px #382a1c18;
+  box-shadow: 0 1px 4px #142c5018;
 }
 .trace-stats {
   margin-right: auto;
@@ -82,7 +82,7 @@
   border-radius: 9px;
   margin: 0;
   padding: 0 9px 0 32px;
-  color: #38352f;
+  color: var(--ink);
 }
 .trace-issues,
 .trace-filters button {
@@ -90,7 +90,7 @@
 }
 .trace-issues[aria-pressed='true'],
 .trace-filters button[aria-pressed='true'] {
-  background: var(--tint, #faede5);
+  background: var(--tint);
   color: var(--accent);
   font-weight: 550;
 }
@@ -119,27 +119,27 @@
 .trace-rails i {
   position: absolute;
   height: 100%;
-  border-left: 1px dashed #bbb5ac;
+  border-left: 1px dashed var(--edge);
   pointer-events: none;
 }
 .trace-rails span {
   position: absolute;
   inset-block: 0;
-  background: #b7452410;
+  background: var(--tint);
   border-inline: 1px solid var(--accent);
   pointer-events: none;
 }
 .trace-view [data-lane] {
-  --lane: #74756f;
+  --lane: var(--muted);
 }
 .trace-view [data-lane='模型'] {
-  --lane: #506e98;
+  --lane: var(--accent);
 }
 .trace-view [data-lane='工具'] {
-  --lane: #377a66;
+  --lane: var(--success);
 }
 .trace-view [data-lane='授权'] {
-  --lane: #91652d;
+  --lane: var(--warning);
 }
 .trace-rails button {
   position: absolute;
@@ -159,7 +159,7 @@
   opacity: 0.24;
 }
 .trace-rails button[data-issue='true'] {
-  --lane: var(--accent);
+  --lane: var(--danger);
 }
 .trace-rails button:is([data-highlight='true'], [aria-pressed='true']) {
   opacity: 1;
@@ -280,13 +280,13 @@
   text-align: right;
 }
 .trace-row[data-issue='true'] .trace-state {
-  color: var(--accent);
+  color: var(--danger);
 }
 .trace-row[data-highlight='true'] {
   background: var(--soft);
 }
 .trace-row[aria-pressed='true'] {
-  background: var(--tint, #faede5);
+  background: var(--tint);
   box-shadow: inset 3px 0 var(--accent);
 }
 .trace-banner,
@@ -303,12 +303,12 @@
   width: clamp(325px, 41%, 590px);
   border-left: 1px solid var(--line);
   padding: 0 var(--trace-pad) 20px;
-  background: #fffefa;
+  background: var(--surface);
   overflow-wrap: anywhere;
   line-height: 1.65;
 }
 .trace-detail:focus-visible {
-  outline: 2px solid #ce785d;
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .trace-detail-top {
@@ -358,10 +358,10 @@
   margin-bottom: 6px;
 }
 .trace-inspector .tool-output .added {
-  background: #e5f2e8;
+  background: var(--positive);
 }
 .trace-inspector .tool-output .removed {
-  background: #faede5;
+  background: var(--negative);
 }
 .trace-relations {
   border-top: 1px solid var(--line);

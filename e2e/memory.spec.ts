@@ -70,7 +70,7 @@ test('自动记忆需明确开启，窄窗可预览并暂停本次记忆', async
     await consent.getByRole('button', { name: '开启自动记忆' }).click()
     await expect(toggle).toBeChecked()
     await page.getByRole('button', { name: '返回对话' }).click()
-    await page.getByRole('button', { name: /自动记忆.*附带 1 条/ }).click()
+    await page.getByRole('button', { name: '自动记忆', exact: true }).click()
     const preview = page.getByRole('dialog', { name: '本次个人记忆' })
     await expect(preview).toContainText('我习惯先看结论')
     const allow = preview.getByRole('checkbox', { name: '允许从本条消息自动记忆' })
@@ -78,12 +78,13 @@ test('自动记忆需明确开启，窄窗可预览并暂停本次记忆', async
     expect(await allow.evaluate((input) => input.clientWidth)).toBeLessThanOrEqual(24)
     await allow.uncheck()
     await preview.getByRole('button', { name: '关闭' }).click()
-    await expect(page.getByRole('button', { name: /本次不记.*附带 1 条/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: '本次不记', exact: true })).toBeVisible()
   })
 })
 
 test('本机记忆读写、导入与相关建议，只在点击后引用', async ({ page }) => {
-  await withLibrary(page, async () => {
+  await withLibrary(page, async (request) => {
+    const library = () => request({ assistant: 'main', method: 'GET', url: 'personal' })
     await page.goto('http://localhost/?page=personal')
     const click = async (name: string) => page.getByRole('button', { name, exact: true }).click()
     await click('新增')
@@ -105,7 +106,8 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
-    await expect(page.getByText(/已使用 1 \/ 2000 条/)).toBeVisible()
+    await expect.poll(library).toHaveLength(1)
+    await expect(page.getByText(/已使用.*条|\/ 10 MB/)).toHaveCount(0)
     await click('导入')
     await page.getByLabel('选择文件', { exact: true }).setInputFiles({
       name: 'notes.md',
@@ -118,7 +120,8 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     await click('保存 49 条')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await page.reload()
-    await expect(page.getByText(/已使用 50 \/ 2000 条/)).toBeVisible()
+    await expect.poll(library).toHaveLength(50)
+    await expect(page.getByText(/已使用.*条|\/ 10 MB/)).toHaveCount(0)
     await page.getByLabel('搜索个人记忆').fill('会议日程')
     await expect(page.getByText('会议日程只在下午安排', { exact: true })).toBeVisible()
     const semantic = page.getByLabel('本次使用混合检索')
@@ -157,8 +160,11 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     await page.getByLabel('选择记忆 归档 1', { exact: true }).check()
     await click('批量删除')
     await click('确认删除')
-    await expect(page.getByText(/已使用 101 \/ 2000 条/)).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect.poll(library).toHaveLength(101)
+    await expect(page.getByText(/已使用.*条|\/ 10 MB/)).toHaveCount(0)
     await page.getByLabel('搜索个人记忆').clear()
+    await expect(page.getByLabel('搜索个人记忆')).toHaveValue('')
     await click('待办')
     await click('新增')
     await page.getByLabel('记忆内容').fill('复核下周报表')
@@ -182,17 +188,20 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     await expect(suggestions).toContainText('部署端口')
     expect(page.workers().some((worker) => worker.url().includes('suggestions.worker'))).toBe(true)
     await suggestions.getByRole('button').first().click()
-    await expect(page.getByRole('button', { name: '附带 1 条个人记忆' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '个人记忆', exact: true })).toBeVisible()
     await click('本次全部移除')
     await expect(suggestions).toHaveCount(0)
     await expect(box).toHaveValue('部署端口怎么改？')
     await page.goto('http://localhost/?page=usage')
     await expect(page.locator('.usage-page')).toBeVisible()
+    await expect(page.locator('.usage-page')).not.toContainText(/当前记忆|建议展示|点击引用|撤销自动记忆/)
+    await expect(await library()).toHaveLength(102)
+    await expect(await request({ assistant: 'main', method: 'GET', url: 'usage' })).toMatchObject({
+      shown: 1,
+      attached: 1,
+    })
     for (const [title, count] of [
-      ['当前记忆', '102 条'],
-      ['建议展示', '1'],
-      ['点击引用', '1'],
-      ['点击引用率', '100.0%'],
+      ['自动记忆', '已关闭'],
       ['日历调用', '0'],
       ['使用工作流模板', '1'],
     ] as const) {
@@ -221,7 +230,7 @@ test('满额记忆库仍可检索，配额预览与宿主拒绝超额导入', as
     for (let i = 0; i < entries.length; i += 100) await add(i)
     await expect(add(0)).rejects.toThrow('PERSONAL_FULL')
     await page.goto('http://localhost/?page=personal')
-    await expect(page.getByText('已使用 2000 / 2000 条 · 10.00 / 10 MB')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText(/记忆空间已满/)).toBeVisible({ timeout: 15000 })
     await expect(page.locator('.memory-row')).toHaveCount(40)
     await page.getByLabel('搜索个人记忆').fill('极光观测')
     await expect(page.locator('.memory-row')).toHaveCount(1)
@@ -232,6 +241,7 @@ test('满额记忆库仍可检索，配额预览与宿主拒绝超额导入', as
       .setInputFiles({ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('新资料') })
     await expect(page.getByRole('button', { name: '保存 1 条' })).toBeDisabled()
     await expect(page.getByRole('dialog')).toContainText('超过记忆配额')
+    await expect(page.getByRole('dialog')).not.toContainText(/导入后.*条|MB/)
     await page.getByRole('button', { name: '取消', exact: true }).click()
     await page.getByRole('button', { name: '返回对话' }).click()
     await page.getByLabel('发送消息', { exact: true }).fill('极光观测地点在哪里？')

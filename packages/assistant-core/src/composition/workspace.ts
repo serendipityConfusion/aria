@@ -108,7 +108,6 @@ export async function runWorkspace(
     case 'GET session':
       return {
         authMode: remote ? 'account' : 'local',
-        registered: true,
         authenticated: true,
         csrf: '',
         settings: await runtime.settingsFor(assistantId),

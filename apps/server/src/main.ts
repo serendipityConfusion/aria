@@ -30,8 +30,9 @@ async function main() {
   await once(probe, 'listening')
   await new Promise<void>((resolve) => probe.close(() => resolve()))
   const origin = 'http://localhost:' + port
-  const authMode = process.env.ARIA_AUTH_MODE ?? 'local'
-  if (authMode !== 'local' && authMode !== 'passkey') throw new Error('INVALID_AUTH_MODE')
+  if (process.env.ARIA_AUTH_MODE && process.env.ARIA_AUTH_MODE !== 'local') {
+    console.warn('ARIA_AUTH_MODE 已停用。本机网页直接进入工作区，请勿将本机页面或管理接口转发到外网。')
+  }
   const provider = configuredProvider(process.env)
   const mode = provider.profileId
   const summaryMode = process.env.ARIA_DEFAULT_COMPACT_MODEL ?? process.env.ARIA_COMPACT_MODEL_MODE ?? mode
@@ -106,11 +107,10 @@ async function main() {
       weatherTransport: weather.transport,
     })
     const usersFile = process.env.ARIA_USERS_FILE ?? resolve(directory, 'users.json')
-    const { app, setupCode } = await createHttpApp({
+    const { app } = await createHttpApp({
       db,
       runtime,
       origin,
-      authMode,
       library,
       ...(process.env.ARIA_USERS_FILE || existsSync(usersFile)
         ? {
@@ -159,10 +159,7 @@ async function main() {
     })
     await app.listen(port, host)
     await runtime.start()
-    if (setupCode) console.log('ARIA_SETUP ' + setupCode)
-    console.log(
-      'ARIA_READY ' + origin + ' · ' + runtime.profile + ' · ' + (authMode === 'local' ? '本机免登录' : '通行密钥'),
-    )
+    console.log('ARIA_READY ' + origin + ' · ' + runtime.profile + ' · 本机免登录')
     let stopping = false
     async function stop() {
       if (stopping) return

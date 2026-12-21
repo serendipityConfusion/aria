@@ -9,7 +9,6 @@ export async function stream(
   local: import('@aria/assistant-core/contracts/models').LocalModels,
   scope: Scope,
   after: number,
-  authorized: () => boolean,
 ) {
   const raw = reply.raw
   let cursor = after,
@@ -51,7 +50,7 @@ export async function stream(
   })
   raw.write('retry: 1200\n\n')
   unsubscribeLocal = local.subscribe(scope, (notice) => {
-    if (closed || !authorized()) return close()
+    if (closed) return
     raw.write('event: model.local\ndata: ' + JSON.stringify(notice) + '\n\n')
   })
   // Named, unnumbered SSE frames never move Last-Event-ID. A slow client
@@ -59,10 +58,6 @@ export async function stream(
   function flush() {
     timer = undefined
     if (closed || busy || pending === undefined) return
-    if (!authorized()) {
-      close()
-      return
-    }
     const value = pending
     pending = undefined
     if (!raw.write('event: answer.preview\ndata: ' + JSON.stringify(value) + '\n\n')) {
@@ -80,10 +75,6 @@ export async function stream(
   async function pump(initial?: typeof first) {
     busy = true
     while (!closed && dirty) {
-      if (!authorized()) {
-        close()
-        return
-      }
       dirty = false
       const page = initial ?? (await queries.events(scope, cursor))
       if (initial) {
@@ -107,10 +98,6 @@ export async function stream(
     if (!timer) flush()
   }
   heartbeat = setInterval(() => {
-    if (!authorized()) {
-      close()
-      return
-    }
     if (!busy) raw.write(': keepalive\n\n')
     wake()
   }, 15_000)

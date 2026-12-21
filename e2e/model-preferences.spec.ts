@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { identifyEndpoint, describeProtocol } from '../apps/web/src/provider-protocol.js'
 import { modelStore, rankModels, switchAllowed } from '../apps/web/src/model-preferences.js'
 
 const scope = { assistant: 'main', host: 'mac', user: 'owner', workspace: '' }
@@ -91,6 +92,38 @@ test('绑定后跨引擎、配置和网关切换受限；同一网关可改强�
   expect(switchAllowed(a, { ...a, model: 'another' }, true)).toBeTruthy()
 })
 
+test('协议识别只匹配明确的接口路径、服务根地址和 CLI 声明', () => {
+  for (const [suffix, format] of [
+    ['messages', 'anthropic'],
+    ['chat/completions', 'openai'],
+    ['responses', 'openai-responses'],
+  ]) {
+    expect(identifyEndpoint('https://proxy.test/team/v2/' + suffix + '/')).toEqual({
+      root: 'https://proxy.test/team/v2',
+      endpoint: format,
+      service: undefined,
+    })
+  }
+  expect(identifyEndpoint('https://api.openai.com/v1/')?.service?.formats).toEqual(['openai', 'openai-responses'])
+  expect(identifyEndpoint('https://api.anthropic.com/v1')?.service?.formats).toEqual(['anthropic'])
+  expect(identifyEndpoint('https://api.openai.com.example.org/v1')?.service).toBeUndefined()
+  expect(identifyEndpoint('https://responses')?.endpoint).toBeUndefined()
+  expect(identifyEndpoint('https://example.org/v1?token=test')).toBeUndefined()
+  expect(identifyEndpoint('https://name:pass@example.org/v1')).toBeUndefined()
+  const provider: import('../packages/contracts/index.js').ProviderDescriptor = {
+    id: 'codex:local',
+    engine: 'codex',
+    format: 'codex',
+    name: 'local',
+    models: [],
+    capabilities: { switchModelInSession: true, handoff: false },
+  }
+  expect(describeProtocol(provider, { provider: 'third-party' }).name).toBe('Codex App Server')
+  expect(describeProtocol(provider, { provider: 'third-party', wireApi: 'openai' }).name).toBe('Chat Completions')
+  expect(describeProtocol({ ...provider, baseUrl: 'https://example.org/v1', format: 'openai' }).name).toBe('Responses')
+  expect(describeProtocol({ ...provider, engine: 'direct', format: 'anthropic' }).name).toBe('Messages')
+})
+
 test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发送，保留草稿', async ({ page }) => {
   const { join } = await import('node:path')
   const { mkdtemp, rm } = await import('node:fs/promises')
@@ -114,6 +147,8 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
         if (payload.url === 'agent/models')
           return {
             data: {
+              provider: 'custom-cli',
+              wireApi: 'openai-responses',
               defaultModel: 'same',
               defaultEffort: 'high',
               models: [{ id: 'same', label: 'same', efforts: ['low', 'high'], defaultEffort: 'high' }],
@@ -123,7 +158,15 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
                   name: '网关',
                   model: 'same',
                   baseUrl: 'https://example.org/v1',
-                  format: 'openai-responses',
+                  format: 'openai',
+                  effort: '',
+                },
+                {
+                  id: 'other',
+                  name: '网关',
+                  model: 'other',
+                  baseUrl: 'https://example.org/v1',
+                  format: 'openai',
                   effort: '',
                 },
               ],
@@ -151,18 +194,60 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
     await expect(picker).toContainText('选择模型')
     await page.locator('.composer textarea').fill('保留草稿')
     await picker.click()
-    await page.locator('[data-provider="codex:aria"] [data-model="same"]').click()
+    const sources = page.getByRole('navigation', { name: '筛选提供方' })
+    const search = page.getByLabel('搜索模型')
+    const list = page.locator('.picker-list')
+    const models = list.locator('[data-model]')
+    const aria = list.locator('[data-provider="codex:aria"] [data-model="same"]')
+    await expect(aria).toBeVisible()
+    await search.fill('custom-cli')
+    await expect(models).toHaveCount(4)
+    await sources.getByRole('button', { name: 'Codex · 独立 · Responses' }).click()
+    await expect(models).toHaveCount(2)
+    await search.press('Control+2')
+    await expect(aria).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.protocol-info')).toContainText('custom-cli')
+    await expect(page.locator('.effort-grid input')).toHaveCount(3)
+    await aria.locator('..').getByRole('button', { name: '收藏', exact: true }).click()
+    await sources.getByRole('button', { name: '我的收藏' }).click()
+    await expect(models).toHaveCount(1)
+    await expect(aria).toHaveAttribute('aria-pressed', 'true')
+    await search.fill('not-found')
+    await expect(page.locator('.apply-model')).toHaveCount(0)
+    await search.fill('/responses')
+    await expect(models).toHaveCount(1)
+    await aria.click()
     await page.getByRole('button', { name: '选用模型' }).click()
     await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
     await expect(page.locator('.composer textarea')).toHaveValue('保留草稿')
     await picker.click()
     const row = page.locator('[data-provider="gateway:local:original"]')
+    await sources.getByRole('button', { name: 'Codex · 本机 · 网关 · Responses' }).click()
+    await expect(models).toHaveCount(2)
     await row.locator('[data-model]').click()
+    await expect(page.locator('.picker-impact')).toContainText('入口配置为 Chat Completions')
+    await page.setViewportSize({ width: 320, height: 520 })
+    await expect(page.locator('.picker-actions')).toBeInViewport({ ratio: 1 })
+    await expect(sources.locator('[aria-pressed=true]')).toBeInViewport()
+    expect(
+      await page
+        .locator('.provider-picker,.picker-heading,.picker-list,.effort-grid,.picker-actions')
+        .evaluateAll((elements) => elements.every((el) => el.scrollWidth <= el.clientWidth)),
+    ).toBeTruthy()
+    await page.setViewportSize({ width: 1200, height: 840 })
     await expect(page.locator('.picker-impact')).toContainText('https://example.org/v1/responses')
     await row.locator('.set-default').click()
     await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
     await page.reload()
     await expect(page.locator('.agent-room .note')).toContainText('网关')
+    await picker.click()
+    await sources.getByRole('button', { name: 'Codex · 本机 · 网关 · Responses' }).click()
+    await page.setViewportSize({ width: 600, height: 320 })
+    await expect(page.locator('.picker-preference')).toBeVisible()
+    await expect(page.locator('.picker-actions')).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => list.evaluate((element) => element.clientHeight)).toBeGreaterThan(70)
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1200, height: 840 })
     gatewayId = 'changed'
     await page.reload()
     await expect(picker).toContainText('默认模型不可用')

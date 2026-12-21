@@ -250,11 +250,13 @@ export function MemoryBadge({
   return (
     <div className="memory-badge">
       {active && (
-        <button disabled={disabled} onClick={() => setPreview(true)}>
-          <Bookmark />
-          {personal.policy.enabled && (personal.paused ? '本次不记' : '自动记忆')}
-          {personal.policy.enabled && selected.length > 0 ? ' · ' : ''}
-          {selected.length > 0 && '附带 ' + selected.length + ' 条个人记忆'}
+        <button
+          disabled={disabled}
+          title={selected.length ? '查看本次附带的个人记忆' : '调整本次自动记忆'}
+          onClick={() => setPreview(true)}
+        >
+          <Bookmark fill={selected.length ? 'currentColor' : 'none'} />
+          {personal.policy.enabled ? (personal.paused ? '本次不记' : '自动记忆') : '个人记忆'}
         </button>
       )}
       {active && (
@@ -488,9 +490,6 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
           </footer>
         </Sheet>
       )}
-      <small>
-        已使用 {p.items.length} / {personalCapacity} 条 · {(bytes / 1000000).toFixed(2)} / {personalBytes / 1000000} MB
-      </small>
       {(p.items.length >= personalCapacity || bytes >= personalBytes) && (
         <p role="alert">记忆空间已满，请删除部分内容后再保存。</p>
       )}
@@ -701,9 +700,7 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
           </div>
         </div>
       ))}
-      {matches.length > limit && (
-        <button onClick={() => setLimit(limit + 40)}>加载更多（还有 {matches.length - limit} 条）</button>
-      )}
+      {matches.length > limit && <button onClick={() => setLimit(limit + 40)}>加载更多</button>}
       {original && (
         <Sheet title="来源消息" close={() => setOriginal(undefined)}>
           <div className="memory-original">{original}</div>
@@ -742,7 +739,7 @@ export function MemoryReferences({ personal: p, refs }: { personal: Personal; re
   if (!p.enabled || !p.loaded || !refs?.length) return null
   return (
     <details className="memory-references">
-      <summary>本条附带了 {refs.length} 条记忆</summary>
+      <summary>本条使用的个人记忆</summary>
       <p>这些内容已随本轮请求发送，无法撤回。下方操作只影响之后的消息。</p>
       {refs.map((r) => {
         const item = p.items.find((i) => i.id === r.id)

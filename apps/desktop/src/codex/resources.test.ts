@@ -91,7 +91,15 @@ test('发送前只读当前配置的模型和强度，不启动对话或加载�
     await expect(defaults({ profile: '../other' })).rejects.toThrow('INVALID_MESSAGE')
     await expect(defaults({ profile: 'local', path: native.home })).rejects.toThrow('INVALID_MESSAGE')
     const config = join(native.codexHome, 'defaults.json')
-    await writeFile(config, JSON.stringify({ model: 'first', model_reasoning_effort: 'ultra', private: 'secret' }))
+    await writeFile(
+      config,
+      JSON.stringify({
+        model: 'first',
+        model_reasoning_effort: 'ultra',
+        model_provider: 'custom',
+        model_providers: { custom: { wire_api: 'responses', http_headers: { private: 'secret' } } },
+      }),
+    )
     const local = () => defaults({ profile: 'local' })
     const ultra = { model: 'first', effortPreset: 'ultra', effectiveEffort: 'xhigh' }
     expect(await Promise.all([local(), local()])).toEqual([ultra, ultra])
@@ -108,6 +116,8 @@ test('发送前只读当前配置的模型和强度，不启动对话或加载�
       body: { profile: 'local' },
     })
     expect(catalog).toMatchObject({
+      provider: 'custom',
+      wireApi: 'openai-responses',
       defaultModel: 'first',
       defaultEffort: 'ultra',
       models: [{ id: 'first', ultraEffort: 'xhigh' }, { id: 'second' }],

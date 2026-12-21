@@ -8,6 +8,7 @@ export function QuickMenu({
   trigger: content,
   disabled,
   below,
+  alignEnd,
   contextOnParent,
   children,
 }: {
@@ -16,11 +17,18 @@ export function QuickMenu({
   trigger: ReactNode
   disabled?: boolean
   below?: boolean
+  alignEnd?: boolean
   contextOnParent?: boolean
   children: ReactNode
 }) {
   const [open, setOpen] = useState<boolean | { x: number; y: number }>(false)
-  const { dialog, trigger } = useAnchoredPicker(!!open, undefined, below, typeof open === 'object' ? open : undefined)
+  const { dialog, trigger } = useAnchoredPicker(
+    !!open,
+    undefined,
+    below,
+    typeof open === 'object' ? open : undefined,
+    alignEnd,
+  )
   useEffect(() => {
     const row = trigger.current?.parentElement
     if (!contextOnParent || !row) return

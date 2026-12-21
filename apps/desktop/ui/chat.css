@@ -32,11 +32,11 @@ button {
 }
 #retry {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   margin-right: 8px;
 }
 #retry:hover {
-  background: #93381e;
+  background: var(--accent-hover);
 }
 [hidden] {
   display: none;

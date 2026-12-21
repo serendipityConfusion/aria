@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Eye, EyeOff, Search, SlidersHorizontal, Star, X, ArrowUpToLine } from 'lucide-react'
+import { ChevronDown, Eye, EyeOff, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type {
@@ -13,15 +13,15 @@ import type {
   ModelPrefs,
   ReasoningEffort,
 } from '@aria/contracts'
-import { codexRequestEffort, effortsFor } from '@aria/contracts/reasoning'
+import { effortsFor } from '@aria/contracts/reasoning'
 import { api, message, localCore, remote } from './api'
 import { listDrafts, checkDraft } from './model-drafts'
 import { httpWarning, localChange, localSelection, isLocal } from './local-model'
 import { modelPreferences } from './chat/source'
-import { codexProfile, rankModels, refKey, sameModel, switchAllowed } from './model-preferences'
+import { codexProfile, refKey, sameModel, switchAllowed } from './model-preferences'
 import { directOptions, codexOptions, codexSettings, codexChoice, type Option } from './model-options'
-import { effortHint } from './CodexResources'
-import { EffortSelect } from './EffortSelect'
+import { ProviderMenu, ModelDetails, visibleModels } from './ProviderMenu'
+import { ModelRows } from './ModelRows'
 import { useAnchoredPicker } from './useAnchoredPicker'
 import './picker.css'
 import './provider-picker.css'
@@ -68,6 +68,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
   const list = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const { dialog, trigger } = useAnchoredPicker(open, search)
+  const [source, setSource] = useState('all')
   const [query, setQuery] = useState('')
   const [hidden, showHidden] = useState(false)
   const [prefs, setPrefs] = useState(() => modelPreferences().prefs())
@@ -88,12 +89,13 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     ? codexChoice(codex.profile, codex.settings)
     : directRows.find((r) => r.direct?.id === currentId)
   const options = [...directRows, ...(catalogs.local ?? []), ...(catalogs.aria ?? [])]
+  const rows = visibleModels(options, prefs, source, query, hidden)
   const pending =
     candidate !== undefined
-      ? options.find((r) => refKey(r) === candidate)
+      ? rows.find((r) => refKey(r) === candidate)
       : requestedId !== undefined
-        ? directRows.find((r) => r.direct?.id === requestedId)
-        : selected && options.find((r) => sameModel(r, selected))
+        ? rows.find((r) => r.direct?.id === requestedId)
+        : selected && rows.find((r) => sameModel(r, selected))
   const changed = !!pending && (!selected || !sameModel(selected, pending))
   const initialEffort = changed ? '' : (direct?.effort ?? codex?.settings?.effort ?? '')
   const pendingEffort = effort ?? initialEffort
@@ -114,6 +116,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
         ? '请先移除图片和已选技能，再切换提供方。'
         : ''
   function browse(id?: string) {
+    setSource('all')
     setQuery('')
     setError('')
     setWarning('')
@@ -121,7 +124,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     setRequestedId(id)
     pick(undefined)
     setEffort(undefined)
-    showHidden(false)
+    showHidden(id !== undefined)
     setOpen(true)
   }
   useEffect(() => {
@@ -171,12 +174,12 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     if (effort !== undefined && codex)
       dialog.current?.querySelector('#codex-effort-hint')?.scrollIntoView({ block: 'nearest' })
   }, [effort, codex])
-  const rows = rankModels(options, prefs, query, hidden)
   useLayoutEffect(() => {
     if (!list.current) return
-    list.current.scrollTop = 0
-    if (!query) list.current.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [query, panel, catalogs, candidate])
+    if (!candidate) list.current.scrollTop = 0
+    if (!query || candidate)
+      list.current.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [query, panel, catalogs, candidate, source])
   function edit(next: ModelPrefs) {
     try {
       modelPreferences().update(next)
@@ -190,6 +193,18 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     pick(refKey(row))
     setEffort(undefined)
     setError('')
+  }
+  function filterBy(next: string) {
+    setSource(next)
+    setQuery('')
+    setRequestedId(undefined)
+    setEffort(undefined)
+    setError('')
+    const matches = visibleModels(options, prefs, next, '', hidden)
+    const current = selected && matches.find((row) => sameModel(row, selected))
+    const first = current || matches[0]
+    pick(first && next !== 'all' ? refKey(first) : undefined)
+    if (!matchMedia('(pointer: coarse)').matches) search.current?.focus({ preventScroll: true })
   }
   async function apply(target: Option, asDefault = false) {
     if (busy || disabled || (!asDefault && reason)) return
@@ -279,7 +294,16 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                 setOpen(false)
             }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return
+              if (e.nativeEvent.isComposing || busy) return
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+                const row = rows[Number(e.key) - 1]
+                if (row) {
+                  e.preventDefault()
+                  choose(row)
+                }
+                return
+              }
+              if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return
               const buttons = Array.from(
                 list.current?.querySelectorAll<HTMLButtonElement>('button[data-model]:enabled') ?? [],
               )
@@ -302,274 +326,158 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
               if (!busy) setOpen(false)
             }}
           >
-            <div className="picker-heading">
-              <Search />
-              <input
-                ref={search}
-                readOnly={busy}
-                aria-label="搜索模型"
-                placeholder="搜索模型或提供方…"
-                autoComplete="off"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value)
-                  pick(undefined)
-                  setRequestedId(undefined)
-                  setEffort(undefined)
-                }}
-              />
-              <button disabled={busy} onClick={() => showHidden(!hidden)}>
-                {hidden ? '收起隐藏' : '显示隐藏'}
-              </button>
-              <button aria-label="关闭模型选择" disabled={busy} onClick={() => setOpen(false)}>
-                <X />
-              </button>
-            </div>
-            {saved && (
-              <div className="picker-preference">
-                <p>
-                  新对话默认 ·{' '}
-                  {defaultRow
-                    ? defaultRow.label + ' · ' + defaultRow.providerName
-                    : loading
-                      ? '正在核对…'
-                      : '默认模型不可用'}
-                </p>
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    try {
-                      control.save(null)
-                      setOpen(false)
-                    } catch (e) {
-                      setError(message(e))
-                    }
-                  }}
-                >
-                  清除默认模型
-                </button>
-              </div>
-            )}
-            <div ref={list} className="picker-list" role="group" aria-label="可用模型">
-              {rows.map((row, index) => {
-                const { model, providerId } = row
-                const favorite = prefs.favorites.some((f) => sameModel(f, row))
-                const hiddenNames = prefs.hidden[providerId] ?? []
-                const isHidden = hiddenNames.includes(model)
-                const activeRow = pending && sameModel(pending, row)
-                const group = (o: Option) =>
-                  prefs.favorites.some((f) => sameModel(f, o))
-                    ? '收藏'
-                    : prefs.recent.some((f) => sameModel(f, o))
-                      ? '最近使用'
-                      : o.providerName
-                const setDefault = isDefault(row)
-                const star = favorite ? '取消收藏' : '收藏'
-                const hide = isHidden ? '取消隐藏' : '隐藏'
-                const canOrder = row.provider.models.length > 1 && !!model
-                return (
-                  <div key={refKey(row)}>
-                    {(index === 0 || group(rows[index - 1]!) !== group(row)) && (
-                      <div className="picker-group">{group(row)}</div>
-                    )}
-                    <div className="picker-row" data-provider={providerId} data-hidden={isHidden}>
-                      <button
-                        data-model={model}
-                        disabled={busy}
-                        aria-pressed={!!activeRow}
-                        title={[row.label, row.providerName, row.provider.baseUrl].filter(Boolean).join(' · ')}
-                        onClick={() => choose(row)}
-                      >
-                        <span>{row.label}</span>
-                        <small>{row.direct?.id === null ? row.direct.profile.model : row.providerName}</small>
-                        {activeRow && <Check />}
-                      </button>
-                      {providerId !== 'assistant' && (
-                        <>
-                          {canOrder && (
-                            <button
-                              aria-label="组内置顶"
-                              title="组内置顶"
-                              disabled={busy}
-                              onClick={() =>
-                                edit({
-                                  ...prefs,
-                                  order: {
-                                    ...prefs.order,
-                                    [providerId]: [
-                                      model,
-                                      ...(prefs.order[providerId] ?? []).filter((n) => n !== model),
-                                    ],
-                                  },
-                                })
-                              }
-                            >
-                              <ArrowUpToLine />
-                            </button>
-                          )}
-                          <button
-                            title={star}
-                            aria-label={star}
-                            disabled={busy}
-                            onClick={() =>
-                              edit({
-                                ...prefs,
-                                favorites: favorite
-                                  ? prefs.favorites.filter((f) => !sameModel(f, row))
-                                  : [...prefs.favorites, { providerId, model }],
-                              })
-                            }
-                          >
-                            <Star fill={favorite ? 'currentColor' : 'none'} />
-                          </button>
-                          <button
-                            title={hide}
-                            aria-label={hide}
-                            disabled={busy}
-                            onClick={() =>
-                              edit({
-                                ...prefs,
-                                hidden: {
-                                  ...prefs.hidden,
-                                  [providerId]: isHidden
-                                    ? hiddenNames.filter((n) => n !== model)
-                                    : [...hiddenNames, model],
-                                },
-                              })
-                            }
-                          >
-                            {isHidden ? <Eye /> : <EyeOff />}
-                          </button>
-                          <button
-                            className="set-default"
-                            disabled={busy}
-                            title={['仅用于后续新对话', row.provider.baseUrl].filter(Boolean).join(' · ')}
-                            aria-label={'设为新对话默认 ' + row.label}
-                            onClick={() => void apply(row, true)}
-                          >
-                            {setDefault ? '已默认' : '设为默认'}
-                          </button>
-                        </>
-                      )}
-                    </div>
+            <div className="picker-body">
+              <ProviderMenu options={options} source={source} change={filterBy} busy={busy} />
+              <section className="model-browser">
+                <div className="picker-heading">
+                  <Search />
+                  <input
+                    ref={search}
+                    readOnly={busy}
+                    aria-label="搜索模型"
+                    placeholder="搜索模型、提供方或协议…"
+                    autoComplete="off"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value)
+                      pick(undefined)
+                      setRequestedId(undefined)
+                      setEffort(undefined)
+                    }}
+                  />
+                  <button
+                    disabled={busy}
+                    onClick={() => showHidden(!hidden)}
+                    aria-label={hidden ? '收起隐藏' : '显示隐藏'}
+                    title={hidden ? '收起隐藏' : '显示隐藏'}
+                  >
+                    {hidden ? <Eye /> : <EyeOff />}
+                  </button>
+                  <button aria-label="关闭模型选择" disabled={busy} onClick={() => setOpen(false)}>
+                    <X />
+                  </button>
+                </div>
+                {saved && (
+                  <div className="picker-preference">
+                    <p>
+                      新对话默认 ·{' '}
+                      {defaultRow
+                        ? defaultRow.label + ' · ' + defaultRow.providerName
+                        : loading
+                          ? '正在核对…'
+                          : '默认模型不可用'}
+                    </p>
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        try {
+                          control.save(null)
+                          setOpen(false)
+                        } catch (e) {
+                          setError(message(e))
+                        }
+                      }}
+                    >
+                      清除默认模型
+                    </button>
                   </div>
-                )
-              })}
-              {loading ? (
-                <p role="status">正在获取可用模型…</p>
-              ) : (
-                !rows.length && (
-                  <p>
-                    {query
-                      ? '没有匹配的模型'
-                      : options.length
-                        ? '模型已隐藏，请选择「显示隐藏」。'
-                        : '尚无可用模型，请添加提供方。'}
-                  </p>
-                )
-              )}
-            </div>
-            {warning && <p>{warning}</p>}
-            {reason ? (
-              <p>{reason}</p>
-            ) : (
-              pending && (
-                <div className="picker-review">
-                  {changed && main && (
-                    <div className="picker-impact">
+                )}
+                <div ref={list} className="picker-list" role="group" aria-label="可用模型">
+                  <ModelRows
+                    rows={rows}
+                    source={source}
+                    pending={pending}
+                    defaultRow={defaultRow}
+                    busy={busy}
+                    prefs={prefs}
+                    edit={edit}
+                    choose={choose}
+                    saveDefault={(row) => void apply(row, true)}
+                  />
+                  {loading ? (
+                    <p role="status">正在获取可用模型…</p>
+                  ) : (
+                    !rows.length && (
                       <p>
-                        后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
-                        {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
+                        {query
+                          ? '没有匹配的模型'
+                          : source === 'favorites'
+                            ? '暂无可见收藏，点击模型旁的星标即可收藏。'
+                            : source === 'recent'
+                              ? '暂无最近使用的模型'
+                              : options.length
+                                ? '模型已隐藏，请选择「显示隐藏」。'
+                                : '尚无可用模型，请添加提供方。'}
                       </p>
-                      {main.baseUrl !== 'local' && (
-                        <p>
-                          {main.baseUrl}
-                          {main.proxy ? ' · 代理 ' + main.proxy : ''}
-                        </p>
-                      )}
-                      {compact && compact !== main && (
-                        <p>
-                          压缩入口 · {compact.baseUrl}
-                          {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
-                        </p>
-                      )}
-                      {pending.direct?.draft ? (
-                        <p>
-                          {localCore ? '对话和任务保存在本机。' : 'Aria 服务端仍负责对话和任务处理。'}
-                          密钥只发给模型服务。已授权目录的读取结果可能发给该模型，日历不可用。
-                        </p>
-                      ) : (
-                        !!pending.direct?.id &&
-                        !remote && <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
-                      )}
-                      {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
-                    </div>
-                  )}
-                  {main && !remote && pending.efforts.length > 0 && (
-                    <label>
-                      推理强度
-                      <EffortSelect
-                        temporary
-                        disabled={busy}
-                        format={main.format}
-                        saved={effortsFor(main.format).find((e) => e === pending.saved)}
-                        value={effortsFor(main.format).find((e) => e === pendingEffort)}
-                        change={(e) => setEffort(e ?? '')}
-                      />
-                    </label>
-                  )}
-                  {!main && (
-                    <>
-                      {pending.gateway && (
-                        <div className="picker-impact">
-                          <p>
-                            对话、项目指令和工具结果将发送到 {pending.gateway.baseUrl}
-                            /responses，授权目录或首次发送后网关固定。
-                          </p>
-                          {pending.gateway.format === 'openai' && (
-                            <p>请核对该地址支持 Responses 流式输出与工具调用。</p>
-                          )}
-                          {pending.gateway.baseUrl.startsWith('http:') && (
-                            <p className="http-warning">HTTP 会明文传输内容和 API Key，请仅在可信网络使用。</p>
-                          )}
-                        </div>
-                      )}
-                      {!!pending.efforts.length && (
-                        <fieldset
-                          className="effort-options"
-                          aria-label="Codex reasoning effort"
-                          aria-describedby="codex-effort-hint"
-                          disabled={busy}
-                        >
-                          <legend>推理强度</legend>
-                          <div className="effort-grid">
-                            {[...new Set(['', ...pending.efforts])].map((value) => (
-                              <label key={value}>
-                                <input
-                                  type="radio"
-                                  name="codex-effort"
-                                  value={value}
-                                  checked={pendingEffort === value}
-                                  onChange={() => setEffort(value)}
-                                />
-                                {value || (pending.saved ? 'Default · ' + pending.saved : 'Default')}
-                              </label>
-                            ))}
-                          </div>
-                          <small id="codex-effort-hint" aria-live="polite">
-                            {effortHint(
-                              pendingEffort || pending.saved,
-                              codexRequestEffort(pendingEffort || pending.saved, pending.ultra),
-                            ) || '模型和推理强度仅用于当前对话。'}
-                          </small>
-                        </fieldset>
-                      )}
-                    </>
+                    )
                   )}
                 </div>
-              )
-            )}
-            {error && <p role="alert">{error}</p>}
+              </section>
+              <ModelDetails
+                key={pending?.source}
+                row={pending}
+                value={pendingEffort}
+                change={setEffort}
+                disabled={busy}
+                adjustable={!reason && (!main || !remote)}
+              />
+            </div>
+            <div className="picker-notices">
+              {warning && <p>{warning}</p>}
+              {reason ? (
+                <p>{reason}</p>
+              ) : (
+                pending && (
+                  <div className="picker-review">
+                    {changed && main && (
+                      <div className="picker-impact">
+                        <p>
+                          后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
+                          {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
+                        </p>
+                        {main.baseUrl !== 'local' && (
+                          <p>
+                            {main.baseUrl}
+                            {main.proxy ? ' · 代理 ' + main.proxy : ''}
+                          </p>
+                        )}
+                        {compact && compact !== main && (
+                          <p>
+                            压缩入口 · {compact.baseUrl}
+                            {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
+                          </p>
+                        )}
+                        {pending.direct?.draft ? (
+                          <p>
+                            {localCore ? '对话和任务保存在本机。' : 'Aria 服务端仍负责对话和任务处理。'}
+                            密钥只发给模型服务。已授权目录的读取结果可能发给该模型，日历不可用。
+                          </p>
+                        ) : (
+                          !!pending.direct?.id &&
+                          !remote && <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
+                        )}
+                        {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
+                      </div>
+                    )}
+                    {pending.gateway && (
+                      <div className="picker-impact">
+                        <p>
+                          对话、项目指令和工具结果将发送到 {pending.gateway.baseUrl}
+                          /responses，授权目录或首次发送后网关固定。
+                        </p>
+                        {pending.gateway.format === 'openai' && (
+                          <p>入口配置为 Chat Completions，请先核对网关支持 Responses 流式输出与工具调用。</p>
+                        )}
+                        {pending.gateway.baseUrl.startsWith('http:') && (
+                          <p className="http-warning">HTTP 会明文传输内容和 API Key，请仅在可信网络使用。</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+              {error && <p role="alert">{error}</p>}
+            </div>
             <div className="picker-actions">
               <button
                 disabled={busy}

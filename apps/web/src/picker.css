@@ -8,7 +8,7 @@
   margin-left: -6px;
   font-size: 13px;
   font-weight: 500;
-  color: #41423c;
+  color: var(--text);
 }
 .controls .model-trigger[aria-expanded='true'] {
   background: var(--soft);
@@ -66,13 +66,13 @@
   margin: 0;
   width: min(530px, calc(100vw - 20px));
   max-height: calc(100dvh - 20px);
-  color: #33352f;
-  background: #fffefc;
+  color: var(--ink);
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow:
-    0 10px 42px #28201521,
-    0 2px 5px #2820150c;
+    0 10px 42px #142c5021,
+    0 2px 5px #142c500c;
   padding: 0;
   font-size: 13px;
   line-height: 1.5;
@@ -106,7 +106,7 @@
 .picker-heading input:focus-visible {
   border: 0;
   background: transparent;
-  color: #33352f;
+  color: var(--ink);
   margin: 0;
   padding: 0;
   height: 35px;
@@ -115,10 +115,10 @@
   font-size: 14px;
 }
 .picker-heading:focus-within {
-  border-color: #dac5b9;
+  border-color: var(--focus);
 }
 .model-picker p {
-  color: #63635d;
+  color: var(--muted);
   font-size: 12px;
   margin: 5px 14px;
 }
@@ -148,11 +148,11 @@
   outline-offset: -2px;
 }
 .picker-list button[aria-pressed='true'] {
-  color: #96391e;
-  background: #faede5;
+  color: var(--accent);
+  background: var(--tint);
 }
 .picker-list button svg:first-child {
-  color: #8d8d84;
+  color: var(--subtle);
 }
 .picker-list span {
   flex: 1;
@@ -173,7 +173,7 @@
   padding: 7px 10px;
 }
 .picker-actions button:first-child {
-  color: #54564d;
+  color: var(--text);
   flex: none;
 }
 .picker-actions span {
@@ -183,11 +183,11 @@
 }
 .picker-actions .apply-model {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
   padding: 8px 15px;
 }
 .picker-actions .apply-model:hover:enabled {
-  background: #94371b;
+  background: var(--accent-hover);
 }
 .model-picker button:disabled {
   opacity: 0.55;
@@ -198,7 +198,7 @@
   max-width: 28%;
   padding: 7px 8px;
   gap: 6px;
-  color: #66665f;
+  color: var(--muted);
 }
 .controls .directory-trigger svg {
   flex: none;
@@ -212,7 +212,7 @@
 }
 .directory-trigger[data-state='selected'] {
   background: var(--soft);
-  color: #41423c;
+  color: var(--text);
 }
 .directory-trigger[data-state='revoked'] {
   color: var(--accent);
@@ -233,7 +233,7 @@
 }
 .directory-picker .picker-heading strong {
   flex: 1;
-  color: #41423c;
+  color: var(--text);
   max-height: 17dvh;
   overflow: auto;
 }
@@ -258,8 +258,8 @@
   min-width: 0;
   max-width: 100%;
   padding: 5px 8px;
-  background: #faede5;
-  color: #853419;
+  background: var(--tint);
+  color: var(--accent);
   font-size: 12px;
 }
 .directory-selections button span {
@@ -366,7 +366,7 @@
 .controls .step-trigger {
   flex: none;
   gap: 5px;
-  color: #66665f;
+  color: var(--muted);
   padding: 7px;
   font-size: 13px;
 }
@@ -375,8 +375,8 @@
   height: 15px;
 }
 .step-dialog {
-  color: #34322e;
-  background: #fffefc;
+  color: var(--ink);
+  background: var(--surface);
   width: min(402px, calc(100vw - 28px));
   max-height: calc(100dvh - 32px);
   border: 1px solid var(--line);

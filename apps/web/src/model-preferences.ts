@@ -167,23 +167,23 @@ export function modelStore(scope: Scope, storage?: Storage) {
   }
   return { read, save, prefs, update, recent, stepLimit, saveStepLimit }
 }
-export function rankModels<T extends ModelRef & { providerName: string; label?: string }>(
-  rows: T[],
-  prefs: ModelPrefs,
-  query: string,
-  showHidden: boolean,
-) {
+export function rankModels<
+  T extends ModelRef & { providerName: string; label?: string; protocol?: { keywords: string } },
+>(rows: T[], prefs: ModelPrefs, query: string, showHidden: boolean) {
   const search = query.trim().toLowerCase()
   const seen = new Set<string>()
   const group = new Map<string, number>()
   const indexes = new Map<string, number>()
   for (const [provider, names] of Object.entries(prefs.order))
     names.forEach((model, i) => indexes.set(refKey({ providerId: provider, model }), i))
+  const favorites = new Map(prefs.favorites.map((row, index) => [refKey(row), index]))
+  const history = new Map(prefs.recent.map((row, index) => [refKey(row), index]))
   const rank = (c: T): [number, number] => {
-    const favorite = prefs.favorites.findIndex((f) => sameModel(c, f))
-    if (favorite >= 0) return [0, favorite]
-    const recent = prefs.recent.findIndex((f) => sameModel(c, f))
-    return recent >= 0 ? [1, recent] : [group.get(c.providerId)! + 2, indexes.get(refKey(c)) ?? Infinity]
+    const key = refKey(c)
+    const favorite = favorites.get(key)
+    if (favorite !== undefined) return [0, favorite]
+    const recent = history.get(key)
+    return recent !== undefined ? [1, recent] : [group.get(c.providerId)! + 2, indexes.get(key) ?? Infinity]
   }
   return rows
     .filter((c) => {
@@ -191,7 +191,8 @@ export function rankModels<T extends ModelRef & { providerName: string; label?: 
       const key = refKey(c)
       if (seen.has(key)) return false
       seen.add(key)
-      if (search) return [c.model, c.providerName, c.label].join(' ').toLowerCase().includes(search)
+      if (search)
+        return [c.model, c.providerName, c.label, c.protocol?.keywords].join(' ').toLowerCase().includes(search)
       return showHidden || !prefs.hidden[c.providerId]?.includes(c.model)
     })
     .sort((a, b) => {
