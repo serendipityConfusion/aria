@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
+import { localHost } from './local-host.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { personalBytes, previewImports } from '../packages/contracts/personal.js'
@@ -8,42 +8,22 @@ import type { WorkspaceRequest } from '../packages/contracts/index.js'
 
 async function withLibrary(page: Page, run: (request: (input: WorkspaceRequest) => Promise<unknown>) => Promise<void>) {
   // Run against the real host and an isolated encrypted database. Only the
-  // native IPC bridge and presence of a CLI are simulated, with no model.
-  const modulePath = '../apps/desktop/dist/host.js'
-  const { openHost } = await import(modulePath)
-  const dir = await mkdtemp(join(tmpdir(), 'aria-memory-smoke-'))
-  const host = await openHost(dir, 'plugins', '2'.repeat(64), randomBytes(32))
+  // native IPC bridge is simulated. No CLI or model is configured.
+  const host = await localHost(page)
   const errors: string[] = []
-  const sent: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   try {
-    await page.exposeFunction('invokeLocal', async (_: string, { payload }: { payload: WorkspaceRequest }) => {
-      if (!payload) return { error: 'INVALID_MESSAGE' }
-      if (payload.url === 'agent/list') return { data: { available: true, items: [] } }
-      if (payload.url === 'agent/send' || payload.url === 'personal/similarity') sent.push(payload.url)
-      try {
-        return { data: (await host.request(payload)) ?? null }
-      } catch (e) {
-        return { error: (e as Error).message }
-      }
-    })
-    await page.addInitScript(() => {
-      Object.assign(window, {
-        __ARIA_LOCAL_CORE__: true,
-        __TAURI__: { core: { invoke: Reflect.get(window, 'invokeLocal') } },
-      })
-    })
-    await page.route('http://localhost/**', (route) => {
-      const path = new URL(route.request().url()).pathname
-      return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
-    })
     await run(host.request)
-    expect(sent).toEqual([])
+    expect(
+      host.calls
+        .filter(({ url }) =>
+          ['agent/send', 'agent/create', 'agent/models', 'personal/similarity', 'personal/recall'].includes(url),
+        )
+        .map((c) => c.url),
+    ).toEqual([])
     expect(errors).toEqual([])
   } finally {
-    await page.close()
     await host.close()
-    await rm(dir, { recursive: true, force: true })
   }
 }
 

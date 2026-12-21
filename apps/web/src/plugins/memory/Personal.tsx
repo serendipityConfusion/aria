@@ -252,7 +252,13 @@ export function MemoryBadge({
       {active && (
         <button
           disabled={disabled}
-          title={selected.length ? '查看本次附带的个人记忆' : '调整本次自动记忆'}
+          title={
+            personal.suspendAutomatic
+              ? '交接首轮不自动记忆，可查看本次引用'
+              : selected.length
+                ? '查看本次附带的个人记忆'
+                : '调整本次自动记忆'
+          }
           onClick={() => setPreview(true)}
         >
           <Bookmark fill={selected.length ? 'currentColor' : 'none'} />
@@ -303,6 +309,7 @@ export function MemoryBadge({
             <label className="memory-check">
               <input
                 type="checkbox"
+                disabled={personal.suspendAutomatic}
                 checked={!personal.paused}
                 onChange={(e) => personal.setPaused(!e.target.checked)}
               />

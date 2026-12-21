@@ -1,0 +1,52 @@
+import type { Page } from '@playwright/test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { WorkspaceRequest } from '../packages/contracts/index.js'
+
+export async function localHost(
+  page: Page,
+  intercept?: (payload: WorkspaceRequest, forward: () => Promise<unknown>) => unknown,
+) {
+  const modulePath = '../apps/desktop/dist/host.js'
+  const { openHost } = await import(modulePath)
+  const dir = await mkdtemp(join(tmpdir(), 'aria-test-'))
+  const seed = randomBytes(32)
+  const open = () => openHost(dir, 'plugins', '2'.repeat(64), seed, null)
+  let host = await open()
+  const calls: WorkspaceRequest[] = []
+  await page.exposeFunction('invokeLocal', async (_: string, { payload }: { payload: WorkspaceRequest }) => {
+    if (!payload) return { error: 'INVALID_MESSAGE' }
+    calls.push(payload)
+    try {
+      return { data: (await (intercept?.(payload, () => host.request(payload)) ?? host.request(payload))) ?? null }
+    } catch (e) {
+      return { error: (e as Error).message }
+    }
+  })
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      __ARIA_LOCAL_CORE__: true,
+      __TAURI__: { core: { invoke: Reflect.get(window, 'invokeLocal') } },
+    })
+  })
+  await page.route('http://localhost/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
+  })
+  return {
+    calls,
+    request: (input: WorkspaceRequest) => host.request(input),
+    async restart(seedHistory?: (dir: string, seed: Buffer) => Promise<void>) {
+      await host.close()
+      await seedHistory?.(dir, seed)
+      host = await open()
+    },
+    async close() {
+      await page.close()
+      await host.close()
+      await rm(dir, { recursive: true, force: true })
+    },
+  }
+}

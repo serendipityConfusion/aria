@@ -1,0 +1,111 @@
+.handoff-dialog {
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.handoff-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.handoff-dialog::backdrop {
+  background: rgb(0 0 0 / 32%);
+}
+.handoff-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.handoff-dialog p {
+  margin: 0;
+}
+.handoff-body {
+  overflow: auto;
+  min-height: 90px;
+}
+.handoff-body > * + * {
+  margin-top: 8px;
+}
+.handoff-dialog fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin-inline: 0;
+}
+.handoff-dialog legend,
+.handoff-body p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.handoff-dialog label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 10px;
+  cursor: pointer;
+}
+.handoff-dialog input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+.handoff-dialog pre {
+  font: inherit;
+  white-space: pre-wrap;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 10px;
+  user-select: text;
+}
+.handoff-dialog footer,
+.handoff-banner {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.handoff-dialog button {
+  padding: 8px 12px;
+  border-radius: 9px;
+}
+.handoff-dialog .primary {
+  background: var(--accent);
+  color: var(--on-accent, white);
+}
+.handoff-banner {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 8px;
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.handoff-banner span {
+  flex: 1 1 160px;
+}
+.handoff-banner button {
+  color: var(--accent);
+  font-weight: 600;
+}
+.handoff-banner small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+@media (max-width: 480px) {
+  .handoff-dialog {
+    padding: 14px;
+  }
+  .handoff-dialog button {
+    padding: 8px;
+  }
+}

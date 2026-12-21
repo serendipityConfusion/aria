@@ -19,6 +19,9 @@ import {
   Puzzle,
   X,
 } from 'lucide-react'
+import { useHandoff } from './handoff/useHandoff'
+import { HandoffDialog } from './handoff/HandoffDialog'
+import { HandoffBanner } from './handoff/HandoffBanner'
 import { ModelPicker, type PickerControl } from './ModelPicker'
 import { codexChoice } from './model-options'
 import { modelPreferences } from './chat/source'
@@ -286,6 +289,7 @@ function useModelDefaults(
 }
 
 export function CodexAgent({
+  handoffs,
   picker,
   initialSettings,
   checkDefault,
@@ -322,6 +326,7 @@ export function CodexAgent({
   setText: (value: string) => void
   busy: boolean
   setBusy: (value: boolean) => void
+  handoffs: CodexSummary['handoffs']
   warning: string
   outerError: string
   clearError: () => void
@@ -330,6 +335,12 @@ export function CodexAgent({
   const [snapshot, setSnapshot] = useState<CodexSnapshot>()
   const [error, setError] = useState('')
   const [project, setProject] = useState<CodexProject>()
+  const transfer = useHandoff(id, picker.openDirect, handoffs ?? snapshot?.handoffs)
+  const status = transfer.status
+  const transferred =
+    status?.status === 'departed' || !!(handoffs ?? snapshot?.handoffs)?.some((h) => h.status === 'departed')
+  const frozen = transferred || status?.status === 'departing' || status?.status === 'pending'
+  const readOnly = frozen || !picker.available
   const running = snapshot && working(snapshot)
   const scratch = fresh || snapshot?.scratch
   const directoryVersion = snapshot?.fileScope?.state === 'selected' ? snapshot.fileScope.version : undefined
@@ -407,7 +418,7 @@ export function CodexAgent({
     if (el && follow.current) el.scrollTop = el.scrollHeight
   }, [snapshot])
   async function addImages(files: File[]) {
-    if (!files.length || busy || running) return
+    if (!files.length || busy || running || readOnly) return
     setBusy(true)
     setError('')
     try {
@@ -599,9 +610,9 @@ export function CodexAgent({
     }
   }
   const usage = snapshot?.usage
-  const canSteer = snapshot?.canSteer ?? (snapshot?.status === 'running' && !snapshot.waiting)
+  const canSteer = !readOnly && (snapshot?.canSteer ?? (snapshot?.status === 'running' && !snapshot.waiting))
   const send = () => {
-    if (!text.trim() || busy || project) return
+    if (!text.trim() || busy || project || readOnly) return
     if (fresh) void prepare('send')
     else if (snapshot) {
       if (!running) void act('send', outgoing())
@@ -616,14 +627,19 @@ export function CodexAgent({
     : (snapshot?.profile ?? profile) === 'aria'
       ? '独立 Codex'
       : '本机 Codex'
-  const defaults = useModelDefaults(snapshot?.profile ?? profile, fresh && !initialSettings, snapshot, !!panel)
+  const defaults = useModelDefaults(
+    snapshot?.profile ?? profile,
+    fresh && !initialSettings,
+    snapshot,
+    !!panel || readOnly,
+  )
   const model = defaults?.model || snapshot?.model || settings?.model
   const preset = defaults?.effortPreset ?? (snapshot?.effortPreset || settings?.effort || gateway?.effort)
   const level = (defaults ?? snapshot)?.effectiveEffort || codexRequestEffort(preset)
   const hint = effortHint(preset, level)
   const effort = preset || (level !== 'disabled' && level)
   const modelLabel = [source, model, effort].filter(Boolean).join(' · ')
-  const locked = (!fresh && !snapshot) || busy || !!running || !!project
+  const locked = (!fresh && !snapshot) || busy || !!running || !!project || readOnly
   return (
     <>
       <section className={'room agent-room' + (blank && !project ? ' chat-start' : '')}>
@@ -658,7 +674,7 @@ export function CodexAgent({
                 </div>
                 <hr />
                 {!scratch && (
-                  <button className="agent-review" disabled={running || busy} onClick={() => void act('review', {})}>
+                  <button className="agent-review" disabled={locked} onClick={() => void act('review', {})}>
                     <ScanSearch />
                     审查未提交的更改
                   </button>
@@ -667,7 +683,7 @@ export function CodexAgent({
                   <>
                     <button
                       className="agent-fork"
-                      disabled={running || busy || !!text.trim() || !!images.length || !!skills.length}
+                      disabled={locked || !!text.trim() || !!images.length || !!skills.length}
                       onClick={() => void act('fork', {})}
                     >
                       <GitFork />
@@ -675,22 +691,23 @@ export function CodexAgent({
                         创建对话分支<small>{scratch ? '新建临时工作区' : '共用项目文件'}</small>
                       </span>
                     </button>
-                    <button
-                      className="agent-compact"
-                      disabled={running || busy}
-                      onClick={() => void act('compact', {})}
-                    >
+                    <button className="agent-compact" disabled={locked} onClick={() => void act('compact', {})}>
                       <Shrink />
                       压缩上下文
                     </button>
                   </>
                 )}
                 <hr />
-                <HistoryActions item={snapshot} disabled={!!running || busy} controls={controls} />
+                <HistoryActions
+                  item={status ? { ...snapshot, handoffs: [status, ...(handoffs ?? [])] } : snapshot}
+                  disabled={!!running || busy}
+                  controls={controls}
+                />
               </QuickMenu>
             </>
           )}
         </header>
+        {transfer.draft && <HandoffDialog transfer={transfer} source={snapshot?.title ?? '原对话'} />}
         {trace.panel}
         <div {...trace.chatProps}>
           {trace.notice}
@@ -788,6 +805,11 @@ export function CodexAgent({
             )}
           </div>
           <div className="dock">
+            {status && <HandoffBanner status={status} open={picker.openDirect} cancel={() => void transfer.cancel()} />}
+            {!transfer.draft && transfer.error && <p role="alert">{transfer.error}</p>}
+            {!picker.available && !warning && !transferred && (
+              <p className="codex-compatibility">Codex 不可用，可查看历史或选择直连模型交接。</p>
+            )}
             {warning && (
               <p className="codex-compatibility" role="alert">
                 {warning}
@@ -833,7 +855,7 @@ export function CodexAgent({
               />
             )}
             <div className="composer">
-              {!running && <MemoryBadge personal={personal} disabled={busy} text={text} />}
+              {!running && !readOnly && <MemoryBadge personal={personal} disabled={busy} text={text} />}
               <input
                 ref={imagePicker}
                 hidden
@@ -882,7 +904,7 @@ export function CodexAgent({
                 maxLength={32000}
                 value={text}
                 rows={2}
-                readOnly={busy}
+                readOnly={busy || frozen}
                 placeholder={
                   canSteer ? '补充当前任务的要求，回车发送' : running ? '可以先写下一个任务…' : '给 Aria 发消息…'
                 }
@@ -930,10 +952,19 @@ export function CodexAgent({
                     title: [modelLabel, hint].filter(Boolean).join('\n'),
                     account: () => resources('账号'),
                     change: changeModel,
+                    handoff: (to) => void transfer.preview(to),
                     hasAttachments: !!images.length || !!skills.length,
                   }}
                   fallback={[model || '跟随 Codex', effort].filter(Boolean).join(' · ')}
-                  disabled={locked}
+                  disabled={
+                    busy ||
+                    !!project ||
+                    (!fresh && !snapshot) ||
+                    (!!frozen &&
+                      !status?.targetRemoved &&
+                      status?.status !== 'cancelled' &&
+                      status?.status !== 'failed')
+                  }
                   active={!!running}
                 />
                 {snapshot?.deviceTools === false ? (
@@ -971,12 +1002,7 @@ export function CodexAgent({
                     停止
                   </button>
                 ) : (
-                  <button
-                    className="send"
-                    aria-label="发送给 Codex"
-                    disabled={(!fresh && !snapshot) || busy || !!project || !text.trim()}
-                    onClick={send}
-                  >
+                  <button className="send" aria-label="发送给 Codex" disabled={locked || !text.trim()} onClick={send}>
                     <ArrowUp />
                   </button>
                 )}

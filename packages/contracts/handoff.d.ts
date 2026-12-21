@@ -1,0 +1,29 @@
+import type { ModelChoice } from './providers.js'
+
+export type HandoffEnd = { engine: 'direct' | 'codex'; conversationId: string }
+export type HandoffProposal = { from: HandoffEnd; to: ModelChoice; strategy: 'summary'; omit?: string[] }
+export type HandoffPreview = {
+  revision: string
+  recipient: string
+  model: string
+  text: string
+  contextChars: number
+  truncated: boolean
+  sections: { id: string; label: string }[]
+  running: boolean
+}
+export type HandoffStart = HandoffProposal & { actionId: string; revision: string; confirm: true }
+export type HandoffStatus = {
+  handoffId: string
+  status: 'pending' | 'departing' | 'departed' | 'failed' | 'cancelled'
+  from?: HandoffEnd
+  to?: HandoffEnd
+  code?: string
+  strategy: 'summary'
+  contextChars: number
+  truncated: boolean
+  createdAt: number
+  updatedAt: number
+  targetRemoved?: boolean
+  awaitingMessage?: boolean
+}

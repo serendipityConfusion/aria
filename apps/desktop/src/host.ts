@@ -1,3 +1,6 @@
+import { Coordinator } from './handoff/coordinator.js'
+import { directContext, directTarget } from './handoff/direct.js'
+import { recipients } from './handoff/recipient.js'
 import { Usage } from './usage.js'
 import { createRuntime, owner } from '@aria/assistant-core'
 import { effortsFor } from '@aria/contracts/reasoning'
@@ -44,7 +47,10 @@ export async function openHost(
   await usage.init()
   const memory = new MemoryPlugin(db, derive('personal-context'), usage)
   const draftsKey = derive('model-drafts')
+  let handoffs: Coordinator
+  const handoff = directContext(() => handoffs)
   const runtime = await createRuntime(db, noModel, plugins, ['writing', 'clock', 'reports', 'files', 'calendar'], {
+    handoff,
     conversationPlugin: memory,
     bindings: [
       'clock.now',
@@ -65,6 +71,23 @@ export async function openHost(
     .query(
       'CREATE TABLE IF NOT EXISTS desktop_drafts(id text PRIMARY KEY,version text NOT NULL,payload jsonb NOT NULL)',
     )
+  let wake: NodeJS.Timeout | undefined
+  let checking = Promise.resolve()
+  let closing = false
+  function schedule(delay = 100) {
+    if (closing || wake) return
+    wake = setTimeout(() => {
+      wake = undefined
+      checking = checking
+        .then(async () => {
+          if (closing || connection.status().remote || connection.status().damaged) return
+          await handoffs.recover()
+          if (await handoffs.store.needsCheck()) schedule(3000)
+        })
+        .catch(() => {})
+    }, delay)
+    wake.unref()
+  }
   const codex = new CodexHost(
     db,
     derive('codex-sessions'),
@@ -75,8 +98,18 @@ export async function openHost(
     new Gateways(drafts, derive('codex-gateways')),
     runtime.codexTools,
     usage,
+    (assistant, id) => handoffs.removeSource(assistant, id),
+    schedule,
   )
   await codex.init()
+  handoffs = new Coordinator(db, derive('handoffs'), {
+    source: (a, id, queued) => codex.handoffSource(a, id, queued),
+    resolve: recipients(runtime, drafts),
+    ...directTarget(runtime),
+  })
+  await handoffs.init()
+  if (!connection.status().remote && !connection.status().damaged) await handoffs.recover()
+  if (await handoffs.store.needsCheck()) schedule(3000)
   await runtime.start()
   async function drafts() {
     const result = await db
@@ -121,10 +154,23 @@ export async function openHost(
     if (!['main', 'life'].includes(assistantId) || typeof url !== 'string' || url.length > 1024) invalid()
     if (url === 'workspace' && method === 'GET') return connection.status()
     connection.assertWorkspace(input.workspaceId)
+    if (url.startsWith('handoff/')) {
+      if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
+      const result = await handoffs.request(input)
+      if (url === 'handoff/start' && 'status' in result) {
+        if (result.status === 'pending') schedule()
+        if (result.status === 'departing') schedule(3000)
+      }
+      connection.assertWorkspace()
+      return result
+    }
     if (url === 'workspace' && method === 'POST') {
+      handoffs.beforeSwitch()
       codex.beforeSwitch()
       pending.clear()
-      return connection.change(input.body)
+      const result = await connection.change(input.body)
+      schedule()
+      return result
     }
     if (url === 'usage') {
       if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
@@ -149,7 +195,20 @@ export async function openHost(
       if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
       const extension = selection === undefined ? undefined : await memory.codex(input, selection)
       connection.assertWorkspace()
-      const result = await codex.request(input, project, extension)
+      const id = (input.body as { id: string } | undefined)?.id
+      const run = () => codex.request(input, project, extension)
+      const result = id ? await handoffs.sourceCommand(assistantId, id, url, run) : await run()
+      connection.assertWorkspace()
+      if (url === 'agent/list' && result && 'items' in result) {
+        const links = await handoffs.links(assistantId, 'codex')
+        connection.assertWorkspace()
+        return { ...result, items: result.items.map((item) => ({ ...item, ...links(item.id) })) }
+      }
+      if (id && result && 'entries' in result) {
+        const links = await handoffs.links(assistantId, 'codex', id)
+        connection.assertWorkspace()
+        return { ...result, ...links(id) }
+      }
       if (url === 'agent/remove') await memory.forget(assistantId, (input.body as { id: string }).id)
       connection.assertWorkspace()
       return result
@@ -266,10 +325,17 @@ export async function openHost(
     }
     const [parent, conversationId, path, arg, op, ...extra] = url.split('/')
     if (parent === 'conversations' && conversationId?.startsWith('codex:')) throw Error('FORBIDDEN')
+    if (parent === 'conversations' && isId(conversationId) && method !== 'GET' && path !== 'poll' && path !== 'local')
+      await handoff.check({ ...principal, conversationId }, path === 'model')
     if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
       const scope = { ...principal, conversationId }
       if (path === 'local' && isId(arg)) {
-        if (op === 'claim' && typeof body.routeId === 'string') return localModels.claim(scope, arg, body.routeId) ?? {}
+        if (op === 'claim' && typeof body.routeId === 'string') {
+          const draftVersion = await handoff.claimVersion(scope)
+          connection.assertWorkspace()
+          const job = localModels.claim(scope, arg, body.routeId)
+          return job ? { ...job, ...(draftVersion && { draftVersion }) } : {}
+        }
         if (op === 'result') return localModels.deliver(scope, arg, body as import('@aria/contracts').LocalModelChunk)
       }
       if (path === 'directory' && arg === undefined)
@@ -282,14 +348,27 @@ export async function openHost(
         }
     }
     const result = await runWorkspace(runtime, owner.userId, input, false)
+    if (method === 'GET' && url === 'conversations') {
+      const links = await handoffs.links(assistantId, 'direct')
+      return (result as import('@aria/contracts').ConversationItem[]).map((item) => ({
+        ...item,
+        ...links(item.conversationId),
+      }))
+    }
     if (method === 'GET' && parent === 'conversations' && isId(conversationId) && path === undefined)
-      return memory.annotate({ ...principal, conversationId }, result as import('@aria/contracts').ChatSnapshot)
+      return {
+        ...(await memory.annotate({ ...principal, conversationId }, result as import('@aria/contracts').ChatSnapshot)),
+        ...(await handoffs.links(assistantId, 'direct', conversationId))(conversationId),
+      }
     return result
   }
   return {
     runtime,
     request,
     async close() {
+      closing = true
+      clearTimeout(wake)
+      await checking
       await codex.close()
       await runtime.stop()
       await db.close()

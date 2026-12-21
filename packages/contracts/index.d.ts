@@ -1,3 +1,5 @@
+import type { HandoffStatus } from './handoff.js'
+export * from './handoff.js'
 export type Principal = { userId: string; assistantId: string }
 export type ChatMessage = {
   personalRefs?: PersonalRef[]
@@ -14,7 +16,13 @@ export type TimelineEvent = {
   time: string
   data: Readonly<Record<string, unknown>>
 }
-export type ConversationItem = { conversationId: string; title: string; updated?: number; archived?: boolean }
+export type ConversationItem = {
+  handoffs?: HandoffStatus[]
+  conversationId: string
+  title: string
+  updated?: number
+  archived?: boolean
+}
 export type AnswerPreview = { taskId: string; stepId: string; messageSeq: number; text: string }
 export type ConversationModel = {
   reasoningEffort?: ReasoningEffort
@@ -72,6 +80,7 @@ export type FileReceipt = { callId: string; name: string; bytes: number }
 export type StepOptions = { stepLimit?: number; continueId?: string }
 export type StepBudget = { used: number; limit: number; continueId?: string }
 export type ChatSnapshot = {
+  handoffs?: HandoffStatus[]
   /** Successful file operations only. No directory, candidate list or file contents. */
   fileReceipts?: readonly FileReceipt[]
   fileScope?: ConversationFiles
@@ -514,6 +523,7 @@ export type CodexApproval = {
 }
 export type CodexMode = 'auto' | 'chat' | 'plan' | 'execute'
 export type CodexSummary = {
+  handoffs?: HandoffStatus[]
   archived?: boolean
   scratch?: boolean
   mode?: CodexMode

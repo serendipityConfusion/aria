@@ -41,6 +41,8 @@ export class CodexHost {
     private gateways: Gateways,
     private tools: Runtime['codexTools'],
     private usage: import('../usage.js').Usage,
+    private onRemove?: (assistant: string, id: string) => Promise<void>,
+    private onSave?: () => void,
   ) {}
   private deviceFactory(assistant: string, state: Saved) {
     return () =>
@@ -69,6 +71,7 @@ export class CodexHost {
           JSON.stringify(protect(this.key, scope, JSON.stringify(s))),
         ],
       )
+    this.onSave?.()
   }
   private async list(assistant: string) {
     const { rows } = await this.db
@@ -195,6 +198,22 @@ export class CodexHost {
         this.deviceFactory(assistant, state),
       )
     return this.remember(key, session)
+  }
+  async handoffSource(assistant: string, id: string, queued = false) {
+    if (!uuid(id)) throw Error('INVALID_MESSAGE')
+    const session = await this.load(assistant, id)
+    this.check()
+    const profile = session.state.profile ?? 'local'
+    if (
+      this.oauth.has(profile) ||
+      this.changing.has(profile) ||
+      (profile === 'aria' && this.account) ||
+      this.pending.has(session) ||
+      session.state.id !== id ||
+      draft(session.state)
+    )
+      throw Error('HANDOFF_BLOCKED')
+    return session.handoffSource(queued)
   }
   private remember(key: string, session: Session) {
     // Only cache a small number of inactive transcripts. In-flight requests and unsaved state stay live.
@@ -525,7 +544,10 @@ export class CodexHost {
           if (b.confirm !== true || session.busy || b.revision !== session.state.revision) throw Error('STALE_REVISION')
           await session.devices?.remove()
           await session.close()
-          await this.db.sql().query('DELETE FROM desktop_codex WHERE id=$1 AND assistant=$2', [b.id, assistant])
+          await this.db.transaction(async () => {
+            await this.onRemove?.(assistant, session.state.id)
+            await this.db.sql().query('DELETE FROM desktop_codex WHERE id=$1 AND assistant=$2', [b.id, assistant])
+          })
           this.sessions.delete(assistant + ':' + b.id)
           await this.release(session.state)
           return null

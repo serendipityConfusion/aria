@@ -45,6 +45,7 @@ export async function createRuntime(
   plugins: string,
   enabled = ['writing', 'clock'],
   options: {
+    handoff?: import('../modules/agent/internal/agent.js').HandoffContext
     conversationPlugin?: import('../modules/plugins/contract/index.js').ConversationPlugin
     userId?: string
     installedSkills?: (
@@ -389,6 +390,7 @@ export async function createRuntime(
     {
       profile,
       async removeConversation(scope) {
+        await options.handoff?.clear(scope)
         await conversationPlugin?.clear(scope)
         await models.removeConversation(scope)
         await routes.removeConversation(scope)
@@ -409,6 +411,7 @@ export async function createRuntime(
     ),
     { recordDeletion: recorder.recordDeletion.bind(recorder) },
     conversationPlugin,
+    options.handoff,
   )
   const actions: UserActions = { act: agent.act.bind(agent) }
   const commands: AgentCommands = {
@@ -432,27 +435,33 @@ export async function createRuntime(
     subscribePreview: agent.subscribePreview,
   }
   const probe: ModelProbe = { test: (target, id) => routes.resolve(id)[target].models.probe() }
+  function selectModel(
+    principal: Principal,
+    action: import('@aria/contracts').ConversationModelChange,
+    conversationId: string,
+    create: boolean,
+  ) {
+    const scope = { ...principal, conversationId }
+    return routes.select(scope, action, (write, swap) =>
+      agent.configure(
+        scope,
+        create,
+        async () => {
+          const changed = await write()
+          if (changed && !create) {
+            if (await access.blocksModelChange(scope)) throw Error('MODEL_PROTECTED')
+            await context.invalidate(scope, 'PROFILE_CHANGED')
+            const recorded = await conversations.record({ scope, type: 'model.changed', data: changed })
+            if (!recorded.ok) throw Error(recorded.code)
+          }
+        },
+        swap,
+      ),
+    )
+  }
   const modelSettings: ModelSettings = {
     list: (p) => routes.list(p),
-    select: (principal, action, conversationId) => {
-      const scope = { ...principal, conversationId: conversationId ?? randomUUID() }
-      return routes.select(scope, action, (write, swap) =>
-        agent.configure(
-          scope,
-          !conversationId,
-          async () => {
-            const changed = await write()
-            if (changed && conversationId) {
-              if (await access.blocksModelChange(scope)) throw Error('MODEL_PROTECTED')
-              await context.invalidate(scope, 'PROFILE_CHANGED')
-              const recorded = await conversations.record({ scope, type: 'model.changed', data: changed })
-              if (!recorded.ok) throw Error(recorded.code)
-            }
-          },
-          swap,
-        ),
-      )
-    },
+    select: (p, action, id) => selectModel(p, action, id ?? randomUUID(), !id),
     probe: (p, id, revision) => routes.probe(p, id, revision),
     change: (p, action) =>
       routes.change(p, action, async (write, swap, recipient, changed, needsIdle) => {
@@ -542,6 +551,10 @@ export async function createRuntime(
       return settingsOf(owner.assistantId)
     },
     modelSettings,
+    // Reserved IDs are private to the host, never accepted by workspace commands.
+    createHandoffTarget(scope: Scope, action: import('@aria/contracts').ConversationModelChange) {
+      return selectModel(scope, action, scope.conversationId, true)
+    },
     localModels,
     modelFor(assistantId: string) {
       const {
@@ -604,3 +617,6 @@ export async function createRuntime(
   }
 }
 export type Runtime = Awaited<ReturnType<typeof createRuntime>>
+
+export { validBudget } from '../modules/models/internal/client.js'
+export { conservativeCounter } from '../modules/context/internal/tokens.js'

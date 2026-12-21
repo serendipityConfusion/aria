@@ -26,13 +26,15 @@ export function HistoryActions({
   controls: HistoryControls
   disabled: boolean
 }) {
+  const locked = 'id' in item && item.handoffs?.some((h) => h.status === 'departed')
+  disabled = disabled || !!item.handoffs?.some((h) => h.status === 'pending' || h.status === 'departing')
   return (
     <>
-      <button disabled={disabled} onClick={() => controls.edit({ item, kind: 'rename' })}>
+      <button disabled={disabled || locked} onClick={() => controls.edit({ item, kind: 'rename' })}>
         <Pencil />
         重命名
       </button>
-      <button className="archive-chat" disabled={disabled} onClick={() => controls.archive(item)}>
+      <button className="archive-chat" disabled={disabled || locked} onClick={() => controls.archive(item)}>
         {item.archived ? <ArchiveRestore /> : <Archive />}
         {item.archived ? '取消归档' : '归档对话'}
       </button>
@@ -137,6 +139,7 @@ export function HistoryDialog({
             {agent
               ? '将永久删除 Aria 中的对话记录。Codex 自身的历史和工作区文件会保留。此操作无法撤销。'
               : '将停止这段对话的任务，永久删除消息、摘要和工具调用明细。仅保留脱敏审计记录。此操作无法撤销。'}
+            {item.handoffs?.some((h) => h.awaitingMessage) && <small>删除会同时丢弃尚未发送的交接摘要。</small>}
             {agent?.scratch && <small>工作区 · {agent.path}</small>}
           </p>
         </>

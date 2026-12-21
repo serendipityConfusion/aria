@@ -62,6 +62,7 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     })
   try {
     expect(await request('workspace')).toEqual({ remote: null })
+    expect(await request('agent/list')).toMatchObject({ available: false, items: [] })
     expect(await request('session')).toMatchObject({ profile: 'unconfigured', model: '' })
     expect(await request('models')).toMatchObject({ profiles: [] })
     expect(calls).toEqual([])
@@ -145,6 +146,10 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
       'FORBIDDEN',
     )
     expect(calls.join('')).not.toContain('local-only-personal')
+    for (const action of ['preview', 'start', 'cancel'])
+      await expect(request('handoff/' + action, { text: 'local-only-transfer' }, id)).rejects.toThrow('FORBIDDEN')
+    await expect(request('handoff/status?id=' + randomUUID(), undefined, id)).rejects.toThrow('FORBIDDEN')
+    expect(calls.join('')).not.toContain('local-only-transfer')
     await expect(request('agent/list', undefined, id)).rejects.toThrow('FORBIDDEN')
     await expect(request('agent/send', { text: 'local-only-agent' }, id)).rejects.toThrow('FORBIDDEN')
     for (const action of ['resources', 'servers', 'configure', 'login', 'logout', 'cancelLogin'])
@@ -258,3 +263,37 @@ test('启动探测过旧的 Codex 时仍能查看列表，阻止创建和发送�
     await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
+
+test.each([
+  ['0.179.0', 'verified'],
+  ['99.0.0', 'unknown'],
+])(
+  'CLI %s 仅探测版本，普通助手不创建线程或登录',
+  async (version, status) => {
+    const dir = await mkdtemp(join(tmpdir(), 'aria-cli-optional-'))
+    const binary = join(dir, 'codex')
+    await writeFile(binary, '#!/bin/sh\necho "$*" >> "$HOME/calls"\necho "codex-cli ' + version + '"\n', {
+      mode: 0o700,
+    })
+    const host = await openHost(dir, '../../plugins', '1'.repeat(64), randomBytes(32), {
+      binary,
+      home: dir,
+      codexHome: dir,
+    })
+    try {
+      expect(await host.request({ assistant: 'main', method: 'GET', url: 'agent/list' })).toMatchObject({
+        available: true,
+        compatibility: { version, status },
+      })
+      expect(await host.request({ assistant: 'main', method: 'GET', url: 'session' })).toMatchObject({
+        profile: 'unconfigured',
+      })
+      expect(await host.request({ assistant: 'main', method: 'GET', url: 'personal' })).toEqual([])
+      expect(await readFile(join(dir, 'calls'), 'utf8')).toBe('--version\n')
+    } finally {
+      await host.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+  30000,
+)

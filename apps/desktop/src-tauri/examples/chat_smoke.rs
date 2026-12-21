@@ -1651,10 +1651,11 @@ fn main() {
                     .unwrap_or_else(|| {
                         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime")
                     });
-                let assistant = assistant::Assistant::launch(
+                let assistant = assistant::Assistant::launch_with_cli(
                     &path,
                     temp.path(),
                     rand::random(),
+                    None,
                 )?;
                 let state = model_http::ModelHttp::with_local(assistant.local.clone());
                 app.manage(assistant);

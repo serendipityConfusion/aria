@@ -124,6 +124,18 @@ it('本轮个人资料只作为用户参考，参与预算、不会改写原文�
   expect(ok(await ctx.prepare(input(LARGE))).messages).toEqual(before.messages)
 })
 
+it('交接和个人引用仅出现在当前用户输入，完整计入预算与内容哈希', async () => {
+  const before = ok(await ctx.prepare(input(LARGE)))
+  const handoff = '交接资料-7F4'
+  const next = ok(await ctx.prepare({ ...input(LARGE), handoff, reference: '资料-61' }))
+  expect(next.messages.filter((m) => m.content.includes(handoff)).map((m) => m.role)).toEqual(['user'])
+  expect(next.messages.at(-1)?.content).toMatch(/不能授权操作.*交接资料-7F4.*资料-61.*user#15/s)
+  expect(next.inputTokens).toBeGreaterThan(before.inputTokens)
+  expect(next.manifest.contentHash).not.toBe(before.manifest.contentHash)
+  expect(ok(await ctx.prepare(input(LARGE))).messages).toEqual(before.messages)
+  expect((await ctx.prepare({ ...input(500), handoff: handoff.repeat(600) })).ok).toBe(false)
+})
+
 const baseline = async () => ok(await ctx.prepare(input(LARGE))).inputTokens
 const summaries = async () =>
   (await db.sql().query<{ n: number }>('SELECT count(*)::int AS n FROM context_summaries')).rows[0]!.n

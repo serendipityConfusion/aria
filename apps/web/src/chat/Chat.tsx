@@ -70,10 +70,16 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
   }, [])
+  const sourceDrafts = useRef(new Map<string, string>())
   const [agentId, setAgentId] = useState(agentFromUrl)
   const onMac = localCore && !remote
   const agents = useAgentHistory(onMac)
-  const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id)
+  const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
+  // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
+  const current = loaded?.id === id ? loaded : undefined
+  const snapshot = current?.snapshot
+  const awaitingHandoff = !!snapshot?.handoffs?.some((s) => s.awaitingMessage)
+  const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id, awaitingHandoff)
   const resetPersonal = personal.reset
   const [agentKey, resetAgent] = useState(0)
   const empty = !id && !agentId
@@ -90,7 +96,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       if (!created) {
         resetPersonal()
         resetAgent((v) => v + 1)
-        setText('')
+        setText(sourceDrafts.current.get(key) ?? '')
       }
       setError('')
       setAgentId(key)
@@ -100,10 +106,6 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     },
     [resetPersonal],
   )
-  const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
-  // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
-  const current = loaded?.id === id ? loaded : undefined
-  const snapshot = current?.snapshot
   const conversationModel = snapshot?.conversationModel ?? preference.preview
   const modelRouteId = conversationModel?.modelRouteId ?? info.modelRouteId
   const [overrides, setOverrides] = useState(new Map<string, ReasoningEffort>())
@@ -150,6 +152,13 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const currentItem = items.find((i) => i.conversationId === id)
   const title = currentItem?.title ?? (id ? '当前对话' : '新对话')
   const [text, setText] = useState('')
+  const sourceLinks = agents.items.find((a) => a.id === agentId)?.handoffs
+  useEffect(() => {
+    if (!agentId) return
+    if (text && sourceLinks?.some((s) => ['pending', 'departing', 'departed'].includes(s.status)))
+      sourceDrafts.current.set(agentId, text)
+    else sourceDrafts.current.delete(agentId)
+  }, [agentId, sourceLinks, text])
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
@@ -223,7 +232,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       resetAgent((v) => v + 1)
       setId((prev) => (prev === next ? prev : next))
       setError('')
-      setText('')
+      setText(sourceDrafts.current.get(agentFromUrl()) ?? '')
       if (innerWidth <= 760) setSide(false)
       field.current?.focus()
     },
@@ -312,7 +321,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         setLoaded(undefined)
         select('', false)
       }
+      sourceDrafts.current.delete(removedId)
       refreshHistory(agent)
+      refreshHistory(!agent)
+      if (agent) refreshModel((v) => v + 1)
     },
     [select, refreshHistory],
   )
@@ -704,7 +716,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       void refreshList()
     } catch (e) {
       personal.changed(e)
-      setError(message(e))
+      setError(
+        e instanceof ApiError && e.code === 'STALE_REVISION' && awaitingHandoff
+          ? '交接后模型配置已变化，消息未发送。请保留草稿，删除这个空对话，再从原对话重新预览交接。'
+          : message(e),
+      )
       if (turn) {
         turn.stop()
         if (previous) localTurns.current.set(conversation, previous)
@@ -820,6 +836,13 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   )
   const picker: PickerControl = {
     available: !!agents.available,
+    compatibility: agents.warning,
+    openAgent: selectAgent,
+    openDirect: (next) => {
+      if (agentId && text) sourceDrafts.current.set(agentId, text)
+      void refreshList()
+      select(next)
+    },
     blank: empty,
     saved: preference.saved,
     save: preference.save,
@@ -913,6 +936,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             setText={setText}
             busy={sending}
             setBusy={setSending}
+            handoffs={sourceLinks}
             warning={agents.warning}
             outerError={error}
             clearError={() => setError('')}
@@ -945,7 +969,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
                 }}
               >
-                {empty && onMac && agents.warning && (
+                {empty && onMac && source && agents.warning && (
                   <p className="codex-compatibility" role="alert">
                     {agents.warning}
                   </p>

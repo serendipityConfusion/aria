@@ -1,3 +1,4 @@
+import { localHost } from './local-host.js'
 import { test, expect } from '@playwright/test'
 import { identifyEndpoint, describeProtocol } from '../apps/web/src/provider-protocol.js'
 import { modelStore, rankModels, switchAllowed } from '../apps/web/src/model-preferences.js'
@@ -290,4 +291,61 @@ test('直连步数上限按客户端、账号、工作区和助手隔离，自�
   store.saveStepLimit(undefined)
   expect(store.stepLimit()).toBeUndefined()
   expect(modelStore(scope, { ...storage, getItem: () => '999' }).stepLimit()).toBeUndefined()
+})
+
+test('CLI 缺失、兼容、过低、未知都不干扰直连，移除后保留已选偏好', async ({ page }) => {
+  let available = false,
+    warning = ''
+  const host = await localHost(page, ({ url }) =>
+    url === 'agent/list' ? { available, items: [], compatibility: { warning } } : undefined,
+  )
+  try {
+    const picker = page.getByRole('button', { name: '选择会话模型' })
+    for (const [enabled, message] of [
+      [false, ''],
+      [true, ''],
+      [false, 'Codex CLI 版本过低'],
+      [true, 'Codex CLI 尚未验证'],
+    ] as const) {
+      available = enabled
+      warning = message
+      const before = host.calls.filter((c) => c.url === 'agent/list').length
+      await page.goto('http://localhost/')
+      await expect.poll(() => host.calls.filter((c) => c.url === 'agent/list').length).toBeGreaterThan(before)
+      await expect(picker).toContainText('选择模型')
+      await expect(page.locator('.codex-compatibility')).toHaveCount(0)
+      await expect(page.locator('.composer textarea')).toBeEditable()
+      expect(
+        host.calls
+          .slice()
+          .reverse()
+          .find((c) => c.url.startsWith('agent/'))?.url,
+      ).toBe('agent/list')
+      if (message) {
+        await picker.click()
+        await expect(page.locator('.picker-notices')).toContainText(message)
+        await page.keyboard.press('Escape')
+      }
+    }
+    expect(
+      host.calls.filter((c) => c.url.startsWith('agent/') && !['agent/list', 'agent/models'].includes(c.url)),
+    ).toEqual([])
+    available = false
+    warning = 'Codex CLI 版本过低'
+    await page.evaluate(() => localStorage.setItem('aria.chat.source.main', 'aria'))
+    await page.reload()
+    await expect(picker).toContainText('默认模型不可用')
+    await expect(page.getByText(warning)).toBeVisible()
+    const draft = page.locator('.composer textarea')
+    await draft.fill('请勿改投')
+    await draft.press('Enter')
+    await expect(draft).toHaveValue('请勿改投')
+    expect(host.calls.some((c) => /messages$|agent\/(create|send|login)/.test(c.url))).toBe(false)
+    available = true
+    warning = ''
+    await page.reload()
+    await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
+  } finally {
+    await host.close()
+  }
 })

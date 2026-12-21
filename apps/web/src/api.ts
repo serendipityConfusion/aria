@@ -23,6 +23,11 @@ export function scoped(url: string) {
 }
 let current: SessionInfo | undefined
 const messages: Record<string, string> = {
+  HANDOFF_LOCKED: '交接期间或交接完成后原对话只读，请查看关联对话。',
+  HANDOFF_RECIPIENT: '无法核实接收方，请重新选择普通 API 直连模型。',
+  HANDOFF_BLOCKED: '请先核对原任务、审批和写入结果，再重新预览。',
+  HANDOFF_EMPTY: '没有可安全交接的内容，请保留至少一段原话。',
+  HANDOFF_BUDGET: '模型上下文空间不足，请减少交接内容或选择更大的窗口。',
   CODEX_GATEWAY_CHANGED: '本机模型已移除，或地址、凭据等配置已更改。请在新对话中重新选择。',
   CODEX_GATEWAY_LOCKED: '首条消息发送后不能更换模型服务。请新建对话。',
   CODEX_GATEWAY_DENIED: '模型服务地址未获确认，请检查模型配置。',

@@ -37,3 +37,9 @@ export function hybridPersonal(
   scores: readonly number[],
   options?: { limit?: number },
 ): PersonalHit[]
+export function recallPersonal(
+  items: readonly PersonalItem[],
+  query: string,
+  scores: readonly number[],
+  options?: { exclude?: readonly string[]; threshold?: number },
+): PersonalHit[]

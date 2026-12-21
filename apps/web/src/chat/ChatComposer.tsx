@@ -10,6 +10,7 @@ import type {
   Workspace,
 } from '@aria/contracts'
 import { automaticStepLimit } from '@aria/contracts/steps'
+import { HandoffBanner } from '../handoff/HandoffBanner'
 import { StepLimit } from './StepLimit'
 import { DirectoryPicker, FilePluginNotice } from '../DirectoryPicker'
 import { ModelPicker, type PickerControl } from '../ModelPicker'
@@ -124,10 +125,12 @@ export function ChatComposer({
   needsModel: (input: string) => boolean
 }) {
   const budget = snapshot?.task?.stepBudget
+  const incoming = snapshot?.handoffs?.find((h) => h.to?.conversationId === id)
   const paused = budget?.continueId
   const automatic = automaticStepLimit(snapshot?.fileScope?.state === 'selected')
   return (
     <div className="dock">
+      {incoming && <HandoffBanner incoming status={incoming} open={picker.openAgent} />}
       {error && (
         <div className="error" role="alert">
           {error}
@@ -246,7 +249,7 @@ export function ChatComposer({
               control={picker}
               direct={{ current: conversationModel, effort, change: selectModel }}
               fallback={loading ? '读取默认模型…' : demo ? '本地演示' : fallback}
-              disabled={sending || loading || (!!id && !snapshot)}
+              disabled={sending || loading || (!!id && !snapshot) || !!incoming?.awaitingMessage}
               active={running || waiting || deviceWaiting || !!write || !!card}
               offline={offline}
             />

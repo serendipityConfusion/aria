@@ -45,7 +45,7 @@ export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[]
       id: providerId,
       name: providerName,
       engine: 'direct',
-      capabilities,
+      capabilities: { ...capabilities, handoff: ['openai', 'openai-responses', 'anthropic'].includes(profile.format) },
       format: profile.format as ProviderDescriptor['format'],
       baseUrl: profile.baseUrl,
       models: models.map(({ model, reasoningEffort }) => ({

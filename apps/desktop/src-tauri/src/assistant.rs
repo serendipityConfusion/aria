@@ -64,6 +64,15 @@ fn derive(key: [u8; 32], purpose: &[u8]) -> [u8; 32] {
 }
 impl Assistant {
     pub fn launch(runtime: &Path, dir: &Path, seed: [u8; 32]) -> Result<Self> {
+        Self::launch_with_cli(runtime, dir, seed, crate::model_http::codex_binary())
+    }
+
+    pub(crate) fn launch_with_cli(
+        runtime: &Path,
+        dir: &Path,
+        seed: [u8; 32],
+        binary: Option<std::path::PathBuf>,
+    ) -> Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -113,7 +122,7 @@ impl Assistant {
             device: None,
         };
         // Only trusted startup frames can select the executable and the user's Codex profile.
-        let codex = crate::model_http::codex_binary()
+        let codex = binary
             .zip(crate::skill_home())
             .map(|(binary, home)| {
                 let profile = std::env::var_os("CODEX_HOME")
@@ -394,9 +403,13 @@ mod tests {
                 .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime"));
             let data = dir.path().join("data");
             let key = rand::random();
-            let host = Assistant::launch(&runtime, &data, key).unwrap();
-            assert!(Assistant::launch(&runtime, &data, key).is_err());
+            let host = Assistant::launch_with_cli(&runtime, &data, key, None).unwrap();
+            assert!(Assistant::launch_with_cli(&runtime, &data, key, None).is_err());
             assert_eq!(call(&host, "conversations", Value::Null).await, json!([]));
+            assert_eq!(
+                call(&host, "agent/list", Value::Null).await["available"],
+                false
+            );
             online(&host, 0).await;
             crate::model_http::ModelHttp::with_local(host.local.clone())
                 .allow(
@@ -789,7 +802,7 @@ mod tests {
             host.stop();
             drop(host);
             tokio::time::sleep(Duration::from_millis(500)).await;
-            let reopened = Assistant::launch(&runtime, &data, key).unwrap();
+            let reopened = Assistant::launch_with_cli(&runtime, &data, key, None).unwrap();
             online(&reopened, 2).await;
             assert_eq!(
                 lock(&reopened.local).unwrap().local_state()["modelOrigins"],

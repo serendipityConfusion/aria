@@ -24,6 +24,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: node --test apps/desktop/evaluation/metrics.test.mjs
       - run: pnpm eval:memory --lexical
       - run: pnpm typecheck
       - run: pnpm test
@@ -50,7 +51,7 @@ jobs:
       # Builds the runtime (downloads Node 24 for macOS), then runs Swift calendar tests and cargo test.
       - run: pnpm desktop:test
       - run: pnpm exec playwright install chromium
-      - name: Smoke test memory, suggestions and directory authorization
+      - name: Smoke test handoff, model preferences, memory and directory authorization
         run: node apps/desktop/test-integration.mjs --smoke
         env:
           ARIA_TEST_BROWSER: chromium

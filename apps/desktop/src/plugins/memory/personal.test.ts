@@ -79,3 +79,27 @@ test('个人空间加密、隔离助手、校验版本，引用只跟随本轮�
     await db.close()
   }
 }, 30000)
+
+test('本机评估分别核对跨助手、版本变化和删除后的嵌入输入', async () => {
+  const db = new Database(await createPgliteDriver('memory://'))
+  try {
+    const library = new PersonalLibrary(db, randomBytes(32))
+    await library.init()
+    const save = (text: string, ref = {}) =>
+      library.change('main', { action: 'save', ...ref, entry: { kind: 'knowledge', text, pinned: false } })
+    const [first] = await save('开会使用耳机')
+    const previous = { id: first!.id, version: first!.version }
+    const input = (assistant: string, ref: typeof previous) =>
+      library.embeddingInput(assistant, { external: false, items: [ref] })
+    expect(await input('main', previous)).toEqual(['开会使用耳机'])
+    await expect(input('other', previous)).rejects.toThrow('PERSONAL_CHANGED')
+    const [updated] = await save('使用静音耳机', previous)
+    await expect(input('main', previous)).rejects.toThrow('PERSONAL_CHANGED')
+    const current = { id: updated!.id, version: updated!.version }
+    expect(await input('main', current)).toEqual(['使用静音耳机'])
+    await library.change('main', { action: 'delete', ...current })
+    await expect(input('main', current)).rejects.toThrow('PERSONAL_CHANGED')
+  } finally {
+    await db.close()
+  }
+}, 30000)

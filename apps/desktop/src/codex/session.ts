@@ -148,6 +148,7 @@ export class Session {
   private wake = new Set<() => void>()
   private closing = false
   private failedSave = false
+  private readonly missingApprovalState: boolean
   private pendingSaves = 0
   private generation = 0
   private setup?: ChatExtensions | undefined
@@ -166,6 +167,9 @@ export class Session {
     private gateways?: Gateways,
     deviceFactory?: () => ReturnType<Runtime['codexTools']>,
   ) {
+    // A later poll can refresh the device state, but cannot reconstruct
+    // whether a legacy snapshot had an outstanding native approval.
+    this.missingApprovalState = typeof state.waiting !== 'boolean'
     if (deviceFactory)
       this.devices = new DeviceTools(
         state,
@@ -183,6 +187,70 @@ export class Session {
   }
   get busy() {
     return active(this.state.status)
+  }
+  async handoffSource(queued = false) {
+    if (this.missingApprovalState || this.state.waiting !== false) throw Error('HANDOFF_BLOCKED')
+    await this.devices?.checkHandoff()
+    await this.saving
+    const s = this.state
+    const running = s.status === 'running'
+    if (
+      (!running && s.status !== 'completed') ||
+      this.closing ||
+      this.failedSave ||
+      this.steering ||
+      s.waiting ||
+      this.requests.size ||
+      this.setup?.view ||
+      this.devices?.busy ||
+      this.devices?.waiting ||
+      this.children.running.length ||
+      (this.action !== 'send' && running) ||
+      typeof s.truncated !== 'boolean' ||
+      !Number.isSafeInteger(s.revision) ||
+      !Array.isArray(s.entries) ||
+      s.entries.some(
+        (e) =>
+          !e ||
+          typeof e.id !== 'string' ||
+          !e.id ||
+          typeof e.text !== 'string' ||
+          typeof e.title !== 'string' ||
+          typeof e.kind !== 'string' ||
+          (e.status !== undefined && typeof e.status !== 'string') ||
+          (e.turnId !== undefined && typeof e.turnId !== 'string') ||
+          (e.personalRefs !== undefined && !Array.isArray(e.personalRefs)) ||
+          e.id.endsWith(':warning') ||
+          ['unknown', 'reconciling', 'pending', 'uncertain'].includes(e.status ?? '') ||
+          (e.status === 'inProgress' && (!running || (e.kind !== 'answer' && e.kind !== 'commentary'))),
+      )
+    )
+      throw Error('HANDOFF_BLOCKED')
+    const cut =
+      running || queued ? s.entries.findIndex((e) => e.id === s.lastMessageId && e.kind === 'user') : s.entries.length
+    if (cut < 0) throw Error('HANDOFF_BLOCKED')
+    return {
+      entries: structuredClone(s.entries.slice(0, cut)),
+      running,
+      truncated: s.truncated,
+      stamp: JSON.stringify([
+        s.id,
+        // Running sessions advance revision for token usage and completion.
+        // Their content and permission fields below must still match exactly.
+        running || queued ? null : s.revision,
+        s.title,
+        s.archived,
+        s.identity,
+        s.settings,
+        s.profile,
+        s.truncated,
+        s.entries,
+        this.devices?.snapshot.fileScope,
+        s.deviceRecipient,
+        s.lastMessageId,
+        s.mode,
+      ]),
+    }
   }
   get disposable() {
     return (

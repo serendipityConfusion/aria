@@ -40,6 +40,8 @@ export type ResultView = Readonly<{
 
 export type PrepareContext = Readonly<{
   reference?: string
+  /** Untrusted material from a user-confirmed handoff, only for the bound user turn. */
+  handoff?: string
   replyInstruction?: string
   scope: Scope
   purpose: 'intent' | 'decision'

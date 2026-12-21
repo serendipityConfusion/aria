@@ -246,13 +246,17 @@ export function localListener(url: string, routeId: string, compact: boolean, on
     active.set(requestId, controller)
     const path = url + '/local/' + encodeURIComponent(requestId)
     try {
-      const job = await api<{ ticket?: string; body: Record<string, unknown> }>(path + '/claim', { routeId })
+      const job = await api<{ ticket?: string; draftVersion?: string; body: Record<string, unknown> }>(
+        path + '/claim',
+        { routeId },
+      )
       if (!job.ticket) return
       let seq = 0
       const post = (frame: Frame) => api<void>(path + '/result', { ...frame, ticket: job.ticket, seq: seq++ })
       try {
         const item = await findLocal(target)
-        if (!item) throw Error('本机模型已修改或移除，请重新选择。')
+        if (!item || (job.draftVersion && job.draftVersion !== item.version))
+          throw Error('本机模型已修改或移除，请重新选择。')
         const problem = localProblem(item.profile)
         if (problem) throw Error(problem)
         await direct(item.profile, { operation: 'chat', body: job.body }, controller.signal, async (frame) => {

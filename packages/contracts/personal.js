@@ -340,3 +340,99 @@ export function hybridPersonal(items, query, scores, options = {}) {
     .sort((a, b) => Number(a.item.done) - Number(b.item.done) || b.score - a.score || b.item.updated - a.item.updated)
     .slice(0, options.limit ?? 100)
 }
+
+// Keep numbers attached to their identifier so AR-3211 cannot match AR-32110.
+function identifiers(text) {
+  return (text.match(/[a-z0-9]+(?:[._-][a-z0-9]+)*/g) ?? []).filter((token) => /\d/.test(token) && token.length >= 3)
+}
+
+function matchesTag(tag, draft) {
+  const term = normalize(tag).trim()
+  if (!term) return false
+  if (/\p{Script=Han}/u.test(term)) return draft.includes(term)
+  return new RegExp('(?:^|[^a-z0-9])' + escape(term) + '(?=$|[^a-z0-9])').test(draft)
+}
+
+// Chinese questions can insert words between related concepts. Require
+// three distinct characters in order within a short span of the same text.
+function orderedMatch(text, terms) {
+  if (terms.size < 3) return false
+  const recent = []
+  for (let i = 0; i < text.length; i++) {
+    const index = terms.get(text[i])
+    if (index === undefined) continue
+    while (recent.length && recent[0].offset < i - 16) recent.shift()
+    let first = Infinity
+    for (const part of recent) {
+      if (first < part.index && part.index < index) return true
+      first = Math.min(first, part.index)
+    }
+    recent.push({ index, offset: i })
+  }
+  return false
+}
+
+// Offline candidate for draft suggestions. Scores must belong to this exact
+// item snapshot. The host remains responsible for checking current versions.
+export function recallPersonal(items, query, scores, options = {}) {
+  const threshold = options.threshold ?? 0.9
+  if (scores.length !== items.length || !Number.isFinite(threshold) || threshold < 0 || threshold > 1)
+    throw Error('INVALID_EMBEDDING')
+  const cosine = new Map()
+  for (const [index, item] of items.entries()) {
+    const score = scores[index]
+    if (!Number.isFinite(score) || Math.abs(score) > 1.001 || cosine.has(item.id)) throw Error('INVALID_EMBEDDING')
+    cosine.set(item.id, score)
+  }
+  const draft = normalize(query).trim()
+  if (draft.length < 4) return []
+  const exclude = new Set(options.exclude ?? [])
+  const blocked = new Set(items.filter((item) => exclude.has(item.id)).map((item) => normalize(item.text).trim()))
+  const codes = identifiers(draft)
+  const phrases = [...draft.matchAll(/(?=(\p{Script=Han}{4}))/gu)].map((match) => match[1])
+  const chars = new Set(
+    (draft.match(/\p{Script=Han}/gu) ?? []).filter((c) => !particles.has(c) && !'哪几多少如何什么时候'.includes(c)),
+  )
+  const terms = new Map([...chars].map((c, i) => [c, i]))
+  const exact = new Set()
+  const pool = items.filter((item) => {
+    const text = normalize(item.text).trim()
+    if (!text || blocked.has(text) || item.done || item.kind === 'todo') return false
+    const tag = item.tags?.some((value) => matchesTag(value, draft))
+    if (codes.length) {
+      const available = identifiers(text + ' ' + normalize(item.tags?.join(' ')))
+      if (!codes.some((code) => available.includes(code))) return false
+    }
+    if (tag || codes.length) exact.add(item.id)
+    return true
+  })
+  const lexical = new Set(relatedPersonal(pool, query, { limit: pool.length }).map((hit) => hit.item.id))
+  for (const item of pool) {
+    const text = normalize(item.text)
+    if (orderedMatch(text, terms) || phrases.some((phrase) => text.includes(phrase))) lexical.add(item.id)
+  }
+  const ranked = hybridPersonal(
+    pool,
+    query,
+    pool.map((item) => cosine.get(item.id)),
+    { limit: pool.length },
+  )
+  ranked.sort(
+    (a, b) =>
+      Number(exact.has(b.item.id)) - Number(exact.has(a.item.id)) ||
+      b.score - a.score ||
+      b.item.updated - a.item.updated ||
+      a.item.id.localeCompare(b.item.id),
+  )
+  const seen = new Set()
+  const hits = []
+  for (const hit of ranked) {
+    const { id, text } = hit.item
+    const key = normalize(text).trim()
+    if (seen.has(key) || (!lexical.has(id) && !exact.has(id) && cosine.get(id) < threshold)) continue
+    seen.add(key)
+    hits.push(hit)
+    if (hits.length === 3) break
+  }
+  return hits
+}

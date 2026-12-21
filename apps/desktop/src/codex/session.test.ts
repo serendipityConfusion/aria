@@ -349,3 +349,49 @@ test('启动时停止不提交任务，恢复旧版待判断记录不会自动�
     await close()
   }
 })
+
+test('排队交接固定上个完成回合，新增回答改变指纹，活动审批与未知回执阻断', async () => {
+  const { session, state, close } = await setup()
+  try {
+    state.entries = [
+      { id: 'first', kind: 'user', title: '', text: '已完成的请求' },
+      { id: 'next', kind: 'user', title: '', text: '正在处理' },
+    ]
+    state.lastMessageId = 'next'
+    state.status = 'running'
+    const preview = await session.handoffSource()
+    expect(preview.entries).toHaveLength(1)
+    state.status = 'completed'
+    const finished = await session.handoffSource(true)
+    expect(finished.entries).toEqual(preview.entries)
+    expect(finished.stamp).toEqual(preview.stamp)
+    state.entries.push({ id: 'a', kind: 'answer', title: '', text: '新内容' })
+    expect((await session.handoffSource(true)).stamp).not.toBe(preview.stamp)
+    state.entries.push({ id: 'aria:x:warning', kind: 'notice', title: '', text: '待核对' })
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    state.entries.pop()
+    state.waiting = true
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+  } finally {
+    await close()
+  }
+})
+
+test('交接拒绝缺少审批状态、正文或条目标识的旧记录', async () => {
+  const { session, state, close } = await setup()
+  try {
+    state.status = 'completed'
+    const entry = { id: 'm', kind: 'user' as const, text: '已完成', title: '' }
+    state.entries = [entry]
+    Reflect.deleteProperty(state, 'waiting')
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    state.waiting = false
+    for (const field of ['id', 'text', 'kind', 'title']) {
+      state.entries = [{ ...entry }]
+      Reflect.deleteProperty(state.entries[0]!, field)
+      await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    }
+  } finally {
+    await close()
+  }
+})

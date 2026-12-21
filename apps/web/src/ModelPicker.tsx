@@ -14,7 +14,7 @@ import type {
   ReasoningEffort,
 } from '@aria/contracts'
 import { effortsFor } from '@aria/contracts/reasoning'
-import { api, message, localCore, remote } from './api'
+import { api, message, localCore, remote, damagedWorkspace } from './api'
 import { listDrafts, checkDraft } from './model-drafts'
 import { httpWarning, localChange, localSelection, isLocal } from './local-model'
 import { modelPreferences } from './chat/source'
@@ -28,6 +28,9 @@ import './provider-picker.css'
 
 export type PickerControl = {
   available: boolean
+  compatibility: string
+  openDirect: (id: string) => void
+  openAgent: (id: string) => void
   blank: boolean
   saved: ModelChoice | null
   save: (choice: ModelChoice | null) => void
@@ -60,6 +63,7 @@ type Props = {
     account: () => void
     change: (settings: CodexSettings) => Promise<void>
     hasAttachments: boolean
+    handoff: (to: ModelChoice) => void
   }
 }
 export function ModelPicker({ control, direct, codex, fallback, disabled, active, offline }: Props) {
@@ -108,13 +112,34 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     ((cross && !blank) ||
       !pending.provider.capabilities.switchModelInSession ||
       !switchAllowed(selected ?? { providerId: 'assistant', model: '' }, pending, pinned))
-  const reason = active
-    ? '请先完成或停止当前任务，再切换模型。'
-    : blocked
-      ? '当前会话已绑定。跨引擎、配置或网关切换需要交接，暂未开放。可为新对话设置默认模型。'
-      : cross && codex.hasAttachments
-        ? '请先移除图片和已选技能，再切换提供方。'
-        : ''
+  const handoff = !!(
+    localCore &&
+    !damagedWorkspace &&
+    !remote &&
+    codex &&
+    snapshot &&
+    !blank &&
+    blocked &&
+    pending?.provider.capabilities.handoff
+  )
+  const needsAttention = !!(
+    snapshot?.waiting ||
+    snapshot?.approvals.length ||
+    snapshot?.calendar ||
+    snapshot?.devicePermission ||
+    (snapshot && !['completed', 'running'].includes(snapshot.status))
+  )
+  const reason = handoff
+    ? needsAttention
+      ? '请先处理审批、写入或未完成的任务。'
+      : '将预览可交接的内容，在新的 Aria 直连对话中继续。'
+    : active
+      ? '请先完成或停止当前任务，再切换模型。'
+      : blocked
+        ? '当前会话已绑定。跨引擎、配置或网关切换需要交接，暂未开放。可为新对话设置默认模型。'
+        : cross && codex.hasAttachments
+          ? '请先移除图片和已选技能，再切换提供方。'
+          : ''
   function browse(id?: string) {
     setSource('all')
     setQuery('')
@@ -423,6 +448,9 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
               />
             </div>
             <div className="picker-notices">
+              {control.compatibility && (!available || pending?.provider.engine === 'codex' || !pending) && (
+                <p>{control.compatibility}</p>
+              )}
               {warning && <p>{warning}</p>}
               {reason ? (
                 <p>{reason}</p>
@@ -489,7 +517,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                 <SlidersHorizontal />
                 {remote ? '账号与服务器' : '提供方管理'}
               </button>
-              {codex && (
+              {codex && available && (
                 <button
                   className="provider-account"
                   disabled={busy || active}
@@ -501,7 +529,19 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   账号
                 </button>
               )}
-              {pending && showApply && !reason ? (
+              {handoff && pending && codex ? (
+                <button
+                  className="apply-model"
+                  disabled={busy || disabled || needsAttention}
+                  onClick={() => {
+                    const { providerId, model, binding } = pending
+                    setOpen(false)
+                    codex.handoff({ providerId, model, ...(binding && { binding }) })
+                  }}
+                >
+                  交接对话
+                </button>
+              ) : pending && showApply && !reason ? (
                 <button
                   className="apply-model"
                   disabled={busy || disabled || (!!main && !routeId)}

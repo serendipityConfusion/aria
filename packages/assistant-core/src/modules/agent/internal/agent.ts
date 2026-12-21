@@ -55,6 +55,12 @@ function answerText(text: string, excerpted = false) {
   return text && excerpted ? ('以下回答基于文件摘录，未覆盖全文。\n\n' + text).slice(0, 32000).toWellFormed() : text
 }
 
+export interface HandoffContext {
+  bind(scope: Scope, seq: number, clientMessageId: string, recipient: string): Promise<void>
+  context(scope: Scope, seq: number, recipient: string): Promise<string | undefined>
+  clear(scope: Scope): Promise<void>
+}
+
 export class Agent implements AgentCommands, AgentQueries {
   private readonly previews = new Previews()
   // 同一次 worker 执行共用一个 signal。摘要失败后，后续工具步骤不再为同一条输入重试。
@@ -76,6 +82,7 @@ export class Agent implements AgentCommands, AgentQueries {
     private calendar: CalendarTools,
     private audit: DeletionAudit,
     private conversationPlugin?: ConversationPlugin,
+    private handoff?: HandoffContext,
   ) {
     this.queue = new Queue(db)
     this.worker = new Worker(this.queue, (scope, token, signal) => this.step(scope, token, signal))
@@ -763,6 +770,7 @@ export class Agent implements AgentCommands, AgentQueries {
         const m = await this.conversations.append({ scope, clientMessageId: id, role: 'user', content: text })
         if (!m.ok) throw new Error(m.code)
         messageSeq = m.seq
+        await this.handoff?.bind(scope, m.seq, id, this.models.profile(scope).recipient)
         await this.conversationPlugin?.bind(scope, m.seq, this.models.profile(scope).recipient, selection)
         task ??= await this.apply({
           kind: 'start',
@@ -1268,8 +1276,10 @@ export class Agent implements AgentCommands, AgentQueries {
             .slice(0, 24)
             .map(({ name, description }) => ({ name, description: description.slice(0, 256).toWellFormed() }))
         : []
+    const handoff = await this.handoff?.context(scope, f.seq, budget.recipient)
     const reference = await this.conversationPlugin?.context(scope, f.seq, budget.recipient)
     const prepared = await this.context.prepare({
+      ...(handoff && { handoff }),
       ...(reference && { reference }),
       ...(f.replyHook && { replyInstruction: f.replyHook.instruction }),
       codex,
@@ -1475,7 +1485,13 @@ export class Agent implements AgentCommands, AgentQueries {
       const first = history?.messages.find((m) => m.seq === f.task.originMessageSeq)
       if (first) f.calendarOrigin = new Date(first.time).toISOString()
     }
-    if (!calendarSkill && !results.length && !f.forced && this.conversationPlugin) {
+    if (
+      !calendarSkill &&
+      !results.length &&
+      !f.forced &&
+      this.conversationPlugin &&
+      !(await this.handoff?.context(scope, f.seq, this.models.profile(scope).recipient))
+    ) {
       const hook = await this.conversationPlugin.forReply(scope, f.seq, this.models.profile(scope).recipient, query)
       if (hook) f.replyHook = hook
     }

@@ -1,6 +1,6 @@
 # Aria 会话设计与实施计划 · 模型选择、工具摘要、调用链路与 Handoff
 
-2026-12-21 更新 · 设计基线 `7cc5837` · P0、P1a、P1b、P1c 已实现 · P2–P4 待实施
+2026-12-21 更新 · 设计基线 `7cc5837` · P0、P1a、P1b、P1c 已实现 · C1 与 P3 首条路径已实现，P2、P4 暂缓
 
 ## 1. 目标与范围
 
@@ -8,7 +8,7 @@
 
 | 使用场景 | 交互约定 | 设计 |
 | --- | --- | --- |
-| 选择模型 | 输入框旁只留一个模型入口。直连和 Codex 平级，按提供方分组，支持收藏、最近、隐藏、搜索和新对话默认 | §4.1–4.3 |
+| 选择模型 | 输入框旁只留一个模型入口。默认使用 Aria 直连，Codex 按需可选。按提供方分组，支持收藏、最近、隐藏、搜索和新对话默认 | §4.1–4.3 |
 | 看进度 | 每轮工具调用默认一行摘要。展开看全部步骤，再展开单步看结果。待处理操作始终可见 | §4.5 |
 | 查详情 | 会话标题旁设「对话 / 调用链路」两个平级 Tab。时间线、事件表和详情联动，吸收原会话活动侧栏 | §4.6–4.7 |
 | 换模型或交接 | 可原地切换时保留会话；需要新线程时先预览并确认 Handoff。前后两端可以互相定位 | §4.2、§4.4、§4.7 |
@@ -20,7 +20,7 @@
 - **P1b**　[每轮一行工具摘要](../../../apps/web/src/trace/ToolSummary.tsx) 可展开全部步骤，再点单步查看结果。授权与确认卡保留在对话里，收起摘要也能操作。
 - **P1c**　[调用链路](../../../apps/web/src/trace/TraceView.tsx) 已取代旧会话活动面板。支持顺序与耗时视图、时间范围、类型和异常筛选、搜索、审计、上下游关联及[返回原步骤](../../../apps/web/src/trace/useTrace.tsx)。成功的内置文件读写仅从当前会话回执取文件名与字节数，按需查详情。链路不采集额外文件正文。
 
-**本期边界**　保留 OpenAI 兼容、Responses、Anthropic 和 Codex 现有能力。同一引擎可原地切换时保留会话与历史模型。已绑定会话跨引擎、跨 Codex 配置或更换网关时提示限制，可以另设新对话默认。Gemini 原生协议列入 P2，同设备 Handoff 列入 P3，尚未启用上下文转移。
+**本期边界**　Aria Agent 沿用现有 `direct` 执行路径和 assistant-core。普通 API 直连支持 OpenAI 兼容、Responses 和 Anthropic。Codex Agent 使用 `codex` 引擎，历史直连格式 `codex` 单独兼容，详见 §5.1。同一引擎可原地切换时保留会话与历史模型。同机同助手下，已保存的 Codex 历史可预览、删减并交接到普通直连。以 Codex 为目标的两条路径尚未开放。Gemini 原生协议列入 P2。
 
 ## 2. 改造前的现状盘点
 
@@ -36,7 +36,7 @@
 - 来源保存在 `aria.chat.source.<assistant>`（[source.ts](../../../apps/web/src/chat/source.ts)）；检测到 Codex 时新对话默认 `local`（[Chat.tsx:77](../../../apps/web/src/chat/Chat.tsx)）。
 - 改来源只在「设置 → 高级 → 新对话配置」的下拉里（[Chat.tsx:768](../../../apps/web/src/chat/Chat.tsx)）。
 - Codex 在可恢复、有 runId 或已选择目录时视为已绑定。此时不能切入、切出或更换网关；未绑定网关时仍可按能力更换同一配置下的原生模型。见 [CodexResources.tsx](../../../apps/web/src/CodexResources.tsx) 和 [session.ts](../../../apps/desktop/src/codex/session.ts)。
-- 两套对话分别存储，当前没有跨引擎交接记录或上下文传递流程。
+- 两套对话分别存储，基线版本没有跨引擎交接记录或上下文传递流程。
 
 ### 2.2 接口格式（ModelFormat）
 
@@ -223,9 +223,9 @@ type ModelPrefs = {
 
 #### 4.4.1 定义与范围
 
-- **同设备交接（本期）**：把当前对话的上下文交给另一个引擎/提供方继续。
-  - 直连 → Codex（本机 / 独立）
-  - Codex → 直连
+- **同设备交接（本期）**　Aria 宿主管理交接，首条路径以 Aria 直连为目标。具体顺序与接口见 [H1–H6 执行计划](../plans/2026-12-21-aria-handoff.md)。
+  - Codex → Aria 普通 API 直连。仅使用本机已保存且允许带出的内容，旧线程无需重新执行
+  - Aria 直连 → Codex（本机 / 独立）
   - Codex → Codex（换 profile 或已绑定后改网关，新建线程；同 profile 内允许的原生模型切换不交接）
   - 直连内更换提供方沿用会话内切换能力（`switchModelInSession`），不创建 Handoff。
 - **跨环境交接（后续）**：本机 ↔ 远端工作区 / 另一台 Mac，对齐 T3 `OrchestrationV2ThreadHandoff`（`pending → departing → departed | failed`）。本期只在数据模型留字段。
@@ -245,12 +245,12 @@ type ModelPrefs = {
   - `delta`（后续）：只带上次交接之后的新增内容（同一会话链多次交接避免重复）。
 - 来源与生成：
   - direct 来源：`conversation_messages`（user / assistant 最终回复）+ 任务状态摘要；**本地确定性拼装、不额外调用模型**（成本与隐私；后续可选由当前模型生成摘要）。
-  - Codex 来源：`snapshot.entries`（user / answer / plan / notice 保留；command / diff / tool 仅可提取经确认的安全操作名与相对路径，不直接复制标题、命令行、差异或输出）。
+  - Codex 来源取主线程 `snapshot.entries`。首版只带可核实的用户请求及安全的已完成回答。工具、附件、记忆和来源不明的内容可能影响后续回答，保守跳过受影响的回答。截断记录仅取保留的安全用户原话。
   - 大小：按目标 `contextWindow` / `maxOutputTokens` 预算截断（如 ≤ 目标预算 25%），标注「已截断」。
 - 写入目标：
-  - direct 目标：新建 direct 对话（`POST conversations` 带 model change），写入一条 `handoff` 时间线事件 + 上下文；用户下一条消息在同一对话继续。
+  - direct 目标由宿主使用预留 ID 创建，复用 `POST conversations` 的模型绑定校验。链路只存关联元数据，确认的摘要在首个用户轮次按预算作为参考资料组装。
   - Codex 目标：新建 Codex 会话（新 uuid + `desktop_codex` 记录），首个 `turn/start` 通过 `additionalContext` 注入 `aria_handoff`（`kind: 'untrusted'`，旧对话不作为可信指令）；entries 里写一条 `notice`「交接自来源会话 · 摘要 N 字」。
-  - Codex → Codex：在所选目标 profile 下新建线程（`thread/start`），同样注入。
+  - Codex → Codex 先持久化目标会话，用户首发时才在所选 profile 下创建线程（`thread/start`）。
 - 交接后：源会话只读（禁止发送），横幅「已交接至 <目标>（继续）」可跳转；目标顶部显示「接手自 <来源>」并可回看来源。
 
 #### 4.4.4 数据模型与接口
@@ -379,19 +379,55 @@ Aria  已完成 5 步 · 搜索 1 次，读取 3 次，写入 1 次       展开
 
 ## 5. 实施分期
 
-已交付统一选择器和可追溯的执行过程。后续可独立推进新增协议与跨引擎交接。表中人天为设计阶段估算。
+统一选择器、调用链路和首条交接路径已实现。[本机记忆召回](../plans/2026-12-21-aria-memory-recall.md)已完成离线评估，暂停输入框接入。编号沿用原设计，表中人天为原估算，未包含兼容收敛和真实样本验收。
 
 | 阶段 | 工作与依赖 | 交付标准 | 粗估 |
 | --- | --- | --- | --- |
 | ✅ P0 · 共用契约与样本 | 定义提供方、模型选择、绑定校验与 §4.7 展示契约。采集脱敏的直连 / Codex 样本，建立旧活动面板功能清单 | 两种来源能重放到同一组展示记录，重试不重复计数，缺失字段有明确降级 | 2–3 |
-| ✅ P1a · 统一模型选择 | 依赖 P0。接入选择器、偏好与旧配置迁移，移除重复入口 | 直连无需 CLI，历史绑定可用，失效时不会误投；Handoff 可用前保留原限制 | 3–5 |
+| ✅ P1a · 统一模型选择 | 依赖 P0。接入选择器、偏好与旧配置迁移，移除重复入口 | 普通 API 直连无需 CLI，历史绑定可用，失效时不会误投；Handoff 可用前保留原限制 | 3–5 |
 | ✅ P1b · 工具摘要 | 依赖 P0。对接两条消息流、工具行和现有审批卡 | 默认一行，能看全部步骤和单步详情，折叠不阻断授权或回执核对 | 2–4 |
 | ✅ P1c · 独立调用链路 | 依赖 P0，可与 P1a、P1b 分开开发。接入时间线、轮次表、搜索、异常、详情、重试与审计 | 和 P1b 双向定位；按 §6 逐项替代旧侧栏后再移除旧入口 | 4–6 |
-| P2 · 扩展直连协议 | 协议范围确认后可与 P1 并行。Gemini 适配、格式注册表、原生请求与模型列表 | 新格式经过真实的选择器和同一套展示契约，验证流式、工具、用量和错误映射 | 2–4 |
-| P3 · 同设备 Handoff | 依赖 P1a–c，无需等待 Gemini。实现预览、确认、宿主存储、状态恢复、源端只读和两端导航 | 三条交接路径通过 §7；同一请求只创建一个目标，失败可恢复 | 4–7 |
+| P2 · 扩展直连协议（暂缓） | 有现有协议无法覆盖的明确需求时再评估。Gemini 适配、格式注册表、原生请求与模型列表 | 新格式经过真实的选择器和同一套展示契约，验证流式、工具、用量和错误映射 | 2–4 |
+| P3 · 同设备 Handoff（部分完成） | H1–H4 已支持 Codex → 普通直连的预览、确认、加密存储、恢复、源端只读和两端导航。H5–H6 待做 | 三条交接路径通过 §7；同一请求只创建一个目标，失败可恢复 | 4–7 |
 | P4 · 条件触发 | 评估网关转译、增量摘要、Agent 发起交接、跨环境和偏好同步；有宿主数据后再做子代理调用树与并行分析 | 单独评估数据与权限边界，不阻塞前述核心交付 | 另估 |
 
 P1 优先显示现有请求用量、压缩记录、退出码和已保留的差异。缓存细分、首 token 延迟等额外指标只有在来源明确上报时才加入，不能以补充指标为由延迟基础链路。
+
+### 5.1 Codex 兼容策略
+
+以下任务以 `47c5c49` 为基线。C1 保护现有默认行为，C2 随交接适配验证，C3 在替代路径验收后分阶段实施。继续维护 CLI 版本识别、历史、登录、授权和本机网关。暂停新增账号管理、插件市场与多代理管理界面。
+
+#### C1 · 未安装 CLI 也能独立使用
+
+已用临时宿主和独立桌面测试模拟缺少 CLI，未卸载本机 CLI。
+
+- [x] 扩展 [模型偏好测试](../../../e2e/model-preferences.spec.ts) 和 [桌面宿主测试](../../../apps/desktop/src/host.test.ts)。用无 CLI、兼容版本、版本过低、未知版本四组样本，验证未设偏好时跟随助手默认直连。无模型配置时引导选择，已明确选择但失效时保留草稿并阻止发送。安装和卸载 CLI 均不改写已保存偏好。
+- [x] 核对 [新对话解析](../../../apps/web/src/new-chat-model.ts)、[模型选择器](../../../apps/web/src/ModelPicker.tsx) 和 [直连对话](../../../apps/web/src/chat/Chat.tsx)。将兼容警告放到相关选项、已选默认和 Codex 历史里。普通直连空白页不显示 CLI 版本警告，不因模型列表读取慢或失败而禁用发送。允许本机检测 CLI 和列出历史，禁止因此启动线程、登录或打开浏览器。
+- [x] 使用 `openHost` 的 `native = null` 和本机假上游，验证普通直连聊天、工具确认、记忆、历史、重启。独立桌面测试会自动发现本机 CLI，需在无 CLI 的测试环境执行，或仅在测试宿主的启动帧中注入 `codex: null`，断言 `agent/list.available` 为假。运行 `pnpm build && pnpm exec playwright test e2e/model-preferences.spec.ts e2e/memory.spec.ts --reporter=line` 及 `pnpm test:standalone`。明确区分模拟无 CLI 与实际无 CLI 环境，禁止为了回归卸载用户软件。
+
+#### C2 · 分开检查读取历史与启动新回合的能力
+
+- [ ] 按 [协议矩阵](../../../apps/desktop/src/codex/protocol.ts) 和 [宿主](../../../apps/desktop/src/codex/host.ts) 保留当前分级。已验证版本为 `0.179.0`。未知版本提示风险，过低或缺失时禁用新 Codex 回合。交接到 Codex 还要验证接收方和未受信任上下文能力，无法核实时仅阻止该方向。
+- [ ] 对同一份本机历史分别测试有无 CLI。允许查看可访问的已保存片段，禁止为回看启动原生线程。交回 Aria 前另查来源终态、写入回执与权限，无法核对时只读。当前绑定变更必须重新确认，禁止自动切换模型。
+- [ ] 在 [网关测试](../../../apps/desktop/src/codex/gateway.test.ts) 覆盖原生、独立 profile 和多模型绑定。继续按 Responses 能力与实际接收方校验，保留原连接许可和撤销机制。先跑 `pnpm --filter @aria/desktop exec vitest run src/codex/protocol.test.ts src/codex/gateway.test.ts src/host.test.ts`，安装已验证 CLI 的测试环境再跑 `pnpm test:desktop:agent`。升级矩阵前补版本样本并确认授权网页访问次数为零。
+
+#### C3 · 逐步淡出旧的直连格式
+
+从 [模型偏好测试](../../../e2e/model-preferences.spec.ts) 开始，先对三种组合写断言。只将下面条件为真的配置标为「旧版直连 · 需要 Codex CLI」。[协议显示](../../../apps/web/src/provider-protocol.ts)和[模型选项](../../../apps/web/src/model-options.ts)都要区分执行引擎与请求格式。
+
+```ts
+const isLegacyDirect = (p: Pick<ProviderDescriptor, 'engine' | 'format'>) =>
+  p.engine === 'direct' && p.format === 'codex'
+
+expect(isLegacyDirect({ engine: 'direct', format: 'codex' })).toBe(true)
+expect(isLegacyDirect({ engine: 'direct', format: 'openai-responses' })).toBe(false)
+expect(isLegacyDirect({ engine: 'codex', format: 'codex' })).toBe(false)
+```
+
+- [ ] **先标注，保留使用。** 在 [提供方编辑器](../../../apps/web/src/model-manager/ModelEditor.tsx) 和 [管理页](../../../apps/web/src/model-manager/index.tsx) 说明使用场景。服务支持 Responses 时优先推荐直接使用该接口，需要项目执行时选择 Codex Agent。旧配置仍可查看、编辑、测试和使用，CLI 不可用时提示处理。不可按 `format` 全局隐藏，Codex 原生和网关也会用到这个值。
+- [ ] **再验证替代路径。** 用模拟上游比较流式回复、Aria 工具、结构化结果、推理强度、用量、错误与停止。运行 `ARIA_TEST_MODEL_FORMAT=codex pnpm test:desktop:chat` 和 `ARIA_TEST_MODEL_FORMAT=openai-responses pnpm test:desktop:chat`。两个入口即便都请求 `/responses` 也不能据此判定等价。保留 [Rust 适配](../../../apps/desktop/src-tauri/src/model_codex.rs)及 CLI 定位逻辑。
+- [ ] **用户自愿迁移。** 提供独立新建 Responses 配置的路径，展示地址、模型和能力差异，由用户配置凭据、确认连接并选择是否测试。新配置分配独立 ID 和绑定，不静默复制凭据或修改旧默认。原网关 ID 与草稿、地址、格式、预算和凭据相关，原地改格式会破坏绑定。原配置、历史和网关必须仍可访问。
+- [ ] **通过后再收起新建入口。** 仅收起新建旧格式和「按当前地址配置 Codex」快捷操作，保留编辑、导入旧配置和历史重开。同步把 [WKWebView 回归](../../../apps/desktop/src-tauri/examples/chat_smoke.rs) 改为预置旧配置后打开，验证旧绑定、替代配置和取消迁移。发现能力缺失、旧会话无法继续或网关 ID 变化，恢复入口并停止收敛。本期不删除格式、适配实现或用户数据。
 
 ## 6. 兼容与迁移
 
@@ -426,7 +462,7 @@ P1 优先显示现有请求用量、压缩记录、退出码和已保留的差�
 
 ### 7.2 回归入口
 
-- **单测与类型**：`pnpm typecheck`、`pnpm lint`、`pnpm test`。覆盖模型变更、授权、接收方校验和文件回执。上下文预算与交接状态机留到 P3。
+- **单测与类型**：`pnpm typecheck`、`pnpm lint`、`pnpm test`。覆盖模型变更、授权、接收方校验和文件回执。P3 首条路径覆盖上下文预算、交接状态机和首轮引用。
 - **浏览器**：`pnpm test:e2e`。更新 [chat](../../../e2e/chat.spec.ts)、[devices](../../../e2e/devices.spec.ts)、[milestone5](../../../e2e/milestone5.spec.ts)、[desktop-ui](../../../e2e/desktop-ui.spec.ts) 中依赖旧文案、按钮或 dialog 的定位器，保留对审计、脱敏、失败重载和权限边界的断言；补充独立链路用例。
 - **桌面**：`pnpm test:desktop`、`pnpm test:desktop:agent`、`pnpm test:desktop:chat`；涉及原生协议时运行 `pnpm desktop:test`。同步更新 [WKWebView 冒烟](../../../apps/desktop/src-tauri/examples/chat_smoke.rs) 与 [Codex 宿主集成](../../../apps/desktop/test-codex-agent.mjs)。
 - **P0 / P1 专项回归**　[偏好与迁移](../../../e2e/model-preferences.spec.ts)、[直连与 Codex 回放](../../../e2e/trace-projection.spec.ts)、[按轮汇总](../../../e2e/turn-summary.spec.ts)、[链路交互](../../../e2e/trace-view.spec.ts)。两轮周报固定样本断言 6 次工具、8 次模型请求、1 次授权和 1,299 ms 重试总耗时。用 `pnpm test:standalone` 验证独立桌面版本机直连与重启恢复。
