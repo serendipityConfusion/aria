@@ -1,3 +1,4 @@
+import { type CodexDelivery, resolveCodex, type CodexRecipient } from '../handoff/codex.js'
 import { historyChange } from '@aria/contracts/history'
 import { probeCodex, type compatibility } from './protocol.js'
 import type { CodexTurnExtension } from './turn-extension.js'
@@ -7,7 +8,14 @@ import { join } from 'node:path'
 import { mkdir, realpath, lstat, rmdir } from 'node:fs/promises'
 import type { Database } from '@aria/assistant-core/platform/db'
 import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
-import type { CodexModels, CodexModelDisplay, CodexProfile, CodexSummary, WorkspaceRequest } from '@aria/contracts'
+import type {
+  ModelChoice,
+  CodexModels,
+  CodexModelDisplay,
+  CodexProfile,
+  CodexSummary,
+  WorkspaceRequest,
+} from '@aria/contracts'
 import { McpAuthorization } from './oauth.js'
 import { AccountChange } from './account.js'
 import { effectiveSettings, modelChoices, modelDisplay, type TextSkills } from './resources.js'
@@ -19,7 +27,7 @@ const uuid = (s: unknown): s is string =>
   typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
 type Row = { id: string; metadata: Record<string, unknown>; payload: Record<string, unknown> }
 // An unlinked scratch conversation is private to the composer until its first send.
-const draft = (s: Saved) => s.scratch && !s.threadId && !s.lastMessageId && s.status === 'idle'
+const draft = (s: Saved) => s.scratch && !s.handoffId && !s.threadId && !s.lastMessageId && s.status === 'idle'
 type Grant = { grant: string; path: string; identity: string; expires: number }
 
 export class CodexHost {
@@ -43,6 +51,7 @@ export class CodexHost {
     private usage: import('../usage.js').Usage,
     private onRemove?: (assistant: string, id: string) => Promise<void>,
     private onSave?: () => void,
+    private delivery?: CodexDelivery,
   ) {}
   private deviceFactory(assistant: string, state: Saved) {
     return () =>
@@ -57,20 +66,27 @@ export class CodexHost {
         'CREATE TABLE IF NOT EXISTS desktop_codex (id text PRIMARY KEY, assistant text NOT NULL, metadata jsonb NOT NULL, payload jsonb NOT NULL)',
       )
   }
-  private async save(assistant: string, s: Saved) {
+  private async save(assistant: string, s: Saved, createOnly = false) {
     if (draft(s)) return
     const scope = assistant + ':' + s.id
-    await this.db
-      .sql()
-      .query(
-        'INSERT INTO desktop_codex VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata,payload=excluded.payload WHERE desktop_codex.assistant=excluded.assistant',
-        [
-          s.id,
-          assistant,
-          JSON.stringify(protect(this.key, scope + ':meta', JSON.stringify(summary(s)))),
-          JSON.stringify(protect(this.key, scope, JSON.stringify(s))),
-        ],
-      )
+    await this.db.transaction(async () => {
+      const result = await this.db
+        .sql()
+        .query(
+          'INSERT INTO desktop_codex VALUES($1,$2,$3,$4)' +
+            (createOnly
+              ? ''
+              : ' ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata,payload=excluded.payload WHERE desktop_codex.assistant=excluded.assistant'),
+          [
+            s.id,
+            assistant,
+            JSON.stringify(protect(this.key, scope + ':meta', JSON.stringify(summary(s)))),
+            JSON.stringify(protect(this.key, scope, JSON.stringify(s))),
+          ],
+        )
+      if (result.affectedRows !== 1) throw Error('STALE_REVISION')
+      await this.delivery?.observe(assistant, s)
+    })
     this.onSave?.()
   }
   private async list(assistant: string) {
@@ -199,6 +215,62 @@ export class CodexHost {
       )
     return this.remember(key, session)
   }
+  async resolveHandoff(profile: CodexProfile, choice: ModelChoice) {
+    if (this.oauth.has(profile) || this.changing.has(profile) || (profile === 'aria' && this.account))
+      throw Error('HANDOFF_BLOCKED')
+    const result = await resolveCodex(
+      await this.profile(profile),
+      await this.workspaceRoot(),
+      profile,
+      choice,
+      this.gateways,
+    )
+    this.check()
+    if (this.closed) throw Error('CODEX_OFFLINE')
+    return result
+  }
+  async createHandoff(assistant: string, id: string, handoffId: string, dest: CodexRecipient, chars: number) {
+    this.check()
+    if (!this.native || this.closed) throw Error('CODEX_MISSING')
+    const workspace = await this.scratch(id)
+    const s: Saved = {
+      id,
+      ...workspace,
+      profile: dest.profile,
+      settings: dest.settings,
+      model: dest.model,
+      handoffId,
+      handoffPin: dest.stamp,
+      mode: 'auto',
+      scratch: true,
+      updated: Date.now(),
+      revision: 0,
+      status: 'idle',
+      waiting: false,
+      truncated: false,
+      title: '接手的对话',
+      entries: [
+        { id: 'handoff:' + handoffId, kind: 'notice', title: '', text: '交接自来源会话 · 摘要 ' + chars + ' 字' },
+      ],
+    }
+    try {
+      await this.save(assistant, s, true)
+    } catch (error) {
+      // Never remove a scratch directory when the outcome of a commit is unknown.
+      if ((await this.inspectHandoff(assistant, id, handoffId)) === null) await this.release(s)
+      throw error
+    }
+  }
+  async inspectHandoff(assistant: string, id: string, handoffId: string, restart = false) {
+    const { rows } = await this.db
+      .sql()
+      .query<Row>('SELECT payload FROM desktop_codex WHERE id=$1 AND assistant=$2', [id, assistant])
+    if (!rows[0]) return null
+    const s: Saved = JSON.parse(unprotect(this.key, assistant + ':' + id, rows[0].payload))
+    if (s.id !== id || s.handoffId !== handoffId || !s.handoffPin) throw Error('RESULT_UNKNOWN')
+    if (restart) await this.delivery?.observe(assistant, s, true)
+    return { id: s.handoffPin, modelRouteId: s.handoffPin }
+  }
   async handoffSource(assistant: string, id: string, queued = false) {
     if (!uuid(id)) throw Error('INVALID_MESSAGE')
     const session = await this.load(assistant, id)
@@ -213,7 +285,11 @@ export class CodexHost {
       draft(session.state)
     )
       throw Error('HANDOFF_BLOCKED')
-    return session.handoffSource(queued)
+    return {
+      ...(await session.handoffSource(queued)),
+      profile,
+      ...(session.state.settings?.gateway && { gateway: session.state.settings.gateway.id }),
+    }
   }
   private remember(key: string, session: Session) {
     // Only cache a small number of inactive transcripts. In-flight requests and unsaved state stay live.
@@ -315,6 +391,7 @@ export class CodexHost {
       return { grant, path }
     }
     if (url === 'agent/create') {
+      if (b.id !== undefined || b.handoffId !== undefined) throw Error('INVALID_MESSAGE')
       if (!this.native) throw Error('CODEX_MISSING')
       if (b.profile !== undefined && b.profile !== 'aria' && b.profile !== 'local') throw Error('INVALID_MESSAGE')
       const scratch = b.workspace === 'scratch'
@@ -515,6 +592,15 @@ export class CodexHost {
           if (url === 'agent/steer') await session.steer(b.runId, b.messageId, b.text.trim())
           else {
             const replay = session.state.lastMessageId === b.messageId
+            if (!replay && session.state.entries.some((e) => e.kind === 'user' && e.id === b.messageId))
+              throw Error('ID_REUSED')
+            if (session.state.handoffId && !replay && this.delivery) {
+              const row = await this.delivery.pending(assistant, session.state.id)
+              if (row) {
+                const dest = await this.resolveHandoff(profile, row.input.to)
+                extension = await this.delivery.prepare(assistant, session.state, b.messageId, dest, extension)
+              }
+            }
             await session.send(b.text.trim(), b.messageId, b.revision, b.skills ?? [], b.mode, b.images, extension)
             if (!replay) await this.usage.count(assistant, 'turns').catch(() => {})
           }

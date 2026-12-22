@@ -141,7 +141,11 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
     return Array.from(new Set([...numbers.keys(), ...grouped.keys()])).flatMap((key) => {
       const all = grouped.get(key)
       if (!all) return []
-      const label = numbers.has(key) ? '第 ' + numbers.get(key) + ' 轮' : '轮次未记录'
+      const label = numbers.has(key)
+        ? '第 ' + numbers.get(key) + ' 轮'
+        : all.every((e) => e.kind === 'handoff')
+          ? '会话交接'
+          : '轮次未记录'
       return [
         {
           key,
@@ -233,7 +237,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
     }
     navigate(null)
   })
-  const categories = ['全部', '任务', '步骤', '模型', '工具', '文件', '授权', '进度', '压缩', '切换'].filter(
+  const categories = ['全部', '任务', '步骤', '模型', '工具', '文件', '授权', '进度', '压缩', '切换', '交接'].filter(
     (label) => label === kind || events.some((event) => accepts(event, label)),
   )
   const missing = selection && !records.has(selection)
@@ -463,7 +467,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
                 定位到{selectedGroup?.label}对话
               </button>
             ) : (
-              <p>原对话位置未记录</p>
+              chosen.kind !== 'handoff' && <p>原对话位置未记录</p>
             )}
           </div>
         )}

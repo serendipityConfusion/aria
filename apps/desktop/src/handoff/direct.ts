@@ -64,15 +64,79 @@ export function directContext(service: () => Coordinator) {
       return r.text
     },
     async clear(scope: Scope) {
-      const r = await lookup(scope)
-      if (!r) return
-      if (r.status.status === 'departing') throw Error('HANDOFF_LOCKED')
-      r.text = ''
-      delete r.status.to
-      delete r.status.awaitingMessage
-      r.status.targetRemoved = true
-      r.status.updatedAt = Date.now()
-      await service().store.save(r)
+      await service().remove(scope.assistantId, scope.conversationId, 'direct')
     },
+  }
+}
+
+// Only use the scope-checked, visible transcript. Historical tool and memory
+// outputs may have been paraphrased later, so keep user quotes only in that case.
+export function directSource(runtime: Runtime, hasReferences: (scope: Scope) => Promise<boolean>) {
+  return async (assistantId: string, conversationId: string, queued = false) => {
+    const scope = { ...owner, assistantId, conversationId }
+    const view = await runtime.queries.snapshot(scope)
+    const { task, messages, events } = view
+    const stepLimit = !!task?.stepBudget?.continueId
+    const running = task?.status === 'running'
+    const tracking = running || queued
+    if (
+      task?.write ||
+      task?.permission ||
+      task?.fileChoices ||
+      (task && !['running', 'completed', 'cancelled', 'failed', 'waiting_input'].includes(task.status))
+    )
+      throw Error('HANDOFF_BLOCKED')
+    const restricted =
+      !!view.fileReceipts?.length ||
+      !!view.fileScope ||
+      events.some((e) => /^(tool|permission|write|calendar|device|files?)\./.test(e.type)) ||
+      (await hasReferences(scope))
+    // Never preview the active turn. Terminal bookkeeping can change while
+    // waiting, but a new answer, permission or tool operation invalidates consent.
+    const cut = tracking ? messages.findLastIndex((m) => m.role === 'user') : messages.length
+    if (cut < 0) throw Error('HANDOFF_BLOCKED')
+    let turnId = ''
+    const entries: import('@aria/contracts').CodexEntry[] = []
+    for (const m of messages.slice(0, cut)) {
+      if (m.role === 'user') turnId = String(m.seq)
+      if (!turnId || (m.role !== 'user' && (restricted || m.role !== 'assistant'))) continue
+      entries.push({
+        id: String(m.seq),
+        turnId,
+        title: '',
+        text: m.content,
+        kind: m.role === 'user' ? 'user' : 'answer',
+        status: 'completed',
+        ...(m.personalRefs && { personalRefs: m.personalRefs }),
+      })
+    }
+    const item = (await runtime.queries.list({ ...owner, assistantId })).find(
+      (i) => i.conversationId === conversationId,
+    )
+    return {
+      entries,
+      directId: view.conversationModel?.id ?? null,
+      running,
+      truncated: false,
+      stepLimit,
+      stamp: JSON.stringify([
+        item,
+        view.conversationModel,
+        view.fileScope,
+        messages,
+        restricted,
+        tracking
+          ? [
+              task?.taskId,
+              task?.skill,
+              stepLimit,
+              events.filter(
+                (e) =>
+                  !/^(?:task\.(?:completed|cancelled|failed)|turn\.ended|step\.(?:completed|failed))$/.test(e.type),
+              ),
+            ]
+          : [view.lastEventSeq, task],
+      ]),
+    }
   }
 }

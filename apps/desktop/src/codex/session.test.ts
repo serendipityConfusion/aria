@@ -395,3 +395,31 @@ test('交接拒绝缺少审批状态、正文或条目标识的旧记录', async
     await close()
   }
 })
+
+test('交接资料与本轮输入和记忆独立，后续回合不重复注入', async () => {
+  const { session, state, until, calls, close } = await setup()
+  try {
+    const id = randomUUID()
+    await session.send('新问题', id, 0, [], 'auto', [], {
+      label: undefined,
+      resolve: async () => ({ handoff: '仅上一段历史', reference: '已选资料', hook: undefined }),
+    })
+    await until(() => state.status === 'completed')
+    await session.send('下一轮', randomUUID(), state.revision, [], 'auto')
+    await until(() => state.status === 'completed')
+    const turns = (await calls()).filter((c) => c.method === 'turn/start').map((c) => c.params)
+    expect(turns).toHaveLength(2)
+    expect(turns[0].clientUserMessageId).toBe(id)
+    expect(turns[0].additionalContext.aria_handoff).toEqual({
+      kind: 'untrusted',
+      name: 'aria_handoff',
+      value: '仅上一段历史',
+    })
+    expect(turns[0].additionalContext.aria_reference.value).toBe('已选资料')
+    expect(JSON.stringify([state, turns[0].input, turns[0].additionalContext.aria_mode, turns[1]])).not.toContain(
+      '仅上一段历史',
+    )
+  } finally {
+    await close()
+  }
+})

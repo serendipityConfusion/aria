@@ -26,8 +26,17 @@ export function HistoryActions({
   controls: HistoryControls
   disabled: boolean
 }) {
-  const locked = 'id' in item && item.handoffs?.some((h) => h.status === 'departed')
-  disabled = disabled || !!item.handoffs?.some((h) => h.status === 'pending' || h.status === 'departing')
+  const locked = item.handoffs?.some(
+    (h) =>
+      h.delivery === 'unknown' ||
+      (h.status === 'departed' &&
+        ('id' in item
+          ? h.from?.engine === 'codex' && h.from.conversationId === item.id
+          : h.from?.engine === 'direct' && h.from.conversationId === item.conversationId)),
+  )
+  disabled =
+    disabled ||
+    !!item.handoffs?.some((h) => h.status === 'pending' || h.status === 'departing' || h.delivery === 'bound')
   return (
     <>
       <button disabled={disabled || locked} onClick={() => controls.edit({ item, kind: 'rename' })}>

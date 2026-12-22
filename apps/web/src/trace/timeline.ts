@@ -67,6 +67,7 @@ export function category(event: TraceEvent) {
     notice: '进度',
     compact: '压缩',
     switch: '切换',
+    handoff: '交接',
   }[event.kind]
 }
 

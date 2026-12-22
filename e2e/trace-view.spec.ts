@@ -1,3 +1,4 @@
+import { localHost } from './local-host.js'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -188,5 +189,95 @@ test('调用链路与对话双向定位，支持拖选、组合筛选、键盘�
       await stopped
     }
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('交接链路在窄屏上可定位待核对状态，详情只读且不显示摘要原文', async ({ page }) => {
+  const id = '820a12a2-ba79-4716-8020-272f86399fb3'
+  const status = {
+    handoffId: 'h1',
+    status: 'departed',
+    strategy: 'summary',
+    from: { engine: 'codex', conversationId: 'prior' },
+    to: { engine: 'direct', conversationId: id },
+    contextChars: 13,
+    truncated: true,
+    createdAt: 100,
+    updatedAt: 200,
+    text: 'PRIVATE_HANDOFF',
+  }
+  const target = 'eb6672f6-9ba9-45ea-9b0b-9def35338c69'
+  const next = {
+    ...status,
+    handoffId: 'h2',
+    from: status.to,
+    to: { engine: 'codex', conversationId: target },
+    delivery: 'unknown',
+  }
+  const agent = {
+    id: target,
+    title: '交接目标',
+    path: '',
+    status: 'idle',
+    model: 'mock',
+    updated: 200,
+    waiting: false,
+    revision: 1,
+    entries: [],
+    approvals: [],
+    handoffs: [next],
+  }
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'handoff/status?id=h1') return { ...status, from: undefined, updatedAt: 201 }
+    if (url === 'handoff/status?id=h2') return next
+    if (url === 'agent/poll') return agent
+    if (url === 'agent/list') return { available: false, items: [agent] }
+    if (url === 'conversations/' + id)
+      return {
+        messages: [],
+        events: [],
+        lastEventSeq: 0,
+        task: null,
+        handoffs: [status, next],
+      }
+    if (url === 'conversations/' + id + '/requests' || url === 'conversations/' + id + '/audit') return []
+  })
+  try {
+    await page.setViewportSize({ width: 375, height: 667 })
+    await page.goto('http://localhost/?chat=' + id)
+    await page.getByRole('tab', { name: '调用链路' }).click()
+    const panel = page.getByRole('tabpanel', { name: '调用链路' })
+    await panel.getByRole('button', { name: '交接', exact: true }).click()
+    const rows = panel.locator('.trace-row')
+    await expect(rows).toHaveCount(2)
+    await expect(panel).toContainText('0 轮 · 0 次工具调用')
+    await rows.filter({ hasText: '来自 Codex' }).click()
+    const detail = panel.getByRole('region', { name: '事件详情' })
+    await expect(detail).toContainText('摘要 13 字 · 已截断')
+    await expect(detail).not.toContainText('PRIVATE_HANDOFF')
+    await expect(detail.getByRole('button', { name: /取消交接|重试|确认交接/ })).toHaveCount(0)
+    const link = detail.getByRole('button', { name: '查看原对话' })
+    await link.click()
+    await expect(link).toHaveCount(0)
+    await expect(detail).not.toContainText('来自 Codex')
+    await expect(detail).toContainText('关联对话不可用')
+    await expect(page).toHaveURL('http://localhost/?chat=' + id)
+    expect(host.calls.some((call) => call.url === 'handoff/status?id=h1')).toBe(true)
+    await detail.getByRole('button', { name: '返回列表' }).click()
+    await panel.getByRole('button', { name: '仅异常' }).click()
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('待核对')
+    await rows.click()
+    await detail.getByRole('button', { name: '打开新对话' }).click()
+    await expect(page).toHaveURL('http://localhost/?agent=' + target)
+    await page.getByRole('tab', { name: '调用链路' }).click()
+    await rows.filter({ hasText: '来自 Aria 直连' }).click()
+    await detail.getByRole('button', { name: '查看原对话' }).click()
+    await expect(page).toHaveURL('http://localhost/?chat=' + id)
+    expect(host.calls.filter((call) => call.url === 'handoff/status?id=h2')).toHaveLength(2)
+    expect(host.calls.some((call) => call.url === 'agent/send' || call.url === 'agent/create')).toBe(false)
+    expect(host.calls.filter((call) => call.method === 'POST' && /^(personal|handoff)\//.test(call.url))).toEqual([])
+  } finally {
+    await host.close()
   }
 })

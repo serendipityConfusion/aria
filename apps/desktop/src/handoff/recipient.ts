@@ -21,7 +21,9 @@ export type Recipient = {
 }
 
 export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
-  return async (assistantId: string, choice: ModelChoice): Promise<Recipient> => {
+  // A null source follows the assistant. An absent source is a Codex transfer
+  // or a recheck of an already pinned destination.
+  return async (assistantId: string, choice: ModelChoice, sourceId?: string | null): Promise<Recipient> => {
     const panel = await runtime.modelSettings.list({ ...owner, assistantId })
     const { providerId, binding, model } = choice
     const common = {
@@ -33,7 +35,7 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
       throw Error('HANDOFF_RECIPIENT')
     }
     function verified(
-      profile: Pick<ModelDraft, 'baseUrl' | 'model' | 'contextWindow' | 'maxOutputTokens' | 'proxy'> & {
+      profile: Pick<ModelDraft, 'name' | 'baseUrl' | 'model' | 'contextWindow' | 'maxOutputTokens' | 'proxy'> & {
         format: string
       },
       change: ConversationModelChange,
@@ -61,7 +63,8 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
       )
         return invalid()
       return {
-        recipient: url.origin + (url.pathname === '/' ? '' : '/…'),
+        recipient:
+          url.origin + (url.pathname === '/' ? '' : '/…') + (sourceId !== undefined ? ' · ' + profile.name : ''),
         model: profile.model,
         limit: budget(contextWindow, maxOutputTokens),
         change,
@@ -83,14 +86,16 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
     }
     if (providerId.startsWith('local:') && panel.localModels && binding?.startsWith('local:')) {
       const all = await drafts()
-      const matches = all.flatMap((d) =>
-        [{ binding: d.binding ?? d.version, model: d.profile.model }, ...(d.models ?? [])]
-          .filter((m) => 'local:' + m.binding === binding)
-          .map((m) => ({ d, m })),
-      )
+      const matches = all.flatMap((d) => {
+        const models = [{ binding: d.binding ?? d.version, model: d.profile.model }, ...(d.models ?? [])]
+        return models.filter((m) => 'local:' + m.binding === binding).map((m) => ({ d, m, models }))
+      })
       const match = matches[0]
       if (matches.length !== 1 || !match || providerId !== 'local:' + match.d.localId || match.m.model !== model)
         return invalid()
+      // All models in a single local provider share its endpoint and credentials.
+      // Their per-model bindings differ, even for an ordinary in-place switch.
+      if (match.models.some((m) => sourceId === 'local:' + m.binding)) return invalid()
       const { profile, version } = match.d
       const url = URL.parse(profile.baseUrl)
       if (
@@ -116,7 +121,7 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
         ? p.id === panel.effective.main
         : providerId === 'server:' + p.id && p.model === model && binding === JSON.stringify([p.id, p.modelRouteId]),
     )
-    if (!p?.modelRouteId) return invalid()
+    if (!p?.modelRouteId || p.id === (sourceId === null ? panel.effective.main : sourceId)) return invalid()
     // Pin the concrete profile even when the picker said “follow assistant”.
     return verified(p, { ...common, id: p.id }, p.modelRouteId)
   }

@@ -4,7 +4,15 @@ import type { Frame } from './rpc.js'
 
 export interface CodexTurnExtension {
   label: string | undefined
+  verify?(
+    client: import('./rpc.js').CodexRpc,
+    native: import('./rpc.js').NativeCodex,
+    gateways: import('./gateway.js').Gateways,
+    provider: string,
+    model: string,
+  ): Promise<void>
   resolve(): Promise<{
+    handoff?: string
     refs?: import('@aria/contracts').PersonalRef[]
     reference: string | undefined
     hook: ReplyHook | undefined

@@ -17,6 +17,7 @@ import { effortsFor } from '@aria/contracts/reasoning'
 import { api, message, localCore, remote, damagedWorkspace } from './api'
 import { listDrafts, checkDraft } from './model-drafts'
 import { httpWarning, localChange, localSelection, isLocal } from './local-model'
+import type { Transfer } from './handoff/useHandoff'
 import { modelPreferences } from './chat/source'
 import { codexProfile, refKey, sameModel, switchAllowed } from './model-preferences'
 import { directOptions, codexOptions, codexSettings, codexChoice, type Option } from './model-options'
@@ -29,8 +30,7 @@ import './provider-picker.css'
 export type PickerControl = {
   available: boolean
   compatibility: string
-  openDirect: (id: string) => void
-  openAgent: (id: string) => void
+  transfer: Transfer
   blank: boolean
   saved: ModelChoice | null
   save: (choice: ModelChoice | null) => void
@@ -47,6 +47,8 @@ type Props = {
   active: boolean
   offline?: boolean
   direct?: {
+    hasHistory: boolean
+    blocked: boolean
     current: ConversationModel | undefined
     effort: ReasoningEffort | undefined
     change: (
@@ -63,7 +65,6 @@ type Props = {
     account: () => void
     change: (settings: CodexSettings) => Promise<void>
     hasAttachments: boolean
-    handoff: (to: ModelChoice) => void
   }
 }
 export function ModelPicker({ control, direct, codex, fallback, disabled, active, offline }: Props) {
@@ -80,7 +81,12 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
   const [directRows, setDirect] = useState<Option[]>([])
   const [catalogs, setCatalogs] = useState<Partial<Record<CodexProfile, Option[]>>>({})
   const [warning, setWarning] = useState('')
-  const [candidate, pick] = useState<string>()
+  const [candidate, setCandidate] = useState<string>()
+  const [keepHistory, setKeepHistory] = useState(false)
+  function pick(key: string | undefined) {
+    setCandidate(key)
+    setKeepHistory(false)
+  }
   const [requestedId, setRequestedId] = useState<string>()
   const [effort, setEffort] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -89,9 +95,8 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
   const snapshot = codex?.snapshot
   const profile = codex?.profile
   const currentId = current?.id ?? null
-  const selected = codex
-    ? codexChoice(codex.profile, codex.settings)
-    : directRows.find((r) => r.direct?.id === currentId)
+  const selectedDirect = directRows.find((r) => r.direct?.id === currentId)
+  const selected = codex ? codexChoice(codex.profile, codex.settings) : selectedDirect
   const options = [...directRows, ...(catalogs.local ?? []), ...(catalogs.aria ?? [])]
   const rows = visibleModels(options, prefs, source, query, hidden)
   const pending =
@@ -112,34 +117,53 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     ((cross && !blank) ||
       !pending.provider.capabilities.switchModelInSession ||
       !switchAllowed(selected ?? { providerId: 'assistant', model: '' }, pending, pinned))
-  const handoff = !!(
+  const canTransfer = !!(
     localCore &&
     !damagedWorkspace &&
     !remote &&
-    codex &&
-    snapshot &&
+    (codex ? snapshot?.entries.length : direct?.hasHistory) &&
     !blank &&
-    blocked &&
     pending?.provider.capabilities.handoff
   )
+  // A local model binding identifies one model. The provider owns the connection.
+  // Resolve the assistant alias to the same ID as its concrete server entry.
+  const provider = (row: Option | undefined) =>
+    row?.providerId === 'assistant' ? 'server:' + panel?.effective.main : row?.providerId
+  const crossDirect = !!(
+    canTransfer &&
+    direct &&
+    pending?.direct &&
+    changed &&
+    provider(selectedDirect) !== provider(pending)
+  )
   const needsAttention = !!(
+    direct?.blocked ||
     snapshot?.waiting ||
     snapshot?.approvals.length ||
     snapshot?.calendar ||
     snapshot?.devicePermission ||
     (snapshot && !['completed', 'running'].includes(snapshot.status))
   )
+  const offerSwitch = crossDirect && !active && !needsAttention && !control.transfer.frozen
+  const switching = offerSwitch && keepHistory
+  const handoff = canTransfer && (blocked || (crossDirect && !switching))
   const reason = handoff
     ? needsAttention
       ? '请先处理审批、写入或未完成的任务。'
-      : '将预览可交接的内容，在新的 Aria 直连对话中继续。'
-    : active
-      ? '请先完成或停止当前任务，再切换模型。'
-      : blocked
-        ? '当前会话已绑定。跨引擎、配置或网关切换需要交接，暂未开放。可为新对话设置默认模型。'
-        : cross && codex.hasAttachments
-          ? '请先移除图片和已选技能，再切换提供方。'
-          : ''
+      : crossDirect
+        ? '提供方将变更。交接会新建对话，仅带入你确认的摘要，原对话保留为只读。'
+        : pending?.provider.engine === 'codex'
+          ? '将预览可交接的内容，在新的 Codex 工作区中继续。'
+          : '将预览可交接的内容，在新的 Aria 直连对话中继续。'
+    : control.transfer.departed
+      ? '原对话只读。请选择可交接的接收方。'
+      : active
+        ? '请先完成或停止当前任务，再切换模型。'
+        : blocked
+          ? '当前会话已绑定。切换接收方需要交接，请选择支持交接的模型，或为新对话设置默认模型。'
+          : cross && codex.hasAttachments
+            ? '请先移除图片和已选技能，再切换提供方。'
+            : ''
   function browse(id?: string) {
     setSource('all')
     setQuery('')
@@ -444,7 +468,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                 value={pendingEffort}
                 change={setEffort}
                 disabled={busy}
-                adjustable={!reason && (!main || !remote)}
+                adjustable={(!reason || (handoff && pending?.provider.engine === 'codex')) && (!main || !remote)}
               />
             </div>
             <div className="picker-notices">
@@ -459,6 +483,11 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   <div className="picker-review">
                     {changed && main && (
                       <div className="picker-impact">
+                        {switching && (
+                          <p>
+                            <strong>原地切换会保留历史和会话目录授权。</strong>新提供方可能收到已读取的文件内容。
+                          </p>
+                        )}
                         <p>
                           后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
                           {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
@@ -529,14 +558,31 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   账号
                 </button>
               )}
-              {handoff && pending && codex ? (
+              {offerSwitch && (
+                <button
+                  disabled={busy || disabled}
+                  onClick={() => {
+                    setKeepHistory(!switching)
+                    setEffort(undefined)
+                    setError('')
+                  }}
+                >
+                  {switching ? '改为交接' : '原地切换'}
+                </button>
+              )}
+              {handoff && pending ? (
                 <button
                   className="apply-model"
                   disabled={busy || disabled || needsAttention}
                   onClick={() => {
                     const { providerId, model, binding } = pending
                     setOpen(false)
-                    codex.handoff({ providerId, model, ...(binding && { binding }) })
+                    void control.transfer.preview({
+                      providerId,
+                      model,
+                      ...(binding && { binding }),
+                      ...(pendingEffort && pending.provider.engine === 'codex' && { effort: pendingEffort }),
+                    })
                   }}
                 >
                   交接对话
@@ -547,7 +593,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   disabled={busy || disabled || (!!main && !routeId)}
                   onClick={() => void apply(pending)}
                 >
-                  {busy ? '正在切换…' : blank ? '选用模型' : '确认切换'}
+                  {busy ? '正在切换…' : blank ? '选用模型' : switching ? '确认原地切换' : '确认切换'}
                 </button>
               ) : (
                 <span>{busy ? '正在处理…' : '仅当前对话生效'}</span>

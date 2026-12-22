@@ -263,7 +263,7 @@ try {
           ARIA_TEST_MODEL_HOST: modelHost,
           ARIA_TEST_MODEL_PORT: String(gateway.address().port),
         },
-        timeout: 90000,
+        timeout: Number(process.env.ARIA_TEST_WK_TIMEOUT_MS) || 90000,
       })
       run.child.stderr.pipe(process.stderr)
       const { stdout } = await run

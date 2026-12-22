@@ -13,12 +13,25 @@ import { fingerprint } from '@aria/assistant-core/platform/hash'
 import { randomUUID } from 'node:crypto'
 import { assemble } from './preview.js'
 import { HandoffStore, type RecordData } from './store.js'
+import { codexProfile, type CodexRecipient } from './codex.js'
+import type { CodexHost } from '../codex/host.js'
 import type { Recipient } from './recipient.js'
 
-type Source = { entries: CodexEntry[]; running: boolean; stamp: string; truncated: boolean }
+type Source = {
+  entries: CodexEntry[]
+  running: boolean
+  stamp: string
+  truncated: boolean
+  stepLimit?: boolean
+  directId?: string | null
+  profile?: string
+  gateway?: string
+}
 type Ports = {
+  directSource?(assistant: string, id: string, queued?: boolean): Promise<Source & { directId: string | null }>
+  codex?: Pick<CodexHost, 'resolveHandoff' | 'createHandoff' | 'inspectHandoff'>
   source(assistant: string, id: string, queued?: boolean): Promise<Source>
-  resolve(assistant: string, to: ModelChoice): Promise<Recipient>
+  resolve(assistant: string, to: ModelChoice, sourceId?: string | null): Promise<Recipient>
   create(assistant: string, id: string, change: ConversationModelChange): Promise<unknown>
   inspect(assistant: string, id: string): Promise<{ id: string | null; modelRouteId: string } | null>
 }
@@ -34,7 +47,7 @@ function proposal(value: unknown, start: boolean) {
   if (
     !fields(v, ['from', 'to', 'strategy', 'omit', ...(start ? ['confirm', 'actionId', 'revision'] : [])]) ||
     !fields(v.from, ['engine', 'conversationId']) ||
-    v.from.engine !== 'codex' ||
+    (v.from.engine !== 'codex' && v.from.engine !== 'direct') ||
     !uuid(v.from.conversationId) ||
     !fields(v.to, ['providerId', 'model', 'binding', 'effort']) ||
     typeof v.to.providerId !== 'string' ||
@@ -62,6 +75,12 @@ export class Coordinator {
   }
   async init() {
     await this.store.init()
+    if (this.ports.codex) {
+      for (const r of await this.store.codexTargets()) {
+        if (r.status.delivery === 'bound')
+          await this.ports.codex.inspectHandoff(r.assistant, r.target, r.status.handoffId, true)
+      }
+    }
   }
   beforeSwitch() {
     if (this.locks.size) throw Error('HANDOFF_LOCKED')
@@ -98,17 +117,47 @@ export class Coordinator {
     }
     return invalid()
   }
-  private async material(assistant: string, p: HandoffProposal, queued = false) {
-    const source = await this.ports.source(assistant, p.from.conversationId, queued)
-    const dest = await this.ports.resolve(assistant, p.to)
-    const summary = assemble(source.entries, dest.limit, p.omit, source.truncated)
+  private async readSource(assistant: string, p: HandoffProposal, queued = false) {
+    const { engine, conversationId } = p.from
+    const profile = codexProfile(p.to)
+    if (profile && !this.ports.codex) throw Error('HANDOFF_CAPABILITY')
+    if (engine === 'direct' && !this.ports.directSource) throw Error('HANDOFF_RECIPIENT')
+    const incoming = await this.store.find(assistant, 'target_key', engine + ':' + conversationId)
+    if (
+      incoming?.status.awaitingMessage ||
+      incoming?.status.delivery === 'unknown' ||
+      incoming?.status.delivery === 'bound' ||
+      incoming?.status.status === 'departing'
+    )
+      throw Error('HANDOFF_BLOCKED')
+    const source: Source =
+      engine === 'direct'
+        ? await this.ports.directSource!(assistant, conversationId, queued)
+        : await this.ports.source(assistant, conversationId, queued)
+    if (profile && profile === source.profile && p.to.binding === source.gateway) throw Error('HANDOFF_RECIPIENT')
+    return incoming ? { ...source, entries: source.entries.filter((e) => e.kind === 'user') } : source
+  }
+  private async material(assistant: string, p: HandoffProposal, checked?: Source) {
+    const source = checked ?? (await this.readSource(assistant, p))
+    const profile = codexProfile(p.to)
+    const dest =
+      profile && this.ports.codex
+        ? await this.ports.codex.resolveHandoff(profile, p.to)
+        : await this.ports.resolve(assistant, p.to, source.directId)
+    const summary = assemble(
+      source.entries,
+      dest.limit,
+      p.omit,
+      source.truncated,
+      p.from.engine === 'codex' ? 'Codex' : 'Aria',
+    )
     const stamp = fingerprint([assistant, p.from, p.to, p.strategy, p.omit, source.stamp, dest, summary])
     return { source, dest, summary, stamp }
   }
   async preview(assistant: string, p: HandoffProposal): Promise<HandoffPreview> {
     return this.serial(p.from.conversationId, async () => {
       if (
-        (await this.store.source(assistant, p.from.conversationId)).some(
+        (await this.store.source(assistant, p.from.conversationId, p.from.engine)).some(
           ({ status: s }) => !s.targetRemoved && ['departing', 'pending', 'departed'].includes(s.status),
         )
       )
@@ -117,7 +166,14 @@ export class Coordinator {
       const revision = randomUUID()
       if (this.previews.size >= 64) this.previews.delete(this.previews.keys().next().value!)
       this.previews.set(revision, stamp)
-      return { ...summary, revision, recipient: dest.recipient, model: dest.model, running: source.running }
+      return {
+        ...summary,
+        revision,
+        recipient: dest.recipient,
+        model: dest.model,
+        running: source.running,
+        ...(source.stepLimit && { stepLimit: true }),
+      }
     })
   }
   async start(assistant: string, input: HandoffStart) {
@@ -142,7 +198,8 @@ export class Coordinator {
         stamp,
         recipient: dest.stamp,
         model: dest.model,
-        pin: dest.change.id!,
+        pin: 'settings' in dest ? dest.stamp : dest.change.id!,
+        targetEngine: 'settings' in dest ? 'codex' : 'direct',
         text: summary.text,
         status: {
           handoffId: randomUUID(),
@@ -161,25 +218,33 @@ export class Coordinator {
       return r.status
     })
   }
-  private async create(r: RecordData, dest: Recipient) {
+  private async create(r: RecordData, dest: Recipient | CodexRecipient) {
     // The caller may lose the response after commit. Only the reserved ID
     // and concrete model binding can establish the outcome.
     try {
-      await this.ports.create(r.assistant, r.target, dest.change)
+      if ('settings' in dest)
+        await this.ports.codex!.createHandoff(r.assistant, r.target, r.status.handoffId, dest, r.status.contextChars)
+      else await this.ports.create(r.assistant, r.target, dest.change)
     } catch {
       /* reconcile below */
     }
     await this.reconcile(r)
   }
   private async reconcile(r: RecordData) {
-    const actual = await this.ports.inspect(r.assistant, r.target).catch(() => undefined)
+    const engine = r.targetEngine ?? 'direct'
+    const actual = await (
+      engine === 'codex'
+        ? this.ports.codex!.inspectHandoff(r.assistant, r.target, r.status.handoffId)
+        : this.ports.inspect(r.assistant, r.target)
+    ).catch(() => undefined)
     if (actual === null) return this.finish(r, 'failed', 'HANDOFF_CREATE')
     if (actual === undefined || actual.id !== r.pin) {
       if (r.status.code !== 'RESULT_UNKNOWN') await this.finish(r, 'departing', 'RESULT_UNKNOWN')
       return
     }
     r.route = actual.modelRouteId
-    r.status.to = { engine: 'direct', conversationId: r.target }
+    r.status.to = { engine, conversationId: r.target }
+    if (engine === 'codex') r.status.delivery = 'ready'
     r.status.awaitingMessage = true
     await this.finish(r, 'departed')
   }
@@ -194,25 +259,59 @@ export class Coordinator {
   async links(assistant: string, engine: 'codex' | 'direct', id?: string) {
     const records = !id
       ? await this.store.all(assistant)
-      : engine === 'codex'
-        ? await this.store.source(assistant, id)
-        : [await this.store.find(assistant, 'target_key', 'direct:' + id)]
+      : [
+          ...(await this.store.source(assistant, id, engine)),
+          await this.store.find(assistant, 'target_key', engine + ':' + id),
+        ]
     const statuses = new Map<string, HandoffStatus[]>()
     for (const r of records) {
       if (!r) continue
       const s = r.status
-      const key = engine === 'codex' ? s.from?.conversationId : s.to?.conversationId
-      if (key) statuses.set(key, [...(statuses.get(key) ?? []), s])
+      for (const end of [s.from, s.to]) {
+        if (end?.engine !== engine) continue
+        const key = end.conversationId
+        statuses.set(key, [...(statuses.get(key) ?? []), s])
+      }
     }
     return (key: string) => (statuses.has(key) ? { handoffs: statuses.get(key)! } : {})
   }
-  async removeSource(assistant: string, id: string) {
-    for (const row of await this.store.source(assistant, id)) {
+  async remove(assistant: string, id: string, engine: 'codex' | 'direct') {
+    const target = await this.store.find(assistant, 'target_key', engine + ':' + id)
+    if (target) {
+      if (target.status.status === 'departing') throw Error('HANDOFF_LOCKED')
+      target.text = ''
+      delete target.status.to
+      delete target.status.awaitingMessage
+      delete target.status.delivery
+      target.status.targetRemoved = true
+      target.status.updatedAt = Date.now()
+      await this.store.save(target)
+    }
+    for (const row of await this.store.source(assistant, id, engine)) {
+      if (row.status.status === 'departing' || row.status.status === 'pending' || row.status.delivery === 'bound')
+        throw Error('HANDOFF_LOCKED')
       delete row.status.from
       row.text = ''
       delete row.status.awaitingMessage
+      if (row.status.delivery === 'ready') delete row.status.delivery
+      row.status.updatedAt = Date.now()
       await this.store.save(row)
     }
+  }
+  async directCommand<T>(assistant: string, id: string, method: string, run: () => Promise<T>, stop = false) {
+    return this.serial(id, async () => {
+      const rows = await this.store.source(assistant, id, 'direct')
+      if (
+        rows.some(
+          ({ status: s }) =>
+            (s.status === 'pending' && !stop) ||
+            s.status === 'departing' ||
+            (s.status === 'departed' && method !== 'DELETE'),
+        )
+      )
+        throw Error('HANDOFF_LOCKED')
+      return run()
+    })
   }
   private async get(assistant: string, id: string) {
     const r = await this.store.find(assistant, 'id', id)
@@ -236,12 +335,13 @@ export class Coordinator {
         const r = await this.get(row.assistant, row.status.handoffId)
         if (r.status.status === 'departing') return this.reconcile(r)
         if (r.status.status !== 'pending') return
-        const current = await this.material(r.assistant, r.input, true).catch(() => null)
+        // While waiting, check for blocked work without spawning a Codex process on every poll.
+        const source = await this.readSource(r.assistant, r.input, true).catch(() => null)
+        if (source?.running) return
+        const current = source && (await this.material(r.assistant, r.input, source).catch(() => null))
         if (!current || current.stamp !== r.stamp) return this.finish(r, 'failed', 'STALE_REVISION')
-        if (!current.source.running) {
-          await this.finish(r, 'departing')
-          await this.create(r, current.dest)
-        }
+        await this.finish(r, 'departing')
+        await this.create(r, current.dest)
       })
     }
   }
@@ -261,11 +361,21 @@ export class Coordinator {
     )
       return run()
     return this.serial(id, async () => {
+      const target = await this.store.find(assistant, 'target_key', 'codex:' + id)
+      const s = target?.status
+      if (
+        s?.status === 'departing' ||
+        (s?.delivery === 'bound' &&
+          !['agent/stop', 'agent/send', 'agent/permission', 'agent/decide', 'agent/calendar'].includes(url)) ||
+        (s?.delivery === 'unknown' && url !== 'agent/remove') ||
+        (s?.awaitingMessage && !['agent/send', 'agent/remove', 'agent/history', 'agent/stop'].includes(url))
+      )
+        throw Error('HANDOFF_LOCKED')
       const rows = await this.store.source(assistant, id)
       for (const { status: s } of rows) {
         if (
           s.status === 'departing' ||
-          (s.status === 'departed' && url !== 'agent/remove') ||
+          (s.status === 'departed' && (url !== 'agent/remove' || s.delivery === 'bound')) ||
           (s.status === 'pending' &&
             !['agent/stop', 'agent/decide', 'agent/permission', 'agent/calendar'].includes(url))
         )

@@ -29,7 +29,7 @@ export type Option = ModelChoice & {
   gateway?: CodexGateway
   direct?: { id: string | null; profile: Profile | LocalDraft['profile']; draft?: LocalDraft }
 }
-const capabilities = { switchModelInSession: true, handoff: false }
+const capabilities = { switchModelInSession: true, handoff: true }
 
 export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[] {
   const rows: Option[] = []

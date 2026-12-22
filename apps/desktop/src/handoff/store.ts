@@ -14,6 +14,8 @@ export type RecordData = {
   text: string
   version: number
   route?: string
+  targetEngine?: 'direct' | 'codex'
+  dispatch?: { messageId: string; threadId: string }
   first?: { seq: number; clientMessageId: string }
 }
 type Row = {
@@ -62,14 +64,23 @@ export class HandoffStore {
   async find(assistant: string, field: 'id' | 'action_id' | 'target_key', value: string) {
     return (await this.read('assistant=$1 AND ' + field + '=$2', [assistant, value]))[0]
   }
-  source(assistant: string, id: string) {
-    return this.read('assistant=$1 AND source_key=$2', [assistant, 'codex:' + id])
+  source(assistant: string, id: string, engine: 'codex' | 'direct' = 'codex') {
+    return this.read('assistant=$1 AND source_key=$2', [assistant, engine + ':' + id])
   }
   all(assistant: string) {
     return this.read('assistant=$1', [assistant])
   }
   async needsCheck() {
-    return !!(await this.db.sql().query("SELECT 1 FROM desktop_handoffs WHERE phase='departing' LIMIT 1")).rows.length
+    return !!(
+      await this.db
+        .sql()
+        .query(
+          "SELECT 1 FROM desktop_handoffs WHERE phase='departing' OR (phase='pending' AND source_key LIKE 'direct:%') LIMIT 1",
+        )
+    ).rows.length
+  }
+  codexTargets() {
+    return this.read("phase='departed' AND target_key LIKE 'codex:%' AND NOT target_removed", [])
   }
   unfinished() {
     return this.read("phase IN ('pending','departing')", [])
@@ -80,8 +91,8 @@ export class HandoffStore {
       assistant,
       id: status.handoffId,
       action_id: input.actionId,
-      source_key: 'codex:' + input.from.conversationId,
-      target_key: 'direct:' + r.target,
+      source_key: input.from.engine + ':' + input.from.conversationId,
+      target_key: (r.targetEngine ?? 'direct') + ':' + r.target,
       phase: status.status,
       version: version + 1,
       target_removed: !!status.targetRemoved,

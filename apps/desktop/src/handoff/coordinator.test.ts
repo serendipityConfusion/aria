@@ -23,13 +23,13 @@ test('响应丢失、双窗口、重启、取消和接收方变化', async () =>
       running,
       truncated: false,
     }),
-    resolve: async () => ({
+    resolve: vi.fn(async () => ({
       stamp: version,
       recipient: 'localhost',
       model: 'mock',
       limit: 200,
       change: { id: 'test', revision: 0, confirm: true as const, modelRouteId: 'default' },
-    }),
+    })),
     create,
     inspect: async (_: string, id: string) => {
       if (!known) throw Error('offline')
@@ -83,6 +83,9 @@ test('响应丢失、双窗口、重启、取消和接收方变化', async () =>
     expect(create).toHaveBeenCalledTimes(2)
     running = true
     const queue = await service.start('main', await prepare())
+    ports.resolve.mockClear()
+    await service.recover()
+    expect(ports.resolve).not.toHaveBeenCalled()
     running = false
     await Promise.all([service.recover(), service.recover()])
     expect((await service.status('main', queue.handoffId)).status).toBe('departed')

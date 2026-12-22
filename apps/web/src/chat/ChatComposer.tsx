@@ -125,12 +125,13 @@ export function ChatComposer({
   needsModel: (input: string) => boolean
 }) {
   const budget = snapshot?.task?.stepBudget
-  const incoming = snapshot?.handoffs?.find((h) => h.to?.conversationId === id)
+  const { transfer } = picker
+  const { frozen } = transfer
   const paused = budget?.continueId
   const automatic = automaticStepLimit(snapshot?.fileScope?.state === 'selected')
   return (
     <div className="dock">
-      {incoming && <HandoffBanner incoming status={incoming} open={picker.openAgent} />}
+      <HandoffBanner transfer={transfer} />
       {error && (
         <div className="error" role="alert">
           {error}
@@ -139,7 +140,7 @@ export function ChatComposer({
           </button>
         </div>
       )}
-      {paused && (
+      {paused && !frozen && (
         <div className="step-pause">
           <div role="status">
             <strong>已达到 {budget.limit} 步上限，任务已暂停</strong>
@@ -155,7 +156,7 @@ export function ChatComposer({
           </div>
         </div>
       )}
-      {canRetry && (
+      {canRetry && !frozen && (
         <div className="retry-actions">
           <button disabled={sending} onClick={() => void send('/retry')}>
             {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
@@ -165,7 +166,7 @@ export function ChatComposer({
           </button>
         </div>
       )}
-      {!remote && directoryVersion !== undefined && panel && (
+      {!frozen && !remote && directoryVersion !== undefined && panel && (
         <FilePluginNotice
           panel={panel}
           disabled={sending || running || deviceWaiting || !!write || !!card}
@@ -173,13 +174,13 @@ export function ChatComposer({
         />
       )}
       <div className="composer">
-        {regular(text) && <MemoryBadge personal={personal} disabled={sending} text={text} />}
+        {!frozen && regular(text) && <MemoryBadge personal={personal} disabled={sending} text={text} />}
         <textarea
           ref={field}
           autoFocus={desktop}
           aria-label="发送消息"
           disabled={locked}
-          readOnly={loading}
+          readOnly={loading || frozen}
           aria-busy={loading}
           maxLength={32000}
           value={text}
@@ -203,7 +204,7 @@ export function ChatComposer({
             }
           }}
         />
-        {!remote && /^\$[a-z0-9-]*$/i.test(text) && (
+        {!frozen && !remote && /^\$[a-z0-9-]*$/i.test(text) && (
           <SkillSuggestions
             query={text.slice(1).toLowerCase()}
             select={(name) => {
@@ -212,7 +213,7 @@ export function ChatComposer({
             }}
           />
         )}
-        {text === '/' && (
+        {!frozen && text === '/' && (
           <div className="commands">
             {[
               ['/new', '结束当前任务'],
@@ -247,9 +248,15 @@ export function ChatComposer({
             <ModelPicker
               key={id}
               control={picker}
-              direct={{ current: conversationModel, effort, change: selectModel }}
+              direct={{
+                current: conversationModel,
+                effort,
+                change: selectModel,
+                hasHistory: !!snapshot?.messages.length,
+                blocked: deviceWaiting || !!write || !!card || choices,
+              }}
               fallback={loading ? '读取默认模型…' : demo ? '本地演示' : fallback}
-              disabled={sending || loading || (!!id && !snapshot) || !!incoming?.awaitingMessage}
+              disabled={sending || loading || (!!id && !snapshot) || transfer.pickerLocked}
               active={running || waiting || deviceWaiting || !!write || !!card}
               offline={offline}
             />
@@ -261,7 +268,7 @@ export function ChatComposer({
               key={'dir-' + id}
               current={snapshot?.fileScope}
               defaultAllowed={conversationModel?.deviceAllowed !== false}
-              disabled={sending || loading || (!id && profile === 'unavailable') || (!!id && !snapshot)}
+              disabled={frozen || sending || loading || (!id && profile === 'unavailable') || (!!id && !snapshot)}
               active={running || waiting || deviceWaiting || !!write || !!card}
               stop={(canRetry || paused) && !write && !card ? () => send('/stop') : undefined}
               select={selectDirectory}
@@ -269,7 +276,12 @@ export function ChatComposer({
             />
           )}
           {!page && (
-            <StepLimit value={stepLimit} automatic={automatic} disabled={sending || loading} save={saveStepLimit} />
+            <StepLimit
+              value={stepLimit}
+              automatic={automatic}
+              disabled={frozen || sending || loading}
+              save={saveStepLimit}
+            />
           )}
           <span className={running || card || write || deviceWaiting || waiting ? 'task-hint' : 'key-hint'}>
             {write
@@ -290,7 +302,7 @@ export function ChatComposer({
                         ? '正在处理'
                         : 'Shift + Enter 换行'}
           </span>
-          {id && !noModel && !write && !running && !card && !deviceWaiting && (
+          {!frozen && id && !noModel && !write && !running && !card && !deviceWaiting && (
             <button
               aria-label="压缩上下文"
               title="压缩上下文"
@@ -311,7 +323,7 @@ export function ChatComposer({
           <button
             className="send"
             aria-label="发送"
-            disabled={sending || loading || locked || (!!id && !snapshot) || !text.trim() || needsModel(text)}
+            disabled={frozen || sending || loading || locked || (!!id && !snapshot) || !text.trim() || needsModel(text)}
             onClick={() => void send(text)}
           >
             {sending ? <LoaderCircle className="spin" /> : <ArrowUp />}

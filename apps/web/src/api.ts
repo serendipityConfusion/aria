@@ -24,7 +24,8 @@ export function scoped(url: string) {
 let current: SessionInfo | undefined
 const messages: Record<string, string> = {
   HANDOFF_LOCKED: '交接期间或交接完成后原对话只读，请查看关联对话。',
-  HANDOFF_RECIPIENT: '无法核实接收方，请重新选择普通 API 直连模型。',
+  HANDOFF_RECIPIENT: '无法核实接收方，请检查模型和提供方配置后重新选择。',
+  HANDOFF_CAPABILITY: '无法确认本机 Codex 支持将交接摘要作为未受信任的资料。请检查 CLI 或选择普通直连模型。',
   HANDOFF_BLOCKED: '请先核对原任务、审批和写入结果，再重新预览。',
   HANDOFF_EMPTY: '没有可安全交接的内容，请保留至少一段原话。',
   HANDOFF_BUDGET: '模型上下文空间不足，请减少交接内容或选择更大的窗口。',

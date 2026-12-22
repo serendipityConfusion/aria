@@ -1,9 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
-import type { HandoffPreview, HandoffProposal, HandoffStart, HandoffStatus, ModelChoice } from '@aria/contracts'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type {
+  HandoffEnd,
+  HandoffPreview,
+  HandoffProposal,
+  HandoffStart,
+  HandoffStatus,
+  ModelChoice,
+} from '@aria/contracts'
 import { api, ApiError, message } from '../api'
-import { agentFromUrl } from '../chat/source'
+import { agentFromUrl, fromUrl } from '../chat/source'
 
-export function useHandoff(id: string, openDirect: (id: string) => void, history?: HandoffStatus[]) {
+const changed = () => {
+  window.dispatchEvent(new Event('codex-changed'))
+  window.dispatchEvent(new Event('handoff-changed'))
+}
+export function useHandoff(
+  engine: HandoffEnd['engine'],
+  id: string,
+  open: (end: HandoffEnd) => void,
+  history?: HandoffStatus[],
+  snapshot?: HandoffStatus[],
+) {
   const [draft, setDraft] = useState<{ proposal: HandoffProposal; preview?: HandoffPreview }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -12,31 +29,70 @@ export function useHandoff(id: string, openDirect: (id: string) => void, history
   const generation = useRef(0)
   const submitting = useRef<HandoffStart | undefined>(undefined)
   const active = useRef(false)
-  const status = [...(history ?? []), ...(result ? [result] : [])].sort((a, b) => b.updatedAt - a.updatedAt)[0]
-  const changed = () => window.dispatchEvent(new Event('codex-changed'))
-  useEffect(
-    () => () => {
+  const current = () => !!id && (engine === 'codex' ? agentFromUrl() : fromUrl()) === id
+  const { links, incoming, status, departed } = useMemo(() => {
+    const here = (end?: HandoffEnd) => end?.engine === engine && end.conversationId === id
+    // A single conversation can receive a handoff and later start another one.
+    const rows = new Map<string, HandoffStatus>()
+    for (const s of [...(result ? [result] : []), ...(snapshot ?? []), ...(history ?? [])]) {
+      if (!here(s.from) && !here(s.to)) continue
+      const prev = rows.get(s.handoffId)
+      if (!prev || prev.updatedAt < s.updatedAt || (prev.updatedAt === s.updatedAt && !s.awaitingMessage))
+        rows.set(s.handoffId, s)
+    }
+    const links = [...rows.values()].sort((a, b) => b.createdAt - a.createdAt)
+    const source = links.filter((s) => here(s.from))
+    return {
+      links,
+      incoming: links.find((s) => here(s.to)),
+      status: source[0],
+      departed: source.some((s) => s.status === 'departed'),
+    }
+  }, [engine, id, history, snapshot, result])
+  const pending = status?.status === 'pending' || status?.status === 'departing'
+  const uncertain = incoming?.delivery === 'unknown' || incoming?.delivery === 'bound'
+  const frozen = departed || pending || uncertain
+  const pickerLocked =
+    !!incoming?.awaitingMessage ||
+    uncertain ||
+    pending ||
+    links.some(
+      (s) => s.status === 'departed' && !s.targetRemoved && s.from?.engine === engine && s.from.conversationId === id,
+    )
+  useLayoutEffect(() => {
+    setResult(undefined)
+    setDraft(undefined)
+    setBusy(false)
+    setError('')
+    active.current = false
+    submitting.current = undefined
+    return () => {
       generation.current++
-    },
-    [id],
-  )
+    }
+  }, [id, engine])
+  const checking = pending ? status : incoming?.delivery === 'bound' ? incoming : undefined
   useEffect(() => {
-    if (status?.status !== 'pending' && status?.status !== 'departing') return
+    if (!checking) return
     let live = true
-    const timer = setInterval(() => {
-      void api<HandoffStatus>('handoff/status?id=' + status.handoffId)
-        .then((next) => {
-          if (!live || next.status === status.status) return
+    let timer: number
+    async function poll(link: HandoffStatus) {
+      try {
+        const next = await api<HandoffStatus>('handoff/status?id=' + link.handoffId)
+        if (!live) return
+        if (next.status !== link.status || next.code !== link.code || next.delivery !== link.delivery) {
           setResult(next)
           changed()
-        })
-        .catch(() => {})
-    }, 1000)
+          return
+        }
+      } catch {}
+      if (live) timer = window.setTimeout(() => void poll(link), 1000)
+    }
+    timer = window.setTimeout(() => void poll(checking), 1000)
     return () => {
       live = false
-      clearInterval(timer)
+      clearTimeout(timer)
     }
-  }, [status?.handoffId, status?.status])
+  }, [checking?.handoffId, checking?.status, checking?.code, checking?.delivery])
   function close() {
     if (active.current) return
     generation.current++
@@ -46,7 +102,7 @@ export function useHandoff(id: string, openDirect: (id: string) => void, history
   }
   async function preview(to: ModelChoice, omit: string[] = []) {
     const token = ++generation.current
-    const proposal: HandoffProposal = { from: { engine: 'codex', conversationId: id }, to, strategy: 'summary', omit }
+    const proposal: HandoffProposal = { from: { engine, conversationId: id }, to, strategy: 'summary', omit }
     setDraft((old) => (old ? { ...old, proposal } : { proposal }))
     setBusy(true)
     setError('')
@@ -54,7 +110,7 @@ export function useHandoff(id: string, openDirect: (id: string) => void, history
     submitting.current = undefined
     try {
       const next = await api<HandoffPreview>('handoff/preview', proposal)
-      if (token === generation.current && agentFromUrl() === id) setDraft({ proposal, preview: next })
+      if (token === generation.current && current()) setDraft({ proposal, preview: next })
     } catch (e) {
       if (token === generation.current) setError(message(e))
     } finally {
@@ -62,7 +118,7 @@ export function useHandoff(id: string, openDirect: (id: string) => void, history
     }
   }
   async function confirm() {
-    if (busy || active.current || !draft?.preview || agentFromUrl() !== id) return
+    if (busy || active.current || !draft?.preview || !current()) return
     active.current = true
     const token = generation.current
     const input = (submitting.current ??= {
@@ -79,28 +135,69 @@ export function useHandoff(id: string, openDirect: (id: string) => void, history
       if (token !== generation.current) return
       setResult(next)
       setDraft(undefined)
-      if (next.status === 'departed' && next.to && agentFromUrl() === id) openDirect(next.to.conversationId)
+      if (next.status === 'departed' && !next.targetRemoved && next.to && current()) open(next.to)
     } catch (e) {
       if (token === generation.current)
         setRetry(!(e instanceof ApiError) || e.code === 'LOCAL_CORE_UNAVAILABLE' || e.code === 'REQUEST_ERROR')
       if (token === generation.current)
         setError(e instanceof ApiError && e.code === 'STALE_REVISION' ? '来源或接收方已变化，请重新预览。' : message(e))
     } finally {
-      active.current = false
+      if (token === generation.current) {
+        active.current = false
+        setBusy(false)
+      }
+    }
+  }
+  async function check(link: HandoffStatus, action: 'cancel' | 'from' | 'to') {
+    if (busy || !current()) return
+    const token = ++generation.current
+    setBusy(true)
+    setError('')
+    try {
+      const next =
+        action === 'cancel'
+          ? await api<HandoffStatus>('handoff/cancel', { handoffId: link.handoffId })
+          : await api<HandoffStatus>('handoff/status?id=' + link.handoffId)
+      changed()
+      if (token !== generation.current || !current()) return
+      setResult(next)
+      if (action === 'cancel') return
+      const end = next[action]
+      const own = action === 'from' ? next.to : next.from
+      if (
+        next.handoffId === link.handoffId &&
+        own?.engine === engine &&
+        own.conversationId === id &&
+        !next.targetRemoved &&
+        next.status === 'departed' &&
+        end &&
+        end.engine === link[action]?.engine &&
+        end.conversationId === link[action]?.conversationId
+      )
+        open(end)
+      else setError('关联对话已删除或不可用。')
+    } catch (e) {
+      if (token === generation.current) setError(message(e))
+    } finally {
       if (token === generation.current) setBusy(false)
     }
   }
-  async function cancel() {
-    if (!status || busy) return
-    setBusy(true)
-    try {
-      setResult(await api('handoff/cancel', { handoffId: status.handoffId }))
-      changed()
-    } catch (e) {
-      setError(message(e))
-    } finally {
-      setBusy(false)
-    }
+  return {
+    draft,
+    preview,
+    busy,
+    error,
+    retry,
+    confirm,
+    check,
+    close,
+    status,
+    incoming,
+    links,
+    departed,
+    frozen,
+    pickerLocked,
+    submitting: active.current,
   }
-  return { draft, preview, busy, error, retry, confirm, cancel, close, status, submitting: active.current }
 }
+export type Transfer = ReturnType<typeof useHandoff>

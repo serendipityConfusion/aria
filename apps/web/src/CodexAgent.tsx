@@ -19,7 +19,6 @@ import {
   Puzzle,
   X,
 } from 'lucide-react'
-import { useHandoff } from './handoff/useHandoff'
 import { HandoffDialog } from './handoff/HandoffDialog'
 import { HandoffBanner } from './handoff/HandoffBanner'
 import { ModelPicker, type PickerControl } from './ModelPicker'
@@ -289,7 +288,7 @@ function useModelDefaults(
 }
 
 export function CodexAgent({
-  handoffs,
+  setAgentLinks,
   picker,
   initialSettings,
   checkDefault,
@@ -326,7 +325,7 @@ export function CodexAgent({
   setText: (value: string) => void
   busy: boolean
   setBusy: (value: boolean) => void
-  handoffs: CodexSummary['handoffs']
+  setAgentLinks: (links: CodexSummary['handoffs']) => void
   warning: string
   outerError: string
   clearError: () => void
@@ -335,11 +334,8 @@ export function CodexAgent({
   const [snapshot, setSnapshot] = useState<CodexSnapshot>()
   const [error, setError] = useState('')
   const [project, setProject] = useState<CodexProject>()
-  const transfer = useHandoff(id, picker.openDirect, handoffs ?? snapshot?.handoffs)
-  const status = transfer.status
-  const transferred =
-    status?.status === 'departed' || !!(handoffs ?? snapshot?.handoffs)?.some((h) => h.status === 'departed')
-  const frozen = transferred || status?.status === 'departing' || status?.status === 'pending'
+  const { transfer } = picker
+  const { frozen, departed: transferred, incoming } = transfer
   const readOnly = frozen || !picker.available
   const running = snapshot && working(snapshot)
   const scratch = fresh || snapshot?.scratch
@@ -356,6 +352,7 @@ export function CodexAgent({
     engine: 'codex',
     id,
     snapshot,
+    transfer,
     error: error || outerError,
     hasTabs: !fresh && !!snapshot,
     active: showTrace,
@@ -381,8 +378,9 @@ export function CodexAgent({
       if (!live.current || s.id !== (fresh ? draftId.current : id) || revision.current >= s.revision) return
       revision.current = s.revision
       setSnapshot(s)
+      if (!fresh) setAgentLinks(s.handoffs)
     },
-    [id, fresh],
+    [id, fresh, setAgentLinks],
   )
   useEffect(() => {
     live.current = true
@@ -604,7 +602,12 @@ export function CodexAgent({
       if (result) apply(result)
     } catch (e) {
       personal.changed(e)
-      setError(message(e))
+      if (incoming?.awaitingMessage) changed()
+      setError(
+        incoming?.awaitingMessage && e instanceof ApiError && e.code === 'STALE_REVISION'
+          ? '交接接收方已变化。请恢复原配置，或删除本对话后从来源重新交接。'
+          : message(e),
+      )
     } finally {
       setBusy(false)
     }
@@ -619,7 +622,7 @@ export function CodexAgent({
       else if (canSteer) void act('steer', { text, messageId: crypto.randomUUID(), runId: snapshot.runId })
     }
   }
-  const blank = (fresh || !!snapshot) && !snapshot?.entries.length
+  const blank = (fresh || !!snapshot) && !incoming && !snapshot?.entries.length
   const settings = snapshot ? snapshot.settings : initialSettings
   const gateway = settings?.gateway
   const source = gateway
@@ -699,7 +702,7 @@ export function CodexAgent({
                 )}
                 <hr />
                 <HistoryActions
-                  item={status ? { ...snapshot, handoffs: [status, ...(handoffs ?? [])] } : snapshot}
+                  item={{ ...snapshot, handoffs: transfer.links }}
                   disabled={!!running || busy}
                   controls={controls}
                 />
@@ -805,8 +808,7 @@ export function CodexAgent({
             )}
           </div>
           <div className="dock">
-            {status && <HandoffBanner status={status} open={picker.openDirect} cancel={() => void transfer.cancel()} />}
-            {!transfer.draft && transfer.error && <p role="alert">{transfer.error}</p>}
+            <HandoffBanner transfer={transfer} />
             {!picker.available && !warning && !transferred && (
               <p className="codex-compatibility">Codex 不可用，可查看历史或选择直连模型交接。</p>
             )}
@@ -924,7 +926,7 @@ export function CodexAgent({
               />
               <div className="controls">
                 <QuickMenu className="agent-tools" label="对话工具" trigger={<Plus />} disabled={locked}>
-                  {scratch && (
+                  {scratch && !incoming?.awaitingMessage && (
                     <button className="agent-folder" onClick={() => void chooseProject()}>
                       <FolderOpen />
                       关联项目
@@ -952,7 +954,6 @@ export function CodexAgent({
                     title: [modelLabel, hint].filter(Boolean).join('\n'),
                     account: () => resources('账号'),
                     change: changeModel,
-                    handoff: (to) => void transfer.preview(to),
                     hasAttachments: !!images.length || !!skills.length,
                   }}
                   fallback={[model || '跟随 Codex', effort].filter(Boolean).join(' · ')}
@@ -960,10 +961,11 @@ export function CodexAgent({
                     busy ||
                     !!project ||
                     (!fresh && !snapshot) ||
-                    (!!frozen &&
-                      !status?.targetRemoved &&
-                      status?.status !== 'cancelled' &&
-                      status?.status !== 'failed')
+                    !!snapshot?.waiting ||
+                    !!snapshot?.approvals.length ||
+                    !!snapshot?.calendar ||
+                    !!snapshot?.devicePermission ||
+                    transfer.pickerLocked
                   }
                   active={!!running}
                 />
@@ -979,7 +981,7 @@ export function CodexAgent({
                     current={snapshot?.fileScope}
                     defaultAllowed={false}
                     active={!!running || !!snapshot?.calendar}
-                    disabled={locked}
+                    disabled={locked || !!incoming?.awaitingMessage}
                     manage={manageDevices}
                     select={selectDirectory}
                     stop={undefined}

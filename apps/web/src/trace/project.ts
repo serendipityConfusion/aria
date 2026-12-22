@@ -1,9 +1,11 @@
 import type { AuditItem, ChatSnapshot, ModelAttempt, TimelineEvent } from '@aria/contracts'
+import { withHandoffs } from './handoff.js'
 import { display } from './display.js'
 import { withoutAutomaticSkips } from '../compaction.js'
 import { projectCall, knownTool } from './project-call.js'
 import type { TraceEvent, TraceState } from './types.js'
 
+export { projectHandoff } from './handoff.js'
 export { projectCodex } from './project-codex.js'
 
 const taskStates: Record<string, [TraceState, string]> = {
@@ -140,6 +142,7 @@ export function projectDirect(
   snapshot: ChatSnapshot,
   requests: ModelAttempt[] = [],
   audit: AuditItem[] = [],
+  conversationId?: string,
 ): TraceEvent[] {
   const rows: TraceEvent[] = []
   const users = new Set(snapshot.messages.filter((m) => m.role === 'user').map((m) => m.seq))
@@ -304,5 +307,6 @@ export function projectDirect(
     }
     rows.push(...projected)
   }
-  return rows.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
+  rows.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
+  return withHandoffs(rows, snapshot.handoffs, 'direct', conversationId)
 }

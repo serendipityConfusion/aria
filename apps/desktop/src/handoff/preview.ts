@@ -41,7 +41,13 @@ function fragments(entries: readonly CodexEntry[], truncated = false) {
 }
 export const safeText = (entries: readonly CodexEntry[]) => fragments(entries).map((e) => e.text)
 
-export function assemble(entries: readonly CodexEntry[], limit: number, omit: string[] = [], truncated = false) {
+export function assemble(
+  entries: readonly CodexEntry[],
+  limit: number,
+  omit: string[] = [],
+  truncated = false,
+  speaker = 'Codex',
+) {
   const rows = fragments(entries, truncated)
   const users = rows.filter((r) => r.user)
   const first = users[0],
@@ -52,7 +58,7 @@ export function assemble(entries: readonly CodexEntry[], limit: number, omit: st
     {
       id: 'quotes',
       label: '近期原话',
-      parts: rows.filter((r) => r !== first && r !== last).map((r) => (r.user ? '用户' : 'Codex') + ' · ' + r.text),
+      parts: rows.filter((r) => r !== first && r !== last).map((r) => (r.user ? '用户' : speaker) + ' · ' + r.text),
     },
   ].filter((g) => g.parts.length)
   const sections = groups.map(({ id, label }) => ({ id, label }))

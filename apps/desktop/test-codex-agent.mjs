@@ -135,6 +135,7 @@ const server = createServer(async (req, res) => {
     '',
     '已跳过授权，暂时无法读取报告',
     '等待中断',
+    '已接手续聊',
   ][n - 1]
   const install = n === 6
   const connect = n === 7
@@ -288,14 +289,22 @@ enabled = false
       ARIA_TEST_MODEL_PORT: port,
     },
     stdio: 'inherit',
-    timeout: 90000,
+    timeout: Number(process.env.ARIA_TEST_WK_TIMEOUT_MS) || 180000,
   })
-  const [code] = await once(child, 'exit')
+  const [code, signal] = await once(child, 'exit')
   assert.equal(browserRequests, 0, 'The system browser visited the OAuth fixture')
-  assert.equal(code, 0)
+  assert.equal(
+    code,
+    0,
+    `WKWebView exited with ${signal ?? code}, model calls ${requests.length}, gateway calls ${gateways.length}`,
+  )
   assert.equal(registrations, 2, 'One explicit OAuth request each from settings and chat')
-  // Six messages plus the command, installation and connection results.
-  assert.equal(requests.length, 9)
+  // Seven messages plus the command, installation and connection results.
+  assert.equal(requests.length, 10)
+  const transferred = JSON.stringify(requests[9].input)
+  assert.match(transferred, /从交接会话继续/)
+  assert.match(transferred, /测试自定义模型/)
+  assert.doesNotMatch(transferred, /WK_ARIA_SCOPED_PROOF|WK_GATEWAY_FILE_PROOF|保留我的草稿|wk-test-only|<!--aria-/)
   assert.equal(gateways.length, 10)
   const blocked = gateways[9].payload.input.find(
     (x) => x.type === 'function_call_output' && x.call_id === 'call_blocked',
@@ -383,7 +392,7 @@ enabled = false
   assert(input(resumed).includes('解释完成'))
   assert(input(resumed).includes('执行临时项目测试'))
   console.log(
-    'Codex Agent · WKWebView 验证通过。已验证本机网关探测、关联项目、原生读文件、授权目录时同步启用文件检索、取消时保持停用、拒绝记录、读取和确认追加写入。另有 6 条消息，9 次模型请求，其中 3 次回传工具结果，0 次预判。已验证设置和对话安装、MCP 授权取消、授权页零访问、技能、项目关联、审批、无模式切换、连续追问和停止。',
+    'Codex Agent · WKWebView 验证通过。已验证本机网关探测、关联项目、原生读文件、授权目录时同步启用文件检索、取消时保持停用、拒绝记录、读取和确认追加写入。含交接首发共 7 条消息，10 次模型请求，其中 3 次回传工具结果，0 次预判。已验证设置和对话安装、MCP 授权取消、授权页零访问、技能、项目关联、审批、无模式切换、连续追问和停止。',
   )
 } finally {
   server.closeAllConnections()

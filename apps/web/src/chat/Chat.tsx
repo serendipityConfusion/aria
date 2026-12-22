@@ -22,10 +22,14 @@ import { QuickMenu } from '../QuickMenu'
 import { serverBinding, useNewChatModel } from '../new-chat-model'
 import { api, sendMessage, assistant, scoped, ApiError, message, session } from '../api'
 import { currentPage, pushPage, returnToChat, type SpacePage } from '../space'
+import { useHandoff } from '../handoff/useHandoff'
+import { HandoffDialog } from '../handoff/HandoffDialog'
 import { useTrace } from '../trace/useTrace'
 import { desktop, DeviceWindow } from '../Desktop'
 import { MemoryOverlays, useMemoryPlugin } from '../plugins/memory'
 import type {
+  HandoffEnd,
+  HandoffStatus,
   AnswerPreview,
   ConversationModel,
   ConversationModelChange,
@@ -78,7 +82,12 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
   const current = loaded?.id === id ? loaded : undefined
   const snapshot = current?.snapshot
-  const awaitingHandoff = !!snapshot?.handoffs?.some((s) => s.awaitingMessage)
+  const currentItem = items.find((i) => i.conversationId === id)
+  const [agentLinks, setAgentLinks] = useState<HandoffStatus[]>()
+  const engine = agentId ? 'codex' : 'direct'
+  const sourceLinks = agentId ? agents.items.find((a) => a.id === agentId)?.handoffs : currentItem?.handoffs
+  const transfer = useHandoff(engine, agentId || id, openLinked, sourceLinks, agentId ? agentLinks : snapshot?.handoffs)
+  const awaitingHandoff = !!transfer.incoming?.awaitingMessage
   const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id, awaitingHandoff)
   const resetPersonal = personal.reset
   const [agentKey, resetAgent] = useState(0)
@@ -96,7 +105,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       if (!created) {
         resetPersonal()
         resetAgent((v) => v + 1)
-        setText(sourceDrafts.current.get(key) ?? '')
+        setAgentLinks(undefined)
+        setText(sourceDrafts.current.get('codex:' + key) ?? '')
       }
       setError('')
       setAgentId(key)
@@ -149,16 +159,19 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     [onSession],
   )
   const requests = current?.requests ?? []
-  const currentItem = items.find((i) => i.conversationId === id)
   const title = currentItem?.title ?? (id ? '当前对话' : '新对话')
   const [text, setText] = useState('')
-  const sourceLinks = agents.items.find((a) => a.id === agentId)?.handoffs
+  const draftKey = engine + ':' + (agentId || id)
   useEffect(() => {
-    if (!agentId) return
-    if (text && sourceLinks?.some((s) => ['pending', 'departing', 'departed'].includes(s.status)))
-      sourceDrafts.current.set(agentId, text)
-    else sourceDrafts.current.delete(agentId)
-  }, [agentId, sourceLinks, text])
+    if (!text) sourceDrafts.current.delete(draftKey)
+    else if (transfer.links.length) sourceDrafts.current.set(draftKey, text)
+  }, [draftKey, transfer.links, text])
+  function openLinked(end: HandoffEnd) {
+    setShowTrace(false)
+    if (text) sourceDrafts.current.set(draftKey, text)
+    if (end.engine === 'codex') selectAgent(end.conversationId)
+    else select(end.conversationId)
+  }
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
@@ -166,6 +179,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     engine: 'direct',
     id,
     snapshot,
+    transfer,
     requests,
     offline,
     error,
@@ -214,7 +228,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       void refreshPlugins()
     }
     window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
+    window.addEventListener('handoff-changed', refreshList)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('handoff-changed', refreshList)
+    }
   }, [refreshList, refreshPlugins])
   const select = useCallback(
     (next: string, push = true, keepSelection = false) => {
@@ -232,7 +250,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       resetAgent((v) => v + 1)
       setId((prev) => (prev === next ? prev : next))
       setError('')
-      setText(sourceDrafts.current.get(agentFromUrl()) ?? '')
+      setAgentLinks(undefined)
+      setText(sourceDrafts.current.get(agentFromUrl() ? 'codex:' + agentFromUrl() : 'direct:' + next) ?? '')
       if (innerWidth <= 760) setSide(false)
       field.current?.focus()
     },
@@ -321,7 +340,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         setLoaded(undefined)
         select('', false)
       }
-      sourceDrafts.current.delete(removedId)
+      sourceDrafts.current.delete((agent ? 'codex:' : 'direct:') + removedId)
       refreshHistory(agent)
       refreshHistory(!agent)
       if (agent) refreshModel((v) => v + 1)
@@ -548,6 +567,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }
   const filePlugins = { panel, refresh: refreshPlugins, enable: enableFileSetting }
   const selectDirectory = async (change: FileScopeChange) => {
+    if (transfer.frozen) return
     setSending(true)
     setError('')
     try {
@@ -582,7 +602,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     target: Option,
   ) => {
     const { providerId, model, binding, direct } = target
-    if (!direct) return
+    if (!direct || transfer.frozen || awaitingHandoff) return
     if (!id) {
       const choice = { providerId, model, ...(binding && { binding }), ...(nextEffort && { effort: nextEffort }) }
       preference.choose(providerId === 'assistant' && !nextEffort ? null : choice)
@@ -620,7 +640,13 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     !(profile === 'unconfigured' && !remote && countExtension(input) !== null)
   const regular = (value: string) => !value.trim().startsWith('/') && !choices && countExtension(value.trim()) === null
   const send = async (value: string) => {
-    if (locked || preference.loading || (id && !snapshot)) return
+    if (
+      locked ||
+      (transfer.frozen && !(transfer.status?.status === 'pending' && value === '/stop')) ||
+      preference.loading ||
+      (id && !snapshot)
+    )
+      return
     const content = value.trim()
     if (!content || sending) return
     const continueId = content === '/continue' ? snapshot?.task?.stepBudget?.continueId : undefined
@@ -837,12 +863,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const picker: PickerControl = {
     available: !!agents.available,
     compatibility: agents.warning,
-    openAgent: selectAgent,
-    openDirect: (next) => {
-      if (agentId && text) sourceDrafts.current.set(agentId, text)
-      void refreshList()
-      select(next)
-    },
+    transfer,
     blank: empty,
     saved: preference.saved,
     save: preference.save,
@@ -936,7 +957,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             setText={setText}
             busy={sending}
             setBusy={setSending}
-            handoffs={sourceLinks}
+            setAgentLinks={setAgentLinks}
             warning={agents.warning}
             outerError={error}
             clearError={() => setError('')}
@@ -954,12 +975,22 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   {trace.tabs}
                   {currentItem && (
                     <QuickMenu className="chat-details" label="对话详情" below trigger={<Ellipsis />}>
-                      <HistoryActions item={currentItem} controls={controls} disabled={sending || locked} />
+                      <HistoryActions
+                        item={{ ...currentItem, handoffs: transfer.links }}
+                        controls={controls}
+                        disabled={sending || locked}
+                      />
                     </QuickMenu>
                   )}
                 </>
               )}
             </header>
+            {transfer.draft && (
+              <HandoffDialog
+                transfer={transfer}
+                source={conversationModel?.name ? conversationModel.name + ' · ' + title : title}
+              />
+            )}
             {trace.panel}
             <div {...trace.chatProps}>
               {trace.notice}
@@ -1013,7 +1044,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   deviceWaiting={deviceWaiting}
                   waiting={waiting}
                   canRetry={!!canRetry}
-                  sending={sending}
+                  sending={sending || transfer.frozen}
                   hasSettings={!!settings}
                   send={send}
                   openDirectory={() => directoryPicker.current?.open()}

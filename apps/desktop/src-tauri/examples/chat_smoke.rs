@@ -91,7 +91,7 @@ fn expect_within(window: &Webview, expression: &str, timeout: Duration) {
     let started = Instant::now();
     let mut diagnostic = String::new();
     while started.elapsed() < timeout {
-        let result = eval(window, &format!("Boolean({expression}) || JSON.stringify({{ title: document.title, state: document.visibilityState, saving: document.querySelector('.model-editor fieldset')?.disabled, probe: window.ariaProbeResult?.map?.(event => [event.kind, event.status]) ?? window.ariaProbeResult, status: document.querySelector('.model-manager [role=status]')?.innerText, err: window.smokeError, detail: document.querySelector('.model-manager [role=alert]')?.innerText || document.querySelector('.model-editor :invalid')?.validationMessage || document.body.innerText.slice(0,180) }})"));
+        let result = eval(window, &format!("Boolean({expression}) || JSON.stringify({{ title: document.title, state: document.visibilityState, saving: document.querySelector('.model-editor fieldset')?.disabled, probe: window.ariaProbeResult?.map?.(event => [event.kind, event.status]) ?? window.ariaProbeResult, status: document.querySelector('.model-manager [role=status]')?.innerText, err: window.smokeError, detail: document.querySelector('.handoff-dialog [role=alert],.provider-picker [role=alert]')?.innerText || document.querySelector('.model-manager [role=alert]')?.innerText || document.querySelector('.model-editor :invalid')?.validationMessage || document.body.innerText.slice(0,180) }})"));
         if result == "true" {
             return;
         }
@@ -1262,7 +1262,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
     expect(chat, r#"document.querySelector('[data-provider^="gateway:local:"] [aria-pressed=true]') && document.documentElement.scrollWidth===innerWidth"#);
     chat.eval(r#"document.querySelector('[data-provider="codex:local"] [data-model=""]').click()"#).unwrap();
-    expect(chat, "document.querySelector('.provider-picker').innerText.includes('已绑定') && !document.querySelector('.apply-model')");
+    expect(chat, "document.querySelector('.apply-model:enabled')?.innerText==='交接对话'");
     chat.eval(r#"document.querySelector('[data-provider^="gateway:local:"] [data-model]').click()"#).unwrap();
     expect(chat, r#"(() => {
         const footer=document.querySelector('.picker-actions')
@@ -1343,6 +1343,26 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("document.querySelector('.directory-picker').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
     expect(chat, "!document.querySelector('.directory-picker') && document.querySelector('.directory-trigger[data-state=selected]:enabled')?.title==='模拟周报' && document.querySelector('.composer textarea').value==='保留我的草稿' && document.querySelectorAll('.agent-room .answer').length===4");
     assert_eq!(std::fs::read_to_string(skill_home().unwrap().join("reports/weekly.txt")).unwrap(), "WK_ARIA_SCOPED_PROOF 已完成");
+    // The gateway source has tool output, a project, a directory grant and an unsent draft.
+    // Only the previewed history may be included on the first explicit send.
+    chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
+    expect(chat, r#"document.querySelector('[data-provider="codex:local"] [data-model=""]')"#);
+    chat.eval(r#"document.querySelector('[data-provider="codex:local"] [data-model=""]').click()"#).unwrap();
+    expect(chat, "document.querySelector('.apply-model:enabled')?.innerText==='交接对话'");
+    chat.eval("document.querySelector('.apply-model').click()").unwrap();
+    expect(chat, "document.querySelector('.handoff-dialog .primary:enabled') && document.querySelector('.handoff-dialog pre').innerText.includes('测试自定义模型') && !/WK_ARIA_SCOPED_PROOF|WK_GATEWAY_FILE_PROOF|保留我的草稿|wk-test-only/.test(document.querySelector('.handoff-dialog').innerText)");
+    chat.eval("document.querySelector('.handoff-dialog .primary').click()").unwrap();
+    expect(chat, "document.querySelector('.handoff-banner')?.innerText.includes('首轮暂停自动记忆') && document.querySelector('.agent-room textarea:enabled')?.value==='' && !document.querySelector('.directory-trigger[data-state=selected],.agent-room .answer')");
+    chat.eval("document.querySelector('.handoff-banner button').click()").unwrap();
+    expect(chat, "document.querySelector('.handoff-banner')?.innerText.includes('原对话只读') && document.querySelector('.agent-room textarea[readonly]')?.value==='保留我的草稿'");
+    chat.eval("document.querySelector('.handoff-banner button').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room textarea:enabled')?.value==='' && document.querySelector('.handoff-banner')?.innerText.includes('接手自 Codex')");
+    draft("从交接会话继续");
+    chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
+    expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('已接手续聊') && !document.querySelector('.handoff-banner')?.innerText.includes('下条消息')");
+    chat.eval("document.querySelector('.conversation-tabs button:last-child').click()").unwrap();
+    expect(chat, "Array.from(document.querySelectorAll('.trace-row')).filter(el=>/接手|交接/.test(el.innerText)).length===1 && !document.querySelector('.trace-panel').innerText.includes('测试自定义模型')");
+    eprintln!("WKWebView 已验证网关交给本机 Codex、新工作区、来源草稿、首发与交接链路。");
 }
 
 fn standalone(app: &AppHandle, port: u16) {
@@ -1655,7 +1675,11 @@ fn main() {
                     &path,
                     temp.path(),
                     rand::random(),
-                    None,
+                    if std::env::var_os("ARIA_TEST_CODEX_AGENT").is_some() {
+                        Some(model_http::codex_binary().expect("Codex CLI required for agent smoke"))
+                    } else {
+                        None
+                    },
                 )?;
                 let state = model_http::ModelHttp::with_local(assistant.local.clone());
                 app.manage(assistant);

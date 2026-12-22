@@ -1,10 +1,17 @@
 import { test, expect, type Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
 import { localHost } from './local-host.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { personalBytes, previewImports } from '../packages/contracts/personal.js'
-import type { WorkspaceRequest } from '../packages/contracts/index.js'
+import type {
+  WorkspaceRequest,
+  CodexSnapshot,
+  ChatSnapshot,
+  PersonalItem,
+  UsageCounts,
+} from '../packages/contracts/index.js'
 
 async function withLibrary(page: Page, run: (request: (input: WorkspaceRequest) => Promise<unknown>) => Promise<void>) {
   // Run against the real host and an isolated encrypted database. Only the
@@ -160,12 +167,17 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     await click('关闭')
     await click('返回对话')
     const box = page.getByLabel('发送消息', { exact: true })
+    const suggestions = page.getByRole('group', { name: '相关记忆' })
+    const usage = () => request({ assistant: 'main', method: 'GET', url: 'usage' })
     await page.locator('.workflow-templates summary').click()
     await click('会议准备')
     await expect(box).toHaveValue(/会议主题、时间范围和时长/)
+    // Wait for the template's own suggestion before replacing the draft.
+    await expect(suggestions).toContainText('会议日程安排在下午三点')
+    await expect.poll(usage).toMatchObject({ shown: 1, attached: 0 })
     await box.fill('部署端口怎么改？')
-    const suggestions = page.getByRole('group', { name: '相关记忆' })
     await expect(suggestions).toContainText('部署端口')
+    await expect.poll(usage).toMatchObject({ shown: 2, attached: 0 })
     expect(page.workers().some((worker) => worker.url().includes('suggestions.worker'))).toBe(true)
     await suggestions.getByRole('button').first().click()
     await expect(page.getByRole('button', { name: '个人记忆', exact: true })).toBeVisible()
@@ -176,10 +188,7 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     await expect(page.locator('.usage-page')).toBeVisible()
     await expect(page.locator('.usage-page')).not.toContainText(/当前记忆|建议展示|点击引用|撤销自动记忆/)
     await expect(await library()).toHaveLength(102)
-    await expect(await request({ assistant: 'main', method: 'GET', url: 'usage' })).toMatchObject({
-      shown: 1,
-      attached: 1,
-    })
+    await expect.poll(usage).toMatchObject({ shown: 2, attached: 1 })
     for (const [title, count] of [
       ['自动记忆', '已关闭'],
       ['日历调用', '0'],
@@ -228,4 +237,173 @@ test('满额记忆库仍可检索，配额预览与宿主拒绝超额导入', as
     await expect(page.getByRole('group', { name: '相关记忆' })).toContainText('山顶', { timeout: 15000 })
     expect(page.workers().some((worker) => worker.url().includes('suggestions.worker'))).toBe(true)
   })
+})
+
+test('直连与 Codex 本机、独立、网关共用词法建议，按助手隔离且只引用一次', async ({ page }) => {
+  const previous = '旧对话里的部署端口调整要求 PRIVATE_HANDOFF'
+  const gateway = {
+    id: 'gw',
+    name: '测试网关',
+    baseUrl: 'https://gateway.invalid/v1',
+    model: 'sample',
+    effort: 'high',
+    format: 'openai-responses' as const,
+  }
+  const agents = ['本机 Codex', '独立 Codex', '测试网关'].map((title, index): CodexSnapshot => ({
+    id: randomUUID(),
+    title,
+    path: '/tmp/mock',
+    scratch: true,
+    updated: 1,
+    profile: index === 1 ? 'aria' : 'local',
+    settings: { model: 'sample', effort: 'high', disabled: [], ...(index === 2 && { gateway }) },
+    model: 'sample',
+    status: 'idle',
+    revision: 1,
+    waiting: false,
+    approvals: [],
+    entries: [{ id: 'old', kind: 'user', title: '', text: previous }],
+    runId: '',
+    truncated: false,
+  }))
+  // The encrypted library and counters run in the real, CLI-free host. Fake only the
+  // available model and agent sessions, and stop each send at the native IPC boundary.
+  const external: string[] = []
+  await page.context().route('**/*', (route) => {
+    external.push(new URL(route.request().url()).origin)
+    return route.abort()
+  })
+  let available = false
+  const host = await localHost(page, async ({ url, body }, forward) => {
+    if (/^conversations\/[^/]+$/.test(url)) {
+      const snapshot = (await forward()) as ChatSnapshot
+      return {
+        ...snapshot,
+        messages: [{ seq: 1, role: 'user', time: '', content: previous }],
+        events: [{ seq: 1, type: 'message.created', time: '', data: { messageSeq: 1 } }],
+        lastEventSeq: 1,
+        conversationModel: { ...snapshot.conversationModel, profile: 'demo' },
+      }
+    }
+    if (url === 'agent/list' && available) return { available, items: agents }
+    if (url === 'agent/poll' || url === 'agent/send') {
+      const { id, revision } = body as { id: string; revision: number }
+      const agent = agents.find((s) => s.id === id)
+      if (!agent) throw Error('NOT_FOUND')
+      return url === 'agent/poll' && revision === agent.revision ? null : agent
+    }
+    if (url.endsWith('/messages')) return null
+    return forward()
+  })
+  try {
+    const save = (assistant: string, text: string): Promise<PersonalItem[]> =>
+      host.request({
+        assistant,
+        method: 'POST',
+        url: 'personal',
+        body: { action: 'save', entry: { kind: 'memory', text, pinned: false } },
+      })
+    const main = ['部署端口调整前先备份', '部署端口默认值为 3211']
+    const life = ['家中部署端口调整前检查路由器']
+    for (const text of main) await save('main', text)
+    const muted = '部署端口调整前核对旧配置'
+    const library = {
+      main: await save('main', muted),
+      life: await save('life', life[0]!),
+    }
+    const { conversationId } = await host.request({ assistant: 'main', method: 'POST', url: 'conversations', body: {} })
+    const mutedId = library.main.find((item) => item.text === muted)!.id
+    for (const conversation of [conversationId, ...agents.map((s) => s.id)]) {
+      await host.request({
+        assistant: 'main',
+        method: 'POST',
+        url: 'personal/mute',
+        body: { conversation, id: mutedId, muted: true },
+      })
+    }
+    const draft = '部署端口调整前要做什么？'
+    const box = page.locator('.composer textarea')
+    const suggestions = page.getByRole('group', { name: '相关记忆' }).getByRole('button')
+    const isSend = (c: WorkspaceRequest) => c.url === 'agent/send' || c.url.endsWith('/messages')
+    const sends = () => host.calls.filter(isSend)
+    async function check(assistant: keyof typeof library, expected: string[], agent?: CodexSnapshot) {
+      const read = (url: string) => host.request({ assistant, method: 'GET', url })
+      const items = library[assistant]
+      const { id, version } = items.find((item) => item.text === expected[0])!
+      const usage = (await read('usage')) as UsageCounts
+      const before = sends().length
+      await page.goto(
+        'http://localhost/?assistant=' + assistant + (agent ? '&agent=' + agent.id : '&chat=' + conversationId),
+      )
+      if (agent) await expect(page.locator('.composer + .note')).toContainText(agent.title)
+      const send = page.getByRole('button', { name: agent ? '发送给 Codex' : '发送', exact: true })
+      const submit = async () => {
+        await expect(send).toBeEnabled()
+        await send.click()
+        await expect(box).toHaveValue('')
+        return sends().at(-1)!
+      }
+      const suggest = async (attempt: number) => {
+        await box.fill(draft)
+        await expect(suggestions).toHaveCount(expected.length)
+        expect(await suggestions.evaluateAll((rows) => rows.map((row) => row.getAttribute('title')))).toEqual(expected)
+        await expect
+          .poll(() => read('usage'))
+          .toMatchObject({ shown: usage.shown + attempt * expected.length, attached: usage.attached })
+      }
+      await expect(page.getByText(previous, { exact: true })).toBeVisible()
+      await expect(box).toHaveValue('')
+      await expect(suggestions).toHaveCount(0)
+      await suggest(1)
+      expect(sends()).toHaveLength(before)
+      expect((await submit()).body).not.toHaveProperty('personal')
+      await suggest(2)
+      await suggestions.first().click()
+      await expect(page.getByRole('button', { name: '本次全部移除' })).toBeVisible()
+      expect(sends()).toHaveLength(before + 1)
+      const sent = await submit()
+      expect(sent.assistant).toBe(assistant)
+      expect((sent.body as { personal?: unknown }).personal).toEqual([{ id, version }])
+      expect(sent.url).toBe(agent ? 'agent/send' : 'conversations/' + conversationId + '/messages')
+      if (agent) expect(sent.body).toMatchObject({ id: agent.id })
+      if (agent?.settings?.gateway) expect(sent.body).toMatchObject({ gatewayOrigin: 'https://gateway.invalid' })
+      await box.fill('继续上一条')
+      expect((await submit()).body).not.toHaveProperty('personal')
+      expect(sends()).toHaveLength(before + 3)
+      await expect
+        .poll(() => read('usage'))
+        .toMatchObject({ shown: usage.shown + 2 * expected.length, attached: usage.attached + 1 })
+      // Two saves can share a timestamp. Library order is independent of suggestion rank.
+      const revisions = (list: PersonalItem[]) => list.map(({ id, version }) => [id, version]).sort()
+      expect(revisions((await read('personal')) as PersonalItem[])).toEqual(revisions(items))
+    }
+    await check('main', main)
+    expect(host.calls.filter((c) => c.url.startsWith('agent/') && c.url !== 'agent/list').map((c) => c.url)).toEqual([])
+    await page.goto('about:blank')
+    await host.restart()
+    available = true
+    for (const agent of agents) await check('main', main, agent)
+    await check('life', life, agents[1])
+    expect(external).toEqual([])
+    expect(
+      host.calls
+        .filter((c) => c.url.startsWith('agent/') && !['agent/list', 'agent/poll', 'agent/send'].includes(c.url))
+        .map((c) => c.url),
+    ).toEqual([])
+    expect(
+      host.calls
+        .filter((c) => c.url.startsWith('personal') && !['personal/state', 'personal/stamp'].includes(c.url))
+        .map((c) => c.url),
+    ).toEqual([])
+    const nonSends = host.calls.filter((c) => !isSend(c))
+    expect(nonSends.filter((c) => JSON.stringify(c).includes(draft)).map((c) => c.url)).toEqual([])
+    expect(
+      host.calls
+        .filter((c) => [previous, muted, ...main, ...life].some((text) => JSON.stringify(c).includes(text)))
+        .map((c) => c.url),
+    ).toEqual([])
+  } finally {
+    await host.close()
+    host.calls.length = 0
+  }
 })

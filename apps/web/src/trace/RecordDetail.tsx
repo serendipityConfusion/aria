@@ -2,6 +2,7 @@ import type { AuditItem, ModelAttempt, TimelineEvent, CodexEntry } from '@aria/c
 import { setupMessage } from '../Devices'
 import { reasons, choices, StepActivity } from '../Progress'
 import { ToolDetails } from '../ToolDetails'
+import type { Transfer } from '../handoff/useHandoff'
 import type { TraceEvent, TraceViewProps } from './types'
 
 const names: Record<string, string> = {
@@ -133,12 +134,14 @@ export function RecordDetail({
   record,
   tab,
   requests = [],
+  transfer,
   inline = false,
 }: {
   id: string
   record: TraceEvent
   tab: Tab
   requests?: ModelAttempt[]
+  transfer?: Transfer
   inline?: boolean
 }) {
   const { events = [], audit = [], entry, callId, toolId, kind, code } = record
@@ -178,6 +181,22 @@ export function RecordDetail({
     )
   }
   if (tab === '计时') return null
+  if (kind === 'handoff') {
+    const link = transfer?.links.find((s) => 'handoff:' + s.handoffId === record.id)
+    const incoming = link === transfer?.incoming
+    const direction = incoming ? 'from' : 'to'
+    return (
+      <>
+        <p>{record.summary}</p>
+        {transfer && link?.status === 'departed' && !link.targetRemoved && link[direction] && (
+          <button className="trace-jump" disabled={transfer.busy} onClick={() => void transfer.check(link, direction)}>
+            {incoming ? '查看原对话' : '打开新对话'}
+          </button>
+        )}
+        {transfer?.error && <p role="alert">无法打开关联对话，请返回对话核对。</p>}
+      </>
+    )
+  }
   if (kind === 'step') return <StepActivity events={events} requests={requests} />
   if (kind === 'permission')
     return (

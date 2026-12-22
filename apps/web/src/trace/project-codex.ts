@@ -1,3 +1,4 @@
+import { withHandoffs } from './handoff.js'
 import { display } from './display.js'
 import type { CodexEntry, CodexSnapshot } from '@aria/contracts'
 import { blockedPermission, inChat } from './codex-chat.js'
@@ -149,5 +150,5 @@ export function projectCodex(snapshot: CodexSnapshot): TraceEvent[] {
       row.status = '等待确认'
     }
   }
-  return [...rows.values()]
+  return withHandoffs([...rows.values()], snapshot.handoffs, 'codex', snapshot.id)
 }

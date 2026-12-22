@@ -73,6 +73,8 @@ function gatewayFailure(code: string) {
 }
 type Skills = Awaited<ReturnType<typeof skillInputs>>
 export type Saved = Omit<CodexSnapshot, 'approvals' | 'runId' | 'devicePermission' | 'calendar' | 'fileScope'> & {
+  handoffId?: string
+  handoffPin?: string
   customTitle?: boolean
   deviceUsed?: boolean
   deviceRecipient?: string
@@ -726,7 +728,7 @@ export class Session {
       throw Error('CODEX_DEVICE_RECIPIENT')
     s.deviceRecipient = digest
   }
-  private async connect() {
+  private async connect(extension?: CodexTurnExtension) {
     const s = this.state
     if (!this.native) throw Error('CODEX_MISSING')
     const mode = s.mode ?? 'chat'
@@ -775,6 +777,11 @@ export class Session {
     const display = await modelDisplay(this.native, info.model, preset)
     if (client !== this.rpc) throw Error('CODEX_OFFLINE')
     checkThread(info, settings, s.path, s.threadId)
+    if (extension?.verify) {
+      if (!this.gateways) throw Error('HANDOFF_RECIPIENT')
+      await extension.verify(client, this.native, this.gateways, info.modelProvider, info.model)
+      if (client !== this.rpc || this.closing) throw Error('CODEX_OFFLINE')
+    }
     if (!s.threadId && mode === 'auto' && this.devices) s.deviceTools = true
     s.threadId = info.thread.id
     this.effort = preset
@@ -946,6 +953,8 @@ export class Session {
           mode: 'auto',
         })
         // A fork can contain past results, but its directory scope starts empty.
+        delete fork.handoffId
+        delete fork.handoffPin
         delete fork.archived
         delete fork.customTitle
         delete fork.lastMessageId
@@ -997,7 +1006,7 @@ export class Session {
     if (!this.native) throw Error('CODEX_MISSING')
     const s = this.state
     s.mode = mode
-    if (!s.entries.length && !s.customTitle) s.title = text.slice(0, 56)
+    if ((!s.entries.length || (s.handoffId && !s.lastMessageId)) && !s.customTitle) s.title = text.slice(0, 56)
     const title = [
       ...(extension?.label ? [extension.label] : []),
       ...skills.map((x) => '$' + x.name),
@@ -1048,7 +1057,8 @@ export class Session {
     try {
       if ((await identity(s.path)) !== s.identity) throw Error('ROOT_CHANGED')
       if (generation !== this.generation) return
-      const client = this.rpc ?? (await this.connect())
+      if (extension?.verify) await this.disconnect()
+      const client = this.rpc ?? (await this.connect(extension))
       if (generation !== this.generation) return
       // Never dispatch before both the resumable mapping and the user input are committed.
       await this.flush()
@@ -1057,7 +1067,8 @@ export class Session {
       const contribution = await extension?.resolve()
       if (generation !== this.generation) return
       this.references = contribution?.refs ?? []
-      const hook = s.mode === 'auto' && !skills.length && !images.length ? contribution?.hook : undefined
+      const hook =
+        !contribution?.handoff && s.mode === 'auto' && !skills.length && !images.length ? contribution?.hook : undefined
       if (hook) this.reply = new ReplyStream(hook)
       this.startingTurn = true
       client.relay?.observeNextEffort((effort) => {
@@ -1085,6 +1096,9 @@ export class Session {
             : await client.call('turn/start', {
                 additionalContext: {
                   ...context,
+                  ...(contribution?.handoff && {
+                    aria_handoff: { name: 'aria_handoff', kind: 'untrusted', value: contribution.handoff },
+                  }),
                   ...(contribution?.reference && {
                     aria_reference: { name: 'aria_reference', kind: 'untrusted', value: contribution.reference },
                   }),
@@ -1143,17 +1157,19 @@ export class Session {
       const code = (e as Error).message
       this.end(
         'failed',
-        code === 'PLUGIN_DISABLED' || code === 'PERSONAL_CHANGED'
-          ? '随消息附带的资料已变更或插件已停用，请核对后重新发送。'
-          : code === 'CODEX_DEVICE_RECIPIENT'
-            ? 'Codex 模型服务已变化。为保护本机数据，请恢复原配置或新建对话。'
-            : code === 'ROOT_CHANGED'
-              ? '项目目录已移动或被替换，请重新选择目录新建任务。'
-              : code === 'CODEX_POLICY'
-                ? 'Codex 返回的工作目录或权限与请求不一致，已停止。'
-                : s.settings?.gateway
-                  ? gatewayFailure(code)
-                  : '无法启动或恢复任务。请确认本机 Codex 已登录、版本兼容且项目目录可用。未自动重发。',
+        extension?.verify && (code === 'HANDOFF_RECIPIENT' || code === 'STALE_REVISION')
+          ? '交接配置已变化，未发送摘要。请核对接收方后重新预览。'
+          : code === 'PLUGIN_DISABLED' || code === 'PERSONAL_CHANGED'
+            ? '随消息附带的资料已变更或插件已停用，请核对后重新发送。'
+            : code === 'CODEX_DEVICE_RECIPIENT'
+              ? 'Codex 模型服务已变化。为保护本机数据，请恢复原配置或新建对话。'
+              : code === 'ROOT_CHANGED'
+                ? '项目目录已移动或被替换，请重新选择目录新建任务。'
+                : code === 'CODEX_POLICY'
+                  ? 'Codex 返回的工作目录或权限与请求不一致，已停止。'
+                  : s.settings?.gateway
+                    ? gatewayFailure(code)
+                    : '无法启动或恢复任务。请确认本机 Codex 已登录、版本兼容且项目目录可用。未自动重发。',
       )
     }
   }

@@ -11,6 +11,7 @@ export type HandoffPreview = {
   truncated: boolean
   sections: { id: string; label: string }[]
   running: boolean
+  stepLimit?: boolean
 }
 export type HandoffStart = HandoffProposal & { actionId: string; revision: string; confirm: true }
 export type HandoffStatus = {
@@ -26,4 +27,5 @@ export type HandoffStatus = {
   updatedAt: number
   targetRemoved?: boolean
   awaitingMessage?: boolean
+  delivery?: 'ready' | 'bound' | 'sent' | 'unknown'
 }

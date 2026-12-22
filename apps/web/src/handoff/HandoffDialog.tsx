@@ -24,7 +24,9 @@ export function HandoffDialog({ transfer, source }: { transfer: ReturnType<typeo
     >
       <h2>交接预览</h2>
       <div className="handoff-body" aria-busy={busy}>
-        <p>来源 · Codex · {source}</p>
+        <p>
+          来源 · {proposal.from.engine === 'codex' ? 'Codex' : 'Aria 直连'} · {source}
+        </p>
         {preview && (
           <>
             <p>
@@ -53,6 +55,7 @@ export function HandoffDialog({ transfer, source }: { transfer: ReturnType<typeo
               ))}
             </fieldset>
             <pre>{preview.text}</pre>
+            {preview.stepLimit && <p>来源任务已达到步数上限。请在新对话中重新提出请求，原任务不会继续执行。</p>}
             {preview.running && <p>将等待当前任务结束。新增回答或审批后，需要重新预览。</p>}
             <p>仅附带上方资料。目录、工具权限、审批、附件和一次性记忆不会转移。原对话和草稿保留为只读。</p>
           </>

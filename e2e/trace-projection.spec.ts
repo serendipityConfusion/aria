@@ -2,11 +2,12 @@ import { expect, test } from '@playwright/test'
 import type {
   AuditItem,
   ChatSnapshot,
+  HandoffStatus,
   ModelAttempt,
   TimelineEvent,
   CodexSnapshot,
 } from '../packages/contracts/index.js'
-import { projectDirect, projectCodex } from '../apps/web/src/trace/project.js'
+import { projectDirect, projectCodex, projectHandoff } from '../apps/web/src/trace/project.js'
 
 const time = (ms: number) => new Date(ms).toISOString()
 const event = (seq: number, type: string, data: TimelineEvent['data'], ms = seq, stepId = 'first'): TimelineEvent => ({
@@ -486,4 +487,70 @@ test('任务链路区分步数暂停和追问，继续后清除暂停状态，�
   snapshot.task.stepBudget = { used: 1, limit: 16 }
   expect(task()).toMatchObject({ state: 'running', subject: '1 / 16 步' })
   expect(task()?.code).toBeUndefined()
+})
+
+const handoff: HandoffStatus = {
+  handoffId: 'h1',
+  status: 'departed',
+  strategy: 'summary',
+  contextChars: 15,
+  truncated: true,
+  createdAt: 1,
+  updatedAt: 2,
+  from: { engine: 'direct', conversationId: 'source' },
+  to: { engine: 'codex', conversationId: 'session' },
+}
+
+test('交接链路仅展示状态和摘要元数据，未知回执仍可按异常定位', () => {
+  const record = Object.assign({}, handoff, {
+    text: 'PRIVATE_HANDOFF',
+    code: 'PRIVATE_HANDOFF',
+    model: 'PRIVATE_HANDOFF',
+  })
+  const row = projectHandoff(record)
+  expect(row).toMatchObject({ id: 'handoff:h1', kind: 'handoff', isTool: false, state: 'succeeded' })
+  expect(JSON.stringify(row)).not.toContain('PRIVATE_HANDOFF')
+  for (const [status, state] of [
+    ['pending', 'pending'],
+    ['departing', 'running'],
+    ['failed', 'failed'],
+    ['cancelled', 'cancelled'],
+  ] as const)
+    expect(projectHandoff({ ...handoff, status }).state).toBe(state)
+  expect(projectHandoff({ ...handoff, status: 'departing', code: 'RESULT_UNKNOWN' })).toMatchObject({
+    state: 'unknown',
+    issue: true,
+  })
+})
+
+test('同一交接按编号更新，直连和 Codex 中间会话区分接手和转出', () => {
+  const old: HandoffStatus = { ...handoff, updatedAt: 1, status: 'pending' }
+  const next: HandoffStatus = {
+    ...handoff,
+    handoffId: 'h2',
+    from: { engine: 'codex', conversationId: 'session' },
+    to: { engine: 'codex', conversationId: 'new' },
+    createdAt: 3,
+    updatedAt: 4,
+  }
+  const source = projectDirect({ ...direct(), handoffs: [handoff, old] })
+  expect(source).toMatchObject([{ id: 'handoff:h1', state: 'succeeded' }])
+  const middle = projectCodex({ ...codex, handoffs: [next, handoff, old] })
+  expect(middle).toMatchObject([
+    { id: 'handoff:h1', title: '接手对话', subject: '来自 Aria 直连', state: 'succeeded' },
+    { id: 'handoff:h2', title: '交接对话', subject: '转交给 Codex', state: 'succeeded' },
+  ])
+  expect(middle[0]?.summary).toContain('15 字')
+  expect(middle[0]?.summary).toContain('已截断')
+  expect(projectCodex({ ...codex, id: 'new', handoffs: [next] })).toMatchObject([
+    { id: 'handoff:h2', title: '接手对话', subject: '来自 Codex' },
+  ])
+})
+
+test('不显示无权查看的关联会话，首发结果未知时提示核对', () => {
+  const stale = { ...handoff, from: { engine: 'codex', conversationId: 'other' } as const }
+  expect(projectCodex({ ...codex, id: 'unrelated', handoffs: [stale] })).toEqual([])
+  expect(projectDirect({ ...direct(), handoffs: [handoff] }, [], [], 'another')).toEqual([])
+  expect(projectHandoff({ ...handoff, targetRemoved: true }).subject).not.toContain('Codex')
+  expect(projectHandoff({ ...handoff, delivery: 'unknown' }, true)).toMatchObject({ state: 'unknown', issue: true })
 })

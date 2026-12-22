@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import type { AuditItem, ChatSnapshot, CodexSnapshot, ModelAttempt } from '@aria/contracts'
 import { stepInfo } from '../Progress'
 import { api, message } from '../api'
+import type { Transfer } from '../handoff/useHandoff'
 import { projectDirect, projectCodex } from './project'
 import { RecordDetail } from './RecordDetail'
 import { TraceView } from './TraceView'
@@ -9,7 +10,14 @@ import { ToolSummary } from './ToolSummary'
 import type { TraceEvent } from './types'
 import './conversation.css'
 
-type Source = { id: string; hasTabs: boolean; active: boolean; setActive: (value: boolean) => void; error: string } & (
+type Source = {
+  id: string
+  transfer: Transfer
+  hasTabs: boolean
+  active: boolean
+  setActive: (value: boolean) => void
+  error: string
+} & (
   | { engine: 'direct'; snapshot: ChatSnapshot | undefined; requests: ModelAttempt[]; offline: boolean }
   | { engine: 'codex'; snapshot: CodexSnapshot | undefined }
 )
@@ -51,7 +59,8 @@ function useAudit(id: string, last: number | undefined, active: boolean) {
 }
 
 export function useTrace(source: Source) {
-  const { id, hasTabs, setActive, error } = source
+  const { id, hasTabs, setActive, error, transfer } = source
+  const handoffs = transfer.links
   const active = hasTabs && source.active
   const direct = source.engine === 'direct' ? source.snapshot : undefined
   const codex = source.engine === 'codex' ? source.snapshot : undefined
@@ -73,15 +82,15 @@ export function useTrace(source: Source) {
   const events = useMemo(
     () =>
       direct
-        ? projectDirect(direct, requests, audit.rows).map((row) =>
+        ? projectDirect({ ...direct, handoffs }, requests, audit.rows, id).map((row) =>
             row.kind === 'step' && row.events?.length
               ? { ...row, title: stepInfo(row.events).title, subject: '' }
               : row,
           )
         : codex
-          ? projectCodex(codex)
+          ? projectCodex({ ...codex, handoffs })
           : [],
-    [direct, requests, audit.rows, codex],
+    [direct, requests, audit.rows, codex, id, handoffs],
   )
   const displayedRequests = useMemo(() => events.flatMap((row) => row.model ?? []), [events])
   const tools = useMemo(
@@ -224,7 +233,7 @@ export function useTrace(source: Source) {
               focus={focus?.conversation === id ? focus : null}
               onReturn={jump}
               renderDetail={(record, tab) => (
-                <RecordDetail id={id} record={record} tab={tab} requests={displayedRequests} />
+                <RecordDetail id={id} record={record} tab={tab} requests={displayedRequests} transfer={transfer} />
               )}
             />
           )}

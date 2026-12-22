@@ -1,5 +1,6 @@
 import { Coordinator } from './handoff/coordinator.js'
-import { directContext, directTarget } from './handoff/direct.js'
+import { CodexDelivery } from './handoff/codex.js'
+import { directContext, directSource, directTarget } from './handoff/direct.js'
 import { recipients } from './handoff/recipient.js'
 import { Usage } from './usage.js'
 import { createRuntime, owner } from '@aria/assistant-core'
@@ -98,12 +99,15 @@ export async function openHost(
     new Gateways(drafts, derive('codex-gateways')),
     runtime.codexTools,
     usage,
-    (assistant, id) => handoffs.removeSource(assistant, id),
+    (assistant, id) => handoffs.remove(assistant, id, 'codex'),
     schedule,
+    new CodexDelivery(() => handoffs.store),
   )
   await codex.init()
   handoffs = new Coordinator(db, derive('handoffs'), {
     source: (a, id, queued) => codex.handoffSource(a, id, queued),
+    directSource: directSource(runtime, (scope) => memory.hasReferences(scope)),
+    codex,
     resolve: recipients(runtime, drafts),
     ...directTarget(runtime),
   })
@@ -325,42 +329,52 @@ export async function openHost(
     }
     const [parent, conversationId, path, arg, op, ...extra] = url.split('/')
     if (parent === 'conversations' && conversationId?.startsWith('codex:')) throw Error('FORBIDDEN')
-    if (parent === 'conversations' && isId(conversationId) && method !== 'GET' && path !== 'poll' && path !== 'local')
-      await handoff.check({ ...principal, conversationId }, path === 'model')
-    if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
-      const scope = { ...principal, conversationId }
-      if (path === 'local' && isId(arg)) {
-        if (op === 'claim' && typeof body.routeId === 'string') {
-          const draftVersion = await handoff.claimVersion(scope)
-          connection.assertWorkspace()
-          const job = localModels.claim(scope, arg, body.routeId)
-          return job ? { ...job, ...(draftVersion && { draftVersion }) } : {}
+    const mutation =
+      parent === 'conversations' && isId(conversationId) && method !== 'GET' && path !== 'poll' && path !== 'local'
+    const run = async () => {
+      connection.assertWorkspace()
+      if (mutation) await handoff.check({ ...principal, conversationId }, path === 'model')
+      if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
+        const scope = { ...principal, conversationId }
+        if (path === 'local' && isId(arg)) {
+          if (op === 'claim' && typeof body.routeId === 'string') {
+            const draftVersion = await handoff.claimVersion(scope)
+            connection.assertWorkspace()
+            const job = localModels.claim(scope, arg, body.routeId)
+            return job ? { ...job, ...(draftVersion && { draftVersion }) } : {}
+          }
+          if (op === 'result') return localModels.deliver(scope, arg, body as import('@aria/contracts').LocalModelChunk)
         }
-        if (op === 'result') return localModels.deliver(scope, arg, body as import('@aria/contracts').LocalModelChunk)
+        if (path === 'directory' && arg === undefined)
+          return {
+            conversationId: await devices.selectDirectory(
+              principal,
+              body as import('@aria/contracts').FileScopeChange,
+              conversationId,
+            ),
+          }
       }
-      if (path === 'directory' && arg === undefined)
+      const result = await runWorkspace(runtime, owner.userId, input, false)
+      if (method === 'GET' && url === 'conversations') {
+        const links = await handoffs.links(assistantId, 'direct')
+        return (result as import('@aria/contracts').ConversationItem[]).map((item) => ({
+          ...item,
+          ...links(item.conversationId),
+        }))
+      }
+      if (method === 'GET' && parent === 'conversations' && isId(conversationId) && path === undefined)
         return {
-          conversationId: await devices.selectDirectory(
-            principal,
-            body as import('@aria/contracts').FileScopeChange,
-            conversationId,
-          ),
+          ...(await memory.annotate(
+            { ...principal, conversationId },
+            result as import('@aria/contracts').ChatSnapshot,
+          )),
+          ...(await handoffs.links(assistantId, 'direct', conversationId))(conversationId),
         }
+      return result
     }
-    const result = await runWorkspace(runtime, owner.userId, input, false)
-    if (method === 'GET' && url === 'conversations') {
-      const links = await handoffs.links(assistantId, 'direct')
-      return (result as import('@aria/contracts').ConversationItem[]).map((item) => ({
-        ...item,
-        ...links(item.conversationId),
-      }))
-    }
-    if (method === 'GET' && parent === 'conversations' && isId(conversationId) && path === undefined)
-      return {
-        ...(await memory.annotate({ ...principal, conversationId }, result as import('@aria/contracts').ChatSnapshot)),
-        ...(await handoffs.links(assistantId, 'direct', conversationId))(conversationId),
-      }
-    return result
+    return mutation
+      ? handoffs.directCommand(assistantId, conversationId, method, run, path === 'messages' && body?.text === '/stop')
+      : run()
   }
   return {
     runtime,
