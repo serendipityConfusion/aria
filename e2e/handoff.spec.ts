@@ -156,17 +156,18 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
   const history = (id: string) => links.filter((s) => s.from?.conversationId === id || s.to?.conversationId === id)
   const source = { conversationId: direct, title: '周报整理' }
   let sent = false
+  let reselected = false
   const agent = (id: string) => ({
     id,
     title: id === first ? '本机处理' : '独立处理',
     path: '/tmp/mock',
     scratch: true,
     updated: 1,
-    settings: { model: 'mock', effort: 'high', disabled: [] },
+    settings: { model: 'mock', effort: id === first && reselected ? 'low' : 'high', disabled: [] },
     model: 'mock',
     profile: id === first ? 'local' : 'aria',
     status: id === first && sent ? 'completed' : 'idle',
-    revision: sent ? 2 : 1,
+    revision: sent ? 3 : reselected ? 2 : 1,
     waiting: false,
     approvals: [],
     runId: '',
@@ -196,7 +197,7 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
         provider: 'mock',
         defaultModel: 'mock',
         defaultEffort: 'high',
-        models: [{ id: 'mock', label: 'mock', efforts: ['high'], defaultEffort: 'high' }],
+        models: [{ id: 'mock', label: 'mock', efforts: ['low', 'high'], defaultEffort: 'high' }],
       }
     if (url === 'handoff/preview')
       return {
@@ -211,6 +212,11 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
         stepLimit: !links.length,
       }
     if (url === 'handoff/start') {
+      if ((body as HandoffProposal).retarget) {
+        reselected = true
+        links[0]!.updatedAt++
+        return links[0]
+      }
       const s: HandoffStatus = {
         handoffId: randomUUID(),
         status: 'departed',
@@ -266,11 +272,18 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
     await transfer('local')
     await expect(page).toHaveURL(new RegExp(first))
     await expect(field).toHaveValue('')
-    await expect(picker).toBeDisabled()
+    await expect(picker).toBeEnabled()
     await expect(page.getByText(/首轮暂停自动记忆/)).toBeVisible()
     expect(host.calls.filter((c) => ['agent/create', 'agent/send', 'agent/login'].includes(c.url))).toEqual([])
     await expect(page.getByRole('button', { name: '本次不记', exact: true })).toBeVisible()
     await field.fill('再检查')
+    await picker.click()
+    await page.locator('.effort-grid input[value=low]').check()
+    await page.locator('[data-provider="codex:local"] [data-model="mock"]').dblclick({ delay: 50 })
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(picker).toContainText('low')
+    await expect(page).toHaveURL(new RegExp(first))
+    await expect(field).toHaveValue('再检查')
     await page.getByRole('button', { name: '发送给 Codex' }).click()
     await expect(picker).toBeEnabled()
     await expect(page.getByRole('button', { name: '自动记忆', exact: true })).toBeVisible()
@@ -293,6 +306,11 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
     await expect(page).toHaveURL(new RegExp(first))
     expect(host.calls.filter((c) => c.url === 'handoff/start').map((c) => c.body)).toMatchObject([
       { from: { engine: 'direct', conversationId: direct }, to: { providerId: 'codex:local' } },
+      {
+        from: { engine: 'codex', conversationId: first },
+        retarget: links[0]!.handoffId,
+        to: { providerId: 'codex:local', effort: 'low' },
+      },
       { from: { engine: 'codex', conversationId: first }, to: { providerId: 'codex:aria' } },
     ])
     // Another window removes C while B's banner is still visible.
@@ -431,8 +449,8 @@ async function directProviders(page: Page, host: Awaited<ReturnType<typeof local
     await button('选择会话模型').click()
     await picker.getByRole('button', { name: new RegExp(model + ' · 本机 · ' + name) }).click()
   }
-  const send = async (text: string) => {
-    await expect(button('选择会话模型')).toContainText('sample')
+  const send = async (text: string, model = 'sample') => {
+    await expect(button('选择会话模型')).toContainText(model)
     await expect(field).toBeEditable()
     await field.fill(text)
     await expect(field).toHaveValue(text)
@@ -573,7 +591,7 @@ directTest('直连跨提供方默认交接，同一提供方可换模型，明�
   await expect(button('查看原对话')).toBeVisible()
   expect(requests).toHaveLength(before)
   expect(host.calls.filter((c) => c.url.endsWith('/model'))).toHaveLength(0)
-  await expect(button('选择会话模型')).toBeDisabled()
+  await expect(button('选择会话模型')).toBeEnabled()
   await send('接着写')
   const first = requests.slice(before)
   expect(first.length).toBeGreaterThan(0)
@@ -716,4 +734,238 @@ directTest('直连跨提供方连续交接仅引用本段用户原话，链路�
     expect(r.text).not.toContain('整理旅行计划')
     expect(r.text).not.toContain('回复完成')
   }
+})
+
+directTest('API 交接时选定推理强度，重启后首发使用所选档位', async ({ page, direct }) => {
+  const { host, button, open, send, requests, picker } = direct
+  const before = requests.length
+  await open('乙')
+  const high = picker.locator('.effort-grid input[value=high]')
+  await expect(high).toBeVisible()
+  await high.check()
+  await button('交接对话').click()
+  await expect(page.getByRole('dialog')).toContainText('推理强度 · high')
+  await button('确认交接并打开新对话').click()
+  await expect(button('查看原对话')).toBeVisible()
+  const target = page.url()
+  await page.goto('about:blank')
+  await host.restart()
+  await page.goto(target)
+  await button('选择会话模型').click()
+  await expect(high).toBeChecked()
+  await page.keyboard.press('Escape')
+  expect(requests).toHaveLength(before)
+  await send('继续整理')
+  expect(requests.length).toBeGreaterThan(before)
+  for (const req of requests.slice(before)) expect(JSON.parse(req.text).reasoning_effort).toBe('high')
+})
+
+directTest('首发前换直连模型重新确认已选摘要，保留当前草稿并按最终协议发送', async ({ page, direct }) => {
+  const { open, button, field, picker, requests, send, host } = direct
+  const before = requests.length
+  await open('乙')
+  await button('交接对话').click()
+  const dialog = page.getByRole('dialog', { name: '交接预览' })
+  const summary = dialog.locator('pre')
+  await expect(summary).toContainText('整理旅行计划')
+  await dialog.getByRole('checkbox', { name: '近期原话' }).uncheck()
+  await expect(summary).not.toContainText('回复完成')
+  const text = await summary.textContent()
+  await button('确认交接并打开新对话').click()
+  await expect(button('查看原对话')).toBeVisible()
+  const target = page.url()
+  const url = 'conversations/' + new URL(target).searchParams.get('chat')
+  const { conversationModel } = await host.request({ assistant: 'main', method: 'GET', url })
+  await field.fill('暂存的草稿')
+  await expect(button('选择会话模型')).toBeEnabled()
+  await open('乙', 'alternate')
+  await button('更换接收方').click()
+  await expect(summary).toHaveText(text!)
+  await button('返回').click()
+  await expect(field).toHaveValue('暂存的草稿')
+  await expect(button('选择会话模型')).toContainText('sample')
+  await open('丙')
+  await picker.locator('.effort-grid input[value=medium]').check()
+  await button('更换接收方').click()
+  await expect(summary).toHaveText(text!)
+  await expect(dialog).not.toContainText('暂存的草稿')
+  await expect(dialog).toContainText('接收方 · sample · https://mock.example.test/… · 丙')
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await button('确认更换接收方').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(button('选择会话模型')).toHaveAttribute('title', /丙/)
+  await expect(page).toHaveURL(target)
+  await expect(field).toHaveValue('暂存的草稿')
+  await expect(
+    host.request({
+      assistant: 'main',
+      method: 'POST',
+      url: url + '/messages',
+      modelRouteId: conversationModel.modelRouteId,
+      body: { text: '旧窗口草稿', clientMessageId: randomUUID() },
+    }),
+  ).rejects.toThrow('PROFILE_CHANGED')
+  expect(requests).toHaveLength(before)
+  expect(host.calls.filter((c) => c.url.endsWith('/model'))).toHaveLength(0)
+  await send('接着写')
+  expect(requests.length).toBeGreaterThan(before)
+  for (const req of requests.slice(before)) {
+    expect(req.path).toBe('/c/responses')
+    expect(JSON.parse(req.text).reasoning.effort).toBe('medium')
+    expect(req.text).not.toContain('回复完成')
+    expect(req.text).toContain('整理旅行计划')
+  }
+  await button('查看原对话').click()
+  await expect(button('打开新对话')).toBeVisible()
+  await expect(field).toHaveAttribute('readonly', '')
+})
+
+directTest(
+  '首发前可在同一 API 提供方内换模型或只改推理强度，Anthropic 仅收到最后确认的档位',
+  async ({ page, direct }) => {
+    const { open, button, picker, requests, send, host } = direct
+    const before = requests.length
+    await open('丁')
+    const level = (value: string) => picker.locator('.effort-grid input[value=' + value + ']')
+    await expect(level('minimal')).toHaveCount(0)
+    await level('low').check()
+    await button('原地切换').click()
+    await expect(level('low')).toBeChecked()
+    await button('改为交接').click()
+    await expect(level('low')).toBeChecked()
+    await button('交接对话').click()
+    await button('确认交接并打开新对话').click()
+    await expect(button('选择会话模型')).toContainText('low')
+    const url = page.url()
+    const change = async (effort: string) => {
+      await level(effort).check()
+      await button('更换接收方').click()
+      await expect(page.getByRole('dialog')).toContainText('推理强度 · ' + effort)
+      await button('确认更换接收方').click()
+      await expect(button('选择会话模型')).toContainText(effort)
+      await expect(page).toHaveURL(url)
+    }
+    await open('丁', 'alternate')
+    await change('medium')
+    await button('选择会话模型').click()
+    await expect(level('medium')).toBeChecked()
+    await change('max')
+    expect(requests).toHaveLength(before)
+    await send('继续整理', 'alternate')
+    expect(requests.length).toBeGreaterThan(before)
+    for (const req of requests.slice(before)) {
+      expect(req.path).toBe('/d/messages')
+      expect(JSON.parse(req.text)).toMatchObject({ model: 'alternate', output_config: { effort: 'max' } })
+    }
+    const proposal = host.calls.filter((c) => c.url === 'handoff/preview').at(-1)!.body
+    await expect(
+      host.request({ assistant: 'main', method: 'POST', url: 'handoff/preview', body: proposal }),
+    ).rejects.toThrow('HANDOFF_LOCKED')
+    await button('选择会话模型').click()
+    await expect(level('max')).toBeChecked()
+    await level('high').check()
+    await expect(button('确认切换')).toBeEnabled()
+    await expect(button('更换接收方')).toHaveCount(0)
+  },
+)
+
+directTest('双击模型立即切换，单击保留选择和推理强度，再次双击当前模型不重复写入', async ({ page, direct }) => {
+  const { button, field, picker, requests, host } = direct
+  await page.setViewportSize({ width: 1200, height: 840 })
+  const before = requests.length
+  const source = page.url()
+  await field.fill('双击也要保留草稿')
+  const trigger = button('选择会话模型')
+  const alternate = picker.getByRole('button', { name: /alternate · 本机 · 甲/ })
+  const changes = () => host.calls.filter((c) => c.url.endsWith('/model'))
+  await trigger.click()
+  await alternate.dblclick({ delay: 50 })
+  await expect(picker).toHaveCount(0)
+  await expect(trigger).toContainText('alternate')
+  expect(changes()).toHaveLength(1)
+  await trigger.click()
+  const original = picker.getByRole('button', { name: /sample · 本机 · 甲/ })
+  await original.click()
+  await expect(button('确认切换')).toBeEnabled()
+  await picker.locator('.effort-grid input[value=high]').check()
+  await original.dblclick()
+  await expect(picker).toHaveCount(0)
+  await expect(trigger).toContainText('sample · high')
+  await trigger.click()
+  await original.dblclick()
+  await expect(picker).toHaveCount(0)
+  expect(changes()).toHaveLength(2)
+  await expect(page).toHaveURL(source)
+  await expect(field).toHaveValue('双击也要保留草稿')
+  expect(requests).toHaveLength(before)
+})
+
+directTest('交接后双击模型直接改选，只提交一次，保留草稿和删减后的摘要', async ({ page, direct }) => {
+  const { button, field, open, picker, requests, host, send } = direct
+  const before = requests.length
+  await open('乙')
+  await button('交接对话').click()
+  const preview = page.getByRole('dialog', { name: '交接预览' })
+  await preview.getByRole('checkbox', { name: '近期原话' }).uncheck()
+  await expect(preview.locator('pre')).not.toContainText('回复完成')
+  await button('确认交接并打开新对话').click()
+  await expect(button('查看原对话')).toBeVisible()
+  const target = page.url()
+  await field.fill('尚未发送的内容')
+  await button('选择会话模型').click()
+  const row = picker.getByRole('button', { name: /alternate · 本机 · 丙/ })
+  await row.dblclick({ delay: 50 })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(button('选择会话模型')).toContainText('alternate')
+  await expect(button('选择会话模型')).toHaveAttribute('title', /丙/)
+  expect(host.calls.filter((c) => c.url === 'handoff/start')).toHaveLength(2)
+  expect(host.calls.filter((c) => c.url.endsWith('/model'))).toHaveLength(0)
+  await expect(field).toHaveValue('尚未发送的内容')
+  await expect(page).toHaveURL(target)
+  expect(requests).toHaveLength(before)
+  await send('继续', 'alternate')
+  expect(requests.length).toBeGreaterThan(before)
+  for (const r of requests.slice(before)) {
+    expect(r.path).toBe('/c/responses')
+    expect(r.text).toContain('整理旅行计划')
+    expect(r.text).not.toContain('回复完成')
+  }
+})
+
+directTest('双击另一家 API 提供方原地切换，保留已有消息和草稿，不新建交接', async ({ page, direct }) => {
+  const { field, picker, button, requests, host } = direct
+  const source = page.url()
+  const before = requests.length
+  await field.fill('另一家 API 的草稿')
+  await button('选择会话模型').click()
+  const next = picker.getByRole('button', { name: /sample · 本机 · 乙/ })
+  await next.dblclick({ delay: 50 })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(button('选择会话模型')).toHaveAttribute('title', /乙/)
+  await expect(page).toHaveURL(source)
+  await expect(field).toHaveValue('另一家 API 的草稿')
+  await expect(page.locator('.answer').last()).toContainText('回复完成')
+  expect(host.calls.filter((c) => c.url.endsWith('/model'))).toHaveLength(1)
+  expect(host.calls.filter((c) => c.url.startsWith('handoff/'))).toHaveLength(0)
+  expect(requests).toHaveLength(before)
+})
+
+directTest('空白对话双击列表末尾的模型不会因说明区域变化而选错行', async ({ page, direct }) => {
+  const { field, picker, button, requests, host } = direct
+  await page.goto('http://localhost/')
+  await page.setViewportSize({ width: 1160, height: 800 })
+  const before = requests.length
+  await field.fill('空白草稿')
+  await button('选择会话模型').click()
+  const last = picker.locator('button[data-model]').last()
+  await expect(last).toBeVisible()
+  const label = await last.getAttribute('aria-label')
+  await last.dblclick({ delay: 65 })
+  await expect(picker).toHaveCount(0)
+  const [model, , name] = label!.split(' · ')
+  await expect(button('选择会话模型')).toContainText(model!)
+  await expect(button('选择会话模型')).toHaveAttribute('title', new RegExp(name!))
+  await expect(field).toHaveValue('空白草稿')
+  expect(host.calls.filter((c) => c.url === 'handoff/start')).toHaveLength(0)
+  expect(requests).toHaveLength(before)
 })

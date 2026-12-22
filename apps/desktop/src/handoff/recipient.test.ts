@@ -5,6 +5,7 @@ import { recipients } from './recipient.js'
 test('助手默认固定实际路由，历史计数不改变指纹，地址、预算及路由改变使确认失效', async () => {
   const p = {
     id: 's',
+    name: '团队',
     model: 'm',
     format: 'openai',
     baseUrl: 'https://example.org/a-private-path',
@@ -21,7 +22,7 @@ test('助手默认固定实际路由，历史计数不改变指纹，地址、�
   const choice = { providerId: 'assistant', model: '' }
   const a = await resolve('main', choice)
   expect(a.change.id).toBe('s')
-  expect(a.recipient).toBe('https://example.org/…')
+  expect(a.recipient).toBe('https://example.org/… · 团队')
   p.conversationCount++
   expect((await resolve('main', choice)).stamp).toBe(a.stamp)
   p.baseUrl = 'https://example.org/another-path'

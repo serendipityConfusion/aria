@@ -1,7 +1,14 @@
+import type { ReasoningEffort } from './index.js'
 import type { ModelChoice } from './providers.js'
 
 export type HandoffEnd = { engine: 'direct' | 'codex'; conversationId: string }
-export type HandoffProposal = { from: HandoffEnd; to: ModelChoice; strategy: 'summary'; omit?: string[] }
+export type HandoffProposal = {
+  from: HandoffEnd
+  to: ModelChoice
+  strategy: 'summary'
+  omit?: string[]
+  retarget?: string
+}
 export type HandoffPreview = {
   revision: string
   recipient: string
@@ -27,5 +34,6 @@ export type HandoffStatus = {
   updatedAt: number
   targetRemoved?: boolean
   awaitingMessage?: boolean
+  effort?: ReasoningEffort
   delivery?: 'ready' | 'bound' | 'sent' | 'unknown'
 }

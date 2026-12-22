@@ -56,7 +56,7 @@ function answerText(text: string, excerpted = false) {
 }
 
 export interface HandoffContext {
-  bind(scope: Scope, seq: number, clientMessageId: string, recipient: string): Promise<void>
+  bind(scope: Scope, seq: number, clientMessageId: string, recipient: string): Promise<ReasoningEffort | void>
   context(scope: Scope, seq: number, recipient: string): Promise<string | undefined>
   clear(scope: Scope): Promise<void>
 }
@@ -766,11 +766,11 @@ export class Agent implements AgentCommands, AgentQueries {
         state.step_pause = null
         // 运行期间的补充仍属同一轮，不能重置已用步数或改变本段上限。
         if (!state.steps) state.step_limit = stepLimit ?? null
-        state.reasoning_effort = reasoningEffort ?? null
         const m = await this.conversations.append({ scope, clientMessageId: id, role: 'user', content: text })
         if (!m.ok) throw new Error(m.code)
         messageSeq = m.seq
-        await this.handoff?.bind(scope, m.seq, id, this.models.profile(scope).recipient)
+        const confirmedEffort = await this.handoff?.bind(scope, m.seq, id, this.models.profile(scope).recipient)
+        state.reasoning_effort = confirmedEffort ?? reasoningEffort ?? null
         await this.conversationPlugin?.bind(scope, m.seq, this.models.profile(scope).recipient, selection)
         task ??= await this.apply({
           kind: 'start',

@@ -440,23 +440,28 @@ export async function createRuntime(
     action: import('@aria/contracts').ConversationModelChange,
     conversationId: string,
     create: boolean,
+    commit?: (route: string) => Promise<void>,
   ) {
     const scope = { ...principal, conversationId }
-    return routes.select(scope, action, (write, swap) =>
-      agent.configure(
-        scope,
-        create,
-        async () => {
-          const changed = await write()
-          if (changed && !create) {
-            if (await access.blocksModelChange(scope)) throw Error('MODEL_PROTECTED')
-            await context.invalidate(scope, 'PROFILE_CHANGED')
-            const recorded = await conversations.record({ scope, type: 'model.changed', data: changed })
-            if (!recorded.ok) throw Error(recorded.code)
-          }
-        },
-        swap,
-      ),
+    return routes.select(
+      scope,
+      action,
+      (write, swap) =>
+        agent.configure(
+          scope,
+          create,
+          async () => {
+            const changed = await write()
+            if (changed && !create) {
+              if (await access.blocksModelChange(scope)) throw Error('MODEL_PROTECTED')
+              await context.invalidate(scope, 'PROFILE_CHANGED')
+              const recorded = await conversations.record({ scope, type: 'model.changed', data: changed })
+              if (!recorded.ok) throw Error(recorded.code)
+            }
+          },
+          swap,
+        ),
+      commit,
     )
   }
   const modelSettings: ModelSettings = {
@@ -554,6 +559,13 @@ export async function createRuntime(
     // Reserved IDs are private to the host, never accepted by workspace commands.
     createHandoffTarget(scope: Scope, action: import('@aria/contracts').ConversationModelChange) {
       return selectModel(scope, action, scope.conversationId, true)
+    },
+    reselectHandoffTarget(
+      scope: Scope,
+      action: import('@aria/contracts').ConversationModelChange,
+      commit: (route: string) => Promise<void>,
+    ) {
+      return selectModel(scope, action, scope.conversationId, false, commit)
     },
     localModels,
     modelFor(assistantId: string) {

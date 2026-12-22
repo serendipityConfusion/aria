@@ -20,6 +20,7 @@ export function useHandoff(
   open: (end: HandoffEnd) => void,
   history?: HandoffStatus[],
   snapshot?: HandoffStatus[],
+  onRetarget?: () => void,
 ) {
   const [draft, setDraft] = useState<{ proposal: HandoffProposal; preview?: HandoffPreview }>()
   const [busy, setBusy] = useState(false)
@@ -53,7 +54,6 @@ export function useHandoff(
   const uncertain = incoming?.delivery === 'unknown' || incoming?.delivery === 'bound'
   const frozen = departed || pending || uncertain
   const pickerLocked =
-    !!incoming?.awaitingMessage ||
     uncertain ||
     pending ||
     links.some(
@@ -102,7 +102,12 @@ export function useHandoff(
   }
   async function preview(to: ModelChoice, omit: string[] = []) {
     const token = ++generation.current
-    const proposal: HandoffProposal = { from: { engine, conversationId: id }, to, strategy: 'summary', omit }
+    const proposal: HandoffProposal = {
+      from: { engine, conversationId: id },
+      to,
+      strategy: 'summary',
+      ...(incoming?.awaitingMessage ? { retarget: incoming.handoffId } : { omit }),
+    }
     setDraft((old) => (old ? { ...old, proposal } : { proposal }))
     setBusy(true)
     setError('')
@@ -115,6 +120,42 @@ export function useHandoff(
       if (token === generation.current) setError(message(e))
     } finally {
       if (token === generation.current) setBusy(false)
+    }
+  }
+  async function start(input: HandoffStart, token: number) {
+    const next = await api<HandoffStatus>('handoff/start', input)
+    changed()
+    if (token !== generation.current) return
+    setResult(next)
+    setDraft(undefined)
+    if (next.status === 'departed' && !next.targetRemoved && next.to && current()) {
+      if (input.retarget) onRetarget?.()
+      else open(next.to)
+    }
+  }
+  // A double-click accepts the chosen recipient for the already approved
+  // summary. Never use this shortcut to generate or transfer new history.
+  async function retarget(to: ModelChoice) {
+    if (busy || active.current || frozen || !incoming?.awaitingMessage || !current()) return
+    const token = ++generation.current
+    const proposal: HandoffProposal = {
+      from: { engine, conversationId: id },
+      to,
+      strategy: 'summary',
+      retarget: incoming.handoffId,
+    }
+    active.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const { revision } = await api<HandoffPreview>('handoff/preview', proposal)
+      if (token !== generation.current || !current()) return
+      await start({ ...proposal, revision, actionId: crypto.randomUUID(), confirm: true }, token)
+    } finally {
+      if (token === generation.current) {
+        active.current = false
+        setBusy(false)
+      }
     }
   }
   async function confirm() {
@@ -130,12 +171,7 @@ export function useHandoff(
     setBusy(true)
     setError('')
     try {
-      const next = await api<HandoffStatus>('handoff/start', input)
-      changed()
-      if (token !== generation.current) return
-      setResult(next)
-      setDraft(undefined)
-      if (next.status === 'departed' && !next.targetRemoved && next.to && current()) open(next.to)
+      await start(input, token)
     } catch (e) {
       if (token === generation.current)
         setRetry(!(e instanceof ApiError) || e.code === 'LOCAL_CORE_UNAVAILABLE' || e.code === 'REQUEST_ERROR')
@@ -185,6 +221,7 @@ export function useHandoff(
   return {
     draft,
     preview,
+    retarget,
     busy,
     error,
     retry,

@@ -13,7 +13,7 @@ import { modelChoices } from '../codex/resources.js'
 import { budget } from './preview.js'
 import type { Saved } from '../codex/session.js'
 import type { CodexTurnExtension } from '../codex/turn-extension.js'
-import type { HandoffStore } from './store.js'
+import { currentChoice, type HandoffStore } from './store.js'
 
 export type CodexRecipient = {
   profile: CodexProfile
@@ -222,7 +222,7 @@ export class CodexDelivery {
       label: personal?.label,
       verify: async (client, native, gateways, provider, model) => {
         if (provider !== recipient.provider || model !== recipient.model) throw Error('HANDOFF_RECIPIENT')
-        const current = await identify(client, native, state.path, recipient.profile, row.input.to, gateways)
+        const current = await identify(client, native, state.path, recipient.profile, currentChoice(row), gateways)
         if (current.stamp !== row.recipient) throw Error('STALE_REVISION')
       },
       resolve: async () => {
@@ -243,7 +243,7 @@ export class CodexDelivery {
         latest.dispatch = { messageId, threadId: state.threadId }
         latest.text = ''
         latest.status.delivery = 'bound'
-        latest.status.updatedAt = Date.now()
+        latest.status.updatedAt = Math.max(Date.now(), latest.status.updatedAt + 1)
         delete latest.status.awaitingMessage
         await this.store.save(latest)
         return {
@@ -266,7 +266,7 @@ export class CodexDelivery {
       state.threadId === threadId && state.entries.some((e) => e.kind === 'user' && e.id === messageId && !!e.turnId)
     if (!started && !restart && !['failed', 'interrupted', 'completed'].includes(state.status)) return
     row.status.delivery = started ? 'sent' : 'unknown'
-    row.status.updatedAt = Date.now()
+    row.status.updatedAt = Math.max(Date.now(), row.status.updatedAt + 1)
     await this.store.save(row)
   }
 }

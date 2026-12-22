@@ -64,6 +64,10 @@ test('响应丢失、双窗口、重启、取消和接收方变化', async () =>
     expect(create).toHaveBeenCalledTimes(1)
     await expect(service.start('main', { ...input, revision: randomUUID() })).rejects.toThrow('ID_REUSED')
     await expect(service.status('life', a.handoffId)).rejects.toThrow('NOT_FOUND')
+    const change = { from: a.to!, retarget: a.handoffId, strategy: 'summary' as const, to: input.to }
+    ports.resolve.mockResolvedValueOnce({ ...(await ports.resolve()), limit: 1 })
+    await expect(service.preview('main', change)).rejects.toThrow('HANDOFF_BUDGET')
+    expect((await service.preview('main', change)).text).toContain('SECRET_GOAL')
     running = true
     const pending = await service.start('main', await prepare())
     expect(pending.status).toBe('pending')

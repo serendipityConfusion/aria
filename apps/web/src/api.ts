@@ -23,7 +23,8 @@ export function scoped(url: string) {
 }
 let current: SessionInfo | undefined
 const messages: Record<string, string> = {
-  HANDOFF_LOCKED: '交接期间或交接完成后原对话只读，请查看关联对话。',
+  HANDOFF_DIRECTORY: '这段对话已授权目录。请先在目录选择器中点「不读取文件」，再更换模型。',
+  HANDOFF_LOCKED: '当前交接状态不允许此操作，请核对关联对话和首条消息的发送状态。',
   HANDOFF_RECIPIENT: '无法核实接收方，请检查模型和提供方配置后重新选择。',
   HANDOFF_CAPABILITY: '无法确认本机 Codex 支持将交接摘要作为未受信任的资料。请检查 CLI 或选择普通直连模型。',
   HANDOFF_BLOCKED: '请先核对原任务、审批和写入结果，再重新预览。',

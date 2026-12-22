@@ -1,3 +1,4 @@
+import { currentChoice } from '../handoff/store.js'
 import { type CodexDelivery, resolveCodex, type CodexRecipient } from '../handoff/codex.js'
 import { historyChange } from '@aria/contracts/history'
 import { probeCodex, type compatibility } from './protocol.js'
@@ -66,7 +67,7 @@ export class CodexHost {
         'CREATE TABLE IF NOT EXISTS desktop_codex (id text PRIMARY KEY, assistant text NOT NULL, metadata jsonb NOT NULL, payload jsonb NOT NULL)',
       )
   }
-  private async save(assistant: string, s: Saved, createOnly = false) {
+  private async save(assistant: string, s: Saved, createOnly = false, commit?: () => Promise<void>) {
     if (draft(s)) return
     const scope = assistant + ':' + s.id
     await this.db.transaction(async () => {
@@ -86,6 +87,7 @@ export class CodexHost {
         )
       if (result.affectedRows !== 1) throw Error('STALE_REVISION')
       await this.delivery?.observe(assistant, s)
+      await commit?.()
     })
     this.onSave?.()
   }
@@ -259,6 +261,34 @@ export class CodexHost {
       // Never remove a scratch directory when the outcome of a commit is unknown.
       if ((await this.inspectHandoff(assistant, id, handoffId)) === null) await this.release(s)
       throw error
+    }
+  }
+  async retargetHandoff(
+    assistant: string,
+    id: string,
+    handoffId: string,
+    pin: string,
+    dest: CodexRecipient,
+    commit: (route: string) => Promise<void>,
+  ) {
+    const native = await this.profile(dest.profile)
+    const session = await this.load(assistant, id)
+    this.check()
+    if (
+      !native ||
+      this.closed ||
+      this.pending.has(session) ||
+      this.oauth.has(dest.profile) ||
+      this.changing.has(dest.profile) ||
+      (dest.profile === 'aria' && this.account)
+    )
+      throw Error('HANDOFF_BLOCKED')
+    if (session.state.handoffId !== handoffId || session.state.handoffPin !== pin) throw Error('STALE_REVISION')
+    this.pending.add(session)
+    try {
+      await session.retargetHandoff(dest, native, (next) => this.save(assistant, next, false, () => commit(dest.stamp)))
+    } finally {
+      this.pending.delete(session)
     }
   }
   async inspectHandoff(assistant: string, id: string, handoffId: string, restart = false) {
@@ -597,7 +627,7 @@ export class CodexHost {
             if (session.state.handoffId && !replay && this.delivery) {
               const row = await this.delivery.pending(assistant, session.state.id)
               if (row) {
-                const dest = await this.resolveHandoff(profile, row.input.to)
+                const dest = await this.resolveHandoff(profile, currentChoice(row))
                 extension = await this.delivery.prepare(assistant, session.state, b.messageId, dest, extension)
               }
             }

@@ -364,6 +364,7 @@ export class ModelRegistry {
       } | null>,
       swap: () => void,
     ) => Promise<void>,
+    commit?: (route: string) => Promise<void>,
   ) {
     this.assert(scope)
     if (
@@ -407,6 +408,8 @@ export class ModelRegistry {
             assistantId,
             JSON.stringify({ conversationId, id }),
           )
+          // Keep the confirmed handoff and route in the same transaction.
+          await commit?.(next.recipient)
           // The timeline receives public labels only, never route bindings, endpoints or keys.
           return before.modelRouteId === next.recipient
             ? null

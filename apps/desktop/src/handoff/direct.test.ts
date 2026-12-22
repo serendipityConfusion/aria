@@ -122,6 +122,36 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
     expect(((await request(path)) as ChatSnapshot).messages).toEqual([])
     await request('drafts', { localId: draft!.localId, expected: edited, next: draft })
     await expect(request(path + '/model', {})).rejects.toThrow('HANDOFF_LOCKED')
+    const replacement = {
+      from: status.to,
+      retarget: status.handoffId,
+      to: { ...proposal.to, effort: 'high' },
+      strategy: 'summary',
+    }
+    await expect(request('handoff/preview', { ...replacement, omit: ['quotes'] })).rejects.toThrow('INVALID_MESSAGE')
+    await expect(request('handoff/preview', { ...replacement, from: proposal.from })).rejects.toThrow('HANDOFF_LOCKED')
+    await expect(
+      request('handoff/preview', { ...replacement, to: { ...replacement.to, effort: 'ultra' } }),
+    ).rejects.toThrow('HANDOFF_RECIPIENT')
+    await expect(
+      request('handoff/preview', { ...replacement, to: { providerId: 'codex:local', model: '' } }),
+    ).rejects.toThrow('HANDOFF_RECIPIENT')
+    const change = async () => ({
+      ...replacement,
+      confirm: true,
+      actionId: randomUUID(),
+      revision: ((await request('handoff/preview', replacement)) as HandoffPreview).revision,
+    })
+    const first = await change()
+    const stale = await change()
+    const updated = await request('handoff/start', first)
+    expect(updated).toMatchObject({ effort: 'high', handoffId: status.handoffId, to: status.to })
+    expect(await request('handoff/start', input)).toEqual(updated)
+    await expect(request('handoff/start', stale)).rejects.toThrow('STALE_REVISION')
+    await expect(request('handoff/start', { ...first, to: proposal.to })).rejects.toThrow('ID_REUSED')
+    await host.close()
+    host = await open()
+    expect(await request('handoff/start', first)).toEqual(updated)
     const scope = { userId: 'owner', assistantId: 'main', conversationId: status.to!.conversationId }
     const broker = host.runtime.localModels
     const payloads: string[] = []
@@ -188,10 +218,13 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
     expect(payloads.length).toBeGreaterThanOrEqual(2)
     expect(claims.splice(0)).toEqual(payloads.map(() => draft!.version))
     for (const raw of payloads) {
+      expect(JSON.parse(raw).reasoning_effort).toBe('high')
       expect(raw.split('交接测试原话')).toHaveLength(2)
       expect(raw).toContain('仅本次个人资料')
       expect(raw).not.toContain('<!--aria-')
     }
+    expect(((await request(path)) as ChatSnapshot).handoffs?.[0]?.effort).toBeUndefined()
+    await expect(request('handoff/preview', replacement)).rejects.toThrow('HANDOFF_LOCKED')
     payloads.length = 0
     await request(
       path + '/messages',
@@ -201,6 +234,7 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
     )
     await waitForAnswers(2)
     expect(claims.splice(0)).toEqual(payloads.map(() => undefined))
+    expect(payloads.join('')).not.toContain('reasoning_effort')
     expect(payloads.join('')).not.toContain('交接测试原话')
     expect(payloads.join('')).not.toContain('仅本次个人资料')
     expect(payloads.join('')).toContain('<!--aria-')

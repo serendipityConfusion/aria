@@ -11,8 +11,8 @@ import type {
 import type { Database } from '@aria/assistant-core/platform/db'
 import { fingerprint } from '@aria/assistant-core/platform/hash'
 import { randomUUID } from 'node:crypto'
-import { assemble } from './preview.js'
-import { HandoffStore, type RecordData } from './store.js'
+import { assemble, fitsSummary } from './preview.js'
+import { currentChoice, HandoffStore, type RecordData } from './store.js'
 import { codexProfile, type CodexRecipient } from './codex.js'
 import type { CodexHost } from '../codex/host.js'
 import type { Recipient } from './recipient.js'
@@ -29,11 +29,20 @@ type Source = {
 }
 type Ports = {
   directSource?(assistant: string, id: string, queued?: boolean): Promise<Source & { directId: string | null }>
-  codex?: Pick<CodexHost, 'resolveHandoff' | 'createHandoff' | 'inspectHandoff'>
+  codex?: Pick<CodexHost, 'resolveHandoff' | 'createHandoff' | 'inspectHandoff' | 'retargetHandoff'>
   source(assistant: string, id: string, queued?: boolean): Promise<Source>
   resolve(assistant: string, to: ModelChoice, sourceId?: string | null): Promise<Recipient>
   create(assistant: string, id: string, change: ConversationModelChange): Promise<unknown>
-  inspect(assistant: string, id: string): Promise<{ id: string | null; modelRouteId: string } | null>
+  reselect?(
+    assistant: string,
+    id: string,
+    change: ConversationModelChange,
+    commit: (route: string) => Promise<void>,
+  ): Promise<unknown>
+  inspect(
+    assistant: string,
+    id: string,
+  ): Promise<{ id: string | null; modelRouteId: string; directorySelected?: boolean } | null>
 }
 const uuid = (v: unknown): v is string =>
   typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v)
@@ -45,7 +54,7 @@ const invalid = (): never => {
 function proposal(value: unknown, start: boolean) {
   const v = value as HandoffStart
   if (
-    !fields(v, ['from', 'to', 'strategy', 'omit', ...(start ? ['confirm', 'actionId', 'revision'] : [])]) ||
+    !fields(v, ['from', 'to', 'strategy', 'omit', 'retarget', ...(start ? ['confirm', 'actionId', 'revision'] : [])]) ||
     !fields(v.from, ['engine', 'conversationId']) ||
     (v.from.engine !== 'codex' && v.from.engine !== 'direct') ||
     !uuid(v.from.conversationId) ||
@@ -54,6 +63,7 @@ function proposal(value: unknown, start: boolean) {
     typeof v.to.model !== 'string' ||
     !Object.values(v.to).every((s) => typeof s === 'string' && s.length <= 512) ||
     v.strategy !== 'summary' ||
+    (v.retarget !== undefined && (!uuid(v.retarget) || v.omit !== undefined)) ||
     (v.omit !== undefined &&
       (!Array.isArray(v.omit) || v.omit.length > 3 || !v.omit.every((s) => typeof s === 'string'))) ||
     (start && (v.confirm !== true || !uuid(v.actionId) || !uuid(v.revision)))
@@ -154,6 +164,80 @@ export class Coordinator {
     const stamp = fingerprint([assistant, p.from, p.to, p.strategy, p.omit, source.stamp, dest, summary])
     return { source, dest, summary, stamp }
   }
+  // A pending first message has no history of its own. Only reuse the exact
+  // summary the user kept, even if the original conversation is still available.
+  private async replacement(assistant: string, p: HandoffProposal, row?: RecordData) {
+    const { engine, conversationId } = p.from
+    const r = row ?? (await this.get(assistant, p.retarget!))
+    if (
+      r.target !== conversationId ||
+      r.status.to?.engine !== engine ||
+      r.status.status !== 'departed' ||
+      !r.status.awaitingMessage ||
+      !r.text ||
+      r.first ||
+      r.dispatch ||
+      r.status.delivery !== (engine === 'codex' ? 'ready' : undefined)
+    )
+      throw Error('HANDOFF_LOCKED')
+    const profile = codexProfile(p.to)
+    if (!!profile !== (engine === 'codex')) throw Error('HANDOFF_RECIPIENT')
+    if (profile && !this.ports.codex) throw Error('HANDOFF_CAPABILITY')
+    const dest =
+      profile && this.ports.codex
+        ? await this.ports.codex.resolveHandoff(profile, p.to)
+        : await this.ports.resolve(assistant, p.to)
+    if (!fitsSummary(r.text, dest.limit)) throw Error('HANDOFF_BUDGET')
+    let route = r.route
+    if ('change' in dest) {
+      const actual = await this.ports.inspect(assistant, conversationId)
+      if (!actual || actual.id !== r.pin) throw Error('STALE_REVISION')
+      if (actual.directorySelected) {
+        const old = await this.ports.resolve(assistant, currentChoice(r)).catch(() => null)
+        if (actual.id !== dest.change.id || old?.stamp !== r.recipient) throw Error('HANDOFF_DIRECTORY')
+      }
+      route = actual.modelRouteId
+    }
+    const stamp = fingerprint([assistant, p.from, p.retarget, p.to, r.version, r.text, route, dest])
+    const { contextChars, truncated } = r.status
+    return {
+      dest,
+      stamp,
+      route,
+      source: { running: false, stepLimit: false },
+      summary: { text: r.text, contextChars, truncated, sections: [] },
+    }
+  }
+  private async retarget(assistant: string, input: HandoffStart) {
+    const r = await this.get(assistant, input.retarget!)
+    if (r.retarget?.actionId === input.actionId) {
+      if (fingerprint(r.retarget) !== fingerprint(input)) throw Error('ID_REUSED')
+      return r.status
+    }
+    const expected = this.previews.get(input.revision)
+    if (!expected) throw Error('STALE_REVISION')
+    const { dest, stamp, route } = await this.replacement(assistant, input, r)
+    if (stamp !== expected) throw Error('STALE_REVISION')
+    const commit = async (next: string) => {
+      r.retarget = input
+      r.route = next
+      r.recipient = dest.stamp
+      r.model = dest.model
+      r.pin = 'settings' in dest ? dest.stamp : dest.change.id!
+      if ('effort' in dest && dest.effort) r.status.effort = dest.effort
+      else delete r.status.effort
+      r.status.updatedAt = Math.max(Date.now(), r.status.updatedAt + 1)
+      await this.store.save(r)
+    }
+    if ('settings' in dest) {
+      await this.ports.codex!.retargetHandoff(assistant, r.target, r.status.handoffId, r.pin, dest, commit)
+    } else {
+      if (!this.ports.reselect || !route) throw Error('HANDOFF_CAPABILITY')
+      await this.ports.reselect(assistant, r.target, { ...dest.change, modelRouteId: route }, commit)
+    }
+    this.previews.delete(input.revision)
+    return r.status
+  }
   async preview(assistant: string, p: HandoffProposal): Promise<HandoffPreview> {
     return this.serial(p.from.conversationId, async () => {
       if (
@@ -162,7 +246,9 @@ export class Coordinator {
         )
       )
         throw Error('HANDOFF_LOCKED')
-      const { source, dest, summary, stamp } = await this.material(assistant, p)
+      const { source, dest, summary, stamp } = p.retarget
+        ? await this.replacement(assistant, p)
+        : await this.material(assistant, p)
       const revision = randomUUID()
       if (this.previews.size >= 64) this.previews.delete(this.previews.keys().next().value!)
       this.previews.set(revision, stamp)
@@ -183,6 +269,7 @@ export class Coordinator {
         if (fingerprint(prior.input) !== fingerprint(input)) throw Error('ID_REUSED')
         return prior.status
       }
+      if (input.retarget) return this.retarget(assistant, input)
       const expected = this.previews.get(input.revision)
       if (!expected) throw Error('STALE_REVISION')
       const { source, dest, summary, stamp } = await this.material(assistant, input).catch(() => {
@@ -206,6 +293,7 @@ export class Coordinator {
           strategy: 'summary',
           status: source.running ? 'pending' : 'departing',
           from: input.from,
+          ...('effort' in dest && dest.effort && { effort: dest.effort }),
           contextChars: summary.contextChars,
           truncated: summary.truncated,
           createdAt: now,
@@ -253,7 +341,10 @@ export class Coordinator {
     r.status.updatedAt = Date.now()
     if (code) r.status.code = code
     else delete r.status.code
-    if (status === 'cancelled' || status === 'failed') r.text = ''
+    if (status === 'cancelled' || status === 'failed') {
+      r.text = ''
+      delete r.status.effort
+    }
     await this.store.save(r)
   }
   async links(assistant: string, engine: 'codex' | 'direct', id?: string) {
@@ -282,9 +373,10 @@ export class Coordinator {
       target.text = ''
       delete target.status.to
       delete target.status.awaitingMessage
+      delete target.status.effort
       delete target.status.delivery
       target.status.targetRemoved = true
-      target.status.updatedAt = Date.now()
+      target.status.updatedAt = Math.max(Date.now(), target.status.updatedAt + 1)
       await this.store.save(target)
     }
     for (const row of await this.store.source(assistant, id, engine)) {
@@ -293,8 +385,9 @@ export class Coordinator {
       delete row.status.from
       row.text = ''
       delete row.status.awaitingMessage
+      delete row.status.effort
       if (row.status.delivery === 'ready') delete row.status.delivery
-      row.status.updatedAt = Date.now()
+      row.status.updatedAt = Math.max(Date.now(), row.status.updatedAt + 1)
       await this.store.save(row)
     }
   }

@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { ArrowUpToLine, Check, CircleCheck, Eye, EyeOff, Star } from 'lucide-react'
 import type { ModelPrefs } from '@aria/contracts'
 import type { Option } from './model-options'
@@ -13,6 +14,7 @@ export function ModelRows({
   prefs,
   edit,
   choose,
+  activate,
   saveDefault,
 }: {
   rows: Option[]
@@ -23,8 +25,11 @@ export function ModelRows({
   prefs: ModelPrefs
   edit: (prefs: ModelPrefs) => void
   choose: (row: Option) => void
+  activate: (row: Option) => void
   saveDefault: (row: Option) => void
 }) {
+  // Native double-clicks can land on a different row if the list moves.
+  const firstClick = useRef<Option | undefined>(undefined)
   const favorites = new Set(prefs.favorites.map(refKey))
   const recent = new Set(prefs.recent.map(refKey))
   function groupFor(row: Option) {
@@ -69,7 +74,14 @@ export function ModelRows({
                 title={[row.label, row.providerName, row.protocol.name, row.provider.baseUrl]
                   .filter(Boolean)
                   .join(' · ')}
-                onClick={() => choose(row)}
+                onClick={(event) => {
+                  if (event.detail === 1) firstClick.current = row
+                  choose(row)
+                }}
+                onDoubleClick={() => {
+                  if (firstClick.current === row) activate(row)
+                  firstClick.current = undefined
+                }}
               >
                 <Icon className="model-icon" />
                 <span className="model-name">

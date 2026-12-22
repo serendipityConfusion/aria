@@ -2,18 +2,30 @@ import { owner, type Runtime } from '@aria/assistant-core'
 import type { Scope } from '@aria/assistant-core/platform/scope'
 import type { ConversationModelChange } from '@aria/contracts'
 import type { Coordinator } from './coordinator.js'
-import type { RecordData } from './store.js'
+import { currentChoice, type RecordData } from './store.js'
 
 export function directTarget(runtime: Runtime) {
   return {
     create(assistantId: string, conversationId: string, change: ConversationModelChange) {
       return runtime.createHandoffTarget({ ...owner, assistantId, conversationId }, change)
     },
+    reselect(
+      assistantId: string,
+      conversationId: string,
+      change: ConversationModelChange,
+      commit: (route: string) => Promise<void>,
+    ) {
+      return runtime.reselectHandoffTarget({ ...owner, assistantId, conversationId }, change, commit)
+    },
     async inspect(assistantId: string, conversationId: string) {
       try {
-        const { conversationModel } = await runtime.queries.snapshot({ ...owner, assistantId, conversationId })
+        const { conversationModel, fileScope } = await runtime.queries.snapshot({
+          ...owner,
+          assistantId,
+          conversationId,
+        })
         if (!conversationModel) throw Error('RESULT_UNKNOWN')
-        return conversationModel
+        return { ...conversationModel, directorySelected: fileScope?.state === 'selected' }
       } catch (e) {
         if (e instanceof Error && e.message === 'NOT_FOUND') return null
         throw e
@@ -27,7 +39,7 @@ export function directContext(service: () => Coordinator) {
     service().store.find(assistantId, 'target_key', 'direct:' + conversationId)
   async function verify(r: RecordData, recipient: string) {
     const resolved = await service()
-      .ports.resolve(r.assistant, r.input.to)
+      .ports.resolve(r.assistant, currentChoice(r))
       .catch(() => null)
     if (r.route !== recipient || resolved?.stamp !== r.recipient) throw Error('STALE_REVISION')
     return resolved.draftVersion
@@ -47,6 +59,7 @@ export function directContext(service: () => Coordinator) {
       const r = await lookup(scope)
       if (!r?.text) return
       if (r.status.status !== 'departed') throw Error('HANDOFF_LOCKED')
+      const effort = r.status.effort
       if (r.first) {
         if (seq === r.first.seq) return
         r.text = ''
@@ -54,8 +67,11 @@ export function directContext(service: () => Coordinator) {
         await verify(r, recipient)
         r.first = { seq, clientMessageId }
         delete r.status.awaitingMessage
+        delete r.status.effort
+        r.status.updatedAt = Math.max(Date.now(), r.status.updatedAt + 1)
       }
       await service().store.save(r)
+      return effort
     },
     async context(scope: Scope, seq: number, recipient: string) {
       const r = await lookup(scope)

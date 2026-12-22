@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { randomUUID, randomBytes } from 'node:crypto'
 import { openHost } from '../host.js'
 import { CodexDelivery } from './codex.js'
+import { HandoffStore } from './store.js'
 import type {
   ChatSnapshot,
   CodexGateway,
@@ -340,3 +341,54 @@ test('首发已绑定时重启，只认同线程同消息的启动回执，不�
     await f.close()
   }
 }, 45000)
+
+test('首发前改选 Codex 接收方，过期确认和旧窗口发送均被拦截，摘要只交给最后确认的模型', async () => {
+  const f = await setup()
+  try {
+    const a = await f.start('direct', f.source, local)
+    const target = await f.poll(a.id)
+    const proposal = {
+      from: a.status.to,
+      retarget: a.status.handoffId,
+      to: { providerId: 'codex:aria', model: 'sample', effort: 'low' },
+      strategy: 'summary',
+    }
+    const prepare = async () => {
+      const preview = await f.request<HandoffPreview>('handoff/preview', proposal)
+      expect(preview.text).toEqual(a.preview.text)
+      return { ...proposal, actionId: randomUUID(), confirm: true, revision: preview.revision }
+    }
+    const failed = await prepare()
+    // The Codex row is written before the handoff version is checked. A
+    // conflict must leave both the active session and the disk copy unchanged.
+    const conflict = vi.spyOn(HandoffStore.prototype, 'save').mockRejectedValueOnce(Error('STALE_REVISION'))
+    try {
+      await expect(f.request('handoff/start', failed)).rejects.toThrow('STALE_REVISION')
+      expect((await f.poll(a.id)).profile).toBe('local')
+    } finally {
+      conflict.mockRestore()
+    }
+    await f.restart()
+    expect((await f.poll(a.id)).profile).toBe('local')
+    const input = await prepare()
+    const duplicate = await prepare()
+    const status = await f.request<HandoffStatus>('handoff/start', input)
+    expect(status.to).toEqual(a.status.to)
+    expect(status.handoffId).toBe(a.status.handoffId)
+    expect(await f.request('handoff/start', input)).toEqual(status)
+    await expect(f.request('handoff/start', duplicate)).rejects.toThrow('STALE_REVISION')
+    await f.restart()
+    expect(await f.poll(a.id)).toMatchObject({ profile: 'aria', settings: { effort: 'low', model: 'sample' } })
+    await expect(
+      f.request('agent/send', { id: a.id, text: '旧草稿', revision: target.revision, messageId: randomUUID() }),
+    ).rejects.toThrow('STALE_REVISION')
+    expect((await f.calls()).some((c) => c.method === 'turn/start')).toBe(false)
+    await f.send(a.id, '下一步')
+    const turns = (await f.calls()).filter((c) => c.method === 'turn/start')
+    expect(turns).toHaveLength(1)
+    expect(turns[0].params.additionalContext.aria_handoff.value).toBe(a.preview.text)
+    await expect(f.request('handoff/preview', proposal)).rejects.toThrow('HANDOFF_LOCKED')
+  } finally {
+    await f.close()
+  }
+}, 30000)

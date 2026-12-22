@@ -869,6 +869,48 @@ export class Session {
       this.state.settings?.permissions === 'read-only',
     )
   }
+  async retargetHandoff(
+    dest: import('../handoff/codex.js').CodexRecipient,
+    native: NativeCodex,
+    commit: (next: Saved) => Promise<void>,
+  ) {
+    const s = this.state
+    await this.devices?.checkHandoff()
+    await this.resetClient()
+    if (this.saveTimer) await this.flush()
+    await this.saving
+    if (
+      this.closing ||
+      this.failedSave ||
+      !s.scratch ||
+      s.threadId ||
+      s.lastMessageId ||
+      s.status !== 'idle' ||
+      s.waiting !== false ||
+      this.devices?.bound ||
+      s.deviceUsed ||
+      this.auxiliary
+    )
+      throw Error('HANDOFF_BLOCKED')
+    const next: Saved = {
+      ...s,
+      profile: dest.profile,
+      settings: dest.settings,
+      model: dest.model,
+      handoffPin: dest.stamp,
+      revision: s.revision + 1,
+      updated: Date.now(),
+    }
+    delete next.effortPreset
+    delete next.effectiveEffort
+    await commit(next)
+    this.native = native
+    delete s.effortPreset
+    delete s.effectiveEffort
+    Object.assign(s, next)
+    this.extensions.reset()
+    for (const wake of this.wake) wake()
+  }
   async configure(value: unknown, revision: unknown) {
     const s = this.state
     if (revision !== s.revision) throw Error('STALE_REVISION')

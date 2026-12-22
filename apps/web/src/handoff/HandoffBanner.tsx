@@ -33,7 +33,7 @@ function Link({ status, incoming, transfer }: { status: HandoffStatus; incoming?
             ) : (
               incoming &&
               status.awaitingMessage && (
-                <small>下条消息将附带摘要。首轮暂停自动记忆，同轮多次模型请求可能都包含摘要。</small>
+                <small>下条消息将附带摘要。发送前可更换模型。首轮暂停自动记忆，同轮多次模型请求可能都包含摘要。</small>
               )
             )}
           </span>

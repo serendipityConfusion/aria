@@ -605,7 +605,7 @@ export function CodexAgent({
       if (incoming?.awaitingMessage) changed()
       setError(
         incoming?.awaitingMessage && e instanceof ApiError && e.code === 'STALE_REVISION'
-          ? '交接接收方已变化。请恢复原配置，或删除本对话后从来源重新交接。'
+          ? '交接接收方已变化。请打开模型选择器，重新确认接收方。'
           : message(e),
       )
     } finally {

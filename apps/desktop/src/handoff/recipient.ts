@@ -1,4 +1,4 @@
-import type { ConversationModelChange, ModelChoice, ModelDraft } from '@aria/contracts'
+import type { ConversationModelChange, ModelChoice, ModelDraft, ReasoningEffort } from '@aria/contracts'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { owner, validBudget, type Runtime } from '@aria/assistant-core'
 import { fingerprint } from '@aria/assistant-core/platform/hash'
@@ -13,6 +13,7 @@ type Draft = {
 }
 export type Recipient = {
   draftVersion?: string
+  effort?: ReasoningEffort
   stamp: string
   recipient: string
   model: string
@@ -43,6 +44,7 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
     ) {
       const url = URL.parse(profile.baseUrl)
       const { format, contextWindow, maxOutputTokens } = profile
+      const effort = effortsFor(format).find((e) => e === choice.effort)
       if (
         !url ||
         !['http:', 'https:'].includes(url.protocol) ||
@@ -59,12 +61,12 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
         contextWindow > 2147483647 ||
         contextWindow <= maxOutputTokens ||
         maxOutputTokens <= 0 ||
-        (choice.effort && !effortsFor(format).some((e) => e === choice.effort))
+        (choice.effort && !effort)
       )
         return invalid()
       return {
-        recipient:
-          url.origin + (url.pathname === '/' ? '' : '/…') + (sourceId !== undefined ? ' · ' + profile.name : ''),
+        ...(effort && { effort }),
+        recipient: url.origin + (url.pathname === '/' ? '' : '/…') + (profile.name ? ' · ' + profile.name : ''),
         model: profile.model,
         limit: budget(contextWindow, maxOutputTokens),
         change,

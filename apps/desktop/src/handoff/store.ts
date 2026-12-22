@@ -5,6 +5,7 @@ import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
 export type RecordData = {
   assistant: string
   input: HandoffStart
+  retarget?: HandoffStart
   status: HandoffStatus
   target: string
   stamp: string
@@ -18,6 +19,8 @@ export type RecordData = {
   dispatch?: { messageId: string; threadId: string }
   first?: { seq: number; clientMessageId: string }
 }
+export const currentChoice = (r: RecordData) => (r.retarget ?? r.input).to
+
 type Row = {
   assistant: string
   id: string

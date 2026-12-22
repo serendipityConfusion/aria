@@ -117,14 +117,9 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     ((cross && !blank) ||
       !pending.provider.capabilities.switchModelInSession ||
       !switchAllowed(selected ?? { providerId: 'assistant', model: '' }, pending, pinned))
-  const canTransfer = !!(
-    localCore &&
-    !damagedWorkspace &&
-    !remote &&
-    (codex ? snapshot?.entries.length : direct?.hasHistory) &&
-    !blank &&
-    pending?.provider.capabilities.handoff
-  )
+  const awaiting = !!control.transfer.incoming?.awaitingMessage
+  const eligible = localCore && !damagedWorkspace && !remote && !!pending?.provider.capabilities.handoff
+  const canTransfer = eligible && !awaiting && !blank && !!(codex ? snapshot?.entries.length : direct?.hasHistory)
   // A local model binding identifies one model. The provider owns the connection.
   // Resolve the assistant alias to the same ID as its concrete server entry.
   const provider = (row: Option | undefined) =>
@@ -142,28 +137,36 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     snapshot?.approvals.length ||
     snapshot?.calendar ||
     snapshot?.devicePermission ||
-    (snapshot && !['completed', 'running'].includes(snapshot.status))
+    (snapshot && !(awaiting ? snapshot.status === 'idle' : ['completed', 'running'].includes(snapshot.status)))
   )
   const offerSwitch = crossDirect && !active && !needsAttention && !control.transfer.frozen
   const switching = offerSwitch && keepHistory
-  const handoff = canTransfer && (blocked || (crossDirect && !switching))
-  const reason = handoff
-    ? needsAttention
-      ? '请先处理审批、写入或未完成的任务。'
-      : crossDirect
-        ? '提供方将变更。交接会新建对话，仅带入你确认的摘要，原对话保留为只读。'
-        : pending?.provider.engine === 'codex'
-          ? '将预览可交接的内容，在新的 Codex 工作区中继续。'
-          : '将预览可交接的内容，在新的 Aria 直连对话中继续。'
-    : control.transfer.departed
-      ? '原对话只读。请选择可交接的接收方。'
-      : active
-        ? '请先完成或停止当前任务，再切换模型。'
-        : blocked
-          ? '当前会话已绑定。切换接收方需要交接，请选择支持交接的模型，或为新对话设置默认模型。'
-          : cross && codex.hasAttachments
-            ? '请先移除图片和已选技能，再切换提供方。'
-            : ''
+  const retarget = awaiting && eligible && pending?.provider.engine === (codex ? 'codex' : 'direct')
+  const attached = retarget && codex?.hasAttachments && selected?.providerId !== pending?.providerId
+  const handoff = retarget || (canTransfer && (blocked || (crossDirect && !switching)))
+  const blockedHandoff = needsAttention || !!attached || (awaiting && active)
+  function selectionNotice() {
+    if (awaiting && !retarget)
+      return codex
+        ? '首条消息发送前，请选择支持交接的 Codex 模型或网关。'
+        : '首条消息发送前，请选择支持交接的 API 直连模型。'
+    if (handoff) {
+      if (attached) return '请先移除图片和已选技能，再切换提供方。'
+      if (blockedHandoff) return '请先处理审批、写入或未完成的任务。'
+      if (retarget) return '双击直接更换接收方，保留已选摘要和当前草稿。也可先预览再确认。'
+      if (crossDirect)
+        return '提供方将变更。双击原地切换会保留历史和目录授权。交接会新建对话，仅带入你确认的摘要，原对话保留为只读。'
+      return pending?.provider.engine === 'codex'
+        ? '将预览可交接的内容，在新的 Codex 工作区中继续。'
+        : '将预览可交接的内容，在新的 Aria 直连对话中继续。'
+    }
+    if (control.transfer.departed) return '原对话只读。请选择可交接的接收方。'
+    if (active) return '请先完成或停止当前任务，再切换模型。'
+    if (blocked) return '当前会话已绑定。切换接收方需要交接，请选择支持交接的模型，或为新对话设置默认模型。'
+    if (cross && codex.hasAttachments) return '请先移除图片和已选技能，再切换提供方。'
+    return ''
+  }
+  const reason = selectionNotice()
   function browse(id?: string) {
     setSource('all')
     setQuery('')
@@ -239,8 +242,10 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     }
   }
   function choose(row: Option) {
-    pick(refKey(row))
-    setEffort(undefined)
+    if (!pending || !sameModel(pending, row)) {
+      pick(refKey(row))
+      setEffort(undefined)
+    }
     setError('')
   }
   function filterBy(next: string) {
@@ -255,8 +260,24 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     pick(first && next !== 'all' ? refKey(first) : undefined)
     if (!matchMedia('(pointer: coarse)').matches) search.current?.focus({ preventScroll: true })
   }
-  async function apply(target: Option, asDefault = false) {
-    if (busy || disabled || (!asDefault && reason)) return
+  function transferChoice(row: Option): ModelChoice {
+    const { providerId, model, binding } = row
+    return { providerId, model, ...(binding && { binding }), ...(pendingEffort && { effort: pendingEffort }) }
+  }
+  function preview(row: Option) {
+    setOpen(false)
+    void control.transfer.preview(transferChoice(row))
+  }
+  function activate(row: Option) {
+    if (busy || disabled || pending !== row || (handoff && blockedHandoff)) return
+    if (handoff && !retarget && !offerSwitch) return preview(row)
+    if (!showApply && !reason) return setOpen(false)
+    void apply(row, 'double')
+  }
+  async function apply(target: Option, mode: 'default' | 'double' | 'switch' = 'switch') {
+    const asDefault = mode === 'default'
+    const quick = mode === 'double' && (offerSwitch || retarget)
+    if (busy || disabled || (!asDefault && reason && !quick)) return
     setBusy(true)
     setError('')
     const isPending = pending && sameModel(pending, target)
@@ -273,6 +294,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
       if (draft) await checkDraft(draft)
       if (d && choice && !binding) throw Error('服务端缺少模型绑定，请更新服务。')
       if (asDefault) control.save(choice)
+      else if (quick && retarget) await control.transfer.retarget(transferChoice(target))
       else if (d && direct) {
         if (!panel || !routeId) return
         const change = changed
@@ -327,7 +349,12 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
         disabled={disabled}
         onClick={() => browse()}
       >
-        <span>{offline ? '正在重连' : (isLocal(current?.id) ? '本机 · ' : remote ? '远端 · ' : '') + label}</span>
+        <span>
+          {offline
+            ? '正在重连'
+            : (isLocal(current?.id) ? '本机 · ' : remote ? '远端 · ' : '') +
+              [label, direct?.effort].filter(Boolean).join(' · ')}
+        </span>
         <ChevronDown />
       </button>
       {open &&
@@ -441,7 +468,8 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                     prefs={prefs}
                     edit={edit}
                     choose={choose}
-                    saveDefault={(row) => void apply(row, true)}
+                    activate={activate}
+                    saveDefault={(row) => void apply(row, 'default')}
                   />
                   {loading ? (
                     <p role="status">正在获取可用模型…</p>
@@ -462,78 +490,81 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   )}
                 </div>
               </section>
-              <ModelDetails
-                key={pending?.source}
-                row={pending}
-                value={pendingEffort}
-                change={setEffort}
-                disabled={busy}
-                adjustable={(!reason || (handoff && pending?.provider.engine === 'codex')) && (!main || !remote)}
-              />
-            </div>
-            <div className="picker-notices">
-              {control.compatibility && (!available || pending?.provider.engine === 'codex' || !pending) && (
-                <p>{control.compatibility}</p>
-              )}
-              {warning && <p>{warning}</p>}
-              {reason ? (
-                <p>{reason}</p>
-              ) : (
-                pending && (
-                  <div className="picker-review">
-                    {changed && main && (
-                      <div className="picker-impact">
-                        {switching && (
-                          <p>
-                            <strong>原地切换会保留历史和会话目录授权。</strong>新提供方可能收到已读取的文件内容。
-                          </p>
+              <div className="model-info">
+                <ModelDetails
+                  key={pending?.source}
+                  row={pending}
+                  value={pendingEffort}
+                  change={setEffort}
+                  disabled={busy}
+                  adjustable={(!reason || handoff) && (!main || !remote)}
+                  handoff={handoff}
+                />
+                <div className="picker-notices" key={pending && refKey(pending)}>
+                  {error && <p role="alert">{error}</p>}
+                  {control.compatibility && (!available || pending?.provider.engine === 'codex' || !pending) && (
+                    <p>{control.compatibility}</p>
+                  )}
+                  {warning && <p>{warning}</p>}
+                  {reason ? (
+                    <p>{reason}</p>
+                  ) : (
+                    pending && (
+                      <div className="picker-review">
+                        {changed && main && (
+                          <div className="picker-impact">
+                            {switching && (
+                              <p>
+                                <strong>原地切换会保留历史和会话目录授权。</strong>新提供方可能收到已读取的文件内容。
+                              </p>
+                            )}
+                            <p>
+                              后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
+                              {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
+                            </p>
+                            {main.baseUrl !== 'local' && (
+                              <p>
+                                {main.baseUrl}
+                                {main.proxy ? ' · 代理 ' + main.proxy : ''}
+                              </p>
+                            )}
+                            {compact && compact !== main && (
+                              <p>
+                                压缩入口 · {compact.baseUrl}
+                                {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
+                              </p>
+                            )}
+                            {pending.direct?.draft ? (
+                              <p>
+                                {localCore ? '对话和任务保存在本机。' : 'Aria 服务端仍负责对话和任务处理。'}
+                                密钥只发给模型服务。已授权目录的读取结果可能发给该模型，日历不可用。
+                              </p>
+                            ) : (
+                              !!pending.direct?.id &&
+                              !remote && <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
+                            )}
+                            {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
+                          </div>
                         )}
-                        <p>
-                          后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
-                          {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
-                        </p>
-                        {main.baseUrl !== 'local' && (
-                          <p>
-                            {main.baseUrl}
-                            {main.proxy ? ' · 代理 ' + main.proxy : ''}
-                          </p>
+                        {pending.gateway && (
+                          <div className="picker-impact">
+                            <p>
+                              对话、项目指令和工具结果将发送到 {pending.gateway.baseUrl}
+                              /responses，授权目录或首次发送后网关固定。
+                            </p>
+                            {pending.gateway.format === 'openai' && (
+                              <p>入口配置为 Chat Completions，请先核对网关支持 Responses 流式输出与工具调用。</p>
+                            )}
+                            {pending.gateway.baseUrl.startsWith('http:') && (
+                              <p className="http-warning">HTTP 会明文传输内容和 API Key，请仅在可信网络使用。</p>
+                            )}
+                          </div>
                         )}
-                        {compact && compact !== main && (
-                          <p>
-                            压缩入口 · {compact.baseUrl}
-                            {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
-                          </p>
-                        )}
-                        {pending.direct?.draft ? (
-                          <p>
-                            {localCore ? '对话和任务保存在本机。' : 'Aria 服务端仍负责对话和任务处理。'}
-                            密钥只发给模型服务。已授权目录的读取结果可能发给该模型，日历不可用。
-                          </p>
-                        ) : (
-                          !!pending.direct?.id &&
-                          !remote && <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
-                        )}
-                        {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
                       </div>
-                    )}
-                    {pending.gateway && (
-                      <div className="picker-impact">
-                        <p>
-                          对话、项目指令和工具结果将发送到 {pending.gateway.baseUrl}
-                          /responses，授权目录或首次发送后网关固定。
-                        </p>
-                        {pending.gateway.format === 'openai' && (
-                          <p>入口配置为 Chat Completions，请先核对网关支持 Responses 流式输出与工具调用。</p>
-                        )}
-                        {pending.gateway.baseUrl.startsWith('http:') && (
-                          <p className="http-warning">HTTP 会明文传输内容和 API Key，请仅在可信网络使用。</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              )}
-              {error && <p role="alert">{error}</p>}
+                    )
+                  )}
+                </div>
+              </div>
             </div>
             <div className="picker-actions">
               <button
@@ -563,7 +594,6 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   disabled={busy || disabled}
                   onClick={() => {
                     setKeepHistory(!switching)
-                    setEffort(undefined)
                     setError('')
                   }}
                 >
@@ -573,19 +603,10 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
               {handoff && pending ? (
                 <button
                   className="apply-model"
-                  disabled={busy || disabled || needsAttention}
-                  onClick={() => {
-                    const { providerId, model, binding } = pending
-                    setOpen(false)
-                    void control.transfer.preview({
-                      providerId,
-                      model,
-                      ...(binding && { binding }),
-                      ...(pendingEffort && pending.provider.engine === 'codex' && { effort: pendingEffort }),
-                    })
-                  }}
+                  disabled={busy || disabled || blockedHandoff}
+                  onClick={() => preview(pending)}
                 >
-                  交接对话
+                  {retarget ? '更换接收方' : '交接对话'}
                 </button>
               ) : pending && showApply && !reason ? (
                 <button

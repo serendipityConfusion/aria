@@ -78,8 +78,8 @@ enabled = false
     const paths = new Set<string>()
     let from: { engine: string; conversationId: string }
     const transfer = async (to: ModelChoice, expected: string, text: string, personal?: object) => {
-      const proposal = { from, to, strategy: 'summary' }
       const before = sent.length
+      const proposal = { from, to: before === 0 ? { ...to, providerId: 'codex:aria' } : to, strategy: 'summary' }
       const preview = await request<HandoffPreview>('handoff/preview', proposal)
       expect(preview.recipient).toContain(origin)
       const input = { ...proposal, revision: preview.revision, actionId: randomUUID(), confirm: true }
@@ -89,6 +89,15 @@ enabled = false
       if (before === 0) {
         await host.close()
         host = await open()
+        const prior = await request('agent/poll', { id, revision: -1 })
+        expect(prior.profile).toBe('aria')
+        const change = { from: status.to, retarget: status.handoffId, to, strategy: 'summary' }
+        const next = await request<HandoffPreview>('handoff/preview', change)
+        expect(next.text).toBe(preview.text)
+        await request('handoff/start', { ...change, revision: next.revision, actionId: randomUUID(), confirm: true })
+        const updated = await request('agent/poll', { id, revision: prior.revision })
+        expect(updated.profile).toBe('local')
+        expect(updated.path).toBe(prior.path)
       }
       const target = await request('agent/poll', { id, revision: -1 })
       expect(target.canResume).toBe(false)

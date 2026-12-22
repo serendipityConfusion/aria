@@ -86,7 +86,20 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const [agentLinks, setAgentLinks] = useState<HandoffStatus[]>()
   const engine = agentId ? 'codex' : 'direct'
   const sourceLinks = agentId ? agents.items.find((a) => a.id === agentId)?.handoffs : currentItem?.handoffs
-  const transfer = useHandoff(engine, agentId || id, openLinked, sourceLinks, agentId ? agentLinks : snapshot?.handoffs)
+  const transfer = useHandoff(
+    engine,
+    agentId || id,
+    openLinked,
+    sourceLinks,
+    agentId ? agentLinks : snapshot?.handoffs,
+    () => {
+      if (engine === 'direct') {
+        setLoaded(undefined)
+        refreshModel((version) => version + 1)
+      }
+      setError('')
+    },
+  )
   const awaitingHandoff = !!transfer.incoming?.awaitingMessage
   const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id, awaitingHandoff)
   const resetPersonal = personal.reset
@@ -127,7 +140,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       conversationModel?.profile ?? info.profile,
     ])
   const effort = id
-    ? overrides.get(effortKey(id))
+    ? awaitingHandoff
+      ? transfer.incoming?.effort
+      : overrides.get(effortKey(id))
     : effortsFor(conversationModel?.profile ?? info.profile).find((e) => e === preference.choice?.effort)
   function setTemporary(value: ReasoningEffort | undefined, target = id, modelKey = effortKey(target)) {
     const key = modelKey
@@ -732,6 +747,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         sendRoute,
         snapshot?.fileScope?.version,
       )
+      if (awaitingHandoff && !command) setTemporary(effort)
       if (turn || content === '/stop' || content === '/new') previous?.stop()
       if (content === '/stop' || content === '/new') localTurns.current.delete(conversation)
       if (regular(content) && !id && preference.choice && preference.choice.providerId !== 'legacy')
@@ -744,7 +760,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       personal.changed(e)
       setError(
         e instanceof ApiError && e.code === 'STALE_REVISION' && awaitingHandoff
-          ? '交接后模型配置已变化，消息未发送。请保留草稿，删除这个空对话，再从原对话重新预览交接。'
+          ? '交接后模型配置已变化，消息未发送。请打开模型选择器，重新确认接收方。'
           : message(e),
       )
       if (turn) {
