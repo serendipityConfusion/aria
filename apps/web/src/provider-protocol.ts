@@ -29,15 +29,11 @@ export function identifyEndpoint(input: string) {
   return { root, endpoint, service }
 }
 
-export function wireFormat(format: ModelFormat) {
-  return format === 'codex' ? 'openai-responses' : format
-}
-
 export function describeProtocol(provider: ProviderDescriptor, cli?: Pick<CodexModels, 'provider' | 'wireApi'>) {
   if (provider.format === 'demo') return { name: '离线演示', detail: '不发送模型请求', keywords: 'demo 离线演示' }
-  const native = provider.engine === 'codex' && !provider.baseUrl
+  const native = provider.engine === 'codex'
   const codex = provider.engine === 'codex' || provider.format === 'codex'
-  const format = native ? cli?.wireApi : provider.engine === 'codex' ? 'openai-responses' : wireFormat(provider.format)
+  const format = native ? cli?.wireApi : provider.format === 'codex' ? undefined : provider.format
   const protocol = format && protocols[format]
   const service = provider.baseUrl && identifyEndpoint(provider.baseUrl)?.service?.name
   const name = protocol?.name ?? (native ? 'Codex App Server' : '未知协议')

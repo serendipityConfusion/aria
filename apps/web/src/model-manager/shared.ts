@@ -11,7 +11,6 @@ export const labels: Record<string, string> = {
 }
 export const defaults = {
   openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
-  codex: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.4' },
   'openai-responses': { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
   anthropic: { baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-6' },
 }

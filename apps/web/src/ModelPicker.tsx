@@ -1,5 +1,5 @@
 import { ChevronDown, Eye, EyeOff, Search, SlidersHorizontal, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type {
   CodexModels,
@@ -19,7 +19,14 @@ import { listDrafts, checkDraft } from './model-drafts'
 import { httpWarning, localChange, localSelection, isLocal } from './local-model'
 import type { Transfer } from './handoff/useHandoff'
 import { modelPreferences } from './chat/source'
-import { codexProfile, refKey, sameModel, switchAllowed } from './model-preferences'
+import {
+  codexProfile,
+  refKey,
+  retiredDefaultLabel,
+  retiredGateway,
+  sameModel,
+  switchAllowed,
+} from './model-preferences'
 import { directOptions, codexOptions, codexSettings, codexChoice, type Option } from './model-options'
 import { ProviderMenu, ModelDetails, visibleModels } from './ProviderMenu'
 import { ModelRows } from './ModelRows'
@@ -35,12 +42,16 @@ export type PickerControl = {
   saved: ModelChoice | null
   save: (choice: ModelChoice | null) => void
   choose: (choice: ModelChoice | null) => void
-  requested: { id: string | undefined } | null
+  startDirect: (choice: ModelChoice | null) => void
+  requested: string | null
+  returnToChat: (() => void) | undefined
   clearRequest: () => void
   manage: () => void
   routeId: string | undefined
 }
 type Props = {
+  ref?: Ref<{ open: () => void }>
+  defaults?: boolean
   control: PickerControl
   fallback: string
   disabled: boolean
@@ -67,12 +78,27 @@ type Props = {
     hasAttachments: boolean
   }
 }
-export function ModelPicker({ control, direct, codex, fallback, disabled, active, offline }: Props) {
+export function ModelPicker({
+  ref,
+  defaults = false,
+  control,
+  direct,
+  codex,
+  fallback,
+  disabled,
+  active,
+  offline,
+}: Props) {
   const { saved, requested, clearRequest, routeId, available, blank } = control
+  const returnToChat = defaults ? undefined : control.returnToChat
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
-  const { dialog, trigger } = useAnchoredPicker(open, search)
+  const { dialog, trigger } = useAnchoredPicker(open, setOpen, search)
+  useImperativeHandle(ref, () => ({ open: () => trigger.current?.click() }), [trigger])
+  useLayoutEffect(() => {
+    if (defaults && open) return () => trigger.current?.focus({ preventScroll: true })
+  }, [defaults, open, trigger])
   const [source, setSource] = useState('all')
   const [query, setQuery] = useState('')
   const [hidden, showHidden] = useState(false)
@@ -94,24 +120,34 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
   const current = direct?.current
   const snapshot = codex?.snapshot
   const profile = codex?.profile
+  const retired = !!snapshot?.settings?.gateway
   const currentId = current?.id ?? null
   const selectedDirect = directRows.find((r) => r.direct?.id === currentId)
   const selected = codex ? codexChoice(codex.profile, codex.settings) : selectedDirect
   const options = [...directRows, ...(catalogs.local ?? []), ...(catalogs.aria ?? [])]
+  const defaultRow = options.find(
+    (row) =>
+      saved &&
+      (saved.providerId === 'legacy'
+        ? row.binding === saved.binding
+        : sameModel(saved, row) && row.binding === saved.binding),
+  )
   const rows = visibleModels(options, prefs, source, query, hidden)
   const pending =
     candidate !== undefined
       ? rows.find((r) => refKey(r) === candidate)
       : requestedId !== undefined
         ? rows.find((r) => r.direct?.id === requestedId)
-        : selected && rows.find((r) => sameModel(r, selected))
+        : defaults
+          ? rows.find((r) => r === defaultRow)
+          : selected && rows.find((r) => sameModel(r, selected))
   const changed = !!pending && (!selected || !sameModel(selected, pending))
   const pinned = codex
     ? !!snapshot?.canResume || !!snapshot?.runId || snapshot?.fileScope?.state === 'selected'
     : !blank
   const cross = codex && pending && codex.profile !== codexProfile(pending)
   const recoverProfile =
-    snapshot?.status === 'failed' &&
+    (snapshot?.status === 'failed' || (retired && snapshot?.status === 'idle')) &&
     snapshot.canRecover &&
     !snapshot.failureUncertain &&
     !control.transfer.frozen &&
@@ -119,15 +155,26 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     changed
       ? codexProfile(pending)
       : undefined
+  const startDirect =
+    retired &&
+    snapshot?.status === 'idle' &&
+    snapshot.canRecover &&
+    !control.transfer.incoming &&
+    !control.transfer.frozen &&
+    !snapshot.failureUncertain &&
+    snapshot.entries.every((e) => e.kind === 'notice') &&
+    !!pending?.direct
   const blocked =
     pending &&
+    !startDirect &&
     !recoverProfile &&
     ((cross && !blank) ||
       !pending.provider.capabilities.switchModelInSession ||
       !switchAllowed(selected ?? { providerId: 'assistant', model: '' }, pending, pinned))
   const awaiting = !!control.transfer.incoming?.awaitingMessage
-  const eligible = localCore && !damagedWorkspace && !remote && !!pending?.provider.capabilities.handoff
-  const canTransfer = eligible && !awaiting && !blank && !!(codex ? snapshot?.entries.length : direct?.hasHistory)
+  const eligible = !defaults && localCore && !damagedWorkspace && !remote && !!pending?.provider.capabilities.handoff
+  const canTransfer =
+    !startDirect && eligible && !awaiting && !blank && !!(codex ? snapshot?.entries.length : direct?.hasHistory)
   // A local model binding identifies one model. The provider owns the connection.
   // Resolve the assistant alias to the same ID as its concrete server entry.
   const provider = (row: Option | undefined) =>
@@ -147,48 +194,45 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     snapshot?.calendar ||
     snapshot?.devicePermission ||
     (snapshot &&
-      !(awaiting ? snapshot.status === 'idle' : ['completed', 'running', 'failed'].includes(snapshot.status)))
+      !(awaiting
+        ? snapshot.status === 'idle'
+        : ['completed', 'running', 'failed'].includes(snapshot.status) || (retired && snapshot.status === 'idle')))
   )
   const offerSwitch = crossDirect && !active && !needsAttention && !control.transfer.frozen
   const switching = offerSwitch && keepHistory
-  const retarget = awaiting && eligible && pending?.provider.engine === (codex ? 'codex' : 'direct')
-  const attached = (retarget || recoverProfile) && codex?.hasAttachments && selected?.providerId !== pending?.providerId
+  const retarget = awaiting && eligible && (retired || pending?.provider.engine === (codex ? 'codex' : 'direct'))
+  const attached =
+    (retarget || recoverProfile || canTransfer) && codex?.hasAttachments && selected?.providerId !== pending?.providerId
   const handoff = retarget || (canTransfer && (blocked || (crossDirect && !switching)))
   const blockedHandoff = needsAttention || !!attached || (awaiting && active)
   function selectionNotice() {
+    if (defaults) return '双击设为新对话默认。当前对话保持原选择。'
     if (awaiting && !retarget)
-      return codex
-        ? '首条消息发送前，请选择支持交接的 Codex 模型或网关。'
-        : '首条消息发送前，请选择支持交接的 API 直连模型。'
+      return codex ? '首条消息发送前，请选择支持交接的 Codex 模型。' : '首条消息发送前，请选择支持交接的 API 直连模型。'
     if (handoff) {
       if (attached) return '请先移除图片和已选技能，再切换提供方。'
       if (snapshot?.failureUncertain || snapshot?.status === 'interrupted')
         return '任务中断或执行结果未确认。请核对原任务，暂时无法交接。'
       if (blockedHandoff) return '请先处理审批、写入或未完成的任务。'
       if (retarget) return '双击直接更换接收方，保留已选摘要和当前草稿。也可先预览再确认。'
-      if (crossDirect)
-        return '提供方将变更。双击原地切换会保留历史和目录授权。交接会新建对话，仅带入你确认的摘要，原对话保留为只读。'
-      return pending?.provider.engine === 'codex'
-        ? '将预览可交接的内容，在新的 Codex 工作区中继续。'
-        : '将预览可交接的内容，在新的 Aria 直连对话中继续。'
+      if (crossDirect) return '提供方将变更。双击原地切换会保留历史和目录授权。交接只附带已确认的摘要，在当前对话继续。'
+      return '在当前对话继续。仅交接确认的摘要，目录需重新授权。'
     }
+    if (retired && recoverProfile && snapshot?.fileScope?.state === 'selected')
+      return '请先在对话中解除目录授权，再选择 Codex 模型。'
     if (control.transfer.departed) return '原对话只读。请选择可交接的接收方。'
     if (active) return '请先完成或停止当前任务，再切换模型。'
+    if (blocked && snapshot?.fileScope?.state === 'selected' && !snapshot.entries.length && !snapshot.canResume)
+      return '目录授权已绑定当前服务。请先在目录选择器中点「不读取文件」，再切换提供方。'
     if (blocked) return '当前会话已绑定，无法原地切换到这个接收方。'
     if (attached || (cross && codex.hasAttachments)) return '请先移除图片和已选技能，再切换提供方。'
     return ''
   }
   const reason = selectionNotice()
-  const defaultRow = options.find(
-    (row) =>
-      saved &&
-      (saved.providerId === 'legacy'
-        ? row.binding === saved.binding
-        : sameModel(saved, row) && row.binding === saved.binding),
-  )
   // A locked conversation cannot change recipients, but a concrete model
   // can still be saved with its own effort for future conversations.
   function effortScope() {
+    if (defaults) return pending?.providerId === 'assistant' ? 'locked' : 'default'
     if (pending?.direct && remote) return 'locked'
     if (handoff) return 'handoff'
     if (!reason) return 'chat'
@@ -215,11 +259,12 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     setOpen(true)
   }
   useEffect(() => {
-    if (requested && !disabled) {
-      browse(requested.id)
+    if (!defaults && requested) {
+      browse(requested)
       clearRequest()
     }
-  }, [requested, disabled, clearRequest])
+    if (defaults && disabled) setOpen(false)
+  }, [defaults, requested, disabled, clearRequest])
   useEffect(() => {
     if (!open) {
       // Release references to decrypted local drafts as soon as the picker closes.
@@ -241,7 +286,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
       })
     if (available)
       for (const p of ['local', 'aria'] as const) {
-        const body = p === profile && snapshot ? { id: snapshot.id } : { profile: p }
+        const body = p === profile && snapshot && !retired ? { id: snapshot.id } : { profile: p }
         api<CodexModels>('agent/models', body)
           .then((data) => {
             if (!disposed) setCatalogs((old) => ({ ...old, [p]: codexOptions(p, data) }))
@@ -256,7 +301,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     return () => {
       disposed = true
     }
-  }, [open, available, profile, snapshot?.id])
+  }, [open, available, profile, snapshot?.id, retired])
   useLayoutEffect(() => {
     if (effort !== undefined && codex)
       dialog.current?.querySelector('#codex-effort-hint')?.scrollIntoView({ block: 'nearest' })
@@ -290,7 +335,9 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     setEffort(undefined)
     setError('')
     const matches = visibleModels(options, prefs, next, '', hidden)
-    const current = selected && matches.find((row) => sameModel(row, selected))
+    const current = defaults
+      ? matches.find((row) => row === defaultRow)
+      : selected && matches.find((row) => sameModel(row, selected))
     const first = current || matches[0]
     pick(first && next !== 'all' ? refKey(first) : undefined)
     if (!matchMedia('(pointer: coarse)').matches) search.current?.focus({ preventScroll: true })
@@ -301,10 +348,12 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
   }
   function preview(row: Option) {
     setOpen(false)
+    returnToChat?.()
     void control.transfer.preview(transferChoice(row))
   }
   function activate(row: Option) {
     if (busy || disabled || pending !== row || (handoff && blockedHandoff)) return
+    if (defaults) return void apply(row, 'default')
     if (handoff && !retarget && !offerSwitch) return preview(row)
     if (!showApply && !reason) return setOpen(false)
     void apply(row, 'double')
@@ -329,6 +378,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
       if (draft) await checkDraft(draft)
       if (d && choice && !binding) throw Error('服务端缺少模型绑定，请更新服务。')
       if (asDefault) control.save(choice)
+      else if (startDirect) control.startDirect(choice)
       else if (quick && retarget) await control.transfer.retarget(transferChoice(target))
       else if (d && direct) {
         if (!panel || !routeId) return
@@ -351,6 +401,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
       else throw Error('请新建对话后切换提供方。')
       if (!asDefault && changed) modelPreferences().recent(target)
       setOpen(false)
+      if (!asDefault && !startDirect) returnToChat?.()
     } catch (e) {
       setError(message(e))
     } finally {
@@ -365,33 +416,50 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
   const showApply = pending && (changed || pendingEffort !== initialEffort)
   return (
     <>
-      <button
-        ref={trigger}
-        className={'model-trigger ' + (codex ? 'agent-options' : 'status ') + (offline ? 'offline' : '')}
-        aria-label="选择会话模型"
-        title={
-          codex?.title ??
-          (current?.model ? (current.id ? current.name : '跟随助手默认') + ' · ' + current.destination : label)
-        }
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={() => browse()}
-      >
-        <span>
-          {offline
-            ? '正在重连'
-            : (isLocal(current?.id) ? '本机 · ' : remote ? '远端 · ' : '') +
-              [label, direct?.effort].filter(Boolean).join(' · ')}
-        </span>
-        <ChevronDown />
-      </button>
+      {defaults ? (
+        <button
+          ref={trigger}
+          className="new-chat-setting"
+          type="button"
+          aria-label="设置新对话默认模型"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          disabled={disabled}
+          onClick={() => browse()}
+        >
+          <SlidersHorizontal />
+          新对话默认模型
+          <span>{[fallback, saved?.effort].filter(Boolean).join(' · ')}</span>
+        </button>
+      ) : returnToChat ? null : (
+        <button
+          ref={trigger}
+          className={'model-trigger ' + (codex ? 'agent-options' : 'status ') + (offline ? 'offline' : '')}
+          aria-label="选择会话模型"
+          title={
+            codex?.title ??
+            (current?.model ? (current.id ? current.name : '跟随助手默认') + ' · ' + current.destination : label)
+          }
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          disabled={disabled}
+          onClick={() => browse()}
+        >
+          <span>
+            {offline
+              ? '正在重连'
+              : (isLocal(current?.id) ? '本机 · ' : remote ? '远端 · ' : '') +
+                [label, direct?.effort].filter(Boolean).join(' · ')}
+          </span>
+          <ChevronDown />
+        </button>
+      )}
       {open &&
         createPortal(
           <dialog
             ref={dialog}
-            className="model-picker provider-picker"
-            aria-label="选择会话模型"
+            className={'model-picker provider-picker' + (returnToChat ? ' management-picker' : '')}
+            aria-label={defaults ? '设置新对话默认模型' : '选择会话模型'}
             onClick={(e) => {
               if (e.target !== dialog.current || busy) return
               const box = e.currentTarget.getBoundingClientRect()
@@ -466,11 +534,13 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   <div className="picker-preference">
                     <p>
                       新对话默认 ·{' '}
-                      {defaultRow
-                        ? [defaultRow.label, saved.effort, defaultRow.providerName].filter(Boolean).join(' · ')
-                        : loading
-                          ? '正在核对…'
-                          : '默认模型不可用'}
+                      {retiredGateway(saved)
+                        ? retiredDefaultLabel
+                        : defaultRow
+                          ? [defaultRow.label, saved.effort, defaultRow.providerName].filter(Boolean).join(' · ')
+                          : loading
+                            ? '正在核对…'
+                            : '默认模型不可用'}
                     </p>
                     <button
                       disabled={busy}
@@ -534,6 +604,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                     <p>{control.compatibility}</p>
                   )}
                   {warning && <p>{warning}</p>}
+                  {pending?.providerId === 'codex:local' && <p>沿用本机 Codex 配置 · {pending.protocol.detail}</p>}
                   {reason ? (
                     <p>{reason}</p>
                   ) : (
@@ -574,22 +645,13 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                             {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
                           </div>
                         )}
+                        {startDirect && <p>原对话没有消息。新建直连对话并保留草稿，项目和目录授权不会转移。</p>}
                         {recoverProfile && (
-                          <p>首轮未收到回复。切换后保留当前对话和目录授权，使用新线程。请核对输入后手动发送。</p>
-                        )}
-                        {pending.gateway && (
-                          <div className="picker-impact">
-                            <p>
-                              对话、项目指令和工具结果将发送到 {pending.gateway.baseUrl}
-                              /responses。{!recoverProfile && '已有对话切换网关通常需要交接。'}
-                            </p>
-                            {pending.gateway.format === 'openai' && (
-                              <p>入口配置为 Chat Completions，请先核对网关支持 Responses 流式输出与工具调用。</p>
-                            )}
-                            {pending.gateway.baseUrl.startsWith('http:') && (
-                              <p className="http-warning">HTTP 会明文传输内容和 API Key，请仅在可信网络使用。</p>
-                            )}
-                          </div>
+                          <p>
+                            {retired
+                              ? '改用所选 Codex 配置，在独立工作目录继续。原项目和目录授权不会转移。'
+                              : '切换后保留当前对话和目录授权，可编辑原消息重试。'}
+                          </p>
                         )}
                       </div>
                     )
@@ -598,22 +660,29 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
               </div>
             </div>
             <div className="picker-actions">
-              <button
-                disabled={busy}
-                onClick={() => {
-                  setOpen(false)
-                  control.manage()
-                }}
-              >
-                <SlidersHorizontal />
-                {remote ? '账号与服务器' : '提供方管理'}
-              </button>
-              {codex && available && (
+              {defaults || returnToChat ? (
+                <button disabled={busy} onClick={() => setOpen(false)}>
+                  取消
+                </button>
+              ) : (
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setOpen(false)
+                    control.manage()
+                  }}
+                >
+                  <SlidersHorizontal />
+                  {remote ? '账号与服务器' : '提供方管理'}
+                </button>
+              )}
+              {codex && available && !retired && (
                 <button
                   className="provider-account"
                   disabled={busy || active}
                   onClick={() => {
                     setOpen(false)
+                    returnToChat?.()
                     codex.account()
                   }}
                 >
@@ -639,13 +708,19 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                 >
                   {retarget ? '更换接收方' : '交接对话'}
                 </button>
-              ) : pending && defaultOnly ? (
+              ) : pending && (defaults || defaultOnly) ? (
                 <button
                   className="apply-model"
-                  disabled={busy || disabled || (pending === defaultRow && initialEffort === pendingEffort)}
+                  disabled={
+                    busy ||
+                    disabled ||
+                    (pending.providerId === 'assistant'
+                      ? !saved
+                      : pending === defaultRow && initialEffort === pendingEffort)
+                  }
                   onClick={() => void apply(pending, 'default')}
                 >
-                  设为新对话默认
+                  {pending.providerId === 'assistant' ? '跟随助手默认' : '设为新对话默认'}
                 </button>
               ) : pending && showApply && !reason ? (
                 <button
@@ -653,10 +728,18 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   disabled={busy || disabled || (!!main && !routeId)}
                   onClick={() => void apply(pending)}
                 >
-                  {busy ? '正在切换…' : blank ? '选用模型' : switching ? '确认原地切换' : '确认切换'}
+                  {busy
+                    ? '正在切换…'
+                    : startDirect
+                      ? '新建直连对话'
+                      : blank
+                        ? '选用模型'
+                        : switching
+                          ? '确认原地切换'
+                          : '确认切换'}
                 </button>
               ) : (
-                <span>{busy ? '正在处理…' : '仅当前对话生效'}</span>
+                <span>{busy ? '正在处理…' : defaults ? '请选择默认模型' : '仅当前对话生效'}</span>
               )}
             </div>
           </dialog>,

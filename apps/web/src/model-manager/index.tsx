@@ -12,9 +12,9 @@ import type {
 import { api, ApiError, localCore, message, session } from '../api'
 import { checkDraft, listDrafts, removeDraft, saveDraft, type LocalDraft } from '../model-drafts'
 import { isLocal, localProblem, localSelection, testLocal } from '../local-model'
+import { ModelPicker, type PickerControl } from '../ModelPicker'
 import { defaultLabel } from '../new-chat-model'
 import { modelName } from '../local-response'
-import { nativeCodex } from '../native-model'
 import '../models.css'
 import { assistantName, draftOf, formatLabel, probeError, type PendingChange } from './shared'
 import { Routing } from './Routing'
@@ -35,7 +35,8 @@ type Section = (typeof sections)[number]['id']
 export function ModelManager({
   onSession,
   currentModel,
-  defaultBinding,
+  picker,
+  hidden,
   codex,
   chooseModel,
   localChanged,
@@ -44,9 +45,10 @@ export function ModelManager({
 }: {
   onSession: (s: SessionInfo) => void
   currentModel: ConversationModel | undefined
-  defaultBinding: import('@aria/contracts').ModelChoice | null
+  picker: PickerControl
+  hidden: boolean
   codex: boolean
-  chooseModel: (id?: string) => void
+  chooseModel: (id: string) => void
   localChanged: () => void
   info: SessionInfo
   children: React.ReactNode
@@ -68,7 +70,10 @@ export function ModelManager({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const top = useRef<HTMLDivElement>(null)
-  const scroll = () => requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'start' }))
+  const scroll = () =>
+    requestAnimationFrame(() => {
+      if (top.current && !top.current.hidden) top.current.closest('.space-scroll')?.scrollTo({ top: 0 })
+    })
   const reset = () => {
     setEditing(undefined)
     setEfforts(new Map())
@@ -96,8 +101,34 @@ export function ModelManager({
       setBusy(false)
     }
   }
+  const initialized = useRef(false)
   useEffect(() => {
-    void load()
+    if (!hidden && !initialized.current) {
+      initialized.current = true
+      void load()
+    }
+  }, [hidden])
+  useEffect(() => {
+    if (hidden || (!draft && !pending)) return
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.repeat ||
+        event.defaultPrevented ||
+        document.querySelector('dialog:modal')
+      )
+        return
+      event.preventDefault()
+      if (busy) return
+      if (pending) setPending(undefined)
+      else reset()
+      scroll()
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [hidden, !!draft, !!pending, busy])
+  useEffect(() => {
     const refresh = () =>
       void listDrafts()
         .then(setDrafts)
@@ -114,7 +145,7 @@ export function ModelManager({
   const savedOrigin = original && URL.parse(original.baseUrl)?.origin
   const canTryResponses =
     (original?.format === 'openai' || original?.format === 'openai-responses') &&
-    (draft?.format === 'openai-responses' || (draft?.format === 'codex' && nativeCodex)) &&
+    draft?.format === 'openai-responses' &&
     (original.format !== draft.format || original.baseUrl !== draft.baseUrl) &&
     !original.proxy &&
     !draft.proxy &&
@@ -122,17 +153,17 @@ export function ModelManager({
     !!savedOrigin &&
     URL.parse(draft.baseUrl)?.origin === savedOrigin
   const canPrepareResponses =
-    (original?.format === 'openai' || original?.format === 'openai-responses') &&
+    original?.format === 'openai' &&
     draft?.format === original.format &&
     !!original.apiKey &&
     !original.proxy &&
     !draft.proxy &&
     original.baseUrl === draft.baseUrl &&
     !!savedOrigin
-  function prepareResponses(format: 'openai-responses' | 'codex') {
+  function prepareResponses() {
     if (!canPrepareResponses || !draft) return
     const base = draft.baseUrl.replace(/\/+$/, '')
-    patch({ format, baseUrl: base.endsWith('/v1') ? base : base + '/v1', apiKey: '' })
+    patch({ format: 'openai-responses', baseUrl: base.endsWith('/v1') ? base : base + '/v1', apiKey: '' })
   }
   async function tryResponses() {
     const apiKey = draft?.apiKey || editing?.profile.apiKey
@@ -289,6 +320,23 @@ export function ModelManager({
   }
   function edit(p?: ModelEntry, local?: LocalDraft) {
     reset()
+    if (local?.profile.format === 'codex') {
+      // Start a separate draft without inheriting credentials, publication or model bindings.
+      const { name, baseUrl, model, contextWindow, maxOutputTokens } = local.profile
+      setDraft({
+        ...draftOf(),
+        name: name.slice(0, 59) + ' · 直连',
+        baseUrl,
+        model,
+        contextWindow,
+        maxOutputTokens,
+        format: 'openai-responses',
+      })
+      setModels(local.models?.map((m) => m.model) ?? [])
+      setStatus('原配置保留。请核对接口格式和地址，重新填写密钥并测试连接。保存后需在对话中选择新入口。')
+      scroll()
+      return
+    }
     setEditing(local)
     const saved = new Map<string, ReasoningEffort>()
     for (const m of local ? [local.profile, ...(local.models ?? [])] : p ? [p] : [])
@@ -317,7 +365,7 @@ export function ModelManager({
     </>
   )
   return (
-    <div className="model-manager" ref={top}>
+    <div className="model-manager" ref={top} hidden={hidden}>
       {!panel ? (
         <>
           {feedback}
@@ -338,7 +386,6 @@ export function ModelManager({
           draft={draft}
           editing={editing}
           current={current}
-          original={original}
           localKey={localKey}
           localAuth={localAuth}
           panel={panel}
@@ -393,39 +440,31 @@ export function ModelManager({
               )}
             </div>
           )}
-          <button
-            className="new-chat-setting"
-            type="button"
-            aria-label="设置新对话默认模型"
-            disabled={busy}
-            onClick={() => chooseModel()}
-          >
-            <SlidersHorizontal />
-            新对话默认模型
-            <span>{defaultLabel(panel, drafts, defaultBinding)}</span>
-          </button>
-          <nav className="model-tabs" aria-label="模型设置分类">
-            {sections
-              .filter((s) => !localCore || s.id === 'local')
-              .map(({ id, name, Icon }) => (
+          <ModelPicker
+            control={picker}
+            defaults
+            fallback={defaultLabel(panel, drafts, picker.saved)}
+            disabled={busy || hidden}
+            active={false}
+          />
+          {!localCore && (
+            <nav className="model-tabs" aria-label="模型设置分类">
+              {sections.map(({ id, name, Icon }) => (
                 <button
                   key={id}
                   type="button"
                   disabled={busy}
                   aria-current={section === id ? 'page' : undefined}
-                  onClick={() => switchTo(id)}
+                  onClick={() => {
+                    if (section !== id) switchTo(id)
+                  }}
                 >
                   <Icon />
                   {name}
                 </button>
               ))}
-            {localCore && (
-              <button type="button" onClick={() => window.dispatchEvent(new Event('aria-open-workspace'))}>
-                <Cloud />
-                账号与服务器
-              </button>
-            )}
-          </nav>
+            </nav>
+          )}
           {feedback}
           {section === 'local' && (
             <LocalModels

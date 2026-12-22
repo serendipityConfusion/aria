@@ -1,7 +1,8 @@
 // The Mac webview permits same-origin navigation at / only. Keep the current
 // chat and assistant in the URL, and keep draft text out of history entirely.
 import { localCore, remote } from './api'
-export type SpacePage = 'usage' | 'personal' | 'workspace' | 'models' | 'devices' | 'plugins' | 'resources'
+export type SpacePage =
+  'usage' | 'personal' | 'workspace' | 'models' | 'model-account' | 'devices' | 'plugins' | 'resources'
 export function currentPage(): SpacePage | null {
   const params = new URLSearchParams(location.search)
   const page = params.get('page')
@@ -10,6 +11,7 @@ export function currentPage(): SpacePage | null {
     return remote ? 'plugins' : 'resources'
   if (localCore && page === 'workspace') return 'workspace'
   if (remote && page && page !== 'plugins') return 'workspace'
+  if (localCore && page === 'models' && params.get('tab') === 'workspace') return 'model-account'
   if (localCore && page === 'usage') return 'usage'
   if (localCore && page === 'personal') return 'personal'
   if (page === 'settings') return 'models'
@@ -18,7 +20,10 @@ export function currentPage(): SpacePage | null {
 
 export function spaceUrl(page: SpacePage | null) {
   const url = new URL(location.href)
-  if (page === 'resources') {
+  if (page === 'model-account') {
+    url.searchParams.set('page', 'models')
+    url.searchParams.set('tab', 'workspace')
+  } else if (page === 'resources') {
     url.searchParams.set('page', 'plugins')
     url.searchParams.set('tab', 'resources')
   } else {

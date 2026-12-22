@@ -1,5 +1,7 @@
 # Aria 同机对话交接（Handoff）Implementation Plan
 
+> 2026-12-22 更新　下文记录原设计和阶段验收。[退出专用网关](../plans/2026-12-22-aria-codex-gateway-retirement.md) 已取代原网关目标和旧直连兼容策略。Codex 仅接收本机与独立 CLI 配置，旧网关仅可交出。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 用户在模型选择器里换提供方或引擎时，可以检查要带走的内容，确认后在新对话接着做，随时回看原对话。
@@ -14,7 +16,7 @@
 
 - 实施前基线 `47c5c49`。专项 P3 四条同机路径已分方向验证。依赖已交付的 P1a–c，无需等待 Gemini。
 - 仅本机 Mac、同一工作区、同一助手，策略仅 `summary`。不做跨设备、跨助手、远端、增量摘要、自动路由或 Agent 自行发起交接。
-- 采用[兼容策略 C1–C3](../specs/2026-12-20-aria-model-provider-handoff-plan.md#51-codex-兼容策略)。Aria Agent 复用 `engine: 'direct'`，普通 API 直连无需 CLI。Codex Agent 使用 `engine: 'codex'`，保留本机、独立配置和网关。旧直连格式 `format: 'codex'` 仍属直连历史，可作为来源，首版新建直连目标仅开放普通 API。旧直连会话原有的选用、发送与原地切换保持不变。
+- 采用[兼容策略 C1–C3](../specs/2026-12-20-aria-model-provider-handoff-plan.md#51-codex-兼容策略)。Aria Agent 复用 `engine: 'direct'`，普通 API 直连无需 CLI。Codex Agent 使用 `engine: 'codex'`，保留本机和独立配置。旧直连格式 `format: 'codex'` 仍属直连历史，可作为来源，首版新建直连目标仅开放普通 API。旧直连格式已停止发送，用户可手动选择新接收方。
 - Codex 的已验证版本仅作参考，未验证版本允许尝试。判断能否读取来源、能否交出、能否启动目标时分别校验能力。CLI 缺失或无法核实所需协议能力时禁止新建 Codex 目标。
 - 预览在本地确定性生成。换接收方必须确认，目录、日历、设备工具权限、审批、待执行操作、附件和一次性记忆均不继承。现有连接授权照旧，禁止额外触发登录或 OAuth。
 - 交接摘要是未受信任的历史资料。不得作为系统指令、自动记忆样本、召回查询、权限依据或链路正文。
@@ -31,11 +33,11 @@
 
 ## 2026-12-22 第三阶段验收
 
-- [x] H5、C2 已支持普通直连交给 Codex，以及 Codex 在本机、独立配置和网关之间交接。版本号只用于提示。宿主检查已安装 CLI 的上下文协议、模型、实际接收方和网关绑定，首发时再次核对。CLI 缺失仍可读取已保存的历史并交给普通直连。
+- [x] H5、C2 已支持普通直连交给 Codex，以及 Codex 在本机和独立配置间交接。版本号只用于提示。宿主检查已安装 CLI 的上下文协议、模型、实际接收方，首发时再次核对。CLI 缺失仍可读取已保存的历史并交给普通直连。
 - [x] [宿主回归](../../../apps/desktop/src/handoff/codex.test.ts)覆盖接收方或凭据改变、协议不兼容、等待和取消、首发前重启、丢失回执、删除与重新交接。排队时只检查来源，结束后才重新探测接收方。首发已绑定时重启，只有同线程、同消息的启动记录才视为已发，无法核实时冻结并禁止重放。
-- [x] [真实 CLI 回归](../../../apps/desktop/src/codex/handoff.test.ts)以临时库中的直连对话起步，依次交给本机、独立配置、两个不同网关、独立原生、本机原生。六次确认均未调用模型，首发分别到达预期的本机模拟上游。原项目、授权、来源一次性记忆和先前交接摘要均未随链转发。首轮可主动选用新资料。
+- [x] [真实 CLI 回归](../../../apps/desktop/src/codex/handoff.test.ts)以临时库中的直连对话起步，依次交给本机、独立配置、本机原生。三次确认均未调用模型，首发分别到达预期的本机模拟上游。原项目、授权、来源一次性记忆和先前交接摘要均未随链转发。首轮可主动选用新资料。
 - [x] H6 双向导航、只读、删除、三段交接、窄屏、记忆和隐私共 47 项界面回归通过。链路只显示方向、阶段、摘要字数与截断标记。Codex 首发绑定后清除交接表内摘要，直连沿用首轮内多次请求可读、下一条消息绑定或删除时清除的策略。
-- [x] 桌面集成 41 项分组通过。独立版验证无 CLI 直连和重启，Codex 版 WKWebView 验证网关交回本机、独立目录、草稿留在原处、首发、链路和授权页零访问。使用临时工作区及本机模拟上游，未打开系统授权页。
+- [x] 桌面集成 41 项分组通过。独立版验证无 CLI 直连和重启，Codex 版 WKWebView 验证独立配置交回本机、独立目录、草稿留在原处、首发、链路和授权页零访问。使用临时工作区及本机模拟上游，未打开系统授权页。
 - 机器休眠中断了部分聚合命令。桌面端、服务端及真实 CLI 受影响的用例已分组复测通过。语义召回按[质量门槛](2026-12-21-aria-memory-recall.md)单独验收，此次只复用现有词法建议。
 
 ## 交付顺序与用户体验
@@ -49,7 +51,7 @@
 | 已有消息的直连 → 另一提供方的普通直连 | 单击默认预览交接。空闲且可写时双击直接原地切换，保留历史和目录授权 |
 | 已保存的 Codex 对话 → 可核实的普通直连 | 确认后新建 Aria 对话，固定接收方，首轮按直连预算组装 |
 | 已有内容的直连 → 本机或独立 Codex | 确认后创建独立的空工作目录，等待用户发消息 |
-| Codex 换 profile，或已绑定后切换网关、从网关切回原生 | 新建目标会话，不复用原线程或项目目录 |
+| Codex 换 profile，或从旧网关切回原生 | 新建目标会话，不复用原线程或项目目录 |
 | 未决审批、写入确认、结果待核对、接收方失效 | 保持源可处理，提供返回入口，禁止自动确认、重试或替换模型 |
 
 输入框旁仍只有一个模型入口。选择目标后显示「交接对话」，预览列出来源、接收方、模型、可删减的摘要、字数、截断情况和权限提示。主按钮「确认交接并打开新对话」，下方说明「现在不会发送。你发出下一条消息时才会附带这份摘要」。源端显示「已交接 · 打开新对话」，目标显示「接手自 · 查看原对话」。未发送草稿保留在原处，可复制，不静默转移或丢弃。
@@ -58,7 +60,7 @@
 
 | 任务 | 新建 | 修改或复用 |
 | --- | --- | --- |
-| H1 预览与接收方 | `packages/contracts/handoff.d.ts`，`apps/desktop/src/handoff/{preview,recipient,preview.test}.ts` | `packages/contracts/index.d.ts`，`apps/desktop/src/{host,codex/resources,codex/gateway}.ts`，`packages/assistant-core/src/modules/context/internal/tokens.ts`，`packages/assistant-core/src/composition/runtime.ts` |
+| H1 预览与接收方 | `packages/contracts/handoff.d.ts`，`apps/desktop/src/handoff/{preview,recipient,preview.test}.ts` | `packages/contracts/index.d.ts`，`apps/desktop/src/{host,codex/resources}.ts`，`packages/assistant-core/src/modules/context/internal/tokens.ts`，`packages/assistant-core/src/composition/runtime.ts` |
 | H2 事务和恢复 | `apps/desktop/src/handoff/{store,coordinator,coordinator.test}.ts` | `apps/desktop/src/{host,host.test,codex/host}.ts`，`packages/assistant-core/src/composition/workspace.ts` 作为命令核对清单 |
 | H3 Aria 直连目标 | `apps/desktop/src/handoff/{direct,direct.test}.ts` | `packages/assistant-core/src/{composition/runtime,modules/agent/internal/agent,modules/context/contract/index,modules/context/internal/assemble,modules/context/internal/context-manager.test}.ts`，`apps/desktop/src/{host,handoff/recipient,codex/host}.ts` |
 | H4 交接界面 | `apps/web/src/handoff/{HandoffDialog.tsx,HandoffBanner.tsx,useHandoff.ts,handoff.css}`，`e2e/handoff.spec.ts` | `apps/web/src/{ModelPicker.tsx,model-options.ts,model-preferences.ts,api.ts,CodexAgent.tsx,chat/Chat.tsx,chat/ChatComposer.tsx,chat/ChatSidebar.tsx,chat/source.ts}` |
@@ -101,7 +103,7 @@ expect(budget(8192, 2048)).toBe(1536)
 
 - [x] 运行 `pnpm --filter @aria/desktop exec vitest run src/handoff/preview.test.ts`，确认缺少预览实现时失败。
 - [x] 将 Codex 主线程记录转换为允许的请求和回答片段。宿主判断状态和权限，不能仅凭前端 `available` 或条目中的成功字样决定是否允许交出。
-- [x] 实现 `resolveRecipient(assistant: string, choice: ModelChoice)`。先按实际引擎分派。普通直连只核实本机草稿绑定或模型路由、默认模型和 effort，禁止调用 `agent/models`。Codex 目标留到 H5 核实 CLI profile、网关和实际模型。返回安全显示名、实际模型、可验证的接收方标识和预算。直接地址及网关显示脱敏地址，原生 Codex 仅有 provider 名时须从有效配置核实接收方，禁止猜地址。无法确认的选项说明原因并禁用，禁止退回默认。预览不发起模型请求。
+- [x] 实现 `resolveRecipient(assistant: string, choice: ModelChoice)`。先按实际引擎分派。普通直连只核实本机草稿绑定或模型路由、默认模型和 effort，禁止调用 `agent/models`。Codex 目标留到 H5 核实 CLI profile 和实际模型。返回安全显示名、实际模型、可验证的接收方标识和预算。直接地址及网关显示脱敏地址，原生 Codex 仅有 provider 名时须从有效配置核实接收方，禁止猜地址。无法确认的选项说明原因并禁用，禁止退回默认。预览不发起模型请求。
 - [x] 实现 `preview(assistant: string, proposal: Proposal): Promise<Preview>`。Codex 取主线程 `entries`。直连来源由 H5 实现。用来源 ID 去重，目标与约束取首条及最近用户修订，进度取安全终态，决策、待确认问题和文件仅收录有明确依据的片段，最近原话按时间排列。无依据留空，禁止把计划当成果。原始 notice 仅允许已知安全类型。涉及工具、受限内容、记忆或来源不明的轮次跳过对应回答与派生摘录。拒绝含凭据的片段，排除绝对路径、隐藏推理、命令、差异、附件与审批原文。摘要为空时禁止交接。
 - [x] 用现有 `conservativeCounter` 经 core 导出估算完整带边界的文本。已知窗口按下式限制，未知窗口建议先限制为 1,024 估算 token 并标明估算。优先删除最旧原话和次要细节，保留目标与最近约束，Unicode 按码点裁剪。给用户显示最终文本，发送时禁止再次静默裁剪。
 
@@ -243,7 +245,7 @@ const draft = (s: Saved) =>
 ```
 
 - [x] 接入 `host.ts` 的 `agent/send` 分支。即使没有 `personal` 也要构造交接扩展。若记忆已选，组合两个解析结果，保留 `refs` 和 `reference`，首轮暂停自动提取并在界面说明，避免模型将旧资料写成新偏好。直连首轮同样暂停，下一轮恢复用户原设置。
-- [x] 首次显式发送时才创建原生线程，复核 profile、模型、目标身份、权限和网关来源。沿用 `session.ts` 的 `additionalContext`，保留 `aria_reference` 与技能的独立键。不要把正文塞进 `aria_mode`、消息历史、自动记忆 hook 或日志。
+- [x] 首次显式发送时才创建原生线程，复核 profile、模型、目标身份、权限和原生提供方。沿用 `session.ts` 的 `additionalContext`，保留 `aria_reference` 与技能的独立键。不要把正文塞进 `aria_mode`、消息历史、自动记忆 hook 或日志。
 
 ```ts
 const extra = contribution?.handoff
@@ -252,7 +254,7 @@ const extra = contribution?.handoff
 ```
 
 - [x] 在 `turn/start.additionalContext` 展开 `extra`。以交接 ID 加 `messageId` 原子绑定首发，记录 `ready → bound → sent`。重复请求沿用现有消息去重。明确尚未派发的失败可恢复，回执未知时按线程和消息 ID 核对，无法判定则提示用户检查，禁止重放。未首发时换接收方须重新预览或明确丢弃摘要，禁止隐式换绑。
-- [x] 按 C2 验证新目标可用后，开启直连 → Codex、Codex → Codex 两条路径。覆盖本机与独立 profile 互换、更换已绑定网关以及从网关切回原生。确保新的线程、项目目录和设备权限独立，网关 ID 变化中止发送。重跑 H4 的界面用例，增加 CLI 缺失、较早、未知、协议不兼容和配置失效时的入口断言。
+- [x] 按 C2 验证新目标可用后，开启直连 → Codex、Codex → Codex 两条路径。覆盖本机与独立 profile 互换以及从旧网关切回原生。确保新的线程、项目目录和设备权限独立，接收方变化中止发送。重跑 H4 的界面用例，增加 CLI 缺失、较早、未知、协议不兼容和配置失效时的入口断言。
 - [x] 重跑 H5 命令。用 `pnpm test:desktop:agent` 的真实 CLI 与模拟上游核对传输边界、重启、独立 profile、已选记忆和授权页访问次数为零。建议提交 `feat(handoff): resume a transfer in a durable Codex chat`。
 
 ## H6 · 双向链路、删除与发布验收
@@ -291,7 +293,7 @@ const state = s.code === 'RESULT_UNKNOWN' ? 'unknown' : states[s.status]
 ## H7 补充 · 首发前更换接收方与 API 推理强度（2026-12-22）
 
 - [x] 双击同一模型行即确认切换。已有聊天记录的 API 对话保留历史与目录授权，单击仍可选交接。首发前双击新接收方时，宿主继续预览和校验原摘要，只提交一次，无需再次停留在预览页。需要生成一份新摘要时仍需用户确认。
-- [x] 在接手的新对话中重新打开模型选择器。直连支持普通 API 的同提供方模型和跨提供方改选，Codex 支持本机、独立配置及网关。跨引擎需要不同类型的会话与工作目录，仍从来源发起新的交接。
+- [x] 在接手的新对话中重新打开模型选择器。直连支持普通 API 的同提供方模型和跨提供方改选，Codex 支持本机和独立配置。旧网关待首发时可改选普通直连，保留已确认的摘要。
 - [x] 预览和确认使用 `retarget` 指定交接 ID，`from` 指向尚未首发的目标。仅复用已确认的摘要，不重新提取来源内容。复核实际接收方、上下文预算、目标记录版本和授权状态。保留原始确认请求用于重试，在同一事务更新接收方和会话配置。首条消息绑定后即禁止更换接收方，回执未知时继续阻止重放。
 - [x] 保留原对话只读、目标链接和目标文字草稿。取消预览或确认校验失败均不更换模型。原有普通模型切换接口继续拒绝绕过预览。直连已授权目录时先移除授权再换接收方。
 - [x] 直连按协议展示可选档位，确认后持久保存到首条普通消息绑定。Chat Completions 用 `reasoning_effort`，Responses 用 `reasoning.effort`，Anthropic Messages 用 `output_config.effort`。默认档位沿用模型配置，不修改提供方偏好。首发后遵循原有窗口临时设置规则。

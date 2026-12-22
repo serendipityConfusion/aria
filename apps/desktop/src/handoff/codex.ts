@@ -5,10 +5,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { fingerprint } from '@aria/assistant-core/platform/hash'
 import type { CodexProfile, CodexSettings, ModelChoice } from '@aria/contracts'
-import { codexGatewayEfforts } from '@aria/contracts/reasoning'
 import { codexPath } from '../codex/protocol.js'
 import { CodexRpc, type NativeCodex } from '../codex/rpc.js'
-import type { Gateways } from '../codex/gateway.js'
 import { modelChoices } from '../codex/resources.js'
 import { budget } from './preview.js'
 import type { Saved } from '../codex/session.js'
@@ -57,12 +55,12 @@ async function requireContext(native: NativeCodex) {
 
 export function codexProfile(choice: ModelChoice): CodexProfile | undefined {
   const [type, profile] = choice.providerId.split(':')
-  if (type !== 'codex' && type !== 'gateway') return
+  if (type === 'gateway') throw Error('HANDOFF_RECIPIENT')
+  if (type !== 'codex') return
   if (
     (profile !== 'local' && profile !== 'aria') ||
-    (type === 'gateway'
-      ? !choice.binding || choice.providerId !== 'gateway:' + profile + ':' + choice.binding
-      : choice.binding !== undefined || choice.providerId !== 'codex:' + profile)
+    choice.binding !== undefined ||
+    choice.providerId !== 'codex:' + profile
   )
     throw Error('HANDOFF_RECIPIENT')
   return profile
@@ -81,34 +79,15 @@ async function identify(
   cwd: string,
   profile: CodexProfile,
   choice: ModelChoice,
-  gateways: Gateways,
 ): Promise<CodexRecipient> {
   const effort = choice.effort ?? ''
   const menu = await modelChoices(client, native, cwd)
   const selected = choice.model || menu.defaultModel
   const row = menu.models.find((m) => m.id === selected)
-  const gateway = choice.binding ? await gateways.handoff(choice.binding) : undefined
-  const levels = gateway ? codexGatewayEfforts(row?.efforts) : row?.efforts
-  if (
-    !selected ||
-    (gateway ? choice.model !== gateway.view.model : !row && selected !== menu.defaultModel) ||
-    (effort && !levels?.includes(effort))
-  )
+  if (!selected || (!row && selected !== menu.defaultModel) || (effort && !row?.efforts.includes(effort)))
     throw Error('HANDOFF_RECIPIENT')
-  const settings: CodexSettings = { model: selected, effort, disabled: [], ...(gateway && { gateway: gateway.view }) }
+  const settings: CodexSettings = { model: selected, effort, disabled: [] }
   const label = profile === 'aria' ? '独立 Codex' : '本机 Codex'
-  if (gateway) {
-    const { view, context, output } = gateway
-    return {
-      profile,
-      settings,
-      model: selected,
-      provider: 'aria_' + view.id.slice(0, 24),
-      limit: budget(context, output),
-      recipient: address(view.baseUrl) + ' · ' + label + ' 网关',
-      stamp: fingerprint([profile, settings, context, output]),
-    }
-  }
   const { config } = await client.call('config/read', { cwd, includeLayers: false })
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('HANDOFF_RECIPIENT')
   const provider = config.model_provider ?? 'openai'
@@ -157,8 +136,9 @@ export async function resolveCodex(
   cwd: string,
   profile: CodexProfile,
   choice: ModelChoice,
-  gateways: Gateways,
 ) {
+  if (codexProfile(choice) !== profile) throw Error('HANDOFF_RECIPIENT')
+
   if (!native) throw Error('CODEX_MISSING')
   await requireContext(native)
   const client: CodexRpc = new CodexRpc(
@@ -173,7 +153,7 @@ export async function resolveCodex(
   const timer = setTimeout(() => void client.close(), 8000)
   try {
     await client.initialize()
-    return await identify(client, native, cwd, profile, choice, gateways)
+    return await identify(client, native, cwd, profile, choice)
   } finally {
     clearTimeout(timer)
     await client.close()
@@ -220,9 +200,9 @@ export class CodexDelivery {
       throw Error('STALE_REVISION')
     return {
       label: personal?.label,
-      verify: async (client, native, gateways, provider, model) => {
+      verify: async (client, native, provider, model) => {
         if (provider !== recipient.provider || model !== recipient.model) throw Error('HANDOFF_RECIPIENT')
-        const current = await identify(client, native, state.path, recipient.profile, currentChoice(row), gateways)
+        const current = await identify(client, native, state.path, recipient.profile, currentChoice(row))
         if (current.stamp !== row.recipient) throw Error('STALE_REVISION')
       },
       resolve: async () => {

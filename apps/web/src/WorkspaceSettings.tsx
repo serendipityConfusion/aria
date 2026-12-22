@@ -1,14 +1,19 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Laptop, Server, LogOut } from 'lucide-react'
 import { api, damagedWorkspace, remote, message } from './api'
 
-export function WorkspaceSettings({ failure }: { failure?: string }) {
+export function WorkspaceSettings({ failure, active = true }: { failure?: string; active?: boolean }) {
   const [origin, setOrigin] = useState(remote?.origin ?? '')
   const [username, setUsername] = useState(remote?.username ?? '')
   const [password, setPassword] = useState('')
   const [showLogin, setShowLogin] = useState(!remote && !failure)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Keep non-sensitive fields while the user checks a model in the adjacent tab.
+  useEffect(() => {
+    if (!active) setPassword('')
+  }, [active])
+  if (!active) return null
   async function change(logout: boolean) {
     if (busy) return
     setError('')

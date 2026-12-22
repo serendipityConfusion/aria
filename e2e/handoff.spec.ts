@@ -4,151 +4,163 @@ import { join } from 'node:path'
 import type { HandoffStatus, HandoffProposal } from '../packages/contracts/index.js'
 import { localHost } from './local-host.js'
 
-for (const loseReply of [false, true])
-  test(
-    '无 CLI 的历史可删减后交给直连，确认只建空会话并保留来源草稿 · ' + (loseReply ? '丢失响应后重试' : '双击'),
-    async ({ page }) => {
-      let lost = false
-      const host = await localHost(page, ({ url }, forward) => {
-        if (loseReply && !lost && url === 'handoff/start') {
-          lost = true
-          return forward().then(() => {
-            throw Error('LOCAL_CORE_UNAVAILABLE')
-          })
-        }
+for (const scenario of ['双击', '丢失响应后重试', '已停用网关'])
+  test('无 CLI 的历史可删减后交给直连，在当前对话保留历史与草稿 · ' + scenario, async ({ page }) => {
+    const loseReply = scenario === '丢失响应后重试'
+    const retired = scenario === '已停用网关'
+    let lost = false
+    const host = await localHost(page, ({ url }, forward) => {
+      if (loseReply && !lost && url === 'handoff/start') {
+        lost = true
+        return forward().then(() => {
+          throw Error('LOCAL_CORE_UNAVAILABLE')
+        })
+      }
+    })
+    const id = randomUUID()
+    try {
+      await host.request({
+        assistant: 'main',
+        method: 'POST',
+        url: 'drafts/import',
+        body: {
+          profile: {
+            name: '团队入口',
+            model: 'mock-chat',
+            format: 'openai',
+            baseUrl: 'http://127.0.0.1:5103/v1',
+            apiKey: 'never-copy-this',
+            contextWindow: 8192,
+            maxOutputTokens: 1024,
+          },
+        },
       })
-      const id = randomUUID()
-      try {
+      if (loseReply) {
         await host.request({
           assistant: 'main',
           method: 'POST',
-          url: 'drafts/import',
-          body: {
-            profile: {
-              name: '团队入口',
-              model: 'mock-chat',
-              format: 'openai',
-              baseUrl: 'http://127.0.0.1:5103/v1',
-              apiKey: 'never-copy-this',
-              contextWindow: 8192,
-              maxOutputTokens: 1024,
-            },
-          },
+          url: 'personal/automatic',
+          body: { enabled: true, version: null },
         })
-        if (loseReply) {
-          await host.request({
-            assistant: 'main',
-            method: 'POST',
-            url: 'personal/automatic',
-            body: { enabled: true, version: null },
-          })
-          await host.request({
-            assistant: 'main',
-            method: 'POST',
-            url: 'personal',
-            body: { action: 'save', entry: { kind: 'preference', text: '保留固定引用', pinned: true } },
-          })
-        }
-        await host.restart(async (dir, seed) => {
-          const platform = '../packages/assistant-core/dist/platform/'
-          const { createPgliteDriver } = await import(platform + 'pglite.js')
-          const { protect } = await import(platform + 'sealed.js')
-          const db = await createPgliteDriver(join(dir, 'postgres'))
-          const history = {
-            id,
-            title: '已保存的工作',
-            path: dir,
-            identity: 'test',
-            model: 'mock',
-            threadId: 'native',
-            lastMessageId: randomUUID(),
-            revision: 2,
-            status: loseReply ? 'failed' : 'completed',
-            updated: 42,
-            waiting: false,
-            truncated: false,
-            entries: [
-              { id: '1', kind: 'user', text: '整理本周计划', title: '', turnId: 't' },
-              { id: '2', kind: 'answer', text: '草稿已就绪', title: 'Codex', turnId: 't', status: 'completed' },
-              { id: '3', kind: 'user', text: '只写中文', title: '', turnId: 'v' },
-            ],
-          }
-          const key = createHmac('sha256', seed).update('codex-sessions').digest()
-          const seal = (suffix: string) => JSON.stringify(protect(key, 'main:' + id + suffix, JSON.stringify(history)))
-          await db.base.query("insert into desktop_codex values($1,'main',$2,$3)", [id, seal(':meta'), seal('')])
-          await db.close()
+        await host.request({
+          assistant: 'main',
+          method: 'POST',
+          url: 'personal',
+          body: { action: 'save', entry: { kind: 'preference', text: '保留固定引用', pinned: true } },
         })
-        await page.setViewportSize({ width: 360, height: 620 })
-        await page.goto('http://localhost/?agent=' + id)
-        const field = page.locator('.composer textarea')
-        await expect(page.getByText('整理本周计划', { exact: true })).toBeVisible()
-        await field.fill('留在原会话')
-        await field.press('Enter')
-        const open = async () => {
-          await page.getByRole('button', { name: '选择会话模型' }).click()
-          await page.locator('[data-model="mock-chat"]').click()
-          await page.getByRole('button', { name: '交接对话', exact: true }).click()
-        }
-        await open()
-        const dialog = page.getByRole('dialog', { name: '交接预览' })
-        await expect(dialog).toContainText('现在不会发送')
-        await page.keyboard.press('Escape')
-        await expect(dialog).toHaveCount(0)
-        await open()
-        await expect(dialog).toContainText('草稿已就绪')
-        await dialog.getByRole('checkbox', { name: '近期原话' }).uncheck()
-        await expect(dialog).not.toContainText('草稿已就绪')
-        await expect(dialog).toContainText('只写中文')
-        expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
-        const confirm = dialog.getByRole('button', { name: '确认交接并打开新对话' })
-        await expect(confirm).toBeInViewport()
-        if (loseReply) {
-          await confirm.click()
-          await expect(dialog.getByRole('alert')).toBeVisible()
-          await confirm.click()
-        } else await confirm.dblclick()
-        const back = page.getByRole('button', { name: '查看原对话' })
-        await expect(back).toBeVisible()
-        await expect(field).toHaveValue('')
-        await expect(page.getByText(/首轮暂停自动记忆/)).toBeVisible()
-        if (loseReply) {
-          await page.getByRole('button', { name: '本次不记', exact: true }).click()
-          const details = page.getByRole('dialog', { name: '本次个人记忆' })
-          await expect(details).toContainText('保留固定引用')
-          const allow = details.getByRole('checkbox', { name: '允许从本条消息自动记忆' })
-          await expect(allow).not.toBeChecked()
-          await expect(allow).toBeDisabled()
-          await details.getByRole('button', { name: '本次移除' }).click()
-          await expect(details).toHaveCount(0)
-          await expect(page.getByRole('button', { name: '本次不记', exact: true })).toBeVisible()
-        }
-        await back.click()
-        await expect(field).toHaveValue('留在原会话')
-        await expect(page.getByRole('button', { name: '发送给 Codex' })).toBeDisabled()
-        await page.getByRole('button', { name: '打开新对话' }).click()
-        await expect(back).toBeVisible()
-        await page.reload()
-        await expect(back).toBeVisible()
-        const paths = host.calls.map((c) => c.url)
-        const starts = host.calls.filter((c) => c.url === 'handoff/start')
-        expect(starts).toHaveLength(loseReply ? 2 : 1)
-        if (loseReply) expect(starts[1]?.body).toEqual(starts[0]?.body)
-        expect(await host.request({ url: 'conversations', assistant: 'main', method: 'GET' })).toHaveLength(1)
-        expect(
-          paths.filter(
-            (p) =>
-              ['agent/create', 'agent/send', 'agent/models', 'agent/defaults', 'agent/login'].includes(p) ||
-              /\/messages$/.test(p),
-          ),
-        ).toEqual([])
-        expect(JSON.stringify(host.calls.filter((c) => c.url.startsWith('handoff/')))).not.toContain('never-copy-this')
-      } finally {
-        await host.close()
       }
-    },
-  )
+      await host.restart(async (dir, seed) => {
+        const platform = '../packages/assistant-core/dist/platform/'
+        const { createPgliteDriver } = await import(platform + 'pglite.js')
+        const { protect } = await import(platform + 'sealed.js')
+        const db = await createPgliteDriver(join(dir, 'postgres'))
+        const history = {
+          id,
+          title: '已保存的工作',
+          path: dir,
+          identity: 'test',
+          model: 'mock',
+          threadId: 'native',
+          ...(retired && {
+            settings: {
+              gateway: {
+                id: 'retired',
+                name: '历史服务',
+                baseUrl: 'https://old.invalid/v1',
+                model: 'mock-chat',
+                format: 'openai-responses',
+              },
+              model: 'mock-chat',
+              disabled: [],
+            },
+          }),
+          lastMessageId: randomUUID(),
+          revision: 2,
+          status: loseReply ? 'failed' : 'completed',
+          updated: 42,
+          waiting: false,
+          truncated: false,
+          entries: [
+            { id: '1', kind: 'user', text: '整理本周计划', title: '', turnId: 't' },
+            { id: '2', kind: 'answer', text: '草稿已就绪', title: 'Codex', turnId: 't', status: 'completed' },
+            { id: '3', kind: 'user', text: '只写中文', title: '', turnId: 'v' },
+          ],
+        }
+        const key = createHmac('sha256', seed).update('codex-sessions').digest()
+        const seal = (suffix: string) => JSON.stringify(protect(key, 'main:' + id + suffix, JSON.stringify(history)))
+        await db.base.query("insert into desktop_codex values($1,'main',$2,$3)", [id, seal(':meta'), seal('')])
+        await db.close()
+      })
+      await page.setViewportSize({ width: 360, height: 620 })
+      await page.goto('http://localhost/?agent=' + id)
+      const field = page.locator('.composer textarea')
+      await expect(page.getByText('整理本周计划', { exact: true })).toBeVisible()
+      if (retired) await expect(page.getByText(/原网关已停用/).first()).toBeVisible()
+      await field.fill('留在原会话')
+      await field.press('Enter')
+      const open = async () => {
+        await page.getByRole('button', { name: '选择会话模型' }).click()
+        await page.locator('[data-model="mock-chat"]').click()
+        await page.getByRole('button', { name: '交接对话', exact: true }).click()
+      }
+      await open()
+      const dialog = page.getByRole('dialog', { name: '交接预览' })
+      await expect(dialog).toContainText('现在不会发送')
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await open()
+      await dialog.locator('summary').click()
+      await expect(dialog).toContainText('草稿已就绪')
+      await dialog.getByRole('checkbox', { name: '近期原话' }).uncheck()
+      await expect(dialog).not.toContainText('草稿已就绪')
+      await expect(dialog).toContainText('只写中文')
+      expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true)
+      const confirm = dialog.getByRole('button', { name: '确认交接' })
+      await expect(confirm).toBeInViewport()
+      if (loseReply) {
+        await confirm.click()
+        await expect(dialog.getByRole('alert')).toBeVisible()
+        await confirm.click()
+      } else await confirm.dblclick()
+      await expect(page.locator('.handoff-marker')).toContainText('已交接')
+      await expect(field).toHaveValue('留在原会话')
+      await expect(page.getByText('草稿已就绪', { exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '查看原对话' })).toHaveCount(0)
+      if (loseReply) {
+        await page.getByRole('button', { name: '本次不记', exact: true }).click()
+        const details = page.getByRole('dialog', { name: '本次个人记忆' })
+        await expect(details).toContainText('保留固定引用')
+        const allow = details.getByRole('checkbox', { name: '允许从本条消息自动记忆' })
+        await expect(allow).not.toBeChecked()
+        await expect(allow).toBeDisabled()
+        await details.getByRole('button', { name: '本次移除' }).click()
+        await expect(details).toHaveCount(0)
+        await expect(page.getByRole('button', { name: '本次不记', exact: true })).toBeVisible()
+      }
+      await expect(field).toBeEditable()
+      await page.reload()
+      await expect(page.locator('.handoff-marker')).toHaveCount(1)
+      await expect(page.locator('article .user')).toHaveCount(2)
+      await expect(page.locator('.room .title')).toHaveText('已保存的工作')
+      const paths = host.calls.map((c) => c.url)
+      const starts = host.calls.filter((c) => c.url === 'handoff/start')
+      expect(starts).toHaveLength(loseReply ? 2 : 1)
+      if (loseReply) expect(starts[1]?.body).toEqual(starts[0]?.body)
+      expect(await host.request({ url: 'conversations', assistant: 'main', method: 'GET' })).toHaveLength(1)
+      expect(
+        paths.filter(
+          (p) =>
+            ['agent/create', 'agent/send', 'agent/models', 'agent/defaults', 'agent/login'].includes(p) ||
+            /\/messages$/.test(p),
+        ),
+      ).toEqual([])
+      expect(JSON.stringify(host.calls.filter((c) => c.url.startsWith('handoff/')))).not.toContain('never-copy-this')
+    } finally {
+      await host.close()
+    }
+  })
 
-test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态，首轮仅附带已选记忆', async ({ page }) => {
+test('直连 → 本机 Codex → 独立 Codex 同一时间线保留草稿和交接状态，首轮仅附带已选记忆', async ({ page }) => {
   const direct = randomUUID()
   const first = randomUUID()
   const second = randomUUID()
@@ -187,6 +199,20 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
         handoffs: history(direct),
       }
     if (url === 'conversations/' + direct + '/requests') return []
+    if (url === 'conversations/' + direct + '/audit')
+      return [
+        {
+          event: 'tool.denied',
+          code: 'PERMISSION_DENIED',
+          callId: 'before-handoff',
+          toolId: 'files.list',
+          time: new Date().toISOString(),
+          attempt: 0,
+          version: '1',
+          policyRevision: 1,
+          taskId: 'earlier',
+        },
+      ]
     if (url === 'conversations/' + direct + '/poll')
       return new Promise((resolve) => setTimeout(() => resolve({ page: [], notices: [], mark: '1' }), 250))
     if (url === 'agent/list')
@@ -221,6 +247,7 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
         handoffId: randomUUID(),
         status: 'departed',
         strategy: 'summary',
+        ...((body as HandoffProposal).inline && { inline: true }),
         from: (body as HandoffProposal).from,
         to: { engine: 'codex', conversationId: links.length ? second : first },
         contextChars: 4,
@@ -255,25 +282,23 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
     await page.goto('http://localhost/?chat=' + direct)
     const field = page.locator('.composer textarea')
     const picker = page.getByRole('button', { name: '选择会话模型' })
-    const back = page.getByRole('button', { name: '查看原对话' })
-    const forward = page.getByRole('button', { name: '打开新对话' })
     const transfer = async (profile: string) => {
       await picker.click()
       await page.locator('[data-provider="codex:' + profile + '"] [data-model="mock"]').click()
       await page.getByRole('button', { name: '交接对话', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: '交接预览' })
       if (profile === 'local') await expect(dialog).toContainText('步数上限')
-      await dialog.getByRole('button', { name: '确认交接并打开新对话' }).click()
+      await dialog.getByRole('button', { name: '确认交接' }).click()
       await expect(dialog).toHaveCount(0)
-      await expect(back).toBeVisible()
+      await expect(page.locator('.handoff-marker')).toHaveCount(links.length)
     }
     await expect(picker).toBeEnabled()
     await field.fill('直连草稿')
     await transfer('local')
-    await expect(page).toHaveURL(new RegExp(first))
-    await expect(field).toHaveValue('')
+    await expect(page).toHaveURL(new RegExp(direct))
+    await expect(field).toHaveValue('直连草稿')
     await expect(picker).toBeEnabled()
-    await expect(page.getByText(/首轮暂停自动记忆/)).toBeVisible()
+    await expect(page.locator('.handoff-marker')).toContainText('下条消息')
     expect(host.calls.filter((c) => ['agent/create', 'agent/send', 'agent/login'].includes(c.url))).toEqual([])
     await expect(page.getByRole('button', { name: '本次不记', exact: true })).toBeVisible()
     await field.fill('再检查')
@@ -282,7 +307,7 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
     await page.locator('[data-provider="codex:local"] [data-model="mock"]').dblclick({ delay: 50 })
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(picker).toContainText('low')
-    await expect(page).toHaveURL(new RegExp(first))
+    await expect(page).toHaveURL(new RegExp(direct))
     await expect(field).toHaveValue('再检查')
     await page.getByRole('button', { name: '发送给 Codex' }).click()
     await expect(picker).toBeEnabled()
@@ -292,18 +317,13 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
     expect(JSON.stringify(sentBody)).not.toContain('仅供参考')
     await field.fill('本机草稿')
     await transfer('aria')
-    await expect(page).toHaveURL(new RegExp(second))
-    await back.click()
-    await expect(page).toHaveURL(new RegExp(first))
-    await expect(field).toHaveValue('本机草稿')
-    await expect(page.getByRole('button', { name: '发送给 Codex' })).toBeDisabled()
-    await expect(forward).toBeVisible()
-    await back.click()
     await expect(page).toHaveURL(new RegExp(direct))
-    await expect(field).toHaveValue('直连草稿')
-    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
-    await forward.click()
-    await expect(page).toHaveURL(new RegExp(first))
+    await expect(field).toHaveValue('本机草稿')
+    await expect(field).toBeEditable()
+    await expect(page.locator('article .user')).toHaveCount(2)
+    await expect(page.locator('nav .conversation-row')).toHaveCount(1)
+    await expect(page.locator('article')).toContainText('整理周报')
+    await expect(page.locator('article')).toContainText('再检查')
     expect(host.calls.filter((c) => c.url === 'handoff/start').map((c) => c.body)).toMatchObject([
       { from: { engine: 'direct', conversationId: direct }, to: { providerId: 'codex:local' } },
       {
@@ -313,23 +333,18 @@ test('直连 → 本机 Codex → 独立 Codex 各自保留草稿和交接状态
       },
       { from: { engine: 'codex', conversationId: first }, to: { providerId: 'codex:aria' } },
     ])
-    // Another window removes C while B's banner is still visible.
-    await expect(forward).toBeVisible()
-    delete links[1]!.to
-    delete links[1]!.awaitingMessage
-    links[1]!.targetRemoved = true
-    links[1]!.updatedAt++
-    await forward.click()
-    await expect(forward).toHaveCount(0)
-    await expect(page).toHaveURL(new RegExp(first))
-    await expect(picker).toBeEnabled()
-    await expect(page.getByRole('button', { name: '发送给 Codex' })).toBeDisabled()
+    await page.reload()
+    await expect(page.locator('.handoff-marker')).toHaveCount(2)
+    await expect(page.locator('article .user')).toHaveCount(2)
+    await page.getByRole('tab', { name: '调用链路' }).click()
+    await page.getByRole('button', { name: '仅异常' }).click()
+    await expect(page.locator('.trace-row')).toHaveText([/未派发/])
   } finally {
     await host.close()
   }
 })
 
-test('网关换绑与切回原生均需交接，能力不兼容或首发回执未知时禁止重放', async ({ page }) => {
+test('停用网关只允许交给原生或直连，能力不兼容或首发回执未知时禁止重放', async ({ page }) => {
   const id = randomUUID()
   const target = randomUUID()
   const gateway = (id: string) => ({
@@ -357,7 +372,7 @@ test('网关换绑与切回原生均需交接，能力不兼容或首发回执�
     profile: 'local',
     entries: [{ id: '1', kind: 'user', title: '', text: '整理周报' }],
     model: 'mock',
-    settings: { gateway: gateway(key === id ? 'old' : 'new'), model: 'mock', effort: 'high', disabled: [] },
+    settings: { ...(key === id && { gateway: gateway('old') }), model: 'mock', effort: 'high', disabled: [] },
     handoffs: link ? [link] : [],
   })
   const host = await localHost(page, ({ url, body }) => {
@@ -380,7 +395,7 @@ test('网关换绑与切回原生均需交接，能力不兼容或首发回执�
       if (!capable) throw Error('HANDOFF_CAPABILITY')
       return {
         revision: randomUUID(),
-        recipient: 'https://example.org · 本机 Codex 网关',
+        recipient: '本机 Codex · mock',
         model: 'mock',
         text: '资料',
         sections: [{ id: 'first', label: '最初请求' }],
@@ -409,25 +424,25 @@ test('网关换绑与切回原生均需交接，能力不兼容或首发回执�
     await page.goto('http://localhost/?agent=' + id)
     const picker = page.getByRole('button', { name: '选择会话模型' })
     const dialog = page.getByRole('dialog', { name: '交接预览' })
-    const confirm = dialog.getByRole('button', { name: '确认交接并打开新对话' })
+    const confirm = dialog.getByRole('button', { name: '确认交接' })
     const select = async (provider: string) => {
       await picker.click()
       await page.locator('[data-provider="' + provider + '"] [data-model="mock"]').click()
       await page.getByRole('button', { name: '交接对话', exact: true }).click()
     }
-    // A binding locks the recipient, not the current gateway's effort.
+    await expect(page.getByText(/原网关已停用/).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: '发送给 Codex' })).toBeDisabled()
     await picker.click()
-    await expect(page.locator('.effort-grid input[value=high]')).toBeChecked()
-    await page.locator('.effort-grid input[value=low]').check()
-    await expect(page.getByRole('button', { name: '确认切换', exact: true })).toBeEnabled()
+    await expect(page.locator('[data-provider="codex:local"] [data-model="mock"]')).toBeVisible()
+    await expect(page.locator('[data-provider^="gateway:"]')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await select('codex:local')
     await expect(dialog.getByRole('alert')).toContainText('未受信任')
     await expect(confirm).toBeDisabled()
     await dialog.getByRole('button', { name: '返回' }).click()
     capable = true
-    await select('gateway:local:new')
-    await expect(dialog).toContainText('本机 Codex 网关')
+    await select('codex:local')
+    await expect(dialog).toContainText('本机 Codex · mock')
     await confirm.click()
     await expect(page).toHaveURL(new RegExp(target))
     await expect(page.getByText(/无法核实首条消息的发送结果/)).toBeVisible()
@@ -436,7 +451,7 @@ test('网关换绑与切回原生均需交接，能力不兼容或首发回执�
     await expect(page.locator('.composer textarea')).toHaveAttribute('readonly', '')
     expect(host.calls.filter((c) => c.url === 'handoff/preview').map((c) => c.body)).toMatchObject([
       { to: { providerId: 'codex:local', model: 'mock' } },
-      { to: { providerId: 'gateway:local:new', model: 'mock', binding: 'new' } },
+      { to: { providerId: 'codex:local', model: 'mock' } },
     ])
     expect(
       host.calls.filter((c) => ['agent/create', 'agent/send', 'agent/login', 'agent/configure'].includes(c.url)),
@@ -445,6 +460,18 @@ test('网关换绑与切回原生均需交接，能力不兼容或首发回执�
     await host.close()
   }
 })
+
+async function activeDirectUrl(host: Awaited<ReturnType<typeof localHost>>) {
+  const conversations = (await host.request({ assistant: 'main', method: 'GET', url: 'conversations' })) as {
+    conversationId: string
+    handoffs?: HandoffStatus[]
+  }[]
+  const target = conversations.find((c) =>
+    c.handoffs?.some((h) => h.to?.conversationId === c.conversationId && h.awaitingMessage),
+  )
+  expect(target).toBeDefined()
+  return 'conversations/' + target!.conversationId
+}
 
 async function directProviders(page: Page, host: Awaited<ReturnType<typeof localHost>>) {
   const requests: { path: string; text: string }[] = []
@@ -460,7 +487,9 @@ async function directProviders(page: Page, host: Awaited<ReturnType<typeof local
     await expect(field).toBeEditable()
     await field.fill(text)
     await expect(field).toHaveValue(text)
+    const answers = await page.locator('.answer').count()
     await button('发送').click({ timeout: 5000 })
+    await expect(page.locator('.answer')).toHaveCount(answers + 1, { timeout: 12000 })
     await expect(page.locator('.answer').last()).toContainText('回复完成', { timeout: 12000 })
     await expect(button('选择会话模型')).toBeEnabled()
   }
@@ -575,26 +604,27 @@ directTest('直连跨提供方默认交接，同一提供方可换模型，明�
   await page.keyboard.press('Escape')
   await open('乙')
   await button('交接对话').click()
-  const dialog = page.getByRole('dialog', { name: '交接预览' })
+  const dialog = page.locator('.dock').getByRole('dialog', { name: '交接预览' })
   await expect(dialog).toContainText('整理旅行计划')
+  await expect(dialog.locator('pre')).toBeHidden()
   await expect(dialog).toContainText('来源 · Aria 直连 · 甲')
   await expect(dialog).toContainText('接收方 · sample · https://mock.example.test/… · 乙')
   await expect(dialog).not.toContainText('旧会话的草稿')
-  await button('确认交接并打开新对话').click()
-  await expect(button('查看原对话')).toBeVisible()
+  await button('确认交接').click()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
   const target = page.url()
-  expect(target).not.toBe(source)
-  await expect(field).toHaveValue('')
-  await button('查看原对话').click()
-  await expect(page).toHaveURL(source)
+  expect(target).toBe(source)
   await expect(field).toHaveValue('旧会话的草稿')
-  await expect(field).toHaveAttribute('readonly', '')
-  await button('打开新对话').click()
-  await expect(page).toHaveURL(target)
+  await expect(field).toBeEditable()
+  await expect(page.locator('article .user')).toHaveCount(1)
+  await expect(page.locator('article .answer')).toHaveCount(1)
+  await expect(button('查看原对话')).toHaveCount(0)
+  await expect(button('打开新对话')).toHaveCount(0)
+  await expect(page.locator('.room .title')).toHaveText('整理旅行计划')
   await page.goto('about:blank')
   await host.restart()
   await page.goto(target)
-  await expect(button('查看原对话')).toBeVisible()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
   expect(requests).toHaveLength(before)
   expect(host.calls.filter((c) => c.url.endsWith('/model'))).toHaveLength(0)
   await expect(button('选择会话模型')).toBeEnabled()
@@ -651,7 +681,7 @@ directTest('直连跨提供方校验实际绑定，确认前或首发前接收�
   }
   await open('乙')
   await button('交接对话').click()
-  const confirm = button('确认交接并打开新对话')
+  const confirm = button('确认交接')
   await expect(confirm).toBeEnabled()
   await edit(b.version, changed)
   await confirm.click()
@@ -662,8 +692,8 @@ directTest('直连跨提供方校验实际绑定，确认前或首发前接收�
   await button('重新预览').click()
   await expect(confirm).toBeEnabled()
   await confirm.click()
-  await expect(button('查看原对话')).toBeVisible()
-  const url = 'conversations/' + new URL(page.url()).searchParams.get('chat')
+  await expect(page.locator('.handoff-marker')).toBeVisible()
+  const url = await activeDirectUrl(host)
   const read = () => host.request({ assistant: 'main', method: 'GET', url })
   const { conversationModel } = await read()
   await edit(b.version, changed)
@@ -693,12 +723,12 @@ directTest('直连跨提供方连续交接仅引用本段用户原话，链路�
   const start = async (name: string) => {
     await open(name)
     await button('交接对话').click()
-    await expect(button('确认交接并打开新对话')).toBeEnabled()
+    await expect(button('确认交接')).toBeEnabled()
   }
   const initial = requests.length
   await start('丙')
-  await button('确认交接并打开新对话').click()
-  await expect(button('查看原对话')).toBeVisible()
+  await button('确认交接').click()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
   await send('接着写')
   const middle = page.url()
   const before = requests.length
@@ -712,25 +742,21 @@ directTest('直连跨提供方连续交接仅引用本段用户原话，链路�
   await expect(summary).toContainText('接着写')
   await expect(summary).not.toContainText('整理旅行计划')
   await expect(summary).not.toContainText('回复完成')
-  await button('确认交接并打开新对话').click()
-  await expect(page).not.toHaveURL(middle)
-  const last = page.url()
-  await button('查看原对话').click()
+  await button('确认交接').click()
+  await expect(page.locator('.handoff-marker')).toHaveCount(2)
   await expect(page).toHaveURL(middle)
+  const last = page.url()
   await page.reload()
-  await expect(button('查看原对话')).toBeVisible()
-  await expect(button('打开新对话')).toBeVisible()
-  await expect(field).toHaveAttribute('readonly', '')
+  await expect(page.locator('.handoff-marker')).toHaveCount(2)
+  await expect(page.locator('article .user')).toHaveCount(2)
+  await expect(field).toBeEditable()
   await page.getByRole('tab', { name: '调用链路' }).click()
   const panel = page.getByRole('tabpanel', { name: '调用链路' })
   await panel.getByRole('button', { name: '交接', exact: true }).click()
-  const rows = panel.locator('.trace-row')
-  await expect(rows).toHaveCount(2)
-  await expect(rows.filter({ hasText: '来自 Aria 直连' })).toHaveCount(1)
-  await rows.filter({ hasText: '转交给 Aria 直连' }).click()
-  await panel.getByRole('button', { name: '打开新对话' }).click()
+  await expect(panel.locator('.trace-row')).toHaveCount(2)
+  await expect(panel.getByRole('button', { name: '打开新对话' })).toHaveCount(0)
+  await page.getByRole('tab', { name: '对话', exact: true }).click()
   await expect(page).toHaveURL(last)
-  await expect(page.getByRole('tab', { name: '对话', exact: true })).toHaveAttribute('aria-selected', 'true')
   expect(requests).toHaveLength(before)
   await send('补上日期')
   expect(requests.length).toBeGreaterThan(before)
@@ -751,8 +777,8 @@ directTest('API 交接时选定推理强度，重启后首发使用所选档位'
   await high.check()
   await button('交接对话').click()
   await expect(page.getByRole('dialog')).toContainText('推理强度 · high')
-  await button('确认交接并打开新对话').click()
-  await expect(button('查看原对话')).toBeVisible()
+  await button('确认交接').click()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
   const target = page.url()
   await page.goto('about:blank')
   await host.restart()
@@ -774,13 +800,14 @@ directTest('首发前换直连模型重新确认已选摘要，保留当前草�
   const dialog = page.getByRole('dialog', { name: '交接预览' })
   const summary = dialog.locator('pre')
   await expect(summary).toContainText('整理旅行计划')
+  await dialog.locator('summary').click()
   await dialog.getByRole('checkbox', { name: '近期原话' }).uncheck()
   await expect(summary).not.toContainText('回复完成')
   const text = await summary.textContent()
-  await button('确认交接并打开新对话').click()
-  await expect(button('查看原对话')).toBeVisible()
+  await button('确认交接').click()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
   const target = page.url()
-  const url = 'conversations/' + new URL(target).searchParams.get('chat')
+  const url = await activeDirectUrl(host)
   const { conversationModel } = await host.request({ assistant: 'main', method: 'GET', url })
   await field.fill('暂存的草稿')
   await expect(button('选择会话模型')).toBeEnabled()
@@ -821,9 +848,8 @@ directTest('首发前换直连模型重新确认已选摘要，保留当前草�
     expect(req.text).not.toContain('回复完成')
     expect(req.text).toContain('整理旅行计划')
   }
-  await button('查看原对话').click()
-  await expect(button('打开新对话')).toBeVisible()
-  await expect(field).toHaveAttribute('readonly', '')
+  await expect(page.locator('article .user')).toHaveCount(2)
+  await expect(field).toBeEditable()
 })
 
 directTest(
@@ -840,7 +866,7 @@ directTest(
     await button('改为交接').click()
     await expect(level('low')).toBeChecked()
     await button('交接对话').click()
-    await button('确认交接并打开新对话').click()
+    await button('确认交接').click()
     await expect(button('选择会话模型')).toContainText('low')
     const url = page.url()
     const change = async (effort: string) => {
@@ -912,10 +938,11 @@ directTest('交接后双击模型直接改选，只提交一次，保留草稿�
   await open('乙')
   await button('交接对话').click()
   const preview = page.getByRole('dialog', { name: '交接预览' })
+  await preview.locator('summary').click()
   await preview.getByRole('checkbox', { name: '近期原话' }).uncheck()
   await expect(preview.locator('pre')).not.toContainText('回复完成')
-  await button('确认交接并打开新对话').click()
-  await expect(button('查看原对话')).toBeVisible()
+  await button('确认交接').click()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
   const target = page.url()
   await field.fill('尚未发送的内容')
   await button('选择会话模型').click()
@@ -977,7 +1004,7 @@ directTest('空白对话双击列表末尾的模型不会因说明区域变化�
 })
 
 for (const draft of ['', '已有新草稿']) {
-  test('首轮失败双击同名本机模型，保留目录且等待手动发送 · ' + (draft || '回填原文'), async ({ page }) => {
+  test('旧网关首轮失败双击同名本机模型，等待手动发送 · ' + (draft || '回填原文'), async ({ page }) => {
     const id = randomUUID()
     const gateway = {
       id: 'old',
@@ -987,31 +1014,38 @@ for (const draft of ['', '已有新草稿']) {
       model: 'mock',
       effort: 'high',
     }
+    let bound = !!draft
     let changed = false
+    let retried = false
     const view = () => ({
       id,
       title: '整理报告',
       path: '/tmp/mock',
       scratch: true,
       updated: 1,
-      status: 'failed',
+      status: retried ? 'completed' : 'failed',
       waiting: false,
       approvals: [],
-      canResume: !changed,
+      canResume: false,
+      canEditRetry: changed && !retried,
+      ...(bound && {
+        fileScope: {
+          version: 1,
+          state: 'selected',
+          directories: [{ rootId: 'a', alias: '周报', identity: 'b', path: '' }],
+        },
+      }),
       canRecover: true,
       runId: 'first',
-      revision: changed ? 2 : 1,
+      revision: (retried ? 3 : changed ? 2 : 1) + (draft && !bound ? 1 : 0),
       profile: 'local',
       model: 'mock',
-      fileScope: {
-        version: 1,
-        state: 'selected',
-        directories: [{ rootId: 'a', alias: '周报', identity: 'b', path: '' }],
-      },
-      entries: [
-        { id: 'first', kind: 'user', title: '', text: '整理报告', turnId: 't' },
-        { id: 'error', kind: 'notice', title: '', text: '网关返回 HTTP 503' },
-      ],
+      entries: retried
+        ? [{ id: 'next', kind: 'user', title: '', text: '改写报告' }]
+        : [
+            { id: 'first', kind: 'user', title: '', text: '整理报告', turnId: 't' },
+            { id: 'error', kind: 'notice', title: '', text: '网关返回 HTTP 503' },
+          ],
       settings: changed
         ? { model: '', effort: '', disabled: [] }
         : { gateway, model: 'mock', effort: 'high', disabled: [] },
@@ -1028,6 +1062,14 @@ for (const draft of ['', '已有新草稿']) {
           gateways: [gateway],
         }
       if (url === 'agent/defaults') return { model: 'mock', effortPreset: 'high', effectiveEffort: 'high' }
+      if (url === 'agent/directory') {
+        bound = false
+        return view()
+      }
+      if (url === 'agent/send') {
+        retried = true
+        return view()
+      }
       if (url === 'agent/recover') {
         changed = true
         return view()
@@ -1041,23 +1083,136 @@ for (const draft of ['', '已有新草稿']) {
       await page.getByRole('button', { name: '选择会话模型' }).click()
       const row = page.locator('[data-provider="codex:local"] [data-model=""]')
       await row.click()
+      if (draft) {
+        await expect(page.locator('.picker-notices')).toContainText('解除目录授权')
+        await row.dblclick()
+        expect(host.calls.some((c) => c.url === 'agent/recover')).toBe(false)
+        await page.keyboard.press('Escape')
+        await page.getByRole('button', { name: '解除目录授权' }).click()
+        await expect(page.getByRole('button', { name: '解除目录授权' })).toHaveCount(0)
+        expect(host.calls.filter((c) => c.url === 'agent/directory').map((c) => c.body)).toMatchObject([
+          { id, change: { directory: null, confirm: true, version: 1 } },
+        ])
+        await page.getByRole('button', { name: '选择模型继续' }).click()
+        await row.click()
+      }
       await expect(page.getByRole('button', { name: '确认切换', exact: true })).toBeEnabled()
-      await expect(page.locator('.picker-notices')).toContainText('目录')
+      await expect(page.locator('.picker-notices')).toContainText('沿用本机 Codex 配置 · Codex · mock')
       await row.dblclick()
       await expect(page.getByRole('dialog', { name: '选择会话模型' })).toHaveCount(0)
-      await expect(field).toHaveValue(draft || '整理报告')
-      await expect(page.getByRole('button', { name: '发送给 Codex' })).toBeEnabled()
+      await expect(field).toHaveValue(draft)
       expect(host.calls.filter((c) => c.url === 'agent/recover').map((c) => c.body)).toMatchObject([
-        { id, revision: 1, profile: 'local', settings: { model: '' }, confirm: true },
+        { id, revision: draft ? 2 : 1, profile: 'local', settings: { model: '' }, confirm: true },
       ])
       expect(host.calls.filter((c) => c.url === 'agent/send' || c.url.startsWith('handoff/'))).toEqual([])
-      if (!draft) {
-        await field.fill('')
-        await page.getByRole('button', { name: '重新编辑上次消息' }).click()
-        await expect(field).toHaveValue('整理报告')
-      }
+      const edit = page.locator('.user textarea')
+      const editButton = page.getByRole('button', { name: '编辑并重试' })
+      if (draft) await editButton.click()
+      await expect(edit).toHaveValue('整理报告')
+      await edit.fill('取消编辑')
+      await edit.press('Escape')
+      await expect(field).toHaveValue(draft)
+      await editButton.click()
+      await expect(edit).toHaveValue('整理报告')
+      await edit.fill('改写报告')
+      if (draft) await edit.press('Enter')
+      else await page.getByRole('button', { name: '重试发送' }).click()
+      await expect(page.locator('article .user')).toHaveCount(1)
+      await expect(page.locator('article .user')).toHaveText('改写报告')
+      await expect(field).toHaveValue(draft)
+      expect(host.calls.filter((c) => c.url === 'agent/send').map((c) => c.body)).toMatchObject([
+        { text: '改写报告', retryOf: 'first', revision: draft ? 3 : 2 },
+      ])
     } finally {
       await host.close()
     }
   })
 }
+
+directTest('交接只保留一条侧栏记录，归档、恢复和删除覆盖整段历史', async ({ page, direct }) => {
+  const { open, button, host } = direct
+  const url = page.url()
+  await open('乙')
+  await button('交接对话').click()
+  await button('确认交接').click()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await button('展开侧栏').click()
+  const row = page.locator('nav .conversation-row')
+  await expect(row).toHaveCount(1)
+  await button('对话详情').click()
+  await button('归档对话').click()
+  await expect(row).toHaveCount(0)
+  await page.getByRole('button', { name: /已归档/ }).click()
+  await expect(row).toHaveCount(1)
+  await button('对话详情').click()
+  await button('取消归档').click()
+  await button('最近对话').click()
+  await row.locator('button').first().click()
+  await expect(page.locator('.handoff-marker')).toBeVisible()
+  await expect(page).toHaveURL(url)
+  await button('对话详情').click()
+  await button('删除对话').click()
+  await expect(page.getByRole('dialog')).toContainText('交接前')
+  await button('确认删除').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(row).toHaveCount(0)
+  expect(await host.request({ assistant: 'main', method: 'GET', url: 'conversations' })).toEqual([])
+})
+test('无 CLI 时空白旧网关可手动改用直连，保留草稿且不自动发送', async ({ page }) => {
+  const id = randomUUID()
+  const agent = {
+    id,
+    title: '空白',
+    path: '/tmp/mock',
+    scratch: true,
+    updated: 1,
+    status: 'idle',
+    waiting: false,
+    approvals: [],
+    runId: '',
+    canRecover: true,
+    canResume: false,
+    revision: 1,
+    profile: 'local',
+    entries: [],
+    model: 'mock',
+    settings: {
+      model: 'mock',
+      gateway: { id: 'old', model: 'mock', name: 'old', baseUrl: 'https://example.org/v1', format: 'openai-responses' },
+      disabled: [],
+    },
+  }
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: false, items: [agent] }
+    if (url === 'agent/poll') return agent
+  })
+  try {
+    await host.request({
+      assistant: 'main',
+      method: 'POST',
+      url: 'drafts/import',
+      body: {
+        profile: {
+          name: '团队入口',
+          model: 'mock-chat',
+          format: 'openai',
+          baseUrl: 'http://127.0.0.1:5103/v1',
+          apiKey: 'never-copy-this',
+          contextWindow: 8192,
+          maxOutputTokens: 1024,
+        },
+      },
+    })
+    await page.goto('http://localhost/?agent=' + id)
+    await page.locator('.composer textarea').fill('未发的草稿')
+    await page.getByRole('button', { name: '选择模型继续' }).click()
+    await page.locator('[data-model="mock-chat"]').first().click()
+    await page.getByRole('button', { name: '新建直连对话' }).click()
+    await expect(page.locator('.composer textarea')).toHaveValue('未发的草稿')
+    await expect(page.getByRole('button', { name: '选择会话模型' })).toContainText('mock-chat')
+    expect(host.calls.filter((c) => ['agent/send', 'agent/create', 'handoff/start'].includes(c.url))).toEqual([])
+  } finally {
+    await host.close()
+  }
+})

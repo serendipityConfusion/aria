@@ -24,6 +24,7 @@ export function QuickMenu({
   const [open, setOpen] = useState<boolean | { x: number; y: number }>(false)
   const { dialog, trigger } = useAnchoredPicker(
     !!open,
+    setOpen,
     undefined,
     below,
     typeof open === 'object' ? open : undefined,
@@ -40,16 +41,6 @@ export function QuickMenu({
     row.addEventListener('contextmenu', show)
     return () => row.removeEventListener('contextmenu', show)
   }, [contextOnParent, disabled, trigger])
-  // The native menu can navigate without clicking the webview backdrop.
-  useEffect(() => {
-    if (!open) return
-    const close = () => setOpen(false)
-    const events = ['aria-open-models', 'aria-open-workspace', 'popstate']
-    for (const event of events) window.addEventListener(event, close)
-    return () => {
-      for (const event of events) window.removeEventListener(event, close)
-    }
-  }, [open])
   return (
     <>
       <button

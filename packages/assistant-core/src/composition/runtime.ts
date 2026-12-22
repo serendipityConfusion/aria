@@ -441,6 +441,7 @@ export async function createRuntime(
     conversationId: string,
     create: boolean,
     commit?: (route: string) => Promise<void>,
+    history?: { title?: string; archived?: boolean },
   ) {
     const scope = { ...principal, conversationId }
     return routes.select(
@@ -452,6 +453,8 @@ export async function createRuntime(
           create,
           async () => {
             const changed = await write()
+            if (create && history?.title) await conversations.organize(scope, { title: history.title })
+            if (create && history?.archived) await conversations.organize(scope, { archived: true })
             if (changed && !create) {
               if (await access.blocksModelChange(scope)) throw Error('MODEL_PROTECTED')
               await context.invalidate(scope, 'PROFILE_CHANGED')
@@ -602,8 +605,13 @@ export async function createRuntime(
     },
     modelSettings,
     // Reserved IDs are private to the host, never accepted by workspace commands.
-    createHandoffTarget(scope: Scope, action: import('@aria/contracts').ConversationModelChange) {
-      return selectModel(scope, action, scope.conversationId, true)
+    createHandoffTarget(
+      scope: Scope,
+      action: import('@aria/contracts').ConversationModelChange,
+      history?: { title?: string; archived?: boolean },
+      commit?: (route: string) => Promise<void>,
+    ) {
+      return selectModel(scope, action, scope.conversationId, true, commit, history)
     },
     reselectHandoffTarget(
       scope: Scope,

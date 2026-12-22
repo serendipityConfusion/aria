@@ -17,7 +17,6 @@ import { join } from 'node:path'
 import { Library, ImportPreviews } from '@aria/assistant-core/distribution/client'
 import { runPluginTool } from './plugin-tools.js'
 import { CodexHost } from './codex/host.js'
-import { Gateways } from './codex/gateway.js'
 import type { NativeCodex } from './codex/rpc.js'
 import { MemoryPlugin } from './plugins/memory/index.js'
 import { Connection } from './connection.js'
@@ -96,7 +95,6 @@ export async function openHost(
     () => connection.assertWorkspace(),
     directory,
     runtime.textSkills,
-    new Gateways(drafts, derive('codex-gateways')),
     runtime.codexTools,
     usage,
     (assistant, id) => handoffs.remove(assistant, id, 'codex'),
@@ -124,6 +122,7 @@ export async function openHost(
     return result.rows.map(({ id, version, payload }) => JSON.parse(unprotect(draftsKey, id + ':' + version, payload)))
   }
   async function save({ localId, expected, next }: { localId: string; expected?: string; next?: Draft }) {
+    if (next?.profile?.format === 'codex') throw Error('CODEX_GATEWAY_RETIRED')
     if (
       !isId(localId) ||
       (expected !== undefined && !isId(expected)) ||
@@ -247,7 +246,7 @@ export async function openHost(
           typeof p.name !== 'string' ||
           !p.name.trim() ||
           p.name.length > 64 ||
-          !['openai', 'openai-responses', 'anthropic', 'codex'].includes(p.format) ||
+          !['openai', 'openai-responses', 'anthropic'].includes(p.format) ||
           (p.reasoningEffort !== undefined && !effortsFor(p.format).includes(p.reasoningEffort)) ||
           typeof p.baseUrl !== 'string' ||
           !URL.canParse(p.baseUrl) ||

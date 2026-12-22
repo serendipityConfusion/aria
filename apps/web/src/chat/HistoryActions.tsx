@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, Pencil, Trash2 } from 'lucide-react'
 import type { ConversationItem, CodexSummary, CodexSnapshot } from '@aria/contracts'
 import { maxConversationTitle, type HistoryChange } from '@aria/contracts/history'
+import { previous, readSegments } from '../handoff/segments'
 import { api, ApiError, message, removeConversation } from '../api'
 
 type HistoryItem = ConversationItem | CodexSummary
@@ -71,6 +72,31 @@ export function HistoryDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState(() => item.title.replace(/\s+/g, ' ').trim())
+  const incoming = previous(
+    item.handoffs,
+    'id' in item
+      ? { engine: 'codex', conversationId: item.id }
+      : { engine: 'direct', conversationId: item.conversationId },
+  )
+  const [earlier, setEarlier] = useState<{ id: string; revision?: number }[]>()
+  useEffect(() => {
+    if (rename || !incoming) return
+    let closed = false
+    void readSegments(incoming, () => closed, false).then(
+      (segments) => {
+        if (!closed)
+          setEarlier(
+            segments.reverse().map(({ view, id }) => ('entries' in view ? { id, revision: view.revision } : { id })),
+          )
+      },
+      () => {
+        if (!closed) setFailure('无法核对交接前的记录，请重新打开对话。')
+      },
+    )
+    return () => {
+      closed = true
+    }
+  }, [rename, incoming])
   const [revision, setRevision] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
@@ -99,7 +125,10 @@ export function HistoryDialog({
     }
   }, [agent, rename, action, done])
   const disabled =
-    busy || (rename ? !title.trim() || title.trim().length > maxConversationTitle : !!agent && revision === undefined)
+    busy ||
+    (rename
+      ? !title.trim() || title.trim().length > maxConversationTitle
+      : (!!agent && revision === undefined) || (!!incoming && !earlier))
   async function confirm() {
     if (disabled) return
     setBusy(true)
@@ -112,6 +141,21 @@ export function HistoryDialog({
       if (rename || !(error instanceof ApiError && error.code === 'NOT_FOUND')) {
         setFailure(message(error))
         setBusy(false)
+        return
+      }
+    }
+    // Delete newest first. If a later removal fails, the remaining history
+    // becomes visible again instead of being left hidden behind a missing link.
+    for (const part of earlier ?? []) {
+      try {
+        if (part.revision === undefined) await removeConversation(part.id)
+        else await api('agent/remove', { id: part.id, confirm: true, revision: part.revision })
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'NOT_FOUND') continue
+        setFailure('部分交接记录未删除，请重新打开对话核对。')
+        setBusy(false)
+        window.dispatchEvent(new Event('handoff-changed'))
+        window.dispatchEvent(new Event('codex-changed'))
         return
       }
     }
@@ -148,6 +192,7 @@ export function HistoryDialog({
             {agent
               ? '将永久删除 Aria 中的对话记录。Codex 自身的历史和工作区文件会保留。此操作无法撤销。'
               : '将停止这段对话的任务，永久删除消息、摘要和工具调用明细。仅保留脱敏审计记录。此操作无法撤销。'}
+            {incoming && <small>包含交接前的所有消息与调用记录。Codex 自身的历史和工作区文件会保留。</small>}
             {item.handoffs?.some((h) => h.awaitingMessage) && <small>删除会同时丢弃尚未发送的交接摘要。</small>}
             {agent?.scratch && <small>工作区 · {agent.path}</small>}
           </p>

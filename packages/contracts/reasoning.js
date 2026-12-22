@@ -8,14 +8,8 @@ export function codexRequestEffort(effort, ultraEffort) {
   return effort || ''
 }
 
-// Only Codex interprets these presets. Never add them to direct provider requests.
-export function codexGatewayEfforts(native = []) {
-  return [...effortsFor('openai-responses'), ...['ultra', 'persistent'].filter((e) => native.includes(e))]
-}
-
 export function effortsFor(format) {
   if (format === 'anthropic') return [...common, 'max']
-  if (format === 'codex') return ['none', 'minimal', ...common]
   if (format === 'openai' || format === 'openai-responses') return ['none', 'minimal', ...common, 'max']
   return []
 }

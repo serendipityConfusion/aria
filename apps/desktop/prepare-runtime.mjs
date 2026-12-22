@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
 const hashes = {
@@ -65,7 +65,13 @@ function dependencies(dir) {
 }
 dependencies(process.cwd())
 writeFileSync(join(out, 'package.json'), '{"type":"module","private":true}')
-cpSync('dist', join(out, 'dist'), { recursive: true, filter: runtimeFile })
+// Incremental tsc builds leave JavaScript behind when its source is deleted.
+cpSync('dist', join(out, 'dist'), {
+  recursive: true,
+  filter: (src) =>
+    runtimeFile(src) &&
+    (!src.endsWith('.js') || existsSync(join('src', relative('dist', src).replace(/\.js$/, '.ts')))),
+})
 for (const plugin of ['calendar', 'files', 'clock', 'reports', 'writing'])
   cpSync('../../plugins/' + plugin, join(out, 'plugins', plugin), { recursive: true })
 execFileSync(

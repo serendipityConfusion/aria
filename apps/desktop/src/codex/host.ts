@@ -21,15 +21,21 @@ import { McpAuthorization } from './oauth.js'
 import { AccountChange } from './account.js'
 import { effectiveSettings, modelChoices, modelDisplay, type TextSkills } from './resources.js'
 import { CodexRpc, type NativeCodex } from './rpc.js'
-import { GatewayError, type Gateways } from './gateway.js'
-import { active, gatewayFailure, identity, Session, summary, type Saved } from './session.js'
+import { active, identity, Session, summary, type Saved } from './session.js'
 
 const uuid = (s: unknown): s is string =>
   typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
 type Row = { id: string; metadata: Record<string, unknown>; payload: Record<string, unknown> }
 const recipient = (s: Saved) => (s.profile ?? 'local') + ':' + (s.settings?.gateway?.id ?? 'native')
 // An unlinked scratch conversation is private to the composer until its first send.
-const draft = (s: Saved) => s.scratch && !s.handoffId && !s.threadId && !s.lastMessageId && s.status === 'idle'
+const draft = (s: Saved) =>
+  s.scratch &&
+  !s.recoveredDraft &&
+  !s.settings?.gateway &&
+  !s.handoffId &&
+  !s.threadId &&
+  !s.lastMessageId &&
+  s.status === 'idle'
 type Grant = { grant: string; path: string; identity: string; expires: number }
 
 export class CodexHost {
@@ -48,7 +54,6 @@ export class CodexHost {
     private check: () => void,
     private directory: string,
     private textSkills: (assistant: string) => ReturnType<TextSkills>,
-    private gateways: Gateways,
     private tools: Runtime['codexTools'],
     private usage: import('../usage.js').Usage,
     private onRemove?: (assistant: string, id: string) => Promise<void>,
@@ -179,10 +184,7 @@ export class CodexHost {
     const result = client
       .initialize()
       .then(async () => {
-        if (list) {
-          const choices = await modelChoices(client, native, cwd)
-          return { ...choices, gateways: await this.gateways.list() }
-        }
+        if (list) return modelChoices(client, native, cwd)
         const { model, effort } = await effectiveSettings(client, cwd, settings)
         return modelDisplay(native, model, effort)
       })
@@ -203,7 +205,7 @@ export class CodexHost {
       .query<Row>('SELECT payload FROM desktop_codex WHERE id=$1 AND assistant=$2', [id, assistant])
     if (!rows[0] || this.closed) throw Error('NOT_FOUND')
     const state: Saved = JSON.parse(unprotect(this.key, key, rows[0].payload))
-    const native = await this.profile(state.profile)
+    const native = state.settings?.gateway ? null : await this.profile(state.profile)
     const session =
       this.sessions.get(key) ??
       new Session(
@@ -212,7 +214,6 @@ export class CodexHost {
         (s) => this.save(assistant, s),
         () => this.textSkills(assistant),
         (owner, work) => this.exclusive(owner, work, true),
-        this.gateways,
         this.deviceFactory(assistant, state),
       )
     return this.remember(key, session)
@@ -220,18 +221,19 @@ export class CodexHost {
   async resolveHandoff(profile: CodexProfile, choice: ModelChoice) {
     if (this.oauth.has(profile) || this.changing.has(profile) || (profile === 'aria' && this.account))
       throw Error('HANDOFF_BLOCKED')
-    const result = await resolveCodex(
-      await this.profile(profile),
-      await this.workspaceRoot(),
-      profile,
-      choice,
-      this.gateways,
-    )
+    const result = await resolveCodex(await this.profile(profile), await this.workspaceRoot(), profile, choice)
     this.check()
     if (this.closed) throw Error('CODEX_OFFLINE')
     return result
   }
-  async createHandoff(assistant: string, id: string, handoffId: string, dest: CodexRecipient, chars: number) {
+  async createHandoff(
+    assistant: string,
+    id: string,
+    handoffId: string,
+    dest: CodexRecipient,
+    chars: number,
+    history?: { title?: string; archived?: boolean },
+  ) {
     this.check()
     if (!this.native || this.closed) throw Error('CODEX_MISSING')
     const workspace = await this.scratch(id)
@@ -250,10 +252,12 @@ export class CodexHost {
       status: 'idle',
       waiting: false,
       truncated: false,
-      title: '接手的对话',
-      entries: [
-        { id: 'handoff:' + handoffId, kind: 'notice', title: '', text: '交接自来源会话 · 摘要 ' + chars + ' 字' },
-      ],
+      title: history?.title || '接手的对话',
+      ...(history?.title && { customTitle: true }),
+      ...(history?.archived && { archived: true }),
+      entries: history
+        ? []
+        : [{ id: 'handoff:' + handoffId, kind: 'notice', title: '', text: '交接自来源会话 · 摘要 ' + chars + ' 字' }],
     }
     try {
       await this.save(assistant, s, true)
@@ -291,6 +295,41 @@ export class CodexHost {
       this.pending.delete(session)
     }
   }
+  async replaceGatewayHandoff(
+    assistant: string,
+    id: string,
+    handoffId: string,
+    pin: string,
+    create: (state: Pick<Saved, 'title' | 'archived'>, remove: () => Promise<void>) => Promise<unknown>,
+  ) {
+    const session = await this.load(assistant, id)
+    const s = session.state
+    this.check()
+    if (
+      this.closed ||
+      this.pending.has(session) ||
+      !s.settings?.gateway ||
+      s.handoffId !== handoffId ||
+      s.handoffPin !== pin
+    )
+      throw Error('HANDOFF_BLOCKED')
+    this.pending.add(session)
+    try {
+      await session.checkRetarget()
+      await create(s, async () => {
+        this.check()
+        const result = await this.db
+          .requireTransaction('replaceGatewayHandoff')
+          .query('DELETE FROM desktop_codex WHERE id=$1 AND assistant=$2', [id, assistant])
+        if (result.affectedRows !== 1) throw Error('STALE_REVISION')
+      })
+      this.sessions.delete(assistant + ':' + id)
+      await session.close()
+      await this.release(s)
+    } finally {
+      this.pending.delete(session)
+    }
+  }
   async inspectHandoff(assistant: string, id: string, handoffId: string, restart = false) {
     const { rows } = await this.db
       .sql()
@@ -317,6 +356,8 @@ export class CodexHost {
       throw Error('HANDOFF_BLOCKED')
     return {
       ...(await session.handoffSource(queued)),
+      title: session.state.title,
+      archived: !!session.state.archived,
       profile,
       ...(session.state.settings?.gateway && { gateway: session.state.settings.gateway.id }),
     }
@@ -385,6 +426,13 @@ export class CodexHost {
         items: await this.list(assistant),
       }
     if (method !== 'POST') throw Error('INVALID_MESSAGE')
+    if (
+      b.gatewayOrigin !== undefined ||
+      b.gateway !== undefined ||
+      (b.settings as { gateway?: unknown } | null)?.gateway !== undefined ||
+      url === 'agent/probeGateway'
+    )
+      throw Error('CODEX_GATEWAY_RETIRED')
     if (url === 'agent/defaults' || url === 'agent/models') {
       const list = url === 'agent/models'
       if (b.path !== undefined) throw Error('INVALID_MESSAGE')
@@ -395,7 +443,7 @@ export class CodexHost {
       if (!uuid(b.id) || b.profile !== undefined) throw Error('INVALID_MESSAGE')
       const { state } = await this.load(assistant, b.id)
       if (!list && state.settings?.gateway) throw Error('INVALID_MESSAGE')
-      return this.preview(state.profile ?? 'local', list, state)
+      return this.preview(state.profile ?? 'local', list, state.settings?.gateway ? undefined : state)
     }
     if (url === 'agent/project') {
       if (!this.native) throw Error('CODEX_MISSING')
@@ -462,7 +510,6 @@ export class CodexHost {
             (s) => this.save(assistant, s),
             () => this.textSkills(assistant),
             (owner, work) => this.exclusive(owner, work, true),
-            this.gateways,
             this.deviceFactory(assistant, state),
           )
           this.remember(assistant + ':' + id, session)
@@ -480,6 +527,22 @@ export class CodexHost {
     this.check()
     if (this.closed || this.sessions.get(assistant + ':' + b.id) !== session) throw Error('NOT_FOUND')
     if (url === 'agent/poll') return session.poll(b.revision)
+    // Historical recipients are read-only except for recovery, cleanup and resolving pending approvals.
+    if (
+      session.state.settings?.gateway &&
+      ![
+        'agent/history',
+        'agent/remove',
+        'agent/discard',
+        'agent/stop',
+        'agent/decide',
+        'agent/permission',
+        'agent/calendar',
+        'agent/recover',
+      ].includes(url) &&
+      !(url === 'agent/directory' && (b.change as { directory?: unknown } | null)?.directory === null)
+    )
+      throw Error('CODEX_GATEWAY_RETIRED')
     const profile = session.state.profile ?? 'local'
     const isolated = profile === 'aria'
     const oauth = this.oauth.get(profile)
@@ -502,11 +565,6 @@ export class CodexHost {
       throw Error('CODEX_BUSY')
     this.pending.add(session)
     try {
-      const gateway = session.state.settings?.gateway
-      if (gateway && ['agent/send', 'agent/review', 'agent/compact', 'agent/fork'].includes(url)) {
-        await this.gateways.check(gateway.id, b.gatewayOrigin)
-        this.check()
-      }
       switch (url) {
         case 'agent/directory':
           if (session.busy || session.state.revision !== b.revision) throw Error('STALE_REVISION')
@@ -518,15 +576,6 @@ export class CodexHost {
         case 'agent/calendar':
           await session.devices!.act(b.action as import('@aria/contracts').WriteAction)
           break
-        case 'agent/probeGateway':
-          if (session.busy) throw Error('CODEX_BUSY')
-          try {
-            return await this.gateways.probe(b.gateway, b.gatewayOrigin)
-          } catch (error) {
-            if (error instanceof GatewayError)
-              return { ok: false, diagnostic: gatewayFailure(error.message, error.detail) }
-            throw error
-          }
         case 'agent/login':
         case 'agent/logout': {
           if (!isolated || b.confirm !== true) throw Error('FORBIDDEN')
@@ -634,15 +683,34 @@ export class CodexHost {
               throw Error('CODEX_BUSY')
           }
           check()
-          await session.recover(b.settings, b.revision, target, native, async (next, files) => {
-            const save = () => {
-              check()
-              return this.save(assistant, next)
-            }
-            if (files && recipient(session.state) !== recipient(next))
-              await this.tools(assistant, next.id, recipient(session.state)).moveDirectory(recipient(next), files, save)
-            else await save()
-          })
+          const workspace =
+            session.state.settings?.gateway && !session.state.scratch ? await this.scratch(session.state.id) : undefined
+          try {
+            await session.recover(
+              b.settings,
+              b.revision,
+              target,
+              native,
+              async (next, files) => {
+                const save = () => {
+                  check()
+                  return this.save(assistant, next)
+                }
+                if (files && recipient(session.state) !== recipient(next))
+                  await this.tools(assistant, next.id, recipient(session.state)).moveDirectory(
+                    recipient(next),
+                    files,
+                    save,
+                  )
+                else await save()
+              },
+              workspace,
+            )
+          } catch (error) {
+            if (workspace && !session.state.scratch)
+              await this.release({ ...session.state, ...workspace, scratch: true })
+            throw error
+          }
           break
         }
         case 'agent/configure':
@@ -654,6 +722,7 @@ export class CodexHost {
             throw Error('INVALID_MESSAGE')
           if (url === 'agent/steer') await session.steer(b.runId, b.messageId, b.text.trim())
           else {
+            if (b.retryOf !== undefined && !uuid(b.retryOf)) throw Error('INVALID_MESSAGE')
             const replay = session.state.lastMessageId === b.messageId
             if (!replay && session.state.entries.some((e) => e.kind === 'user' && e.id === b.messageId))
               throw Error('ID_REUSED')
@@ -664,7 +733,16 @@ export class CodexHost {
                 extension = await this.delivery.prepare(assistant, session.state, b.messageId, dest, extension)
               }
             }
-            await session.send(b.text.trim(), b.messageId, b.revision, b.skills ?? [], b.mode, b.images, extension)
+            await session.send(
+              b.text.trim(),
+              b.messageId,
+              b.revision,
+              b.skills ?? [],
+              b.mode,
+              b.images,
+              extension,
+              b.retryOf,
+            )
             if (!replay) await this.usage.count(assistant, 'turns').catch(() => {})
           }
           break

@@ -29,11 +29,46 @@
   overflow-wrap: anywhere;
 }
 .agent-retry {
-  flex: none;
+  text-align: right;
+  margin-top: -15px;
+}
+.agent-retry button,
+.agent-edit button {
+  font-size: 13px;
   padding: 4px 10px;
   border-radius: 8px;
   border: 1px solid var(--line);
   color: var(--accent);
+}
+.agent-edit {
+  width: min(85%, 620px);
+  padding: 12px;
+  border-radius: 17px 17px 5px;
+  background: var(--tint);
+}
+.agent-edit textarea {
+  width: 100%;
+  resize: vertical;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  line-height: 1.65;
+}
+.agent-edit > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  align-items: center;
+}
+.agent-edit small {
+  flex: 1 1 170px;
+  color: var(--muted);
+}
+.agent-edit .primary {
+  color: var(--on-accent, white);
+  background: var(--accent);
 }
 .agent-state {
   flex: none;
@@ -360,13 +395,6 @@
 .resource-account code {
   font-size: 12px;
   color: var(--text);
-}
-.resource-account.gateway [role='status'] {
-  color: var(--success);
-}
-.resource-account .gateway-warning {
-  color: var(--danger);
-  font-weight: 550;
 }
 .resource-account button,
 .resource-check {

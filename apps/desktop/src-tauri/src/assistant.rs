@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     fs::File,
     io::{BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -62,16 +62,30 @@ fn derive(key: [u8; 32], purpose: &[u8]) -> [u8; 32] {
         .finalize()
         .into()
 }
+pub(crate) fn codex_binary() -> Option<PathBuf> {
+    // Use a local CLI installation. Neither a paired server nor a model profile can select a program.
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    [
+        home.map(|p| p.join(".local/bin/codex")),
+        Some(PathBuf::from("/opt/homebrew/bin/codex")),
+        Some(PathBuf::from("/usr/local/bin/codex")),
+        Some(PathBuf::from("/usr/bin/codex")),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|p| p.is_file())
+}
+
 impl Assistant {
     pub fn launch(runtime: &Path, dir: &Path, seed: [u8; 32]) -> Result<Self> {
-        Self::launch_with_cli(runtime, dir, seed, crate::model_http::codex_binary())
+        Self::launch_with_cli(runtime, dir, seed, codex_binary())
     }
 
     pub(crate) fn launch_with_cli(
         runtime: &Path,
         dir: &Path,
         seed: [u8; 32],
-        binary: Option<std::path::PathBuf>,
+        binary: Option<PathBuf>,
     ) -> Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()
@@ -126,7 +140,7 @@ impl Assistant {
             .zip(crate::skill_home())
             .map(|(binary, home)| {
                 let profile = std::env::var_os("CODEX_HOME")
-                    .map(std::path::PathBuf::from)
+                    .map(PathBuf::from)
                     .filter(|p| p.is_absolute())
                     .unwrap_or_else(|| home.join(".codex"));
                 json!({"binary":binary, "home":home, "codexHome":profile, "version":env!("CARGO_PKG_VERSION")})
@@ -248,7 +262,6 @@ pub async fn assistant_request(
     view: tauri::Webview,
     app: tauri::AppHandle,
     host: tauri::State<'_, Assistant>,
-    models: tauri::State<'_, crate::model_http::ModelHttp>,
     payload: serde_json::Value,
 ) -> Result<serde_json::Value> {
     if crate::windows::model_home(&app, &view)?.as_str() != crate::windows::LOCAL_HOME {
@@ -258,32 +271,6 @@ pub async fn assistant_request(
         return Ok(crate::embedding::search(&app, &view, &host, &payload)
             .await
             .unwrap_or_else(|code| json!({"error":code})));
-    }
-    // Every custom Agent turn is pinned to this exact origin again in the Node host.
-    // Only the foreground local workspace can ask for a native model connection.
-    if payload["url"]
-        .as_str()
-        .is_some_and(|url| url.starts_with("agent/"))
-        && !payload["body"]["gatewayOrigin"].is_null()
-    {
-        if !payload["workspaceId"].is_null() || payload["method"] != "POST" {
-            return Err("FORBIDDEN");
-        }
-        let origin = payload["body"]["gatewayOrigin"]
-            .as_str()
-            .ok_or("FORBIDDEN")?;
-        let url = url::Url::parse(origin).map_err(|_| "FORBIDDEN")?;
-        if !matches!(url.scheme(), "https" | "http") || url.origin().ascii_serialization() != origin
-        {
-            return Err("FORBIDDEN");
-        }
-        let home = crate::windows::model_home(&app, &view)?;
-        if crate::model_http::approve(&app, &view, &models, &home, &url)
-            .await
-            .is_err()
-        {
-            return Ok(json!({"error":"CODEX_GATEWAY_DENIED"}));
-        }
     }
     if payload["url"] == "agent/project" {
         if !payload["workspaceId"].is_null() || payload["method"] != "POST" {
@@ -399,7 +386,7 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let dir = tempfile::tempdir().unwrap();
             let runtime = std::env::var_os("ARIA_TEST_RUNTIME")
-                .map(std::path::PathBuf::from)
+                .map(PathBuf::from)
                 .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime"));
             let data = dir.path().join("data");
             let key = rand::random();

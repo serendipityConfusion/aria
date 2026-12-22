@@ -18,6 +18,8 @@ import type { CodexHost } from '../codex/host.js'
 import type { Recipient } from './recipient.js'
 
 type Source = {
+  title?: string
+  archived?: boolean
   entries: CodexEntry[]
   running: boolean
   stamp: string
@@ -29,10 +31,19 @@ type Source = {
 }
 type Ports = {
   directSource?(assistant: string, id: string, queued?: boolean): Promise<Source & { directId: string | null }>
-  codex?: Pick<CodexHost, 'resolveHandoff' | 'createHandoff' | 'inspectHandoff' | 'retargetHandoff'>
+  codex?: Pick<
+    CodexHost,
+    'resolveHandoff' | 'createHandoff' | 'inspectHandoff' | 'retargetHandoff' | 'replaceGatewayHandoff'
+  >
   source(assistant: string, id: string, queued?: boolean): Promise<Source>
   resolve(assistant: string, to: ModelChoice, sourceId?: string | null): Promise<Recipient>
-  create(assistant: string, id: string, change: ConversationModelChange): Promise<unknown>
+  create(
+    assistant: string,
+    id: string,
+    change: ConversationModelChange,
+    history?: Pick<Source, 'title' | 'archived'>,
+    commit?: (route: string) => Promise<void>,
+  ): Promise<unknown>
   reselect?(
     assistant: string,
     id: string,
@@ -54,7 +65,15 @@ const invalid = (): never => {
 function proposal(value: unknown, start: boolean) {
   const v = value as HandoffStart
   if (
-    !fields(v, ['from', 'to', 'strategy', 'omit', 'retarget', ...(start ? ['confirm', 'actionId', 'revision'] : [])]) ||
+    !fields(v, [
+      'from',
+      'to',
+      'strategy',
+      'omit',
+      'retarget',
+      'inline',
+      ...(start ? ['confirm', 'actionId', 'revision'] : []),
+    ]) ||
     !fields(v.from, ['engine', 'conversationId']) ||
     (v.from.engine !== 'codex' && v.from.engine !== 'direct') ||
     !uuid(v.from.conversationId) ||
@@ -63,6 +82,7 @@ function proposal(value: unknown, start: boolean) {
     typeof v.to.model !== 'string' ||
     !Object.values(v.to).every((s) => typeof s === 'string' && s.length <= 512) ||
     v.strategy !== 'summary' ||
+    (v.inline !== undefined && (v.inline !== true || v.retarget !== undefined)) ||
     (v.retarget !== undefined && (!uuid(v.retarget) || v.omit !== undefined)) ||
     (v.omit !== undefined &&
       (!Array.isArray(v.omit) || v.omit.length > 3 || !v.omit.every((s) => typeof s === 'string'))) ||
@@ -144,7 +164,7 @@ export class Coordinator {
       engine === 'direct'
         ? await this.ports.directSource!(assistant, conversationId, queued)
         : await this.ports.source(assistant, conversationId, queued)
-    if (profile && profile === source.profile && p.to.binding === source.gateway) throw Error('HANDOFF_RECIPIENT')
+    if (profile && profile === source.profile && !source.gateway) throw Error('HANDOFF_RECIPIENT')
     return incoming ? { ...source, entries: source.entries.filter((e) => e.kind === 'user') } : source
   }
   private async material(assistant: string, p: HandoffProposal, checked?: Source) {
@@ -161,7 +181,17 @@ export class Coordinator {
       source.truncated,
       p.from.engine === 'codex' ? 'Codex' : 'Aria',
     )
-    const stamp = fingerprint([assistant, p.from, p.to, p.strategy, p.omit, source.stamp, dest, summary])
+    const stamp = fingerprint([
+      assistant,
+      p.from,
+      p.to,
+      p.strategy,
+      p.omit,
+      source.stamp,
+      dest,
+      summary,
+      ...(p.inline ? [true] : []),
+    ])
     return { source, dest, summary, stamp }
   }
   // A pending first message has no history of its own. Only reuse the exact
@@ -181,15 +211,16 @@ export class Coordinator {
     )
       throw Error('HANDOFF_LOCKED')
     const profile = codexProfile(p.to)
-    if (!!profile !== (engine === 'codex')) throw Error('HANDOFF_RECIPIENT')
-    if (profile && !this.ports.codex) throw Error('HANDOFF_CAPABILITY')
+    const replacingGateway = engine === 'codex' && !profile && currentChoice(r).providerId.startsWith('gateway:')
+    if (!replacingGateway && !!profile !== (engine === 'codex')) throw Error('HANDOFF_RECIPIENT')
+    if ((profile || replacingGateway) && !this.ports.codex) throw Error('HANDOFF_CAPABILITY')
     const dest =
       profile && this.ports.codex
         ? await this.ports.codex.resolveHandoff(profile, p.to)
         : await this.ports.resolve(assistant, p.to)
     if (!fitsSummary(r.text, dest.limit)) throw Error('HANDOFF_BUDGET')
     let route = r.route
-    if ('change' in dest) {
+    if ('change' in dest && !replacingGateway) {
       const actual = await this.ports.inspect(assistant, conversationId)
       if (!actual || actual.id !== r.pin) throw Error('STALE_REVISION')
       if (actual.directorySelected) {
@@ -231,6 +262,27 @@ export class Coordinator {
     }
     if ('settings' in dest) {
       await this.ports.codex!.retargetHandoff(assistant, r.target, r.status.handoffId, r.pin, dest, commit)
+    } else if (input.from.engine === 'codex') {
+      // Only an empty, never-dispatched retired target can change engines.
+      // Re-key its handoff, remove the placeholder and create the direct route atomically.
+      const target = randomUUID()
+      await this.ports.codex!.replaceGatewayHandoff(
+        assistant,
+        r.target,
+        r.status.handoffId,
+        r.pin,
+        async (state, remove) => {
+          const history = { title: state.title, archived: !!state.archived }
+          await this.ports.create(assistant, target, dest.change, history, async (next) => {
+            await remove()
+            r.target = target
+            r.targetEngine = 'direct'
+            r.status.to = { engine: 'direct', conversationId: target }
+            delete r.status.delivery
+            await commit(next)
+          })
+        },
+      )
     } else {
       if (!this.ports.reselect || !route) throw Error('HANDOFF_CAPABILITY')
       await this.ports.reselect(assistant, r.target, { ...dest.change, modelRouteId: route }, commit)
@@ -290,6 +342,7 @@ export class Coordinator {
         text: summary.text,
         status: {
           handoffId: randomUUID(),
+          ...(input.inline && { inline: true }),
           strategy: 'summary',
           status: source.running ? 'pending' : 'departing',
           from: input.from,
@@ -302,17 +355,26 @@ export class Coordinator {
       }
       await this.store.save(r)
       this.previews.delete(input.revision)
-      if (!source.running) await this.create(r, dest)
+      if (!source.running) await this.create(r, dest, source)
       return r.status
     })
   }
-  private async create(r: RecordData, dest: Recipient | CodexRecipient) {
+  private async create(r: RecordData, dest: Recipient | CodexRecipient, source: Source) {
+    // Only copy local display metadata. Do not include it in the model context.
+    const history = r.status.inline ? { title: source.title || '当前对话', archived: !!source.archived } : undefined
     // The caller may lose the response after commit. Only the reserved ID
     // and concrete model binding can establish the outcome.
     try {
       if ('settings' in dest)
-        await this.ports.codex!.createHandoff(r.assistant, r.target, r.status.handoffId, dest, r.status.contextChars)
-      else await this.ports.create(r.assistant, r.target, dest.change)
+        await this.ports.codex!.createHandoff(
+          r.assistant,
+          r.target,
+          r.status.handoffId,
+          dest,
+          r.status.contextChars,
+          history,
+        )
+      else await this.ports.create(r.assistant, r.target, dest.change, history)
     } catch {
       /* reconcile below */
     }
@@ -434,7 +496,7 @@ export class Coordinator {
         const current = source && (await this.material(r.assistant, r.input, source).catch(() => null))
         if (!current || current.stamp !== r.stamp) return this.finish(r, 'failed', 'STALE_REVISION')
         await this.finish(r, 'departing')
-        await this.create(r, current.dest)
+        await this.create(r, current.dest, current.source)
       })
     }
   }

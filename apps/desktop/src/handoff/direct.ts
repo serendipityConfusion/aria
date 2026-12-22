@@ -6,8 +6,14 @@ import { currentChoice, type RecordData } from './store.js'
 
 export function directTarget(runtime: Runtime) {
   return {
-    create(assistantId: string, conversationId: string, change: ConversationModelChange) {
-      return runtime.createHandoffTarget({ ...owner, assistantId, conversationId }, change)
+    create(
+      assistantId: string,
+      conversationId: string,
+      change: ConversationModelChange,
+      history?: { title?: string; archived?: boolean },
+      commit?: (route: string) => Promise<void>,
+    ) {
+      return runtime.createHandoffTarget({ ...owner, assistantId, conversationId }, change, history, commit)
     },
     reselect(
       assistantId: string,
@@ -130,6 +136,7 @@ export function directSource(runtime: Runtime, hasReferences: (scope: Scope) => 
       (i) => i.conversationId === conversationId,
     )
     return {
+      ...(item && { title: item.title, archived: !!item.archived }),
       entries,
       directId: view.conversationModel?.id ?? null,
       running,

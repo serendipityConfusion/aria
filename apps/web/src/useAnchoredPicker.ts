@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 export function useAnchoredPicker(
   open: boolean,
+  setOpen: (open: boolean) => void,
   search?: RefObject<HTMLInputElement | null>,
   below = false,
   point?: { x: number; y: number },
@@ -30,12 +31,17 @@ export function useAnchoredPicker(
     if (!matchMedia('(pointer: coarse)').matches) search?.current?.focus({ preventScroll: true })
     const observer = new ResizeObserver(position)
     observer.observe(modal)
+    // A native menu or history navigation can change pages without clicking the backdrop.
+    const dismiss = () => setOpen(false)
+    const events = ['aria-open-models', 'aria-open-workspace', 'aria-return-chat', 'popstate']
+    for (const event of events) window.addEventListener(event, dismiss)
     window.addEventListener('resize', position)
     return () => {
+      for (const event of events) window.removeEventListener(event, dismiss)
       observer.disconnect()
       window.removeEventListener('resize', position)
       modal.close()
     }
-  }, [open, search, below, point, alignEnd])
+  }, [open, setOpen, search, below, point, alignEnd])
   return { dialog, trigger }
 }

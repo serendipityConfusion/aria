@@ -10,6 +10,7 @@ self.onmessage = async (event: MessageEvent<{ profile: ModelDraft; request: Loca
   const report = (status: number, data = '', done = true, stream = false) =>
     self.postMessage({ status, data, done, stream })
   try {
+    if (p.format === 'codex') throw new SyntaxError()
     const anthropic = p.format === 'anthropic'
     const url = new URL(
       p.baseUrl.replace(/\/+$/, '') +

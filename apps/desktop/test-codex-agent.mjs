@@ -19,7 +19,7 @@ const binary = execFileSync(
   .find((x) => x.target?.name === 'chat_smoke' && x.executable).executable
 const dir = await mkdtemp(join(tmpdir(), 'aria-agent-wk-'))
 const requests = []
-const gateways = []
+const isolatedRequests = []
 const toolOutput = (request, callId) =>
   JSON.stringify(request.input.find((x) => x.type === 'function_call_output' && x.call_id === callId)) ?? ''
 // Codex may open a browser on its own when plugin/install discovers OAuth.
@@ -66,49 +66,47 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk
   const payload = JSON.parse(body)
   if (req.url === '/custom/v1/responses') {
-    gateways.push({ payload, auth: req.headers.authorization })
+    isolatedRequests.push({ payload, auth: req.headers.authorization })
     const item =
-      gateways.length === 1
-        ? { type: 'function_call', name: 'aria_probe', call_id: 'call_probe', arguments: '{"value":"ok"}' }
-        : gateways.length === 2
+      isolatedRequests.length === 1
+        ? {
+            type: 'function_call',
+            id: 'fc_read',
+            name: 'exec_command',
+            call_id: 'call_read',
+            arguments: JSON.stringify({ cmd: 'cat fixture.txt', login: false }),
+          }
+        : isolatedRequests.length === 8
           ? {
               type: 'function_call',
-              id: 'fc_read',
-              name: 'exec_command',
-              call_id: 'call_read',
-              arguments: JSON.stringify({ cmd: 'cat fixture.txt', login: false }),
+              id: 'fc_blocked',
+              call_id: 'call_blocked',
+              name: 'aria_files_list',
+              arguments: '{}',
             }
-          : gateways.length === 9
+          : isolatedRequests.length >= 4 && isolatedRequests.length <= 6
             ? {
                 type: 'function_call',
-                id: 'fc_blocked',
-                call_id: 'call_blocked',
-                name: 'aria_files_list',
-                arguments: '{}',
+                id: 'fc_device_' + isolatedRequests.length,
+                call_id: 'call_device_' + isolatedRequests.length,
+                name: ['aria_files_list', 'aria_files_read', 'aria_files_write'][isolatedRequests.length - 4],
+                arguments: JSON.stringify(
+                  isolatedRequests.length === 4
+                    ? {}
+                    : {
+                        relativePath: 'weekly.txt',
+                        ...(isolatedRequests.length === 6 ? { mode: 'append', content: ' 已完成' } : {}),
+                      },
+                ),
               }
-            : gateways.length >= 5 && gateways.length <= 7
-              ? {
-                  type: 'function_call',
-                  id: 'fc_device_' + gateways.length,
-                  call_id: 'call_device_' + gateways.length,
-                  name: ['aria_files_list', 'aria_files_read', 'aria_files_write'][gateways.length - 5],
-                  arguments: JSON.stringify(
-                    gateways.length === 5
-                      ? {}
-                      : {
-                          relativePath: 'weekly.txt',
-                          ...(gateways.length === 7 ? { mode: 'append', content: ' 已完成' } : {}),
-                        },
-                  ),
-                }
-              : {
-                  type: 'message',
-                  id: 'msg_gateway_' + gateways.length,
-                  role: 'assistant',
-                  status: 'completed',
-                  content: [{ type: 'output_text', text: '本机模型测试完成', annotations: [] }],
-                }
-    const response = { id: 'resp_gateway_' + gateways.length, status: 'completed', output: [item] }
+            : {
+                type: 'message',
+                id: 'msg_isolated_' + isolatedRequests.length,
+                role: 'assistant',
+                status: 'completed',
+                content: [{ type: 'output_text', text: '本机模型测试完成', annotations: [] }],
+              }
+    const response = { id: 'resp_isolated_' + isolatedRequests.length, status: 'completed', output: [item] }
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     for (const event of [
       { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
@@ -296,72 +294,66 @@ enabled = false
   assert.equal(
     code,
     0,
-    `WKWebView exited with ${signal ?? code}, model calls ${requests.length}, gateway calls ${gateways.length}`,
+    `WKWebView exited with ${signal ?? code}, model calls ${requests.length}, isolated CLI calls ${isolatedRequests.length}`,
   )
   assert.equal(registrations, 2, 'One explicit OAuth request each from settings and chat')
   // Seven messages plus the command, installation and connection results.
   assert.equal(requests.length, 10)
   const transferred = JSON.stringify(requests[9].input)
   assert.match(transferred, /从交接会话继续/)
-  assert.match(transferred, /测试自定义模型/)
-  assert.doesNotMatch(transferred, /WK_ARIA_SCOPED_PROOF|WK_GATEWAY_FILE_PROOF|保留我的草稿|wk-test-only|<!--aria-/)
-  assert.equal(gateways.length, 10)
-  const blocked = gateways[9].payload.input.find(
+  assert.match(transferred, /测试独立配置/)
+  assert.doesNotMatch(transferred, /WK_ARIA_SCOPED_PROOF|WK_PROJECT_FILE_PROOF|保留我的草稿|wk-test-only|<!--aria-/)
+  assert.equal(isolatedRequests.length, 9)
+  const blocked = isolatedRequests[8].payload.input.find(
     (x) => x.type === 'function_call_output' && x.call_id === 'call_blocked',
   )
   assert(JSON.stringify(blocked).includes('「文件检索」插件已停用'))
   assert(!JSON.stringify(blocked).includes('WK_ARIA_SCOPED_PROOF'))
-  assert(!JSON.stringify(gateways[4].payload.input).includes('WK_ARIA_SCOPED_PROOF'))
-  assert(!JSON.stringify(gateways[5].payload.input).includes('WK_ARIA_SCOPED_PROOF'))
+  assert(!JSON.stringify(isolatedRequests[3].payload.input).includes('WK_ARIA_SCOPED_PROOF'))
+  assert(!JSON.stringify(isolatedRequests[4].payload.input).includes('WK_ARIA_SCOPED_PROOF'))
   assert(
-    gateways[5].payload.input.some(
+    isolatedRequests[4].payload.input.some(
       (x) =>
-        x.call_id === 'call_device_5' && x.type === 'function_call_output' && JSON.stringify(x).includes('weekly.txt'),
+        x.call_id === 'call_device_4' && x.type === 'function_call_output' && JSON.stringify(x).includes('weekly.txt'),
     ),
   )
   assert(
-    gateways[6].payload.input.some(
+    isolatedRequests[5].payload.input.some(
       (x) => x.type === 'function_call_output' && JSON.stringify(x).includes('WK_ARIA_SCOPED_PROOF'),
     ),
   )
   assert(
-    gateways[7].payload.input.some(
+    isolatedRequests[6].payload.input.some(
       (x) =>
-        x.call_id === 'call_device_7' && x.type === 'function_call_output' && JSON.stringify(x).includes('written'),
+        x.call_id === 'call_device_6' && x.type === 'function_call_output' && JSON.stringify(x).includes('written'),
     ),
   )
-  for (const { payload, auth } of gateways) {
-    assert.equal(auth, 'Bearer wk-test-only')
+  for (const { payload, auth } of isolatedRequests) {
+    assert.equal(auth, undefined)
     assert.equal(payload.model, 'gpt-6.3-astra')
-    assert.equal(payload.store, false)
     assert(!JSON.stringify(payload).includes('wk-test-only'))
   }
-  assert.deepEqual(
-    gateways[0].payload.tools.map((t) => t.name),
-    ['aria_probe'],
-  )
-  assert(!JSON.stringify(gateways[0].payload).includes('agent-project'))
-  assert(JSON.stringify(gateways[1].payload.input).includes('测试自定义模型'))
-  assert(!JSON.stringify(gateways[1].payload.input).includes('执行临时项目测试'))
-  assert(!JSON.stringify(gateways[1].payload.input).includes('WK_GATEWAY_FILE_PROOF'))
+  assert(JSON.stringify(isolatedRequests[0].payload.input).includes('测试独立配置'))
+  assert(!JSON.stringify(isolatedRequests[0].payload.input).includes('执行临时项目测试'))
+  assert(!JSON.stringify(isolatedRequests[0].payload.input).includes('WK_PROJECT_FILE_PROOF'))
   assert(
-    gateways[2].payload.input.some(
+    isolatedRequests[1].payload.input.some(
       (x) =>
         x.type === 'function_call_output' &&
         x.call_id === 'call_read' &&
-        JSON.stringify(x).includes('WK_GATEWAY_FILE_PROOF'),
+        JSON.stringify(x).includes('WK_PROJECT_FILE_PROOF'),
     ),
   )
   for (const request of requests) assert.notEqual(request.text?.format?.type, 'json_schema')
   const [daily, plan, task, result, chat, setup, installed, receipt, resumed] = requests
   assert.equal(daily.reasoning?.effort, 'xhigh')
-  assert.equal(gateways[1].payload.reasoning?.effort, 'xhigh')
-  assert.equal(gateways[3].payload.reasoning?.effort, 'disabled')
+  assert.equal(isolatedRequests[0].payload.reasoning?.effort, 'xhigh')
+  assert.equal(isolatedRequests[2].payload.reasoning?.effort, 'disabled')
   const input = (r) => JSON.stringify(r.input)
   const tools = (r) => JSON.stringify([r.tools, ...r.input.filter((x) => x.type === 'additional_tools')])
   assert(input(daily).includes('WK_PERSONAL_PIN') && input(daily).includes('WK_SHARED_ONCE'))
-  assert(!JSON.stringify(gateways).includes('WK_SHARED_ONCE'))
-  assert(!JSON.stringify([...requests, ...gateways]).includes('WK_PRIVATE_'))
+  assert(!JSON.stringify(isolatedRequests).includes('WK_SHARED_ONCE'))
+  assert(!JSON.stringify([...requests, ...isolatedRequests]).includes('WK_PRIVATE_'))
   assert(input(daily).includes('先讨论这个问题') && input(daily).includes('保留原有事实'))
   assert(input(daily).includes('Handle the latest user message directly in this turn'))
   assert(input(plan).includes('先讨论这个问题') && input(plan).includes('讨论实施步骤'))
@@ -392,7 +384,7 @@ enabled = false
   assert(input(resumed).includes('解释完成'))
   assert(input(resumed).includes('执行临时项目测试'))
   console.log(
-    'Codex Agent · WKWebView 验证通过。已验证本机网关探测、关联项目、原生读文件、授权目录时同步启用文件检索、取消时保持停用、拒绝记录、读取和确认追加写入。含交接首发共 7 条消息，10 次模型请求，其中 3 次回传工具结果，0 次预判。已验证设置和对话安装、MCP 授权取消、授权页零访问、技能、项目关联、审批、无模式切换、连续追问和停止。',
+    'Codex Agent · WKWebView 验证通过。已验证本机与独立 CLI 配置隔离、关联项目、原生读文件、授权目录时同步启用文件检索、取消时保持停用、拒绝记录、读取和确认追加写入。含交接首发共 10 次本机请求、9 次独立配置请求。已验证设置和对话安装、MCP 授权取消、授权页零访问、技能、项目关联、审批、无模式切换、连续追问和停止。',
   )
 } finally {
   server.closeAllConnections()

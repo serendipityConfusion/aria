@@ -1,3 +1,4 @@
+import { retiredDefaultLabel } from '../model-preferences'
 import { recordUsage } from '../usage-metric'
 import { workflows } from '@aria/contracts/workflows'
 import { Code2, Bookmark, CalendarClock, CircleHelp, Clock3, FolderOpen, Mail, Plus, Server } from 'lucide-react'
@@ -91,6 +92,7 @@ export function ChatWelcome({
   personal,
   loading,
   noModel,
+  retiredDefault,
   profile,
   remote,
   localCore,
@@ -109,6 +111,7 @@ export function ChatWelcome({
   personal: Personal
   loading: boolean
   noModel: boolean
+  retiredDefault: boolean
   profile: string
   remote: boolean
   localCore: boolean
@@ -132,13 +135,15 @@ export function ChatWelcome({
       ) : noModel ? (
         <>
           <p>
-            {profile === 'unavailable'
-              ? '默认模型不可用，请在左下角重新选择或清除默认模型。'
-              : remote
-                ? '服务器未设置默认模型，请选择可用模型或联系管理员。'
-                : localCore
-                  ? '本机无需登录。选择或添加一个模型即可开始对话。'
-                  : '尚未设置默认模型，请选择模型或前往提供方管理。'}
+            {retiredDefault
+              ? retiredDefaultLabel + '或清除默认模型。'
+              : profile === 'unavailable'
+                ? '默认模型不可用，请在左下角重新选择或清除默认模型。'
+                : remote
+                  ? '服务器未设置默认模型，请选择可用模型或联系管理员。'
+                  : localCore
+                    ? '本机无需登录。选择或添加一个模型即可开始对话。'
+                    : '尚未设置默认模型，请选择模型或前往提供方管理。'}
           </p>
           <div className="workspace-actions">
             {!remote && (
@@ -148,7 +153,7 @@ export function ChatWelcome({
               </button>
             )}
             {localCore && (
-              <button onClick={() => openPage('workspace')}>
+              <button onClick={() => openPage(remote ? 'workspace' : 'model-account')}>
                 <Server />
                 {remote ? '账号与服务器' : '登录服务器'}
               </button>

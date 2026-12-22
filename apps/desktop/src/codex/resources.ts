@@ -14,7 +14,7 @@ import type {
   CodexSettings,
 } from '@aria/contracts'
 import { isolatedFeatures, type CodexRpc, type Frame, type NativeCodex } from './rpc.js'
-import { codexGatewayEfforts, codexRequestEffort, effortsFor } from '@aria/contracts/reasoning'
+import { codexRequestEffort, effortsFor } from '@aria/contracts/reasoning'
 
 export type TextSkills = () => Promise<
   { id: string; name: string; version: string; description: string; instructions: string }[]
@@ -269,10 +269,8 @@ export async function nativeCatalog(client: CodexRpc, cwd: string): Promise<Code
 export function validateSettings(value: unknown, resources: CodexResources, previous?: CodexSettings): CodexSettings {
   const { model, effort, disabled, permissions } = (value ?? {}) as CodexSettings
   const requested = (value as CodexSettings | null)?.gateway
-  const gateway = requested && resources.gateways?.find((g) => g.id === requested.id)
-  if (requested !== undefined && (!gateway || model !== gateway.model)) throw Error('CODEX_GATEWAY_CHANGED')
-  const native = resources.models.find((m) => m.id === (model || resources.defaultModel))
-  const choice = gateway ? { efforts: codexGatewayEfforts(native?.efforts) } : native
+  if (requested !== undefined) throw Error('CODEX_GATEWAY_RETIRED')
+  const choice = resources.models.find((m) => m.id === (model || resources.defaultModel))
   if (
     (permissions !== undefined && permissions !== 'read-only' && permissions !== 'on-request') ||
     typeof model !== 'string' ||
@@ -287,7 +285,7 @@ export function validateSettings(value: unknown, resources: CodexResources, prev
     )
   )
     throw Error('CODEX_SETTINGS')
-  return { model, effort, disabled, ...(gateway && { gateway }), ...(permissions && { permissions }) }
+  return { model, effort, disabled, ...(permissions && { permissions }) }
 }
 export function threadOptions(cwd: string, settings?: CodexSettings) {
   return {
@@ -309,7 +307,6 @@ export function threadOptions(cwd: string, settings?: CodexSettings) {
 export async function modeOptions(client: CodexRpc, cwd: string, mode: CodexMode, settings?: CodexSettings) {
   const common = {
     ...threadOptions(cwd, settings),
-    ...(client.relay && { modelProvider: client.relay.provider }),
   }
   if (mode === 'execute') return common
   // Default to approval for untrusted commands and patches. Permissions are

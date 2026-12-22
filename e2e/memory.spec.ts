@@ -239,24 +239,16 @@ test('满额记忆库仍可检索，配额预览与宿主拒绝超额导入', as
   })
 })
 
-test('直连与 Codex 本机、独立、网关共用词法建议，按助手隔离且只引用一次', async ({ page }) => {
+test('直连与 Codex 本机、独立配置共用词法建议，按助手隔离且只引用一次', async ({ page }) => {
   const previous = '旧对话里的部署端口调整要求 PRIVATE_HANDOFF'
-  const gateway = {
-    id: 'gw',
-    name: '测试网关',
-    baseUrl: 'https://gateway.invalid/v1',
-    model: 'sample',
-    effort: 'high',
-    format: 'openai-responses' as const,
-  }
-  const agents = ['本机 Codex', '独立 Codex', '测试网关'].map((title, index): CodexSnapshot => ({
+  const agents = ['本机 Codex', '独立 Codex'].map((title, index): CodexSnapshot => ({
     id: randomUUID(),
     title,
     path: '/tmp/mock',
     scratch: true,
     updated: 1,
     profile: index === 1 ? 'aria' : 'local',
-    settings: { model: 'sample', effort: 'high', disabled: [], ...(index === 2 && { gateway }) },
+    settings: { model: 'sample', effort: 'high', disabled: [] },
     model: 'sample',
     status: 'idle',
     revision: 1,
@@ -366,7 +358,7 @@ test('直连与 Codex 本机、独立、网关共用词法建议，按助手隔�
       expect((sent.body as { personal?: unknown }).personal).toEqual([{ id, version }])
       expect(sent.url).toBe(agent ? 'agent/send' : 'conversations/' + conversationId + '/messages')
       if (agent) expect(sent.body).toMatchObject({ id: agent.id })
-      if (agent?.settings?.gateway) expect(sent.body).toMatchObject({ gatewayOrigin: 'https://gateway.invalid' })
+      expect(sent.body).not.toHaveProperty('gatewayOrigin')
       await box.fill('继续上一条')
       expect((await submit()).body).not.toHaveProperty('personal')
       expect(sends()).toHaveLength(before + 3)

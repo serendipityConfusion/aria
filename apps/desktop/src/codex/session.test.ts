@@ -26,6 +26,8 @@ input.on('line',line=>{
  switch(method){
   case 'initialize': reply({});break
   case 'config/read': reply({config:{}});break
+  case 'account/read': reply({requiresOpenaiAuth:false});break
+  case 'model/list': reply({data:[{model:'test',isDefault:true,supportedReasoningEfforts:[]}]});break
   case 'skills/list': reply({data:[{cwd:process.cwd(),skills:[]}]});break
   case 'thread/start':
   case 'thread/resume':
@@ -472,9 +474,11 @@ test('旧版首轮失败允许已结束的启动钩子，已有输出、设备�
       { id: 'error', kind: 'notice', title: '', text: '无法连接本机配置的网关，请检查网络和服务状态。' },
     ]
     expect(session.snapshot().canRecover).toBe(true)
+    expect(session.snapshot().canEditRetry).toBe(true)
     for (const kind of ['answer', 'command', 'file', 'approval', 'tool', 'user'] as const) {
       state.entries.push({ id: 'other', kind, title: '', text: '旧结果', status: 'completed' })
       expect(session.snapshot().canRecover).toBeFalsy()
+      expect(session.snapshot().canEditRetry).toBe(false)
       state.entries.pop()
     }
     for (const patch of [{ deviceUsed: true }, { handoffId: 'x' }, { truncated: true }, { waiting: true }]) {
@@ -500,6 +504,125 @@ test('首轮连续失败仍能换模型，成功过的对话走交接', async ()
     await session.send('fail', randomUUID(), state.revision, [])
     await until(() => state.status === 'failed')
     expect(session.snapshot().canRecover).toBeFalsy()
+  } finally {
+    await close()
+  }
+})
+
+test('编辑重试只替换末条失败提问，拒绝旧版本和重复提交，首轮不再恢复带有旧提问的线程', async () => {
+  const { session, state, until, close, calls } = await setup()
+  try {
+    const original = randomUUID()
+    await session.send('fail', original, 0, [])
+    await until(() => state.status === 'failed')
+    const revision = state.revision
+    const next = randomUUID()
+    const retry = (id: string, rev = revision) => session.send('改成中文', next, rev, [], undefined, [], undefined, id)
+    await expect(retry(randomUUID())).rejects.toThrow('STALE_REVISION')
+    await expect(retry(original, revision - 1)).rejects.toThrow('STALE_REVISION')
+    expect(state.entries[0]?.text).toBe('fail')
+    state.entries.push({ id: 'switch', kind: 'notice', title: '模型切换', text: '已切换' })
+    state.entries.push({ id: 'other', kind: 'notice', title: '', text: '已更新设置' })
+    await retry(original)
+    await retry(original)
+    await until(() => state.status === 'completed')
+    expect(state.entries.filter((e) => e.kind === 'user')).toEqual([
+      expect.objectContaining({ id: next, text: '改成中文' }),
+    ])
+    expect(state.title).toBe('改成中文')
+    expect(state.entries.slice(0, 3).map((e) => e.text)).toEqual(['改成中文', '已切换', '已更新设置'])
+    expect((await session.handoffSource()).entries.map((e) => e.text)).not.toContain('fail')
+    const log = await calls()
+    expect(log.filter((c) => c.method === 'turn/start')).toHaveLength(2)
+    expect(log.filter((c) => c.method === 'thread/start')).toHaveLength(2)
+    await expect(
+      session.send('覆盖成功回复', randomUUID(), state.revision, [], undefined, [], undefined, next),
+    ).rejects.toThrow('STALE_REVISION')
+  } finally {
+    await close()
+  }
+})
+
+test('旧版网关失败编辑重试清理原错误，保留当前输入之外的提示', async () => {
+  const { session, state, until, close } = await setup()
+  try {
+    const original = randomUUID()
+    state.status = 'failed'
+    state.lastMessageId = original
+    state.entries = [
+      { id: original, kind: 'user', title: '', text: '原问题' },
+      { id: 'error', kind: 'notice', title: '', text: '网关拒绝访问，请检查 API Key 和模型权限。（HTTP 401）' },
+      { id: 'other', kind: 'notice', title: '', text: '已更新设置' },
+    ]
+    await session.send('改过的问题', randomUUID(), state.revision, [], undefined, [], undefined, original)
+    await until(() => state.status === 'completed')
+    expect(state.entries.filter((e) => e.kind === 'notice').map((e) => e.text)).toEqual(['已更新设置'])
+  } finally {
+    await close()
+  }
+})
+
+test('已有成功历史时编辑重试只覆盖最后失败输入，不覆盖未核实的执行或后续补充', async () => {
+  const { session, state, until, close } = await setup()
+  try {
+    await session.send('第一轮', randomUUID(), 0, [])
+    await until(() => state.status === 'completed')
+    const original = randomUUID()
+    await session.send('fail', original, state.revision, [])
+    await until(() => state.status === 'failed')
+    const retry = () => session.send('修订', randomUUID(), state.revision, [], undefined, [], undefined, original)
+    state.failureUncertain = true
+    await expect(retry()).rejects.toThrow('STALE_REVISION')
+    state.failureUncertain = false
+    state.entries.push({ id: 'later', kind: 'user', text: '补充', title: '' })
+    await expect(retry()).rejects.toThrow('STALE_REVISION')
+    state.entries.pop()
+    await retry()
+    await until(() => state.status === 'completed')
+    expect(state.entries.filter((e) => e.kind === 'user').map((e) => e.text)).toEqual(['第一轮', '修订'])
+    expect(state.title).toBe('第一轮')
+  } finally {
+    await close()
+  }
+})
+
+test('停用网关的空会话需明确改选，未核对的写入和审批禁止交接与恢复', async () => {
+  const { session, state, close } = await setup()
+  try {
+    state.settings = {
+      model: 'test',
+      effort: '',
+      disabled: [],
+      gateway: {
+        id: 'old',
+        name: '旧模型',
+        model: 'test',
+        effort: '',
+        baseUrl: 'https://example.invalid',
+        format: 'openai',
+      },
+    }
+    expect(session.snapshot().canRecover).toBe(true)
+    await expect(session.send('不要发送', randomUUID(), state.revision, [])).rejects.toThrow('CODEX_GATEWAY_RETIRED')
+    state.waiting = true
+    expect(session.snapshot().canRecover).toBeFalsy()
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    state.waiting = false
+    state.entries.push({ kind: 'notice', id: 'pending', text: '待核对', status: 'unknown', title: '' })
+    expect(session.snapshot().canRecover).toBeFalsy()
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    state.entries = []
+    const native = { binary: join(state.path, 'peer.cjs'), home: state.path, codexHome: state.path }
+    const recover = () => session.recover({ model: '', effort: '' }, state.revision, 'local', native, async () => {})
+    await expect(recover()).rejects.toThrow('HANDOFF_BLOCKED')
+    const workspace = await realpath(await mkdtemp(join(state.path, 'scratch-')))
+    await session.recover({ model: '', effort: '' }, state.revision, 'local', native, async () => {}, {
+      path: workspace,
+      identity: await identity(workspace),
+    })
+    expect(session.snapshot()).toMatchObject({ scratch: true, path: workspace, canResume: false, status: 'idle' })
+    expect(session.snapshot().settings?.gateway).toBeUndefined()
+    expect(await readFile(join(workspace, 'calls'), 'utf8')).not.toMatch(/thread\/|turn\//)
   } finally {
     await close()
   }

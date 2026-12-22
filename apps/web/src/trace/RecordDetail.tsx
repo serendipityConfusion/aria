@@ -188,7 +188,7 @@ export function RecordDetail({
     return (
       <>
         <p>{record.summary}</p>
-        {transfer && link?.status === 'departed' && !link.targetRemoved && link[direction] && (
+        {transfer && !link?.inline && link?.status === 'departed' && !link.targetRemoved && link[direction] && (
           <button className="trace-jump" disabled={transfer.busy} onClick={() => void transfer.check(link, direction)}>
             {incoming ? '查看原对话' : '打开新对话'}
           </button>

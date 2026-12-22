@@ -9,7 +9,7 @@ import { effortFields } from '@aria/contracts/reasoning'
 import { api } from './api'
 import { listDrafts, checkDraft, modelBindings, type LocalDraft } from './model-drafts'
 import { ModelResponseError, modelName, type LocalFailure, type LocalRequest } from './local-response'
-import { nativeCodex, nativeDirect, nativeModel } from './native-model'
+import { nativeDirect, nativeModel } from './native-model'
 
 export const localId = (item: LocalDraft) => 'local:' + (item.binding ?? item.version)
 export const isLocal = (id?: string | null) => !!id?.startsWith('local:')
@@ -20,7 +20,7 @@ export function httpWarning(baseUrl: string) {
   return 'HTTP 明文传输对话内容和填写的 API Key，请仅在可信内网使用。'
 }
 function connectionProblem(p: ModelDraft) {
-  if (p.format === 'codex' && !nativeCodex) return 'Codex App Server 需要 Aria Mac 0.1.14 或以上版本。'
+  if (p.format === 'codex') return '旧版 Codex App Server 已停用。可另建直连，或在对话中选择 Codex CLI。'
   const url = URL.parse(p.baseUrl)
   if (!url || url.username || url.password || url.search || url.hash || url.origin === location.origin)
     return '请检查模型服务的 API 根地址'
@@ -78,6 +78,8 @@ export async function displayModel(model: ConversationModel) {
   if (!item)
     return { ...model, profile: 'unavailable', model: '本机模型不可用', destination: '请在原客户端打开或重新选择' }
   const p = item.profile
+  if (p.format === 'codex')
+    return { ...model, profile: 'unavailable', model: '旧版 Codex App Server 已停用', destination: '请重新选择模型' }
   return {
     ...model,
     name: p.name,
@@ -106,8 +108,6 @@ const failures: Record<LocalFailure, string> = {
   'native-redirect': '模型服务返回了重定向，请直接填写目标 API 根地址。',
   'native-busy': '本机模型正在处理其他请求，请稍后重试。',
   'native-denied': '未允许这台 Mac 连接该模型服务。',
-  'codex-missing': '找不到 Codex CLI，请先在这台 Mac 安装 Codex。',
-  'codex-protocol': 'Codex App Server 交互失败，请检查本机 Codex CLI 版本和网关兼容性。',
 }
 function connectionError(status: number) {
   if (status === 503) return '模型服务暂时不可用（HTTP 503），请稍后重试。'
@@ -188,7 +188,7 @@ export async function testLocal(item: LocalDraft, p = item.profile) {
   const problem = localProblem(p)
   if (problem) throw Error(problem)
   const body =
-    p.format === 'openai-responses' || p.format === 'codex'
+    p.format === 'openai-responses'
       ? {
           instructions: 'Reply briefly.',
           input: [{ role: 'user', content: '请回复 OK' }],
@@ -208,7 +208,7 @@ export async function testLocal(item: LocalDraft, p = item.profile) {
     raw += frame.data
   })
   try {
-    if (p.format === 'openai-responses' || p.format === 'codex') {
+    if (p.format === 'openai-responses') {
       const result = stream
         ? raw
             .split('\n')

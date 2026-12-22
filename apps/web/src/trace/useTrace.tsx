@@ -22,24 +22,29 @@ type Source = {
   | { engine: 'codex'; snapshot: CodexSnapshot | undefined }
 )
 
-function useAudit(id: string, last: number | undefined, active: boolean) {
-  const [loaded, setLoaded] = useState<{ id: string; rows?: AuditItem[]; error?: string }>()
+function useAudit(ids: string[], active: boolean, last?: number) {
+  const [loaded, setLoaded] = useState<{ ids: string[]; rows: Map<string, AuditItem[]>; error?: string }>()
   const [retry, setRetry] = useState(0)
   useEffect(() => {
-    if (!id || last === undefined || !active) return
+    if (!ids.length || !active) return
     let disposed = false
-    api<AuditItem[]>('conversations/' + encodeURIComponent(id) + '/audit')
-      .then((rows) => {
-        if (!disposed) setLoaded({ id, rows })
+    void Promise.allSettled(
+      ids.map((id) => api<AuditItem[]>('conversations/' + encodeURIComponent(id) + '/audit')),
+    ).then((results) => {
+      if (disposed) return
+      const rows = new Map<string, AuditItem[]>()
+      let error = ''
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') rows.set(ids[index]!, result.value)
+        else error = message(result.reason)
       })
-      .catch((e) => {
-        if (!disposed) setLoaded({ id, error: message(e) })
-      })
+      setLoaded({ ids, rows, error })
+    })
     return () => {
       disposed = true
     }
-  }, [id, last, retry, active])
-  const current = loaded?.id === id ? loaded : undefined
+  }, [ids, last, retry, active])
+  const current = loaded?.ids === ids ? loaded : undefined
   const status = current?.error ? (
     <p role="alert">
       审计记录加载失败 · {current.error}
@@ -52,7 +57,7 @@ function useAudit(id: string, last: number | undefined, active: boolean) {
         重新加载
       </button>
     </p>
-  ) : last !== undefined && !current ? (
+  ) : ids.length && !current ? (
     <p role="status">正在加载审计记录…</p>
   ) : null
   return { rows: current?.rows, status }
@@ -78,21 +83,57 @@ export function useTrace(source: Source) {
   )
   // Old snapshots may contain only an audit denial, without a matching tool.call.
   const last = direct?.events.findLast((e) => /^(tool|write|permission)\./.test(e.type))?.seq ?? direct?.lastEventSeq
-  const audit = useAudit(id, last, active)
-  const events = useMemo(
+  const segments = transfer.timeline.segments
+  const liveIds = useMemo(() => (id && last !== undefined ? [id] : []), [id, last !== undefined])
+  const earlierIds = useMemo(() => segments.flatMap(({ id, view }) => ('entries' in view ? [] : [id])), [segments])
+  const audit = useAudit(liveIds, active, last)
+  const earlierAudit = useAudit(earlierIds, active)
+  const currentEvents = useMemo(
     () =>
       direct
-        ? projectDirect({ ...direct, handoffs }, requests, audit.rows, id).map((row) =>
-            row.kind === 'step' && row.events?.length
-              ? { ...row, title: stepInfo(row.events).title, subject: '' }
-              : row,
-          )
+        ? projectDirect({ ...direct, handoffs }, requests, audit.rows?.get(id), id)
         : codex
           ? projectCodex({ ...codex, handoffs })
           : [],
     [direct, requests, audit.rows, codex, id, handoffs],
   )
-  const displayedRequests = useMemo(() => events.flatMap((row) => row.model ?? []), [events])
+  const previousEvents = useMemo(
+    () =>
+      segments.flatMap(({ id: segment, view, requests }) => {
+        const handoffs = view.handoffs?.filter((s) => s.to?.conversationId === segment) ?? []
+        const rows =
+          'entries' in view
+            ? projectCodex({ ...view, handoffs })
+            : projectDirect({ ...view, handoffs }, requests, earlierAudit.rows?.get(segment), segment)
+        // Turn numbers, tool IDs and step IDs are scoped to their engine session.
+        return rows.map((row) => ({
+          ...row,
+          segment,
+          id: segment + ':' + row.id,
+          turn: row.turn && segment + ':' + row.turn,
+          ...(row.refs && { refs: row.refs.map((ref) => segment + ':' + ref) }),
+        }))
+      }),
+    [segments, earlierAudit.rows],
+  )
+  const events = useMemo(
+    () =>
+      [...previousEvents, ...currentEvents].map((row) =>
+        row.kind === 'step' && row.events?.length ? { ...row, title: stepInfo(row.events).title, subject: '' } : row,
+      ),
+    [previousEvents, currentEvents],
+  )
+  const displayedRequests = useMemo(() => {
+    const bySegment = new Map<string, ModelAttempt[]>()
+    for (const row of events) {
+      if (!row.model) continue
+      const key = row.segment ?? id
+      const attempts = bySegment.get(key) ?? []
+      attempts.push(row.model)
+      bySegment.set(key, attempts)
+    }
+    return bySegment
+  }, [events, id])
   const tools = useMemo(
     () =>
       Map.groupBy(
@@ -103,6 +144,11 @@ export function useTrace(source: Source) {
   )
   const turns = useMemo(() => {
     const names = new Map<string, string>()
+    for (const { id: segment, view } of segments) {
+      if ('entries' in view) {
+        for (const e of view.entries) if (e.kind === 'user' && !e.agent) names.set(segment + ':' + e.id, e.text)
+      } else for (const m of view.messages) if (m.role === 'user') names.set(segment + ':' + m.seq, m.content)
+    }
     if (direct) for (const m of direct.messages) if (m.role === 'user') names.set(String(m.seq), m.content)
     if (codex) {
       const seen = new Set<string>()
@@ -113,7 +159,7 @@ export function useTrace(source: Source) {
         }
     }
     return names
-  }, [direct, codex])
+  }, [direct, codex, segments])
 
   const key = useId()
   const chat = useRef<HTMLDivElement>(null)
@@ -222,6 +268,7 @@ export function useTrace(source: Source) {
       {active && error && <p role="alert">{error}</p>}
       {codex?.truncated && <p role="status">仅保留最近记录，早期步骤可能缺失。</p>}
       {active && audit.status}
+      {active && earlierAudit.status}
       {id && !source.snapshot
         ? !error && <p role="status">正在加载调用链路…</p>
         : (active || visited === id) && (
@@ -233,7 +280,13 @@ export function useTrace(source: Source) {
               focus={focus?.conversation === id ? focus : null}
               onReturn={jump}
               renderDetail={(record, tab) => (
-                <RecordDetail id={id} record={record} tab={tab} requests={displayedRequests} transfer={transfer} />
+                <RecordDetail
+                  id={record.segment ?? id}
+                  record={record}
+                  tab={tab}
+                  requests={displayedRequests.get(record.segment ?? id) ?? []}
+                  transfer={transfer}
+                />
               )}
             />
           )}
@@ -253,7 +306,7 @@ export function useTrace(source: Source) {
     notice: missing && <p role="status">原记录已不可用，无法定位。</p>,
     summary: (turn: string) => {
       const records = tools.get(turn)
-      return records && <ToolSummary id={id} records={records} inspect={inspect} />
+      return records && <ToolSummary id={records[0]?.segment ?? id} records={records} inspect={inspect} />
     },
   }
 }

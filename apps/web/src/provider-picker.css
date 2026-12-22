@@ -9,6 +9,10 @@
     0 2px 8px var(--shadow);
   overflow: hidden;
 }
+.provider-picker.management-picker {
+  inset: 0;
+  margin: auto;
+}
 .picker-body {
   display: grid;
   grid-template-columns: clamp(142px, 21vw, 168px) minmax(0, 1fr) clamp(190px, 28vw, 238px);
@@ -71,9 +75,6 @@
   color: var(--muted);
   font-size: 11px;
   font-weight: 400;
-}
-.gateway-location {
-  display: none;
 }
 .provider-divider,
 .provider-picker .picker-group {
@@ -288,11 +289,6 @@
     padding: 6px 8px;
     font-size: 12px;
     white-space: nowrap;
-  }
-  .provider-menu .gateway-location {
-    display: inline;
-    color: inherit;
-    margin-left: 4px;
   }
   .provider-menu button[aria-pressed='true']::before,
   .provider-menu small,

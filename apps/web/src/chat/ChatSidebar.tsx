@@ -48,7 +48,21 @@ export function ChatSidebar({
 }) {
   const [archived, setArchived] = useState(false)
   if (!side) return null
-  const all = [...items, ...agents.items]
+  const rows = [...items, ...agents.items]
+  const sources = new Set<string>()
+  for (const row of rows) {
+    for (const link of row.handoffs ?? []) {
+      if (
+        link.inline &&
+        link.status === 'departed' &&
+        !link.targetRemoved &&
+        link.from &&
+        link.to?.conversationId === ('id' in row ? row.id : row.conversationId)
+      )
+        sources.add(link.from.engine + ':' + link.from.conversationId)
+    }
+  }
+  const all = rows.filter((row) => !sources.has('id' in row ? 'codex:' + row.id : 'direct:' + row.conversationId))
   const count = all.filter((row) => row.archived).length
   const historyRows = all
     .filter((row) => !!row.archived === archived)

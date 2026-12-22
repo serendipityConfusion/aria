@@ -1,6 +1,8 @@
 import type { RefObject, ReactNode } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { ChatSnapshot } from '@aria/contracts'
+import { HandoffHistory } from '../handoff/HandoffHistory'
+import type { Transfer } from '../handoff/useHandoff'
 import { Answer } from '../Answer'
 import { CalendarCard } from '../CalendarCard'
 import { Approval, FilePicker, FileRecovery } from '../Devices'
@@ -10,6 +12,7 @@ import { MemoryReferences, type Personal } from '../plugins/memory'
 type Task = NonNullable<ChatSnapshot['task']>
 
 export function ChatMessages({
+  transfer,
   id,
   snapshot,
   error,
@@ -31,6 +34,7 @@ export function ChatMessages({
   bottom,
   summary,
 }: {
+  transfer: Transfer
   id: string
   snapshot: ChatSnapshot | undefined
   error: string
@@ -58,6 +62,7 @@ export function ChatMessages({
       {id && !snapshot && !error && <LoaderCircle className="spin loading" />}
       {snapshot && (
         <article aria-live="polite">
+          <HandoffHistory transfer={transfer} summary={summary} />
           <Timeline
             key={id}
             events={snapshot.events}

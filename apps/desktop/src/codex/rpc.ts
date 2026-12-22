@@ -2,7 +2,6 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { codexPath, decodeFrame } from './protocol.js'
 import type { CodexMode } from '@aria/contracts'
-import type { GatewayRelay } from './gateway.js'
 
 export type NativeCodex = { binary: string; home: string; codexHome: string; version?: string }
 export type RpcId = string | number
@@ -33,18 +32,8 @@ export class CodexRpc {
     private receive: (frame: Frame) => void,
     private offline: () => void,
     mode: CodexMode = 'execute',
-    readonly relay?: GatewayRelay,
   ) {
     const args = ['app-server', '--listen', 'stdio://']
-    if (relay)
-      args.push(
-        '-c',
-        relay.config,
-        '-c',
-        'model_provider="' + relay.provider + '"',
-        '-c',
-        'model_context_window=' + relay.context,
-      )
     // Normal conversations inherit the active CLI profile, including its feature
     // choices and managed restrictions. Read-only sessions and legacy turns stay isolated.
     if (mode === 'chat' || mode === 'plan') {
@@ -55,7 +44,6 @@ export class CodexRpc {
       env: {
         HOME: native.home,
         CODEX_HOME: native.codexHome,
-        ...(relay && { ARIA_GATEWAY_KEY: relay.token, NO_PROXY: '127.0.0.1' }),
         PATH: codexPath,
         LANG: 'en_US.UTF-8',
       },
@@ -125,7 +113,6 @@ export class CodexRpc {
   async close() {
     if (!this.closed) {
       this.closed = true
-      this.relay?.close()
       for (const { reject, timer } of this.pending.values()) {
         clearTimeout(timer)
         reject(Error('CODEX_OFFLINE'))

@@ -204,7 +204,7 @@ export class DeviceTools {
     const before = JSON.stringify([this.permission, this.calendar])
     const gateway = this.state.settings?.gateway
     const destination = gateway
-      ? 'Codex · ' + new URL(gateway.baseUrl).origin
+      ? '原 Codex 网关 · ' + (URL.parse(gateway.baseUrl)?.origin ?? '地址不可用')
       : this.state.profile === 'aria'
         ? '独立 Codex'
         : '本机 Codex'

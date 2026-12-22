@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { PersonalPage, type Personal } from './plugins/memory'
+import type { PickerControl } from './ModelPicker'
 import { WorkspaceSettings } from './WorkspaceSettings'
 import { PluginResources } from './PluginResources'
 import { ModelManager, probeError } from './model-manager'
@@ -75,7 +76,7 @@ export function Settings({
   info,
   page,
   currentModel,
-  defaultBinding,
+  picker,
   codex,
   chooseModel,
   localChanged,
@@ -89,9 +90,9 @@ export function Settings({
   personal: Personal
   page: SpacePage
   currentModel: ConversationModel | undefined
-  defaultBinding: import('@aria/contracts').ModelChoice | null
+  picker: PickerControl
   codex: boolean
-  chooseModel: (id?: string) => void
+  chooseModel: (id: string) => void
   localChanged: () => void
   navigate: (page: SpacePage) => void
   back: () => void
@@ -100,16 +101,25 @@ export function Settings({
   onPanel: (panel: PluginPanel) => void
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
-  const section = page === 'resources' ? 'plugins' : page
+  const account = page === 'model-account'
+  const section = page === 'resources' ? 'plugins' : account ? 'models' : page
   const { title } = pages[section]
-  const local = page === 'models'
+  const local = section === 'models'
   const name = assistant === 'life' ? '生活助手' : '工作助手'
   useEffect(() => {
+    heading.current?.closest('.space-scroll')?.scrollTo({ top: 0 })
     const original = document.title
-    document.title = (page === 'resources' ? '资源中心 · ' : '') + title + ' · Aria'
-    if (!document.activeElement?.closest('.plugin-tabs')) heading.current?.focus({ preventScroll: true })
+    document.title = (page === 'resources' ? '资源中心 · ' : account ? '账号与服务器 · ' : '') + title + ' · Aria'
+    if (!document.activeElement?.closest('.plugin-tabs, .model-tabs')) heading.current?.focus({ preventScroll: true })
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !e.repeat) back()
+      if (
+        e.key === 'Escape' &&
+        !e.isComposing &&
+        !e.defaultPrevented &&
+        !e.repeat &&
+        !document.querySelector('dialog:modal')
+      )
+        back()
     }
     window.addEventListener('keydown', escape)
     return () => {
@@ -193,17 +203,31 @@ export function Settings({
           ) : page === 'workspace' ? (
             <WorkspaceSettings />
           ) : local ? (
-            <ModelManager
-              onSession={onSession}
-              currentModel={currentModel}
-              defaultBinding={defaultBinding}
-              codex={codex}
-              chooseModel={chooseModel}
-              localChanged={localChanged}
-              info={info}
-            >
-              <Models info={info} />
-            </ModelManager>
+            <>
+              {localCore && (
+                <nav className="model-tabs" aria-label="模型设置分类">
+                  <button aria-current={!account ? 'page' : undefined} onClick={() => navigate('models')}>
+                    <Laptop /> 本机模型
+                  </button>
+                  <button aria-current={account ? 'page' : undefined} onClick={() => navigate('model-account')}>
+                    <Server /> 账号与服务器
+                  </button>
+                </nav>
+              )}
+              {localCore && <WorkspaceSettings active={account} />}
+              <ModelManager
+                hidden={account}
+                onSession={onSession}
+                currentModel={currentModel}
+                picker={picker}
+                codex={codex}
+                chooseModel={chooseModel}
+                localChanged={localChanged}
+                info={info}
+              >
+                <Models info={info} />
+              </ModelManager>
+            </>
           ) : page === 'devices' ? (
             <Devices key={info.modelRouteId} />
           ) : remote ? (

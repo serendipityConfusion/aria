@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { Boxes, Check, Clock3, Cloud, Laptop, Network, Server, Star, Terminal } from 'lucide-react'
+import { Boxes, Check, Clock3, Cloud, Laptop, Server, Star, Terminal } from 'lucide-react'
 import { codexRequestEffort } from '@aria/contracts/reasoning'
 import type { ModelPrefs } from '@aria/contracts'
 import { effortHint } from './CodexResources'
@@ -20,7 +20,6 @@ export function visibleModels(options: Option[], prefs: ModelPrefs, source: stri
 }
 
 export function providerIcon(row: Option) {
-  if (row.gateway) return Network
   if (row.provider.engine === 'codex') return Terminal
   if (row.direct?.draft) return Laptop
   return row.providerName.startsWith('远端') ? Cloud : Server
@@ -59,15 +58,10 @@ export function ProviderMenu({
       ))}
       {sources.size > 0 && <div className="provider-divider">提供方</div>}
       {Array.from(sources.values(), (row) => {
-        const { provider, providerName, protocol, gateway } = row
+        const { provider, providerName, protocol } = row
         const Icon = providerIcon(row)
-        const label = gateway ? gateway.name : providerName.replace(/^(本机|远端|服务端) · /, '')
-        const location = gateway ? (provider.profile === 'aria' ? '独立' : '本机') : ''
-        const note = gateway
-          ? location + ' · ' + protocol.name
-          : provider.engine === 'codex'
-            ? protocol.detail
-            : protocol.name
+        const label = providerName.replace(/^(本机|远端|服务端) · /, '')
+        const note = provider.engine === 'codex' ? protocol.detail : protocol.name
         return (
           <button
             key={row.source}
@@ -80,7 +74,6 @@ export function ProviderMenu({
             <Icon />
             <span>
               {label}
-              {gateway && <small className="gateway-location">{location}</small>}
               <small>{note}</small>
             </span>
           </button>
@@ -106,7 +99,11 @@ export function ModelDetails({
   if (!row)
     return (
       <section className="model-details empty">
-        <p>单击查看协议和推理强度，双击直接切换可用模型。</p>
+        <p>
+          {scope === 'default'
+            ? '单击查看协议和推理强度，双击设为新对话默认。'
+            : '单击查看协议和推理强度，双击直接切换可用模型。'}
+        </p>
       </section>
     )
   const codex = row.provider.engine === 'codex'

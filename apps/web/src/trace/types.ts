@@ -16,6 +16,7 @@ export type TraceState =
   | 'interrupted'
   | 'info'
 export interface TraceEvent {
+  segment?: string
   id: string
   turn: string // String(user message.seq) or Codex user entry.id. '' for unattributed
   kind: TraceKind

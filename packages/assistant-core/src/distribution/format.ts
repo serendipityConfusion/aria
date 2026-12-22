@@ -27,7 +27,7 @@ function validateTemplate(t: ModelTemplate) {
       identifier.test(t.id) &&
       label(t.version) &&
       version.test(t.version) &&
-      ['openai', 'openai-responses', 'anthropic', 'codex'].includes(t.format),
+      ['openai', 'openai-responses', 'anthropic'].includes(t.format),
   )
   if (t.baseUrl !== undefined) {
     const u = typeof t.baseUrl === 'string' && URL.parse(t.baseUrl)

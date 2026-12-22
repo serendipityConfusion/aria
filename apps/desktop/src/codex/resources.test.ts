@@ -115,13 +115,13 @@ test('发送前只读当前配置的模型和强度，不启动对话或加载�
       method: 'POST',
       body: { profile: 'local' },
     })
+    expect(catalog).not.toHaveProperty('gateways')
     expect(catalog).toMatchObject({
       provider: 'custom',
       wireApi: 'openai-responses',
       defaultModel: 'first',
       defaultEffort: 'ultra',
       models: [{ id: 'first', ultraEffort: 'xhigh' }, { id: 'second' }],
-      gateways: [],
     })
     expect(JSON.stringify(catalog)).not.toContain('secret')
     expect(await readFile(join(native.codexHome, 'activity'), 'utf8')).not.toMatch(/account|skills|thread/)

@@ -24,9 +24,6 @@ export type ModelPrefs = {
   order: Record<string, string[]>
   recent: ModelRef[]
 }
-export type CodexModels = Pick<
-  CodexResources,
-  'models' | 'gateways' | 'defaultModel' | 'defaultEffort' | 'provider'
-> & {
+export type CodexModels = Pick<CodexResources, 'models' | 'defaultModel' | 'defaultEffort' | 'provider'> & {
   wireApi?: 'openai' | 'openai-responses'
 }

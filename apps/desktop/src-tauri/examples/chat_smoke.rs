@@ -32,7 +32,7 @@ fn skill_home() -> Option<std::path::PathBuf> {
 async fn pick_agent_project() -> Option<std::path::PathBuf> {
     let project = skill_home()?.join("agent-project");
     std::fs::create_dir_all(&project).ok()?;
-    std::fs::write(project.join("fixture.txt"), "WK_GATEWAY_FILE_PROOF").ok()?;
+    std::fs::write(project.join("fixture.txt"), "WK_PROJECT_FILE_PROOF").ok()?;
     Some(project)
 }
 async fn pick_plugin(directory: bool) -> Option<std::path::PathBuf> {
@@ -196,24 +196,14 @@ fn check_first_model_approval(app: &AppHandle, chat: &Webview) {
         .parse()
         .unwrap();
     expect(chat, "location.search.includes('page=models')");
-    let codex = std::env::var("ARIA_TEST_MODEL_FORMAT").as_deref() == Ok("codex");
     let model = "mock-model";
-    let (format, path, body) = if codex {
-        (
-            "codex",
-            "/coding/v1",
-            serde_json::json!({
-                "input":[{"type":"message","role":"user","content":"请回复 OK"}],
-                "max_output_tokens":128,
-                "tools":[{"type":"function","name":"aria_finish","description":"Reply","parameters":{"type":"object"}}]
-            }),
-        )
+    let (format, path, body) = if std::env::var("ARIA_TEST_MODEL_FORMAT").as_deref() == Ok("openai-responses") {
+        ("openai-responses", "/coding/v1", serde_json::json!({
+            "input":[{"role":"user","content":"请回复 OK"}],
+            "stream":true, "store":false, "max_output_tokens":128
+        }))
     } else {
-        (
-            "openai",
-            "/v1",
-            serde_json::json!({"messages":[{"role":"user","content":"请回复 OK"}]}),
-        )
+        ("openai", "/v1", serde_json::json!({"messages":[{"role":"user","content":"请回复 OK"}]}))
     };
     let probe = format!(
         r#"(() => {{
@@ -240,21 +230,6 @@ fn check_first_model_approval(app: &AppHandle, chat: &Webview) {
     let local = app.try_state::<assistant::Assistant>().is_some();
     respond_to_sheet(chat, if local { "允许并记住" } else { "允许" });
     expect(chat, "location.search.includes('page=models') && window.ariaProbeResult?.some?.(event => event.kind === 'response' && event.status === 200) && window.ariaProbeResult?.some?.(event => event.kind === 'end')");
-    if codex {
-        expect(
-            chat,
-            r#"(() => {
-            const bytes = window.ariaProbeResult.flatMap(event => event.kind === 'data'
-                ? Array.from(atob(event.bytes), byte => byte.charCodeAt(0)) : [])
-            const events = new TextDecoder().decode(new Uint8Array(bytes)).split('\n\n')
-                .filter(frame => frame.startsWith('data: ')).map(frame => JSON.parse(frame.slice(6)))
-            const item = events.find(event => event.type === 'response.completed')?.response?.output?.[0]
-            return events.some(event => event.type === 'response.function_call_arguments.delta')
-                && item?.type === 'function_call' && item.name === 'aria_finish'
-                && JSON.parse(item.arguments).text === 'Mac 本机直连成功'
-        })()"#,
-        );
-    }
     eprintln!("WKWebView 已验证首次授权取消与允许，提供方管理页未关闭。");
     if local {
         // A second request must finish without answering another sheet.
@@ -291,7 +266,7 @@ fn check_local_model(chat: &Webview) {
         "document.querySelector('.model-editor input[type=url]')",
     );
     let format = std::env::var("ARIA_TEST_MODEL_FORMAT").unwrap_or_default();
-    let supported = matches!(format.as_str(), "openai-responses" | "codex");
+    let supported = format == "openai-responses";
     if supported {
         chat.eval(format!(
             r#"{{
@@ -313,12 +288,6 @@ fn check_local_model(chat: &Webview) {
         const input=document.querySelector('.model-editor '+selector)
         set.call(input,value)
         input.dispatchEvent(new Event('input',{{bubbles:true}}))
-      }}
-      if ('{format}' === 'codex') {{
-        const input = [...document.querySelectorAll('.model-editor label')]
-          .find(label => label.textContent.trim() === '模型名称').querySelector('input')
-        set.call(input, 'gpt-6.3-astra')
-        input.dispatchEvent(new Event('input', {{bubbles:true}}))
       }}
     }}"#)).unwrap();
     if std::env::var_os("ARIA_TEST_STANDALONE").is_some() {
@@ -353,6 +322,10 @@ fn check_local_model(chat: &Webview) {
     );
     if std::env::var_os("ARIA_TEST_STANDALONE").is_some() {
         chat.eval(r#"document.querySelector('[data-model="aria-test-model"]').closest('.picker-row').querySelector('.set-default').click()"#).unwrap();
+        expect(chat, "location.search.includes('page=models') && !document.querySelector('.provider-picker') && document.querySelector('.new-chat-setting')?.innerText.includes('aria-test-model')");
+        chat.eval("document.querySelector('.management-back').click()")
+            .unwrap();
+        expect(chat, "!document.querySelector('.space')");
         expect(chat, "!document.querySelector('.provider-picker,.conversation-row') && !location.search.includes('chat=') && document.querySelector('.composer textarea').value==='未选模型' && !document.querySelector('.model-trigger').innerText.includes('aria-test-model')");
         chat.eval("location.reload()").unwrap();
         expect(chat, "document.querySelector('.model-trigger:enabled')?.innerText.includes('本机 · aria-test-model') && document.querySelector('.composer textarea')?.value===''");
@@ -1054,7 +1027,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("document.querySelector('.agent-options').click()").unwrap();
     expect(chat, r#"document.querySelector('[data-provider="codex:aria"] button[data-model=""]')"#);
     chat.eval(r#"document.querySelector('[data-provider="codex:aria"] button[data-model=""]').click()"#).unwrap();
-    expect(chat,"document.querySelector('.provider-picker')?.innerText.includes('需要交接') && !document.querySelector('.provider-picker .apply-model')");
+    expect(chat,"document.querySelector('.picker-notices')?.innerText.includes('不读取文件') && Array.from(document.querySelectorAll('.provider-picker .apply-model')).every(b=>b.innerText==='设为新对话默认')");
     chat.eval("document.querySelector('.provider-picker').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
     expect(chat,"!document.querySelector('.provider-picker')");
     chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
@@ -1301,43 +1274,51 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("document.querySelector('.scrim').click()").unwrap();
     expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('本机 Codex') && !document.querySelector('.codex-row')");
     expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra') && !document.querySelector('.codex-row')");
-    // A separate encrypted model entry must override the profile's default provider for this conversation only.
+    // An encrypted direct entry must never become a second CLI model or supply the CLI with credentials.
+    std::fs::write(
+        isolated.join("config.toml"),
+        format!(r#"model = "gpt-6.3-astra"
+model_reasoning_effort = "ultra"
+model_provider = "isolated_mock"
+[model_providers.isolated_mock]
+name = "Isolated mock"
+base_url = "http://127.0.0.1:{port}/custom/v1"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+[analytics]
+enabled = false
+"#),
+    ).unwrap();
     chat.eval(&r#"{
         const localId=crypto.randomUUID(), version=crypto.randomUUID()
-        const profile={name:'WK Gateway',model:'gpt-6.3-astra',format:'openai',baseUrl:'http://127.0.0.1:PORT/custom/v1',proxy:'',apiKey:'wk-test-only',contextWindow:64000,maxOutputTokens:4096}
-        window.__TAURI__.core.invoke('assistant_request',{payload:{method:'POST',url:'drafts',assistant:'main',body:{localId,next:{localId,version,profile}}}}).then(r=>window.gatewaySaved=!r.error)
+        const profile={name:'WK Direct',model:'gpt-6.3-astra',format:'openai',baseUrl:'http://127.0.0.1:PORT/custom/v1',proxy:'',apiKey:'wk-test-only',contextWindow:64000,maxOutputTokens:4096}
+        window.__TAURI__.core.invoke('assistant_request',{payload:{method:'POST',url:'drafts',assistant:'main',body:{localId,next:{localId,version,profile}}}}).then(r=>window.directSaved=!r.error)
     }"#.replace("PORT", &port.to_string())).unwrap();
-    expect(chat, "window.gatewaySaved");
+    expect(chat, "window.directSaved");
     chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
-    expect(chat, r#"document.querySelector('[data-provider^="gateway:local:"] [data-model]')?.getAttribute('aria-label').includes('WK Gateway')"#);
-    chat.eval(r#"document.querySelector('[data-provider^="gateway:local:"] [data-model]').click()"#).unwrap();
-    expect(chat, "document.querySelector('.picker-impact')?.innerText.includes('/custom/v1/responses') && !document.querySelector('.provider-picker').innerText.includes('wk-test-only')");
-    expect(chat, r#"document.querySelector('.effort-grid input:checked')?.parentElement.textContent==='Default · ultra' && document.querySelector('#codex-effort-hint')?.innerText.includes('请求档位为 xhigh')"#);
+    expect(chat, r#"document.querySelector('[data-provider^="local:"] [data-model]')?.getAttribute('aria-label').includes('WK Direct') && document.querySelector('[data-provider="codex:aria"] [data-model=""]') && !document.querySelector('[data-provider^="gateway:"]') && !document.querySelector('.provider-picker').innerText.includes('wk-test-only')"#);
+    chat.eval(r#"document.querySelector('[data-provider="codex:aria"] [data-model=""]').click()"#).unwrap();
+    expect(chat, "document.querySelector('.apply-model:enabled')");
     chat.eval("document.querySelector('.apply-model').click()").unwrap();
-    expect(chat, "!document.querySelector('.provider-picker') && document.querySelector('.agent-room .note')?.innerText.includes('WK Gateway')");
-    open_account();
-    expect(chat, "document.querySelector('.gateway')?.innerText.includes('/custom/v1/responses') && document.querySelector('.gateway button:enabled') && !document.querySelector('.agent-resources').innerText.includes('wk-test-only')");
-    chat.eval("document.querySelector('.gateway button').click()").unwrap();
-    expect(chat, "document.querySelector('.gateway [role=status]')?.innerText.includes('测试通过')");
-    chat.eval("document.querySelector('.resource-footer .primary').click()").unwrap();
-    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('WK Gateway') && !document.querySelector('.agent-resources')");
+    expect(chat, "!document.querySelector('.provider-picker') && document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex') && document.querySelector('.agent-options')?.innerText.includes('ultra')");
     open_tools();
     chat.eval("document.querySelector('.agent-folder').click()").unwrap();
     expect(chat, "document.querySelector('.agent-scope .primary:enabled')");
     chat.eval("document.querySelector('.agent-scope .primary').click()").unwrap();
     expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('可写入项目') && !document.querySelector('.agent-mode') && document.querySelector('.agent-project') && document.querySelector('.agent-room .send').getBoundingClientRect().right<=innerWidth && !document.querySelector('.agent-folder,.chat-source')");
-    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('WK Gateway')");
-    draft("测试自定义模型，读取 fixture.txt");
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex')");
+    draft("测试独立配置，读取 fixture.txt");
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
     expect(chat, "document.querySelector('.agent-approval')?.innerText.includes('cat fixture.txt') && document.querySelector('.agent-approval .primary:enabled')?.innerText.includes('允许本次')");
     chat.eval("document.querySelector('.agent-approval .primary').click()").unwrap();
     expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('本机模型测试完成') && document.querySelector('.agent-tools:enabled')");
     expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra')");
     chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
-    expect(chat, r#"document.querySelector('[data-provider^="gateway:local:"] [aria-pressed=true]') && document.documentElement.scrollWidth===innerWidth"#);
+    expect(chat, r#"document.querySelector('[data-provider="codex:aria"] [aria-pressed=true]') && document.documentElement.scrollWidth===innerWidth"#);
     chat.eval(r#"document.querySelector('[data-provider="codex:local"] [data-model=""]').click()"#).unwrap();
     expect(chat, "document.querySelector('.apply-model:enabled')?.innerText==='交接对话'");
-    chat.eval(r#"document.querySelector('[data-provider^="gateway:local:"] [data-model]').click()"#).unwrap();
+    chat.eval(r#"document.querySelector('[data-provider="codex:aria"] [data-model=""]').click()"#).unwrap();
     expect(chat, r#"(() => {
         const footer=document.querySelector('.picker-actions')
         const body=document.querySelector('.picker-list')
@@ -1375,7 +1356,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     expect(chat, "document.querySelector('.quick-menu')?.innerText.includes('请求档位为 disabled') && document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · persistent')");
     chat.eval("document.querySelector('.quick-menu').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
     chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
-    expect(chat, "document.querySelector('.directory-picker:modal')?.innerText.includes('WK Gateway') && document.querySelector('.directory-list button:enabled')?.innerText.includes('模拟周报')");
+    expect(chat, "document.querySelector('.directory-picker:modal')?.innerText.includes('独立 Codex') && document.querySelector('.directory-list button:enabled')?.innerText.includes('模拟周报')");
     chat.eval("document.querySelector('.directory-list button').click()").unwrap();
     expect(chat, "document.querySelector('.directory-picker .apply-model:enabled')");
     chat.eval("document.querySelector('.directory-picker .apply-model').click()").unwrap();
@@ -1417,26 +1398,24 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("document.querySelector('.directory-picker').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
     expect(chat, "!document.querySelector('.directory-picker') && document.querySelector('.directory-trigger[data-state=selected]:enabled')?.title==='模拟周报' && document.querySelector('.composer textarea').value==='保留我的草稿' && document.querySelectorAll('.agent-room .answer').length===4");
     assert_eq!(std::fs::read_to_string(skill_home().unwrap().join("reports/weekly.txt")).unwrap(), "WK_ARIA_SCOPED_PROOF 已完成");
-    // The gateway source has tool output, a project, a directory grant and an unsent draft.
+    // The isolated CLI source has tool output, a project, a directory grant and an unsent draft.
     // Only the previewed history may be included on the first explicit send.
     chat.eval("document.querySelector('.controls > .agent-options').click()").unwrap();
     expect(chat, r#"document.querySelector('[data-provider="codex:local"] [data-model=""]')"#);
     chat.eval(r#"document.querySelector('[data-provider="codex:local"] [data-model=""]').click()"#).unwrap();
     expect(chat, "document.querySelector('.apply-model:enabled')?.innerText==='交接对话'");
     chat.eval("document.querySelector('.apply-model').click()").unwrap();
-    expect(chat, "document.querySelector('.handoff-dialog .primary:enabled') && document.querySelector('.handoff-dialog pre').innerText.includes('测试自定义模型') && !/WK_ARIA_SCOPED_PROOF|WK_GATEWAY_FILE_PROOF|保留我的草稿|wk-test-only/.test(document.querySelector('.handoff-dialog').innerText)");
-    chat.eval("document.querySelector('.handoff-dialog .primary').click()").unwrap();
-    expect(chat, "document.querySelector('.handoff-banner')?.innerText.includes('首轮暂停自动记忆') && document.querySelector('.agent-room textarea:enabled')?.value==='' && !document.querySelector('.directory-trigger[data-state=selected],.agent-room .answer')");
-    chat.eval("document.querySelector('.handoff-banner button').click()").unwrap();
-    expect(chat, "document.querySelector('.handoff-banner')?.innerText.includes('原对话只读') && document.querySelector('.agent-room textarea[readonly]')?.value==='保留我的草稿'");
-    chat.eval("document.querySelector('.handoff-banner button').click()").unwrap();
-    expect(chat, "document.querySelector('.agent-room textarea:enabled')?.value==='' && document.querySelector('.handoff-banner')?.innerText.includes('接手自 Codex')");
+    expect(chat, "document.querySelector('.dock .handoff-dialog .primary:enabled') && !document.querySelector('.handoff-dialog details[open]') && document.querySelector('.handoff-dialog pre').textContent.includes('测试独立配置') && !/WK_ARIA_SCOPED_PROOF|WK_PROJECT_FILE_PROOF|保留我的草稿|wk-test-only/.test(document.querySelector('.handoff-dialog').textContent)");
+    chat.eval("window.beforeHandoff=location.href;document.querySelector('.handoff-dialog .primary').click()").unwrap();
+    expect(chat, "location.href===window.beforeHandoff && document.querySelector('.handoff-marker')?.innerText.includes('下条消息') && document.querySelector('.agent-room .composer textarea:enabled')?.value==='保留我的草稿' && !document.querySelector('.directory-trigger[data-state=selected],.handoff-banner') && document.querySelectorAll('.agent-room .answer').length===4");
     draft("从交接会话继续");
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
-    expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('已接手续聊') && !document.querySelector('.handoff-banner')?.innerText.includes('下条消息')");
+    expect(chat, "document.querySelector('.agent-room article')?.innerText.includes('已接手续聊') && document.querySelectorAll('.agent-room .answer').length===5 && !document.querySelector('.handoff-marker')?.innerText.includes('下条消息')");
     chat.eval("document.querySelector('.conversation-tabs button:last-child').click()").unwrap();
-    expect(chat, "Array.from(document.querySelectorAll('.trace-row')).filter(el=>/接手|交接/.test(el.innerText)).length===1 && !document.querySelector('.trace-panel').innerText.includes('测试自定义模型')");
-    eprintln!("WKWebView 已验证网关交给本机 Codex、新工作区、来源草稿、首发与交接链路。");
+    expect(chat, "Array.from(document.querySelectorAll('.trace-overview button')).some(el=>el.innerText==='交接') && document.querySelector('.trace-overview').innerText.includes('4 次工具调用')");
+    chat.eval("Array.from(document.querySelectorAll('.trace-overview button')).find(el=>el.innerText==='交接').click()").unwrap();
+    expect(chat, "document.querySelectorAll('.trace-row').length===1 && document.querySelector('.trace-row').innerText.includes('接手对话') && !document.querySelector('.trace-row').innerText.includes('测试独立配置')");
+    eprintln!("WKWebView 已验证独立 Codex 交给本机 Codex、原对话历史和草稿、目录隔离、首发与交接链路。");
 }
 
 fn standalone(app: &AppHandle, port: u16) {
@@ -1615,10 +1594,27 @@ fn standalone(app: &AppHandle, port: u16) {
         &chat,
         "document.querySelector('.model-tabs button:enabled')",
     );
+    expect(&chat, "document.querySelector('.model-tabs [aria-current]')?.innerText.includes('本机模型') && document.querySelector('.new-chat-setting:enabled')");
+    chat.eval("window.managementTabs = document.querySelector('.management-tabs'); document.querySelector('.model-tabs button:last-child').click()")
+        .unwrap();
+    let account_tab = "location.search.includes('page=models&tab=workspace') && document.querySelector('.management-tabs [aria-current]')?.innerText.includes('提供方管理') && document.querySelector('.model-tabs [aria-current]')?.innerText.includes('账号与服务器') && document.querySelector('.account-settings')";
+    expect(&chat, account_tab);
+    expect(&chat, "window.managementTabs === document.querySelector('.management-tabs')");
+    chat.eval("document.querySelector('.model-tabs button:first-child').click()")
+        .unwrap();
+    expect(&chat, "window.managementTabs === document.querySelector('.management-tabs') && !document.querySelector('.account-settings') && document.querySelector('.new-chat-setting')?.offsetWidth");
+    chat.eval("document.querySelector('.new-chat-setting').click()")
+        .unwrap();
+    expect(&chat, "location.search.includes('page=models') && document.querySelector('.provider-picker[open]')");
+    chat.eval("document.querySelector('.picker-actions button').click()")
+        .unwrap();
+    expect(&chat, "!document.querySelector('.provider-picker') && document.querySelector('.model-tabs [aria-current]')?.innerText.includes('本机模型') && document.querySelector('.composer textarea')?.value==='未选模型'");
+    eprintln!("WKWebView 已验证账号与模型共用管理栏，取消选择后保留原页与草稿。");
     create_local_draft(&chat);
     expect(&chat, "!document.querySelector('.publish-model')");
     check_local_model(&chat);
     windows::show_workspace(app.clone()).unwrap();
+    expect(&chat, account_tab);
     expect(
         &chat,
         "document.querySelector('.account-settings input[name=origin]:required') && document.querySelector('.account-settings input[name=username]:required') && document.querySelector('.account-settings input[type=password]:required') && document.querySelector('.account-settings .primary:disabled')",
@@ -1753,7 +1749,7 @@ fn main() {
                     temp.path(),
                     rand::random(),
                     if std::env::var_os("ARIA_TEST_CODEX_AGENT").is_some() {
-                        Some(model_http::codex_binary().expect("Codex CLI required for agent smoke"))
+                        Some(assistant::codex_binary().expect("Codex CLI required for agent smoke"))
                     } else {
                         None
                     },

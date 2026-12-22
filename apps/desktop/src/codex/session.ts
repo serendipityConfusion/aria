@@ -8,10 +8,9 @@ import { ChildTurns } from './children.js'
 import { imageInputs } from './images.js'
 import { copyCommand, forkCommand } from './terminal.js'
 import { realpath, stat, readdir } from 'node:fs/promises'
-import type { CodexSnapshot, CodexSummary, CodexProfile, CodexSettings } from '@aria/contracts'
+import type { CodexEntry, CodexSnapshot, CodexSummary, CodexProfile, CodexSettings } from '@aria/contracts'
 import { codexRequestEffort } from '@aria/contracts/reasoning'
 import { CodexRpc, type Frame, type NativeCodex } from './rpc.js'
-import type { Gateways } from './gateway.js'
 import { approval, notice, projectEvent, put, type Pending } from './events.js'
 import {
   type TextSkills,
@@ -48,39 +47,44 @@ const instructions = {
   ].join(' '),
 }
 
+const finishedStartupHook = (e: CodexEntry) =>
+  !e.agent &&
+  e.kind === 'tool' &&
+  e.id.includes(':hook:') &&
+  ['Hook · sessionStart', 'Hook · userPromptSubmit'].includes(e.title) &&
+  ['completed', 'failed', 'succeeded', 'skipped'].includes(e.status ?? '')
+
 type Action = 'send' | 'review' | 'compact'
-export function gatewayFailure(code: string, detail = '') {
-  return gatewayMessage(code) + (detail ? '（' + detail + '）' : '')
-}
-function gatewayMessage(code: string) {
-  switch (code) {
-    case 'CODEX_GATEWAY_CHANGED':
-      return '本机模型配置已变更，请重新选择模型或交接对话。'
-    case 'CODEX_GATEWAY_REDIRECT':
-      return '模型服务要求重定向，已停止。请核对并填写最终地址。'
-    case 'CODEX_GATEWAY_PATH':
-      return '模型服务未提供该 Responses 路径或模型，请检查基础地址和模型名称。'
-    case 'CODEX_GATEWAY_REQUEST':
-      return '模型服务拒绝了 Responses 请求，请检查模型及其支持的参数。'
-    case 'CODEX_GATEWAY_AUTH':
-      return '网关拒绝访问，请检查 API Key 和模型权限。'
-    case 'CODEX_GATEWAY_LIMIT':
-      return '网关请求受限，请检查额度或稍后重试。'
-    case 'CODEX_GATEWAY_SIZE':
-      return '请求过大，请缩短上下文或减少图片。'
-    case 'CODEX_GATEWAY_SERVER':
-      return '上游模型服务返回错误，请稍后重试或切换模型。'
-    case 'CODEX_GATEWAY_NETWORK':
-      return '无法连接本机配置的网关，请检查网络和服务状态。'
-    default:
-      return 'Codex 未能完成任务，请在「账号」中检查网关的 Responses 流式输出和工具调用兼容性。'
-  }
+// Old gateway failures were stored as plain notices. Only remove these exact
+// diagnostics on an explicit edit/retry, never unrelated settings notices.
+const oldFailures = new Set([
+  '本机模型配置已变更，请重新选择模型或交接对话。',
+  '模型服务要求重定向，已停止。请核对并填写最终地址。',
+  '模型服务未提供该 Responses 路径或模型，请检查基础地址和模型名称。',
+  '模型服务拒绝了 Responses 请求，请检查模型及其支持的参数。',
+  '网关拒绝访问，请检查 API Key 和模型权限。',
+  '网关请求受限，请检查额度或稍后重试。',
+  '请求过大，请缩短上下文或减少图片。',
+  '上游模型服务返回错误，请稍后重试或切换模型。',
+  '无法连接本机配置的网关，请检查网络和服务状态。',
+  'Codex 未能完成任务，请在「账号」中检查网关的 Responses 流式输出和工具调用兼容性。',
+])
+function failureNotice(e: CodexEntry) {
+  if (e.kind !== 'notice' || e.title) return false
+  if (e.status) return e.status === 'failed'
+  return (
+    oldFailures.has(e.text.split('（', 1)[0]!) ||
+    /^(任务失败。请检查本机 Codex|无法启动或恢复任务|交接配置已变化，未发送摘要|随消息附带的资料已变更|Codex 模型服务已变化|项目目录已移动或被替换|Codex 返回的工作目录或权限与请求不一致)/.test(
+      e.text,
+    )
+  )
 }
 type Skills = Awaited<ReturnType<typeof skillInputs>>
 export type Saved = Omit<
   CodexSnapshot,
-  'approvals' | 'runId' | 'canRecover' | 'devicePermission' | 'calendar' | 'fileScope'
+  'approvals' | 'runId' | 'canRecover' | 'canEditRetry' | 'devicePermission' | 'calendar' | 'fileScope'
 > & {
+  recoveredDraft?: boolean
   handoffId?: string
   handoffPin?: string
   customTitle?: boolean
@@ -122,7 +126,6 @@ function checkThread(
   const writable = settings.sandbox === 'workspace-write'
   if (
     !info.thread?.id ||
-    (settings.modelProvider && (info.modelProvider !== settings.modelProvider || info.model !== settings.model)) ||
     (expected && info.thread.id !== expected) ||
     info.cwd !== path ||
     info.sandbox?.type !== (writable ? 'workspaceWrite' : 'readOnly') ||
@@ -175,7 +178,6 @@ export class Session {
     private save: (s: Saved) => Promise<void>,
     private textSkills: TextSkills = async () => [],
     private changeProfile: <T>(session: Session, work: () => Promise<T>) => Promise<T> = (_, work) => work(),
-    private gateways?: Gateways,
     deviceFactory?: () => ReturnType<Runtime['codexTools']>,
   ) {
     // A later poll can refresh the device state, but cannot reconstruct
@@ -201,7 +203,7 @@ export class Session {
   }
   private get uncertainFailure() {
     const s = this.state
-    if (s.status !== 'failed') return false
+    if (s.status !== 'failed' && !(s.settings?.gateway && s.status === 'idle')) return false
     if (s.failureUncertain || this.missingApprovalState || s.waiting !== false || !Array.isArray(s.entries)) return true
     // Old snapshots recorded a lost RPC acknowledgement only in the host notice.
     if (
@@ -222,41 +224,53 @@ export class Session {
         (e.status === 'interrupted' && ['command', 'file', 'tool', 'approval'].includes(e.kind)),
     )
   }
-  private get canRecover() {
+  private get retryIndex() {
     const s = this.state
     if (
       s.status !== 'failed' ||
-      this.uncertainFailure ||
-      s.truncated !== false ||
       !s.lastMessageId ||
-      s.handoffId ||
-      s.deviceUsed ||
-      this.failedSave ||
+      this.uncertainFailure ||
       this.closing ||
+      this.failedSave ||
       this.steering ||
-      this.setup ||
       this.requests.size ||
+      this.setup ||
       this.devices?.busy ||
       this.devices?.waiting ||
       this.children.running.length
     )
-      return false
+      return -1
+    const index = s.entries.findLastIndex((e) => e.kind === 'user')
+    // Never rewrite a prompt behind a reply, approval, tool execution or a follow-up.
+    if (
+      index < 0 ||
+      s.entries[index]?.id !== s.lastMessageId ||
+      s.entries.slice(index + 1).some((e) => e.kind !== 'notice' && !finishedStartupHook(e))
+    )
+      return -1
+    return index
+  }
+  private get canRecover() {
+    const s = this.state
+    if (s.settings?.gateway && s.status === 'idle')
+      return (
+        !s.threadId &&
+        !s.lastMessageId &&
+        !s.handoffId &&
+        !s.deviceUsed &&
+        s.truncated === false &&
+        !this.uncertainFailure &&
+        s.waiting === false &&
+        s.entries.every((e) => e.kind === 'notice')
+      )
+    if (this.retryIndex < 0 || s.truncated !== false || s.handoffId || s.deviceUsed) return false
     // A normal CLI startup can record hooks even before the first model response.
     // Never detach an existing conversation, a tool result, or a handoff summary.
     const users = s.entries.filter((e) => e.kind === 'user' && e.status !== 'failed')
     return (
       users.length === 1 &&
       users[0]?.id === s.lastMessageId &&
-      s.entries.every(
-        (e) =>
-          !e.agent &&
-          (e.kind === 'user' ||
-            e.kind === 'notice' ||
-            (e.kind === 'tool' &&
-              e.id.includes(':hook:') &&
-              ['Hook · sessionStart', 'Hook · userPromptSubmit'].includes(e.title) &&
-              ['completed', 'failed', 'succeeded', 'skipped'].includes(e.status ?? ''))),
-      )
+      s.entries.every((e) => !e.agent && (e.kind === 'user' || e.kind === 'notice' || finishedStartupHook(e)))
     )
   }
   async handoffSource(queued = false) {
@@ -267,7 +281,10 @@ export class Session {
     const running = s.status === 'running'
     const manualAfterFailure = !queued && s.status === 'failed' && !this.uncertainFailure
     if (
-      (!running && s.status !== 'completed' && !manualAfterFailure) ||
+      (!running &&
+        s.status !== 'completed' &&
+        !manualAfterFailure &&
+        !(s.settings?.gateway && s.status === 'idle' && !queued && !this.uncertainFailure)) ||
       this.closing ||
       this.failedSave ||
       this.steering ||
@@ -343,9 +360,11 @@ export class Session {
       ...summary(s),
       ...this.devices?.snapshot,
       ...(this.canRecover && { canRecover: true }),
+      ...(s.status === 'failed' && { canEditRetry: !s.settings?.gateway && this.retryIndex >= 0 }),
       ...(this.uncertainFailure && { failureUncertain: true }),
-      canResume: !!s.threadId,
+      canResume: !s.settings?.gateway && !!s.threadId,
       canSteer:
+        !s.settings?.gateway &&
         s.status === 'running' &&
         this.action === 'send' &&
         !this.rootComplete &&
@@ -474,7 +493,9 @@ export class Session {
     for (const entry of this.state.entries) {
       if (entry.status === 'inProgress') entry.status = status === 'completed' ? 'completed' : 'interrupted'
     }
-    if (note) notice(this.state, note)
+    if (note && status === 'failed')
+      put(this.state, { id: randomUUID(), kind: 'notice', status: 'failed', title: '', text: note })
+    else if (note) notice(this.state, note)
     const reply = this.reply
     this.reply = undefined
     this.changed()
@@ -778,9 +799,7 @@ export class Session {
           ? '已停止。已执行的操作不会撤销。'
           : status === 'completed'
             ? undefined
-            : client.relay
-              ? gatewayFailure(client.relay.failure(), client.relay.detail())
-              : '任务失败。请检查本机 Codex 登录状态、模型配置和网络。',
+            : '任务失败。请检查本机 Codex 登录状态、模型配置和网络。',
         status === 'failed',
       )
     } else if (projectEvent(this.state, method, p)) {
@@ -792,17 +811,11 @@ export class Session {
       this.changed()
     }
   }
-  private async openRelay() {
-    const gateway = this.state.settings?.gateway
-    if (!gateway) return
-    if (!this.gateways) throw Error('CODEX_GATEWAY_CHANGED')
-    return this.gateways.open(gateway)
-  }
   // Pin device-bearing native history to the configured service, including project
-  // overrides. A custom gateway is already pinned and revalidated by the relay.
+  // overrides.
   private async checkRecipient(client: CodexRpc, cwd: string) {
     const s = this.state
-    if (!this.devices || s.settings?.gateway || !this.devices.available) return
+    if (!this.devices || !this.devices.available) return
     const { config } = await client.call('config/read', { cwd, includeLayers: false })
     const provider = config.model_provider ?? 'openai'
     const url = config.model_providers?.[provider]?.base_url ?? config.openai_base_url ?? null
@@ -818,9 +831,8 @@ export class Session {
     if (!this.native) throw Error('CODEX_MISSING')
     const mode = s.mode ?? 'chat'
     const generation = this.generation
-    const relay = await this.openRelay()
+    if (s.settings?.gateway) throw Error('CODEX_GATEWAY_RETIRED')
     if (generation !== this.generation || this.closing) {
-      relay?.close()
       throw Error('CODEX_OFFLINE')
     }
     const client: CodexRpc = new CodexRpc(
@@ -833,15 +845,10 @@ export class Session {
         if (this.busy) this.end('failed', 'Codex 连接中断。请核对项目中的实际变更，任务不会自动重发。')
       },
       mode === 'auto' && s.settings?.permissions === 'read-only' ? 'plan' : mode,
-      relay,
     )
     this.rpc = client
     await client.initialize()
-    const effective = s.settings?.gateway
-      ? { ...s.settings, effort: s.settings.effort || s.settings.gateway.effort }
-      : s.settings && s.threadId
-        ? await effectiveSettings(client, s.path, s.settings)
-        : s.settings
+    const effective = s.settings && s.threadId ? await effectiveSettings(client, s.path, s.settings) : s.settings
     const settings = await modeOptions(client, s.path, mode, effective)
     await this.checkRecipient(client, s.path)
     this.effort = effective?.effort ?? ''
@@ -863,8 +870,7 @@ export class Session {
     if (client !== this.rpc) throw Error('CODEX_OFFLINE')
     checkThread(info, settings, s.path, s.threadId)
     if (extension?.verify) {
-      if (!this.gateways) throw Error('HANDOFF_RECIPIENT')
-      await extension.verify(client, this.native, this.gateways, info.modelProvider, info.model)
+      await extension.verify(client, this.native, info.modelProvider, info.model)
       if (client !== this.rpc || this.closing) throw Error('CODEX_OFFLINE')
     }
     if (!s.threadId && mode === 'auto' && this.devices) s.deviceTools = true
@@ -882,21 +888,16 @@ export class Session {
     fn: (client: CodexRpc) => Promise<T>,
     restricted = false,
     signal?: AbortSignal,
-    fork = false,
     native = this.native,
+    workspace: Pick<Saved, 'path' | 'identity'> = this.state,
   ) {
     if (!native) throw Error('CODEX_MISSING')
     signal?.throwIfAborted()
     if ((this.busy && !signal) || this.auxiliary || this.closing) throw Error('CODEX_BUSY')
-    const cwd = this.state.path
-    if ((await identity(cwd)) !== this.state.identity) throw Error('ROOT_CHANGED')
+    const cwd = workspace.path
+    if ((await identity(cwd)) !== workspace.identity) throw Error('ROOT_CHANGED')
     signal?.throwIfAborted()
     if ((this.busy && !signal) || this.auxiliary || this.closing) throw Error('CODEX_BUSY')
-    const relay = fork ? await this.openRelay() : undefined
-    if (this.closing) {
-      relay?.close()
-      throw Error('CODEX_OFFLINE')
-    }
     const client: CodexRpc = new CodexRpc(
       native,
       cwd,
@@ -905,7 +906,6 @@ export class Session {
       },
       () => {},
       restricted ? 'plan' : 'auto',
-      relay,
     )
     this.auxiliary = client
     const stop = () => {
@@ -921,15 +921,15 @@ export class Session {
       this.auxiliary = undefined
     }
   }
-  async resources(native = this.native) {
+  async resources(native = this.native, workspace: Pick<Saved, 'path' | 'identity'> = this.state) {
     // Opening settings must not leave an older logged-in client or stale MCP config behind.
     await this.resetClient()
     const data = await this.inspect(
-      (client) => catalog(client, this.state.path, this.textSkills),
+      (client) => catalog(client, workspace.path, this.textSkills),
       this.state.settings?.permissions === 'read-only',
       undefined,
-      false,
       native,
+      workspace,
     )
     if (native && (data.defaultEffort === 'ultra' || data.models.some((m) => m.efforts.includes('ultra')))) {
       const levels = await bundledEfforts(native)
@@ -938,7 +938,6 @@ export class Session {
         if (level) model.ultraEffort = level
       }
     }
-    if (this.gateways) data.gateways = await this.gateways.list()
     return data
   }
   nativeCatalog() {
@@ -946,7 +945,7 @@ export class Session {
   }
   async copyFork(revision: unknown) {
     const s = this.state
-    if (s.settings?.gateway) throw Error('FORBIDDEN')
+    if (s.settings?.gateway) throw Error('CODEX_GATEWAY_RETIRED')
     if (!this.native || !s.threadId || this.busy || this.closing || revision !== s.revision)
       throw Error('STALE_REVISION')
     if ((await identity(s.path)) !== s.identity) throw Error('ROOT_CHANGED')
@@ -958,11 +957,7 @@ export class Session {
       this.state.settings?.permissions === 'read-only',
     )
   }
-  async retargetHandoff(
-    dest: import('../handoff/codex.js').CodexRecipient,
-    native: NativeCodex,
-    commit: (next: Saved) => Promise<void>,
-  ) {
+  async checkRetarget() {
     const s = this.state
     await this.devices?.checkHandoff()
     await this.resetClient()
@@ -981,6 +976,21 @@ export class Session {
       this.auxiliary
     )
       throw Error('HANDOFF_BLOCKED')
+    if (
+      s.settings?.gateway &&
+      (s.truncated !== false ||
+        this.uncertainFailure ||
+        s.entries.some((e) => e.kind !== 'notice' || e.id !== 'handoff:' + s.handoffId))
+    )
+      throw Error('HANDOFF_BLOCKED')
+  }
+  async retargetHandoff(
+    dest: import('../handoff/codex.js').CodexRecipient,
+    native: NativeCodex,
+    commit: (next: Saved) => Promise<void>,
+  ) {
+    await this.checkRetarget()
+    const s = this.state
     const next: Saved = {
       ...s,
       profile: dest.profile,
@@ -1006,12 +1016,15 @@ export class Session {
     profile: CodexProfile,
     native: NativeCodex,
     commit: (next: Saved, files: CodexSnapshot['fileScope']) => Promise<void>,
+    workspace?: Pick<Saved, 'path' | 'identity'>,
   ) {
     const s = this.state
     if (revision !== s.revision) throw Error('STALE_REVISION')
     if (!this.canRecover) throw Error('HANDOFF_BLOCKED')
     await this.handoffSource()
-    const data = await this.resources(native)
+    if (s.settings?.gateway && this.devices?.bound) throw Error('HANDOFF_DIRECTORY')
+    if (s.settings?.gateway && !s.scratch && !workspace) throw Error('HANDOFF_BLOCKED')
+    const data = await this.resources(native, workspace)
     // The picker changes only the model. Keep sandbox and disabled-server choices.
     const choice = value as Partial<CodexSettings> | null
     const settings = validateSettings(
@@ -1029,9 +1042,11 @@ export class Session {
     await this.saving
     if (revision !== s.revision || !this.canRecover || this.auxiliary) throw Error('STALE_REVISION')
     const model = settings.model || data.defaultModel
-    const effortPreset = settings.effort || settings.gateway?.effort || data.defaultEffort
+    const effortPreset = settings.effort || data.defaultEffort
     const next: Saved = {
       ...s,
+      ...(workspace && { ...workspace, scratch: true }),
+      ...(s.settings?.gateway && s.status === 'idle' && { recoveredDraft: true }),
       entries: [...s.entries],
       profile,
       settings,
@@ -1056,16 +1071,11 @@ export class Session {
       kind: 'notice',
       title: '模型切换',
       startedAtMs: Date.now(),
-      text:
-        '已切换至 ' +
-        (settings.gateway?.name ?? (profile === 'aria' ? '独立 Codex' : '本机 Codex')) +
-        ' · ' +
-        (model || '跟随配置') +
-        '。请核对输入后手动发送。',
+      text: '已切换至 ' + (profile === 'aria' ? '独立 Codex' : '本机 Codex') + ' · ' + (model || '跟随配置') + '。',
     })
     this.switchingRecipient = true
     try {
-      await commit(next, this.devices?.snapshot.fileScope)
+      await commit(next, s.settings?.gateway ? undefined : this.devices?.snapshot.fileScope)
       this.native = native
       reset(s)
       Object.assign(s, next)
@@ -1077,12 +1087,11 @@ export class Session {
     }
   }
   async configure(value: unknown, revision: unknown) {
+    if (this.state.settings?.gateway) throw Error('CODEX_GATEWAY_RETIRED')
     const s = this.state
     if (revision !== s.revision) throw Error('STALE_REVISION')
     const data = await this.resources()
     const settings = validateSettings(value, data, s.settings)
-    if ((s.threadId || s.lastMessageId || this.devices?.bound) && settings.gateway?.id !== s.settings?.gateway?.id)
-      throw Error('CODEX_GATEWAY_LOCKED')
     if (this.closing || revision !== s.revision) throw Error('STALE_REVISION')
     const nextModel = settings.model || data.defaultModel
     if (s.model && s.model !== nextModel && s.entries.some((e) => e.kind === 'user')) {
@@ -1097,7 +1106,7 @@ export class Session {
     s.settings = settings
     s.model = nextModel
     const model = data.models.find((m) => m.id === (settings.model || data.defaultModel))
-    s.effortPreset = settings.effort || settings.gateway?.effort || data.defaultEffort || model?.defaultEffort || ''
+    s.effortPreset = settings.effort || data.defaultEffort || model?.defaultEffort || ''
     s.effectiveEffort = codexRequestEffort(s.effortPreset, model?.ultraEffort)
     this.changed()
     await this.flush()
@@ -1122,60 +1131,56 @@ export class Session {
     await this.flush()
   }
   async fork(id: string, workspace: { path: string; identity: string }, revision: unknown): Promise<Saved> {
+    if (this.state.settings?.gateway) throw Error('CODEX_GATEWAY_RETIRED')
     const s = this.state
     if (!s.threadId || this.busy || s.revision !== revision) throw Error('STALE_REVISION')
     const threadId = s.threadId
     await this.devices?.ready()
     await this.resetClient()
-    return this.inspect(
-      async (client) => {
-        const settings = await modeOptions(client, workspace.path, 'auto', s.settings)
-        await this.checkRecipient(client, workspace.path)
-        if ((await identity(workspace.path)) !== workspace.identity) throw Error('ROOT_CHANGED')
-        const info = await client.call('thread/fork', {
-          ...settings,
-          threadId,
-          ephemeral: false,
-          excludeTurns: true,
-          deferGoalContinuation: true,
-        })
-        checkThread(info, settings, workspace.path)
-        if (
-          info.thread.id === threadId ||
-          info.thread.forkedFromId !== threadId ||
-          this.closing ||
-          s.revision !== revision
-        )
-          throw Error('CODEX_POLICY')
-        const fork = structuredClone(s)
-        Object.assign(fork, workspace, {
-          id,
-          threadId: info.thread.id,
-          title: ('分支 · ' + s.title).slice(0, 64),
-          revision: 0,
-          status: 'idle',
-          updated: Date.now(),
-          waiting: false,
-          model: info.model,
-          mode: 'auto',
-        })
-        // A fork can contain past results, but its directory scope starts empty.
-        delete fork.handoffId
-        delete fork.handoffPin
-        delete fork.archived
-        delete fork.customTitle
-        delete fork.lastMessageId
-        delete fork.usage
-        delete fork.decisionTokens
-        delete fork.effortPreset
-        delete fork.effectiveEffort
-        notice(fork, s.scratch ? '已创建对话分支，临时工作区的文件未复制。' : '已创建对话分支，与原对话共用项目文件。')
-        return fork
-      },
-      s.settings?.permissions === 'read-only',
-      undefined,
-      true,
-    )
+    return this.inspect(async (client) => {
+      const settings = await modeOptions(client, workspace.path, 'auto', s.settings)
+      await this.checkRecipient(client, workspace.path)
+      if ((await identity(workspace.path)) !== workspace.identity) throw Error('ROOT_CHANGED')
+      const info = await client.call('thread/fork', {
+        ...settings,
+        threadId,
+        ephemeral: false,
+        excludeTurns: true,
+        deferGoalContinuation: true,
+      })
+      checkThread(info, settings, workspace.path)
+      if (
+        info.thread.id === threadId ||
+        info.thread.forkedFromId !== threadId ||
+        this.closing ||
+        s.revision !== revision
+      )
+        throw Error('CODEX_POLICY')
+      const fork = structuredClone(s)
+      Object.assign(fork, workspace, {
+        id,
+        threadId: info.thread.id,
+        title: ('分支 · ' + s.title).slice(0, 64),
+        revision: 0,
+        status: 'idle',
+        updated: Date.now(),
+        waiting: false,
+        model: info.model,
+        mode: 'auto',
+      })
+      // A fork can contain past results, but its directory scope starts empty.
+      delete fork.handoffId
+      delete fork.handoffPin
+      delete fork.archived
+      delete fork.customTitle
+      delete fork.lastMessageId
+      delete fork.usage
+      delete fork.decisionTokens
+      delete fork.effortPreset
+      delete fork.effectiveEffort
+      notice(fork, s.scratch ? '已创建对话分支，临时工作区的文件未复制。' : '已创建对话分支，与原对话共用项目文件。')
+      return fork
+    }, s.settings?.permissions === 'read-only')
   }
   async send(
     text: string,
@@ -1185,7 +1190,9 @@ export class Session {
     requested?: unknown,
     media?: unknown,
     extension?: CodexTurnExtension,
+    retryOf?: string,
   ) {
+    if (this.state.settings?.gateway) throw Error('CODEX_GATEWAY_RETIRED')
     if (this.state.lastMessageId === messageId) return
     if (this.busy || this.closing) throw Error('STALE_REVISION')
     await this.devices?.ready()
@@ -1208,10 +1215,27 @@ export class Session {
         )
       : []
     if (this.state.settings?.permissions === 'read-only' && mode === 'execute') throw Error('CODEX_SETTINGS')
-    if (mode !== this.state.mode) await this.resetClient()
+    const retrying = retryOf !== undefined
+    if (retrying && (this.state.lastMessageId !== retryOf || this.retryIndex < 0)) throw Error('STALE_REVISION')
+    const restart = retrying && this.canRecover
+    if (restart || mode !== this.state.mode) await this.resetClient()
     if (this.busy || this.closing || this.state.revision !== revision) throw Error('STALE_REVISION')
     if (!this.native) throw Error('CODEX_MISSING')
     const s = this.state
+    if (retrying) {
+      const index = this.retryIndex
+      if (index < 0 || s.lastMessageId !== retryOf || (restart && !this.canRecover)) throw Error('STALE_REVISION')
+      // A new dispatch needs its own idempotency key. Replace only the failed
+      // input and its failure notice, preserving model switches and hook records.
+      const error = s.entries.findLastIndex((e, i) => i > index && failureNotice(e))
+      if (error >= 0) s.entries.splice(error, 1)
+      s.entries[index]!.id = messageId // put() below replaces this entry in place.
+      if (restart) {
+        delete s.threadId
+        delete s.usage
+        if (!s.customTitle) s.title = text.slice(0, 56)
+      }
+    }
     s.mode = mode
     if ((!s.entries.length || (s.handoffId && !s.lastMessageId)) && !s.customTitle) s.title = text.slice(0, 56)
     const title = [
@@ -1221,7 +1245,7 @@ export class Session {
     ].join(' ')
     // Multiple unanswered attempts are still a first turn. A successful
     // exchange or any device activity permanently excludes this shortcut.
-    if (this.canRecover) {
+    if (!retrying && this.canRecover) {
       const prior = s.entries.find((e) => e.id === s.lastMessageId && e.kind === 'user')
       if (prior) prior.status = 'failed'
     }
@@ -1229,6 +1253,7 @@ export class Session {
     this.begin('send', messageId, text, skills, images, extension)
   }
   async nativeAction(action: 'review' | 'compact', revision: unknown) {
+    if (this.state.settings?.gateway) throw Error('CODEX_GATEWAY_RETIRED')
     const s = this.state
     if (this.busy || this.closing || s.revision !== revision || (action === 'compact' && !s.threadId))
       throw Error('STALE_REVISION')
@@ -1285,11 +1310,6 @@ export class Session {
         !contribution?.handoff && s.mode === 'auto' && !skills.length && !images.length ? contribution?.hook : undefined
       if (hook) this.reply = new ReplyStream(hook)
       this.startingTurn = true
-      client.relay?.observeNextEffort((effort) => {
-        if (generation !== this.generation || client !== this.rpc || s.effectiveEffort === effort) return
-        s.effectiveEffort = effort
-        this.changed()
-      })
       const native = skills.filter((x) => x.type === 'skill')
       const aria = skills.filter((x) => x.type === 'aria')
       const context = Object.fromEntries(
@@ -1381,13 +1401,12 @@ export class Session {
                 ? '项目目录已移动或被替换，请重新选择目录新建任务。'
                 : code === 'CODEX_POLICY'
                   ? 'Codex 返回的工作目录或权限与请求不一致，已停止。'
-                  : s.settings?.gateway
-                    ? gatewayFailure(code)
-                    : '无法启动或恢复任务。请确认本机 Codex 已登录、版本兼容且项目目录可用。未自动重发。',
+                  : '无法启动或恢复任务。请确认本机 Codex 已登录、版本兼容且项目目录可用。未自动重发。',
       )
     }
   }
   async steer(runId: unknown, messageId: string, text: string) {
+    if (this.state.settings?.gateway) throw Error('CODEX_GATEWAY_RETIRED')
     const s = this.state
     if (
       s.status !== 'running' ||

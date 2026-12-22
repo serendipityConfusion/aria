@@ -13,13 +13,6 @@ use tauri::{ipc::Channel, AppHandle, State, Webview};
 use tokio::sync::oneshot;
 use url::Url;
 
-#[path = "model_codex.rs"]
-mod model_codex;
-
-pub(crate) fn codex_binary() -> Option<std::path::PathBuf> {
-    model_codex::executable().ok()
-}
-
 const LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -106,7 +99,6 @@ enum Format {
     Openai,
     #[serde(rename = "openai-responses")]
     OpenaiResponses,
-    Codex,
     Anthropic,
 }
 
@@ -145,14 +137,14 @@ fn model_url(profile: &Profile, home: &Url) -> Result<Url, &'static str> {
     let suffix = match (profile.operation, profile.format) {
         (Operation::List, _) => "/models",
         (_, Format::Openai) => "/chat/completions",
-        (_, Format::OpenaiResponses | Format::Codex) => "/responses",
+        (_, Format::OpenaiResponses) => "/responses",
         (_, Format::Anthropic) => "/messages",
     };
     Url::parse(&format!("{}{suffix}", base.as_str().trim_end_matches('/')))
         .map_err(|_| "destination")
 }
 
-pub(crate) async fn approve(
+async fn approve(
     app: &AppHandle,
     view: &Webview,
     state: &ModelHttp,
@@ -164,7 +156,7 @@ pub(crate) async fn approve(
         if !state.is_allowed(home, url)? {
             let (source, origin) = origin_pair(home, url);
             let (action, detail) = if state.persistent(home).is_some() {
-                ("允许并记住", format!("允许本机助手直接连接 {origin}？\n\n这台 Mac 会记住该地址的授权，直连模型和 Codex 网关共用。可在「本机管理 → 连接概览」撤销。"))
+                ("允许并记住", format!("允许本机助手直接连接 {origin}？\n\n这台 Mac 会记住该地址的授权。可在「本机管理 → 连接概览」撤销。"))
             } else {
                 ("允许", format!("允许 Aria（{source}）在本次应用运行期间，从这台 Mac 直接访问模型服务 {origin}？"))
             };
@@ -264,9 +256,7 @@ pub async fn model_http(
             return Err("destination");
         }
         let (name, value) = match profile.format {
-            Format::Openai | Format::OpenaiResponses | Format::Codex => {
-                ("authorization", format!("Bearer {key}"))
-            }
+            Format::Openai | Format::OpenaiResponses => ("authorization", format!("Bearer {key}")),
             Format::Anthropic => ("x-api-key", key.to_owned()),
         };
         let mut value = HeaderValue::from_str(&value).map_err(|_| "destination")?;
@@ -279,9 +269,7 @@ pub async fn model_http(
         if serialized.len() > LIMIT {
             return Err("size");
         }
-        if !matches!(profile.format, Format::Codex) {
-            request = request.body(serialized);
-        }
+        request = request.body(serialized);
     } else if !body.is_empty() {
         return Err("format");
     }
@@ -298,11 +286,7 @@ pub async fn model_http(
         _ = cancelled => Err("cancelled"),
         result = async {
             approve(&app, &view, &state, &home, &url).await?;
-            if matches!((profile.operation, profile.format), (Operation::Chat, Format::Codex)) {
-                model_codex::run(request, body, output).await
-            } else {
-                send(request, output).await
-            }
+            send(request, output).await
         } => result,
     };
     state
@@ -497,12 +481,25 @@ mod tests {
     }
 
     #[test]
+    fn retired_codex_profiles_cannot_start_native_requests() {
+        // Reject before constructing a URL or asking for model-origin approval.
+        for operation in ["chat", "list"] {
+            let profile = json!({
+                "operation": operation,
+                "baseUrl": "https://model.test/v1",
+                "format": "codex",
+                "model": "custom"
+            });
+            assert!(serde_json::from_value::<Profile>(profile).is_err());
+        }
+    }
+
+    #[test]
     fn listing_uses_only_the_providers_models_endpoint_and_keeps_legacy_chat_urls() {
         let home = Url::parse("http://localhost:3210/").unwrap();
         for (format, path) in [
             ("openai", "chat/completions"),
             ("openai-responses", "responses"),
-            ("codex", "responses"),
             ("anthropic", "messages"),
         ] {
             let mut config = json!({"baseUrl":"http://gateway.test/coding/v1/", "format": format, "model":"test"});

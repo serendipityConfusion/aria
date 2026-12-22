@@ -36,8 +36,6 @@ export type LocalFailure =
   | 'native-redirect'
   | 'native-busy'
   | 'native-denied'
-  | 'codex-missing'
-  | 'codex-protocol'
 const providerError = new Error('provider')
 const responsesFormatError = new Error('responses-format')
 const webPageError = new Error('web-page')
@@ -50,7 +48,8 @@ function clean(raw: string, format: ModelFormat) {
   const value = JSON.parse(raw)
   if (!value || typeof value !== 'object') throw new SyntaxError()
   if (value.error || value.type === 'error') throw providerError
-  if (format === 'openai-responses' || format === 'codex') return cleanResponses(value)
+  if (format === 'codex') throw new SyntaxError()
+  if (format === 'openai-responses') return cleanResponses(value)
   const anthropic = format === 'anthropic'
   if (!anthropic && !Array.isArray(value.choices)) {
     if (

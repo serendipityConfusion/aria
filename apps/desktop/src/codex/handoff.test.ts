@@ -10,7 +10,7 @@ import { openHost } from '../host.js'
 import { owner } from '@aria/assistant-core'
 
 test.skipIf(!process.env.ARIA_TEST_CODEX_BIN)(
-  '真实 CLI 交接到本机、独立和不同网关，首轮才向指定上游发送，旧资料和授权不沿链转发',
+  '真实 CLI 交接到本机和独立配置，首轮才向指定上游发送，旧资料和授权不沿链转发',
   async () => {
     const home = await realpath(await mkdtemp(join(tmpdir(), 'aria-handoff-native-')))
     const data = join(home, 'data'),
@@ -107,8 +107,7 @@ enabled = false
       paths.add(target.path)
       expect(sent).toHaveLength(before)
       const message = { id, text, revision: target.revision, messageId: randomUUID(), ...(personal && { personal }) }
-      if (to.binding) await expect(request('agent/send', message)).rejects.toThrow()
-      let s = await request('agent/send', { ...message, ...(to.binding && { gatewayOrigin: origin }) })
+      let s = await request('agent/send', message)
       while (['starting', 'running'].includes(s.status))
         s = (await request('agent/poll', { id, revision: s.revision })) ?? s
       expect(s.status, JSON.stringify(s.entries)).toBe('completed')
@@ -210,16 +209,7 @@ enabled = false
           },
         })
       }
-      const { gateways } = await request<CodexResources>('agent/resources', { id })
-      expect(gateways).toHaveLength(2)
-      for (const g of gateways!) {
-        await transfer(
-          { providerId: 'gateway:aria:' + g.id, binding: g.id, model: g.model },
-          g.name,
-          '转到网关' + g.name,
-        )
-      }
-      await transfer({ providerId: 'codex:aria', model: '' }, 'aria', '切回独立原生')
+      expect(await request<CodexResources>('agent/resources', { id })).not.toHaveProperty('gateways')
       await transfer({ providerId: 'codex:local', model: '' }, 'local', '切回本机')
       expect(browser).toBe(0)
     } finally {

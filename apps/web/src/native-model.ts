@@ -17,11 +17,9 @@ type Core = {
 const host = window as Window & {
   __ARIA_NATIVE_MODEL__?: boolean
   __ARIA_NATIVE_MODEL_LIST__?: boolean
-  __ARIA_NATIVE_CODEX__?: boolean
   __TAURI__?: { core: Core }
 }
 export const nativeModel = host.__ARIA_NATIVE_MODEL__ === true
-export const nativeCodex = nativeModel && host.__ARIA_NATIVE_CODEX__ === true
 
 const nativeFailures = new Set<LocalFailure>([
   'destination',
@@ -29,8 +27,6 @@ const nativeFailures = new Set<LocalFailure>([
   'native-redirect',
   'native-busy',
   'native-denied',
-  'codex-missing',
-  'codex-protocol',
   'timeout',
   'size',
   'format',

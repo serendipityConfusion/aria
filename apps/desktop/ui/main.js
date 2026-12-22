@@ -401,7 +401,7 @@ $('tool-mode').onchange = () => {
   $('info').close()
   $('confirm').close()
   folderKey = ''
-  showView('overview')
+  text('error', '')
   void refresh()
 }
 $('sharing').onclick = () => {

@@ -25,7 +25,7 @@ export function LocalModels({
   currentModel: ConversationModel | undefined
   add: () => void
   probe: (item: LocalDraft) => void
-  use: (id: string | undefined) => void
+  use: (id: string) => void
   publish: (item: LocalDraft) => void
   edit: (item: LocalDraft) => void
   remove: (item: LocalDraft) => void
@@ -70,7 +70,7 @@ export function LocalModels({
           <div key={item.localId} className="model-item local-draft">
             <div>
               <strong>{p.name}</strong>
-              <span>{problem ? '仅草稿' : selected ? '当前会话' : '可直连'}</span>
+              <span>{p.format === 'codex' ? '已停用' : problem ? '仅草稿' : selected ? '当前会话' : '可直连'}</span>
               {!!item.models?.length && <span>{item.models.length + 1} 个模型</span>}
               {item.published && base && <span>{item.models?.length ? '默认已发布' : '已发布'}</span>}
               <p>
@@ -113,9 +113,13 @@ export function LocalModels({
                   发布
                 </button>
               )}
-              <button disabled={busy} aria-label={'编辑本机模型 ' + p.name} onClick={() => edit(item)}>
+              <button
+                disabled={busy}
+                aria-label={(p.format === 'codex' ? '另建直连 ' : '编辑本机模型 ') + p.name}
+                onClick={() => edit(item)}
+              >
                 <Pencil />
-                编辑
+                {p.format === 'codex' ? '另建直连' : '编辑'}
               </button>
               <button
                 disabled={busy}

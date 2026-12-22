@@ -83,14 +83,15 @@ test('不同提供方同名模型可独立收藏隐藏，搜索恢复隐藏项�
   expect(rankModels(all, prefs, 'CODEX', false)).toEqual([other])
   expect(rankModels(all, prefs, '', true)).toHaveLength(6)
 })
-test('绑定后跨引擎、配置和网关切换受限；同一网关可改强度', () => {
+test('已停用网关不能被选中，绑定后仍限制跨引擎和配置切换', () => {
   const a = { providerId: 'codex:local', model: 'same' }
   const b = { providerId: 'gateway:local:id', model: 'same', binding: 'id' }
   const direct = { providerId: 'server:e', model: 'same' }
   expect(switchAllowed(direct, a, false)).toBeTruthy()
+  expect(switchAllowed(direct, b, false)).toBeFalsy()
   for (const next of [b, direct, { ...a, providerId: 'codex:aria' }]) expect(switchAllowed(a, next, true)).toBeFalsy()
   expect(switchAllowed(b, a, true)).toBeFalsy()
-  expect(switchAllowed(b, { ...b, effort: 'high' }, true)).toBeTruthy()
+  expect(switchAllowed(b, { ...b, effort: 'high' }, true)).toBeFalsy()
   expect(switchAllowed(a, { ...a, model: 'another' }, true)).toBeTruthy()
 })
 
@@ -122,7 +123,9 @@ test('协议识别只匹配明确的接口路径、服务根地址和 CLI 声明
   }
   expect(describeProtocol(provider, { provider: 'third-party' }).name).toBe('Codex App Server')
   expect(describeProtocol(provider, { provider: 'third-party', wireApi: 'openai' }).name).toBe('Chat Completions')
-  expect(describeProtocol({ ...provider, baseUrl: 'https://example.org/v1', format: 'openai' }).name).toBe('Responses')
+  expect(describeProtocol({ ...provider, baseUrl: 'https://example.org/v1', format: 'openai' }).name).toBe(
+    'Codex App Server',
+  )
   expect(describeProtocol({ ...provider, engine: 'direct', format: 'anthropic' }).name).toBe('Messages')
 })
 
@@ -136,7 +139,7 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
   const dir = await mkdtemp(join(tmpdir(), 'aria-models-'))
   const host = await openHost(dir, 'plugins', '2'.repeat(64), randomBytes(32))
   const calls: string[] = []
-  let gatewayId = 'original'
+  const gatewayId = 'original'
   try {
     await page.exposeFunction(
       'invokeLocal',
@@ -223,11 +226,11 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
     await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
     await expect(page.locator('.composer textarea')).toHaveValue('保留草稿')
     await picker.click()
-    const row = page.locator('[data-provider="gateway:local:original"]')
-    await sources.getByRole('button', { name: 'Codex · 本机 · 网关 · Responses' }).click()
+    await expect(list.locator('[data-provider^="gateway:"]')).toHaveCount(0)
+    await sources.getByRole('button', { name: 'Codex · 本机 · Responses' }).click()
     await expect(models).toHaveCount(2)
+    const row = list.locator('[data-provider="codex:local"]:has([data-model="same"])')
     await row.locator('[data-model]').click()
-    await expect(page.locator('.picker-impact')).toContainText('入口配置为 Chat Completions')
     await page.setViewportSize({ width: 320, height: 520 })
     await expect(page.locator('.picker-actions')).toBeInViewport({ ratio: 1 })
     await expect(sources.locator('[aria-pressed=true]')).toBeInViewport()
@@ -237,25 +240,37 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
         .evaluateAll((elements) => elements.every((el) => el.scrollWidth <= el.clientWidth)),
     ).toBeTruthy()
     await page.setViewportSize({ width: 1200, height: 840 })
-    await expect(page.locator('.picker-impact')).toContainText('https://example.org/v1/responses')
     await row.locator('.set-default').click()
     await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
     await page.reload()
-    await expect(page.locator('.agent-room .note')).toContainText('网关')
+    await expect(page.locator('.agent-room .note')).toContainText('本机 Codex')
     await picker.click()
-    await sources.getByRole('button', { name: 'Codex · 本机 · 网关 · Responses' }).click()
+    await sources.getByRole('button', { name: 'Codex · 本机 · Responses' }).click()
     await page.setViewportSize({ width: 600, height: 320 })
     await expect(page.locator('.picker-preference')).toBeVisible()
     await expect(page.locator('.picker-actions')).toBeInViewport({ ratio: 1 })
     await expect.poll(() => list.evaluate((element) => element.clientHeight)).toBeGreaterThan(70)
     await page.keyboard.press('Escape')
     await page.setViewportSize({ width: 1200, height: 840 })
-    gatewayId = 'changed'
-    await page.reload()
-    await expect(picker).toContainText('默认模型不可用')
-    // A legacy new-chat URL must not override an unavailable default.
-    await page.goto('http://localhost/?agent=new')
-    await expect(picker).toContainText('默认模型不可用')
+    await page.evaluate(() => {
+      const key = 'aria.model-choice.' + JSON.stringify(['mac', 'owner', '', 'main'])
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          version: 1,
+          choice: { providerId: 'gateway:local:original', binding: 'original', model: 'same' },
+        }),
+      )
+    })
+    for (const url of ['http://localhost/', 'http://localhost/?agent=new']) {
+      await page.goto(url)
+      await expect(page.getByText(/原 Codex 网关已停用/).first()).toBeVisible()
+      await picker.click()
+      await page.getByRole('button', { name: '显示隐藏' }).click()
+      await search.fill('网关')
+      await expect(list.locator('[data-provider^="gateway:"]')).toHaveCount(0)
+      await page.keyboard.press('Escape')
+    }
     const composer = page.locator('.composer textarea')
     await composer.fill('核对后再发送')
     await composer.press('Enter')
@@ -272,21 +287,19 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
   }
 })
 
-test('已绑定且没有历史时仍可设置网关的默认推理强度，不改动当前会话', async ({ page }) => {
+test('已绑定且没有历史时仍可设置原生模型的默认推理强度，不改动当前会话', async ({ page }) => {
   const id = randomUUID()
   const model = 'gpt-6.3-astra'
-  const gateway = {
-    id: 'gw',
-    name: 'codeProxy',
-    baseUrl: 'https://example.org/v1',
-    model,
-    format: 'openai',
-    effort: '',
-  }
   const host = await localHost(page, ({ url }, forward) => {
     if (url === 'agent/list') return { available: true, items: [] }
     if (url === 'agent/models')
-      return { provider: 'test', models: [], gateways: [gateway], defaultModel: '', defaultEffort: '' }
+      return {
+        provider: 'test',
+        wireApi: 'openai-responses',
+        models: [{ id: model, label: model, efforts: ['low', 'high'], defaultEffort: 'low' }],
+        defaultModel: model,
+        defaultEffort: 'low',
+      }
     if (url === 'conversations') return [{ conversationId: id, title: '已授权目录' }]
     if (url === 'conversations/' + id) return { messages: [], events: [], task: null, lastEventSeq: 0 }
     if (url === 'conversations/' + id + '/requests') return []
@@ -301,9 +314,9 @@ test('已绑定且没有历史时仍可设置网关的默认推理强度，不�
     await field.fill('保留当前草稿')
     const open = async () => {
       await picker.click()
-      await page.getByRole('button', { name: 'Codex · 本机 · codeProxy · Responses', exact: true }).click()
+      await page.getByRole('button', { name: 'Codex · 本机 · Responses', exact: true }).click()
       await page.getByLabel('搜索模型').fill('as')
-      await page.locator('[data-provider="gateway:local:gw"] [data-model]').click()
+      await page.locator('[data-provider="codex:local"] [data-model="gpt-6.3-astra"]').click()
     }
     await open()
     await expect(page.locator('.picker-notices')).toContainText('已绑定')
@@ -311,7 +324,7 @@ test('已绑定且没有历史时仍可设置网关的默认推理强度，不�
     const high = page.locator('.effort-grid input[value=high]')
     await expect(high).toBeVisible()
     await high.check()
-    await page.locator('[data-provider="gateway:local:gw"] [data-model]').dblclick()
+    await page.locator('[data-provider="codex:local"] [data-model="gpt-6.3-astra"]').dblclick()
     await expect(page.locator('.picker-preference')).toHaveCount(0)
     await page.getByRole('button', { name: '设为新对话默认', exact: true }).click()
     await expect(field).toHaveValue('保留当前草稿')
@@ -408,6 +421,180 @@ test('CLI 缺失、兼容、较早、未知都不干扰直连，移除后保留�
     await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
     await expect(page.locator('.agent-room .codex-compatibility')).toContainText(warning)
     await expect(page.locator('.agent-room textarea')).toBeEditable()
+  } finally {
+    await host.close()
+  }
+})
+
+test('本机管理的账号与模型共用分类，来回切换保留表单，原生入口与历史导航一致', async ({ page }) => {
+  const host = await localHost(page)
+  try {
+    await page.addInitScript(() => Object.assign(window, { __ARIA_DESKTOP__: true, __ARIA_MANAGEMENT__: true }))
+    await page.setViewportSize({ width: 450, height: 520 })
+    await page.goto('http://localhost/?assistant=life')
+    const field = page.getByLabel('发送消息')
+    await field.fill('保留在生活助手的草稿')
+    const entry = page.url()
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('提供方管理').click()
+    const tabs = page.getByRole('navigation', { name: '模型设置分类' })
+    const active = tabs.locator('[aria-current]')
+    const header = page.getByRole('navigation', { name: '本机管理' })
+    await expect(active).toHaveText('本机模型')
+    const top = await tabs.boundingBox()
+    await tabs.getByText('账号与服务器').click()
+    await expect(page.getByLabel('服务器网址')).toBeVisible()
+    await expect(header.locator('[aria-current]')).toHaveText('提供方管理')
+    await expect(active).toHaveText('账号与服务器')
+    await expect(page).toHaveURL(/assistant=life&page=models&tab=workspace/)
+    await expect(page.locator('.space-side')).toHaveCount(0)
+    expect(await tabs.boundingBox()).toEqual(top)
+    await page.getByLabel('服务器网址').fill('https://example.invalid')
+    await page.getByLabel('用户名').fill('test')
+    await page.getByLabel('密码', { exact: true }).fill('fixture')
+    await tabs.getByText('本机模型').click()
+    await expect(active).toHaveText('本机模型')
+    await page.goBack()
+    await expect(active).toHaveText('账号与服务器')
+    await expect(page.getByLabel('用户名')).toHaveValue('test')
+    await expect(page.getByLabel('密码', { exact: true })).toHaveValue('')
+    await page.goForward()
+    await button('新增模型').click()
+    await page.getByLabel('入口名称').fill('未保存模型')
+    await tabs.getByText('账号与服务器').click()
+    await expect(page.getByLabel('服务器网址')).toHaveValue('https://example.invalid')
+    await tabs.getByText('本机模型').click()
+    await expect(page.getByLabel('入口名称')).toHaveValue('未保存模型')
+    await page.keyboard.press('Escape')
+    await expect(button('新增模型')).toBeVisible()
+    await button('返回对话').click()
+    await expect(page).toHaveURL(entry)
+    await expect(field).toHaveValue('保留在生活助手的草稿')
+    await page.evaluate(() => window.dispatchEvent(new Event('aria-open-workspace')))
+    await expect(active).toHaveText('账号与服务器')
+    await page.evaluate(() => window.dispatchEvent(new Event('aria-open-models')))
+    await expect(active).toHaveText('本机模型')
+    await page.evaluate(() => window.dispatchEvent(new Event('aria-return-chat')))
+    await expect(page).toHaveURL(entry)
+    await expect(field).toHaveValue('保留在生活助手的草稿')
+    await button('登录服务器').click()
+    await expect(active).toHaveText('账号与服务器')
+    await page.reload()
+    await expect(active).toHaveText('账号与服务器')
+    await expect(page.getByLabel('用户名')).toHaveValue('')
+    expect(host.calls.filter((c) => c.url === 'workspace' && c.method === 'POST')).toHaveLength(0)
+  } finally {
+    await host.close()
+  }
+})
+
+test('管理页内设置默认模型只更改偏好，取消和保存都留在原页', async ({ page }) => {
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: true, items: [] }
+    if (url === 'agent/models')
+      return {
+        provider: 'mock',
+        defaultModel: 'mock',
+        defaultEffort: 'high',
+        models: [{ id: 'mock', label: 'mock', efforts: ['low', 'high'], defaultEffort: 'high' }],
+      }
+  })
+  try {
+    await page.goto('http://localhost/')
+    const field = page.getByLabel('发送消息')
+    await field.fill('测试草稿')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('提供方管理').click()
+    const defaults = button('设置新对话默认模型')
+    await defaults.click()
+    const dialog = page.getByRole('dialog', { name: '设置新对话默认模型' })
+    await expect(dialog).toBeVisible()
+    await expect(page).toHaveURL(/page=models/)
+    await page.keyboard.press('Escape')
+    await expect(defaults).toBeFocused()
+    await defaults.click()
+    const row = dialog.locator('[data-provider="codex:local"] [data-model="mock"]')
+    await row.click()
+    await dialog.locator('.effort-grid input[value=low]').check()
+    await expect(dialog.getByText('新对话默认推理强度')).toBeVisible()
+    await row.dblclick()
+    await expect(defaults).toContainText('mock')
+    await expect(page).toHaveURL(/page=models/)
+    await defaults.click()
+    await expect(dialog.locator('.effort-grid input[value=low]')).toBeChecked()
+    await button('清除默认模型').click()
+    await expect(defaults).toBeVisible()
+    await button('返回对话').click()
+    await expect(field).toHaveValue('测试草稿')
+    expect(
+      host.calls.filter((c) => ['agent/create', 'agent/send', 'agent/configure', 'handoff/start'].includes(c.url)),
+    ).toEqual([])
+  } finally {
+    await host.close()
+  }
+})
+
+test('从 Codex 选择器打开原生账号页会收起浮层，回到对话保留草稿', async ({ page }) => {
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: true, items: [] }
+    if (url === 'agent/models') return { provider: 'mock', models: [] }
+  })
+  try {
+    await page.addInitScript(() => {
+      Object.assign(window, { __ARIA_DESKTOP__: true, __ARIA_MANAGEMENT__: true })
+      localStorage.setItem('aria.chat.source.main', 'aria')
+    })
+    await page.goto('http://localhost/')
+    const draft = page.locator('.agent-room textarea')
+    await draft.fill('未发送的 Codex 草稿')
+    await page.getByRole('button', { name: '选择会话模型' }).click()
+    await expect(page.locator('.provider-picker')).toBeVisible()
+    await page.evaluate(() => window.dispatchEvent(new Event('aria-open-workspace')))
+    await expect(page.locator('.model-tabs [aria-current]')).toHaveText('账号与服务器')
+    await expect(page.locator('.provider-picker')).toHaveCount(0)
+    await page.getByRole('button', { name: '返回对话' }).click()
+    await expect(draft).toHaveValue('未发送的 Codex 草稿')
+    expect(host.calls.some((call) => /agent\/(login|send|create)/.test(call.url))).toBe(false)
+  } finally {
+    await host.close()
+  }
+})
+
+test('旧 App Server 草稿仅可删除或另建直连，原密钥与绑定不自动迁移', async ({ page }) => {
+  const profile = {
+    name: '旧配置',
+    model: 'sample',
+    format: 'codex',
+    apiKey: 'do-not-copy',
+    baseUrl: 'https://example.invalid/v1',
+    contextWindow: 8192,
+    maxOutputTokens: 1024,
+    proxy: '',
+  }
+  const localId = randomUUID()
+  const version = randomUUID()
+  const host = await localHost(page, ({ url, method }) => {
+    if (url === 'drafts' && method === 'GET') return [{ profile, localId, version }]
+    if (url === 'drafts' && method === 'POST') return { ok: true }
+  })
+  try {
+    await page.goto('http://localhost/?page=models')
+    await expect(page.locator('.local-draft')).toContainText('已停用')
+    await expect(page.locator('.local-draft .use-model')).toHaveCount(0)
+    await page.getByRole('button', { name: '另建直连 旧配置' }).click()
+    await expect(page.getByLabel('接口格式')).toHaveValue('openai-responses')
+    await expect(page.locator('option[value="codex"]')).toHaveCount(0)
+    await expect(page.getByLabel('API Key', { exact: true })).toHaveValue('')
+    await expect(page.getByLabel('API 根地址')).toHaveValue(profile.baseUrl)
+    await page.getByRole('button', { name: '保存到本地', exact: true }).click()
+    const writes = host.calls.filter((c) => c.url === 'drafts' && c.method === 'POST')
+    expect(writes).toHaveLength(1)
+    expect(writes[0]?.body).toMatchObject({
+      next: { profile: { format: 'openai-responses', model: 'sample', apiKey: '' } },
+    })
+    expect(JSON.stringify(writes)).not.toContain('do-not-copy')
+    expect(JSON.stringify(writes)).not.toContain(localId)
+    expect(JSON.stringify(writes)).not.toContain(version)
   } finally {
     await host.close()
   }

@@ -10,7 +10,7 @@ import type { ChatSnapshot, HandoffPreview, HandoffStatus } from '@aria/contract
 import { openHost } from '../host.js'
 import { Session } from '../codex/session.js'
 
-test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝不确定回执和接收方变化', async () => {
+test('无 CLI 从停用网关历史交接，确认不发送、重启首发、拒绝不确定回执和接收方变化', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aria-transfer-'))
   const seed = randomBytes(32)
   const open = () => openHost(dir, '../../plugins', '1'.repeat(64), seed, null)
@@ -47,6 +47,22 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
         path: dir,
         identity: 'mock',
         model: 'test',
+        ...(source === id && {
+          threadId: 'legacy',
+          settings: {
+            model: 'test',
+            effort: '',
+            disabled: [],
+            gateway: {
+              id: 'old',
+              name: '原网关',
+              baseUrl: 'https://retired.invalid',
+              model: 'test',
+              effort: '',
+              format: 'openai',
+            },
+          },
+        }),
         revision: 3,
         status: 'completed',
         updated: 42,
@@ -66,6 +82,7 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
       from: { engine: 'codex', conversationId: id },
       to: { providerId: 'local:' + draft!.localId, binding: 'local:' + draft!.binding, model: 'sample' },
       strategy: 'summary',
+      inline: true,
     }
     await expect(request('handoff/preview', { ...proposal, text: 'forged' })).rejects.toThrow('INVALID_MESSAGE')
     await expect(
@@ -91,11 +108,13 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
     await expect(request('handoff/start', input, 'life')).rejects.toThrow('STALE_REVISION')
     const status = (await request('handoff/start', input)) as HandoffStatus
     expect(status.status).toBe('departed')
+    expect(status.inline).toBe(true)
     await expect(request('agent/configure', { id })).rejects.toThrow('HANDOFF_LOCKED')
     // Server lists have Array.prototype.entries but are not conversation snapshots.
     const servers = vi.spyOn(Session.prototype, 'servers').mockResolvedValueOnce([])
     try {
-      expect(await request('agent/servers', { id })).toEqual([])
+      await expect(request('agent/servers', { id })).rejects.toThrow('CODEX_GATEWAY_RETIRED')
+      expect(await request('agent/servers', { id: unknown })).toEqual([])
     } finally {
       servers.mockRestore()
     }
@@ -103,7 +122,7 @@ test('无 CLI 从已保存历史交接，确认不发送、重启首发、拒绝
     await host.close()
     host = await open()
     expect(await request('handoff/start', input)).toEqual(status)
-    expect(await request('conversations')).toHaveLength(1)
+    expect(await request('conversations')).toMatchObject([{ title: '更名后的来源' }])
     const target = (await request(path)) as ChatSnapshot
     expect(target.messages).toEqual([])
     expect(target.handoffs?.[0]?.awaitingMessage).toBe(true)

@@ -32,24 +32,24 @@ import type {
   CodexSettings,
   CodexModelDisplay,
   CodexApproval,
-  CodexEntry,
   CodexProject,
   CodexSnapshot,
   CodexSummary,
+  DeviceStatus,
   FileScopeChange,
   WriteAction,
   PermissionAction,
 } from '@aria/contracts'
 import { api, ApiError, message } from './api'
 import { MemoryReferences, MemoryBadge, PendingItems, type Personal } from './plugins/memory'
-import { Answer } from './Answer'
+import { Entry } from './chat/Entry'
 import { Welcome } from './Welcome'
 import { ScenarioPrompts } from './chat/ChatWelcome'
 import { CalendarCard } from './CalendarCard'
 import { Approval as DeviceApproval } from './Devices'
 import { DirectoryPicker, FilePluginNotice, type FilePlugins } from './DirectoryPicker'
 import { useTrace } from './trace/useTrace'
-import { display } from './trace/display'
+import { HandoffHistory } from './handoff/HandoffHistory'
 import { blockedPermission, inChat } from './trace/codex-chat'
 import { HistoryActions, type HistoryControls } from './chat/HistoryActions'
 import { QuickMenu } from './QuickMenu'
@@ -69,10 +69,6 @@ function statusLabel(s: CodexSummary) {
   return states[s.status]
 }
 export const working = (s: CodexSummary) => s.status === 'running' || s.status === 'starting' || s.status === 'stopping'
-function destination(s: CodexSnapshot) {
-  const gateway = s.settings?.gateway
-  return gateway ? { gatewayOrigin: new URL(gateway.baseUrl).origin } : {}
-}
 export function useAgentHistory(enabled: boolean) {
   const [warning, setWarning] = useState('')
   const [available, setAvailable] = useState<boolean | undefined>(enabled ? undefined : false)
@@ -133,27 +129,6 @@ export function AgentButton({
       {s.waiting ? <b>待确认</b> : working(s) ? <LoaderCircle className="spin" aria-label={statusLabel(s)} /> : null}
     </button>
   )
-}
-
-function Entry({ entry: e, remember }: { entry: CodexEntry; remember: (() => void) | undefined }) {
-  if (e.kind === 'user')
-    return (
-      <div className="user" data-turn={e.id}>
-        <p>
-          {e.title && <small>{e.title} · </small>}
-          {e.text}
-        </p>
-      </div>
-    )
-  if (e.kind === 'answer') return <Answer remember={remember} text={e.text} streaming={e.status === 'inProgress'} />
-  if (e.kind === 'notice') return <p className="agent-notice">{e.title === '模型切换' ? display(e.text) : e.text}</p>
-  if (e.kind === 'plan')
-    return (
-      <div className="agent-proposal">
-        <Answer remember={remember} text={e.text} streaming={e.status === 'inProgress'} />
-      </div>
-    )
-  return null
 }
 
 function Approval({
@@ -336,7 +311,8 @@ export function CodexAgent({
   const [project, setProject] = useState<CodexProject>()
   const { transfer } = picker
   const { frozen, departed: transferred, incoming } = transfer
-  const readOnly = frozen || !picker.available
+  const retired = !!snapshot?.settings?.gateway
+  const readOnly = frozen || !picker.available || retired
   const running = snapshot && working(snapshot)
   const scratch = fresh || snapshot?.scratch
   const directoryVersion = snapshot?.fileScope?.state === 'selected' ? snapshot.fileScope.version : undefined
@@ -359,6 +335,7 @@ export function CodexAgent({
     setActive: setShowTrace,
   })
   const composer = useRef<HTMLTextAreaElement>(null)
+  const modelPicker = useRef<{ open: () => void }>(null)
   const directoryPicker = useRef<{ open: () => void }>(null)
   const imagePicker = useRef<HTMLInputElement>(null)
   const [images, setImages] = useState<{ url: string; size: number }[]>([])
@@ -414,7 +391,7 @@ export function CodexAgent({
   useEffect(() => {
     const el = scroll.current
     if (el && follow.current) el.scrollTop = el.scrollHeight
-  }, [snapshot])
+  }, [snapshot, transfer.timeline.segments])
   async function addImages(files: File[]) {
     if (!files.length || busy || running || readOnly) return
     setBusy(true)
@@ -471,10 +448,12 @@ export function CodexAgent({
       throw e
     }
   }
+  const [edit, setEdit] = useState<{ id: string; text: string }>()
   const retryMessage =
-    snapshot?.status === 'failed' && !snapshot.failureUncertain
+    snapshot?.status === 'failed' && !snapshot.failureUncertain && (snapshot.canEditRetry ?? snapshot.canRecover)
       ? snapshot.entries.find((e) => e.kind === 'user' && e.id === snapshot.runId)
       : undefined
+  const editing = edit && retryMessage?.id === edit.id ? edit : undefined
   async function changeModel(settings: CodexSettings, recoverProfile?: CodexProfile) {
     setBusy(true)
     try {
@@ -488,7 +467,11 @@ export function CodexAgent({
         })
         if (!live.current) return
         apply(next)
-        if (!text && retryMessage) setText(retryMessage.text)
+        // Retired gateways are read-only until recovery returns a fresh,
+        // explicitly selected native binding. Re-open only a verified retry.
+        const failed = next.entries.find((e) => e.kind === 'user' && e.id === next.runId)
+        if (!text && !editing && failed && next.status === 'failed' && (next.canEditRetry ?? next.canRecover))
+          setEdit({ id: failed.id, text: failed.text })
         setError('')
         clearError()
       } else if (snapshot) apply(await configure(snapshot, settings))
@@ -524,9 +507,7 @@ export function CodexAgent({
       const result = await api<CodexSnapshot>('agent/' + action, {
         id: current.id,
         revision: current.revision,
-        ...(action === 'attach'
-          ? { grant: project?.grant, confirm: true }
-          : { ...outgoing(), ...destination(current) }),
+        ...(action === 'attach' ? { grant: project?.grant, confirm: true } : outgoing()),
       })
       if (live.current) {
         apply(result)
@@ -555,6 +536,21 @@ export function CodexAgent({
     try {
       const current = await prepareDraft()
       apply(await api<CodexSnapshot>('agent/directory', { id: current.id, revision: current.revision, change }))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function revokeRetiredDirectory() {
+    if (busy || !retired || !snapshot || directoryVersion === undefined) return
+    setBusy(true)
+    setError('')
+    try {
+      const { revision } = await api<DeviceStatus>('devices')
+      if (!live.current) return
+      const change: FileScopeChange = { directory: null, confirm: true, revision, version: directoryVersion }
+      apply(await api<CodexSnapshot>('agent/directory', { id, revision: snapshot.revision, change }))
+    } catch (e) {
+      setError(message(e))
     } finally {
       setBusy(false)
     }
@@ -593,7 +589,6 @@ export function CodexAgent({
         const fork = await api<CodexSummary>('agent/fork', {
           id,
           revision: snapshot.revision,
-          ...destination(snapshot),
         })
         if (live.current) select(fork.id)
         changed()
@@ -603,12 +598,13 @@ export function CodexAgent({
         id,
         revision: snapshot.revision,
         ...body,
-        ...(['send', 'review', 'compact'].includes(action) && destination(snapshot)),
       })
       if (!live.current) return
       if (action === 'send' || action === 'steer') {
-        setText('')
-        if (action === 'send') {
+        const retry = 'retryOf' in body
+        if (retry) setEdit(undefined)
+        else setText('')
+        if (action === 'send' && !retry) {
           modelPreferences().recent(codexChoice(snapshot.profile ?? profile, snapshot.settings))
           personal.reset()
           setSkills([])
@@ -632,18 +628,22 @@ export function CodexAgent({
   const usage = snapshot?.usage
   const canSteer = !readOnly && (snapshot?.canSteer ?? (snapshot?.status === 'running' && !snapshot.waiting))
   const send = () => {
-    if (!text.trim() || busy || project || readOnly) return
+    if (!text.trim() || busy || project || readOnly || editing) return
     if (fresh) void prepare('send')
     else if (snapshot) {
       if (!running) void act('send', outgoing())
       else if (canSteer) void act('steer', { text, messageId: crypto.randomUUID(), runId: snapshot.runId })
     }
   }
+  function retry() {
+    if (!editing?.text.trim() || locked) return
+    void act('send', { text: editing.text, retryOf: editing.id, messageId: crypto.randomUUID() })
+  }
   const blank = (fresh || !!snapshot) && !incoming && !snapshot?.entries.length
   const settings = snapshot ? snapshot.settings : initialSettings
   const gateway = settings?.gateway
   const source = gateway
-    ? 'Codex · ' + gateway.name + ' · ' + new URL(gateway.baseUrl).host
+    ? '原 Codex 网关 · ' + gateway.name
     : (snapshot?.profile ?? profile) === 'aria'
       ? '独立 Codex'
       : '本机 Codex'
@@ -659,6 +659,15 @@ export function CodexAgent({
   const hint = effortHint(preset, level)
   const effort = preset || (level !== 'disabled' && level)
   const modelLabel = [source, model, effort].filter(Boolean).join(' · ')
+  const pickerDisabled =
+    busy ||
+    !!project ||
+    (!fresh && !snapshot) ||
+    !!snapshot?.waiting ||
+    !!snapshot?.approvals.length ||
+    !!snapshot?.calendar ||
+    !!snapshot?.devicePermission ||
+    transfer.pickerLocked
   const locked = (!fresh && !snapshot) || busy || !!running || !!project || readOnly
   return (
     <>
@@ -693,13 +702,13 @@ export function CodexAgent({
                   <small>{snapshot.path}</small>
                 </div>
                 <hr />
-                {!scratch && (
+                {!scratch && !retired && (
                   <button className="agent-review" disabled={locked} onClick={() => void act('review', {})}>
                     <ScanSearch />
                     审查未提交的更改
                   </button>
                 )}
-                {snapshot.canResume && (
+                {snapshot.canResume && !retired && (
                   <>
                     <button
                       className="agent-fork"
@@ -727,7 +736,6 @@ export function CodexAgent({
             </>
           )}
         </header>
-        {transfer.draft && <HandoffDialog transfer={transfer} source={snapshot?.title ?? '原对话'} />}
         {trace.panel}
         <div {...trace.chatProps}>
           {trace.notice}
@@ -765,7 +773,7 @@ export function CodexAgent({
           )}
           <div
             ref={scroll}
-            className={'dialog' + (!snapshot?.entries.length ? ' blank' : '')}
+            className={'dialog' + (blank ? ' blank' : '')}
             onScroll={(e) => {
               const el = e.currentTarget
               follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70
@@ -773,8 +781,9 @@ export function CodexAgent({
           >
             {fresh || snapshot ? (
               <article>
+                <HandoffHistory transfer={transfer} summary={trace.summary} />
                 {snapshot?.truncated && <p className="agent-notice">这里只保留最近的记录，完整线程由 Codex 管理。</p>}
-                {blank && !project && (
+                {blank && !project && !retired && (
                   <Welcome project={!scratch}>
                     <PendingItems personal={personal} open={openPersonal} />
                     <ScenarioPrompts
@@ -795,39 +804,65 @@ export function CodexAgent({
                 )}
                 {snapshot?.entries.filter(inChat).map((e) => (
                   <Fragment key={e.id}>
-                    <Entry
-                      entry={e}
-                      remember={
-                        personal.enabled
-                          ? () =>
-                              personal.capture(e.text, {
-                                engine: 'codex',
-                                conversation: snapshot.id,
-                                message: e.id,
-                                title: snapshot.title,
-                              })
-                          : undefined
-                      }
-                    />
+                    {editing?.id === e.id ? (
+                      <div className="user" data-turn={e.id}>
+                        <div className="agent-edit">
+                          <textarea
+                            autoFocus
+                            aria-label="编辑失败消息"
+                            maxLength={32000}
+                            rows={Math.min(10, Math.max(2, editing.text.split('\n').length))}
+                            value={editing.text}
+                            readOnly={locked}
+                            onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
+                            onChange={(event) => setEdit({ id: e.id, text: event.target.value })}
+                            onKeyDown={(event) => {
+                              if (event.nativeEvent.isComposing || busy) return
+                              if (event.key === 'Escape') setEdit(undefined)
+                              if (event.key === 'Enter' && !event.shiftKey) {
+                                event.preventDefault()
+                                retry()
+                              }
+                            }}
+                          />
+                          <div>
+                            {e.title && <small>仅重试文字，不附带图片、技能或记忆。</small>}
+                            <button disabled={busy} onClick={() => setEdit(undefined)}>
+                              取消
+                            </button>
+                            <button className="primary" disabled={locked || !editing.text.trim()} onClick={retry}>
+                              重试发送
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <Entry
+                        entry={e}
+                        remember={
+                          personal.enabled
+                            ? () =>
+                                personal.capture(e.text, {
+                                  engine: 'codex',
+                                  conversation: snapshot.id,
+                                  message: e.id,
+                                  title: snapshot.title,
+                                })
+                            : undefined
+                        }
+                      />
+                    )}
+                    {e.id === retryMessage?.id && !editing && !readOnly && (
+                      <div className="agent-retry">
+                        <button disabled={locked} onClick={() => setEdit({ id: e.id, text: e.text })}>
+                          编辑并重试
+                        </button>
+                      </div>
+                    )}
                     <MemoryReferences personal={personal} refs={e.personalRefs} />
                     {e.kind === 'user' && trace.summary(e.id)}
                   </Fragment>
                 ))}
-                {retryMessage && !readOnly && (
-                  <div className="agent-notice">
-                    <button
-                      className="agent-retry"
-                      disabled={locked || !!text}
-                      onClick={() => {
-                        setText(retryMessage.text)
-                        composer.current?.focus()
-                      }}
-                    >
-                      重新编辑上次消息
-                    </button>
-                    {retryMessage.title && <span>仅恢复文字，请重新选择附件、技能或记忆。</span>}
-                  </div>
-                )}
                 {running && (
                   <span className="agent-state" role="status">
                     <LoaderCircle className="spin" />
@@ -840,8 +875,22 @@ export function CodexAgent({
             )}
           </div>
           <div className="dock">
+            {transfer.draft && <HandoffDialog transfer={transfer} source={snapshot?.title ?? '原对话'} />}
             <HandoffBanner transfer={transfer} />
-            {!picker.available && !warning && !transferred && (
+            {retired && !transferred && !frozen && (
+              <div className="handoff-banner" role="status">
+                <span>原网关已停用</span>
+                {directoryVersion !== undefined && (
+                  <button disabled={pickerDisabled || !!running} onClick={() => void revokeRetiredDirectory()}>
+                    解除目录授权
+                  </button>
+                )}
+                <button disabled={pickerDisabled} onClick={() => modelPicker.current?.open()}>
+                  选择模型继续
+                </button>
+              </div>
+            )}
+            {!picker.available && !warning && !transferred && !retired && (
               <p className="codex-compatibility">Codex 不可用，可查看历史或选择直连模型交接。</p>
             )}
             {warning && (
@@ -881,7 +930,7 @@ export function CodexAgent({
                 decide={(accept, answers) => void act('decide', { key: snapshot.approvals[0]!.key, accept, answers })}
               />
             )}
-            {directoryVersion !== undefined && plugins.panel && (
+            {!retired && directoryVersion !== undefined && plugins.panel && (
               <FilePluginNotice
                 panel={plugins.panel}
                 disabled={locked || !!snapshot?.waiting || !!snapshot?.calendar}
@@ -978,6 +1027,7 @@ export function CodexAgent({
                   </button>
                 </QuickMenu>
                 <ModelPicker
+                  ref={modelPicker}
                   control={picker}
                   codex={{
                     profile: snapshot?.profile ?? profile,
@@ -989,19 +1039,10 @@ export function CodexAgent({
                     hasAttachments: !!images.length || !!skills.length,
                   }}
                   fallback={[model || '跟随 Codex', effort].filter(Boolean).join(' · ')}
-                  disabled={
-                    busy ||
-                    !!project ||
-                    (!fresh && !snapshot) ||
-                    !!snapshot?.waiting ||
-                    !!snapshot?.approvals.length ||
-                    !!snapshot?.calendar ||
-                    !!snapshot?.devicePermission ||
-                    transfer.pickerLocked
-                  }
+                  disabled={pickerDisabled}
                   active={!!running}
                 />
-                {snapshot?.deviceTools === false ? (
+                {retired ? null : snapshot?.deviceTools === false ? (
                   <button className="directory-trigger" disabled title="新建 Codex 对话后可授权目录">
                     <FolderCheck />
                     <span>目录不可用</span>
@@ -1036,7 +1077,12 @@ export function CodexAgent({
                     停止
                   </button>
                 ) : (
-                  <button className="send" aria-label="发送给 Codex" disabled={locked || !text.trim()} onClick={send}>
+                  <button
+                    className="send"
+                    aria-label="发送给 Codex"
+                    disabled={locked || !!editing || !text.trim()}
+                    onClick={send}
+                  >
                     <ArrowUp />
                   </button>
                 )}
@@ -1055,11 +1101,13 @@ export function CodexAgent({
               )}
               <span>
                 <ShieldCheck />
-                {snapshot?.settings?.permissions === 'read-only'
-                  ? '只读沙箱'
-                  : '可写入' +
-                    (scratch ? '临时工作区' : '项目') +
-                    (snapshot?.settings?.permissions === 'on-request' ? ' · 按需审批' : '')}
+                {retired
+                  ? '仅可查看历史'
+                  : snapshot?.settings?.permissions === 'read-only'
+                    ? '只读沙箱'
+                    : '可写入' +
+                      (scratch ? '临时工作区' : '项目') +
+                      (snapshot?.settings?.permissions === 'on-request' ? ' · 按需审批' : '')}
               </span>
             </div>
           </div>

@@ -334,6 +334,8 @@ async function exerciseDevices(
         await button('本机管理').click()
         await button('设置新对话默认模型').click()
         await button('设为新对话默认 aria-demo').click()
+        await expect(button('设置新对话默认模型')).toBeVisible()
+        await button('返回对话').click()
         await expect(button('选择会话模型')).toContainText('本地演示')
         await trigger.click()
         await button('从 Mac 添加目录').click()

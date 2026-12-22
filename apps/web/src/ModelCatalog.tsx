@@ -183,7 +183,7 @@ export function ModelCatalog(props: Props) {
         </div>
       )}
       {error ? <p role="alert">{error}</p> : notice && <p role="status">{notice}</p>}
-      <p>共用此入口的地址和密钥。{profile.format === 'codex' ? '仅在本机使用。' : '发布时只包含默认模型。'}</p>
+      <p>共用此入口的地址和密钥。发布时只包含默认模型。</p>
     </div>
   )
 }

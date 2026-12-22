@@ -8,6 +8,8 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
+if (process.env.ARIA_TEST_MODEL_FORMAT && !['openai', 'openai-responses'].includes(process.env.ARIA_TEST_MODEL_FORMAT))
+  throw Error('不支持的直连测试格式，请使用 openai 或 openai-responses')
 const cwd = new URL('./src-tauri/', import.meta.url)
 const binary = execFileSync(
   'cargo',
@@ -41,8 +43,7 @@ const personalInputs = []
 let listCalls = 0
 const chosenModels = []
 const efforts = []
-const codex = process.env.ARIA_TEST_MODEL_FORMAT === 'codex'
-const responses = codex || process.env.ARIA_TEST_MODEL_FORMAT === 'openai-responses'
+const responses = process.env.ARIA_TEST_MODEL_FORMAT === 'openai-responses'
 const gateway = createHttpServer(async (req, res) => {
   // Simulate a private gateway without CORS or browser preflight support.
   if (
@@ -75,61 +76,6 @@ const gateway = createHttpServer(async (req, res) => {
   chosenModels.push(payload.model)
   efforts.push(responses ? payload.reasoning?.effort : payload.reasoning_effort)
   directCalls++
-  if (codex) {
-    const schema = payload.text?.format?.schema
-    if (
-      payload.stream !== true ||
-      payload.store !== false ||
-      payload.tools?.length ||
-      !schema ||
-      payload.client_metadata ||
-      !payload.input?.every((item) => item.type === 'message') ||
-      !payload.max_output_tokens
-    ) {
-      res.writeHead(400).end()
-      return
-    }
-    const text = schema.properties.action
-      ? schema.properties.action.enum.includes('aria_intent')
-        ? { action: 'aria_intent', arguments_json: JSON.stringify({ keywords: [], relation: 'new' }) }
-        : { action: 'aria_finish', arguments_json: JSON.stringify({ text: reply }) }
-      : { text: 'OK' }
-    const output = JSON.stringify(text)
-    const item = {
-      type: 'message',
-      id: 'msg_mock',
-      role: 'assistant',
-      status: 'completed',
-      phase: 'final_answer',
-      content: [{ type: 'output_text', text: output, annotations: [] }],
-    }
-    const response = {
-      id: 'resp_mock',
-      model: payload.model,
-      status: 'completed',
-      object: 'response',
-      output: [item],
-      usage: {
-        input_tokens: 10,
-        output_tokens: 5,
-        input_tokens_details: {},
-      },
-    }
-    res.setHeader('Content-Type', 'text/event-stream')
-    res.end(
-      [
-        { type: 'response.created', response: { ...response, output: [] } },
-        { type: 'response.metadata', response_id: response.id, metadata: { gateway: 'fixture' } },
-        { type: 'response.output_item.added', output_index: 0, item },
-        { type: 'response.output_text.delta', item_id: item.id, output_index: 0, content_index: 0, delta: output },
-        { type: 'response.output_item.done', output_index: 0, item },
-        { type: 'response.completed', response },
-      ]
-        .map((event) => 'data: ' + JSON.stringify(event) + '\n\n')
-        .join(''),
-    )
-    return
-  }
   if (responses) {
     const intent = payload.tools?.[0]?.name === 'aria_intent'
     const item = payload.tools

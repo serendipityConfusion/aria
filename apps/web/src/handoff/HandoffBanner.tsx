@@ -12,6 +12,7 @@ export function HandoffBanner({ transfer }: { transfer: Transfer }) {
   )
 }
 function Link({ status, incoming, transfer }: { status: HandoffStatus; incoming?: boolean; transfer: Transfer }) {
+  if (incoming && status.inline && status.delivery !== 'unknown' && status.delivery !== 'bound') return null
   const end = incoming ? status.from : status.targetRemoved ? undefined : status.to
   return (
     <div className="handoff-banner" role="status">
@@ -37,7 +38,7 @@ function Link({ status, incoming, transfer }: { status: HandoffStatus; incoming?
               )
             )}
           </span>
-          {end ? (
+          {status.inline && incoming ? null : end ? (
             <button disabled={transfer.busy} onClick={() => void transfer.check(status, incoming ? 'from' : 'to')}>
               {incoming ? '查看原对话' : '打开新对话'}
             </button>

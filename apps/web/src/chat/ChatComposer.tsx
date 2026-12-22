@@ -22,6 +22,7 @@ type Task = NonNullable<ChatSnapshot['task']>
 type DirectoryPlugins = ComponentProps<typeof DirectoryPicker>['plugins']
 
 export function ChatComposer({
+  handoff,
   stepLimit,
   saveStepLimit,
   error,
@@ -71,6 +72,7 @@ export function ChatComposer({
   localCore,
   needsModel,
 }: {
+  handoff: import('react').ReactNode
   stepLimit: number | undefined
   saveStepLimit: (value: number | undefined) => void
   error: string
@@ -131,6 +133,7 @@ export function ChatComposer({
   const automatic = automaticStepLimit(snapshot?.fileScope?.state === 'selected')
   return (
     <div className="dock">
+      {handoff}
       <HandoffBanner transfer={transfer} />
       {error && (
         <div className="error" role="alert">
@@ -244,9 +247,9 @@ export function ChatComposer({
           </div>
         )}
         <div className="controls">
-          {!page && (
+          {(!page || page === 'models') && (
             <ModelPicker
-              key={id}
+              key={page ?? id}
               control={picker}
               direct={{
                 current: conversationModel,

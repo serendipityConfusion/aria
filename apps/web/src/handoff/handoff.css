@@ -1,8 +1,9 @@
 .handoff-dialog {
-  width: min(520px, calc(100vw - 24px));
-  max-height: calc(100dvh - 32px);
-  margin: auto;
-  padding: 20px;
+  position: static;
+  width: 100%;
+  max-height: min(60dvh, 500px);
+  margin: 0 auto 16px;
+  padding: 14px 16px;
   color: inherit;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -14,21 +15,21 @@
 .handoff-dialog[open] {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
-.handoff-dialog::backdrop {
-  background: rgb(0 0 0 / 32%);
+.dock:has(.handoff-dialog) > :not(.handoff-dialog) {
+  display: none;
 }
-.handoff-dialog h2 {
-  margin: 0;
-  font-size: 18px;
+.handoff-dialog > p {
+  font-size: 12px;
+  color: var(--muted);
 }
 .handoff-dialog p {
   margin: 0;
 }
 .handoff-body {
   overflow: auto;
-  min-height: 90px;
+  min-height: 44px;
 }
 .handoff-body > * + * {
   margin-top: 8px;
@@ -108,4 +109,24 @@
   .handoff-dialog button {
     padding: 8px;
   }
+}
+.handoff-dialog summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 13px;
+}
+.handoff-marker {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 20px 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+.handoff-marker::before,
+.handoff-marker::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
 }

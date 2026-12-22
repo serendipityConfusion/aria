@@ -41,8 +41,8 @@ import type {
   SessionInfo,
   ModelAttempt,
 } from '@aria/contracts'
-import { agentFromUrl, fromUrl, modelPreferences } from './source'
-import { codexProfile } from '../model-preferences'
+import { agentFromUrl, continueConversation, fromUrl, modelPreferences } from './source'
+import { codexProfile, retiredGateway } from '../model-preferences'
 import type { PickerControl } from '../ModelPicker'
 import type { Option } from '../model-options'
 import { effortsFor } from '@aria/contracts/reasoning'
@@ -155,7 +155,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     })
   }
   const directoryPicker = useRef<{ open: () => void }>(null)
-  const [requestedModel, requestModel] = useState<{ id: string | undefined } | null>(null)
+  const [requestedModel, requestModel] = useState<string | null>(null)
   const localTurns = useRef(new Map<string, ReturnType<typeof localListener>>())
   const background = useRef(new Map<string, () => void>())
   useEffect(
@@ -181,8 +181,16 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     if (!text) sourceDrafts.current.delete(draftKey)
     else if (transfer.links.length) sourceDrafts.current.set(draftKey, text)
   }, [draftKey, transfer.links, text])
-  function openLinked(end: HandoffEnd) {
+  function openLinked(end: HandoffEnd, inline = false) {
     setShowTrace(false)
+    if (inline) {
+      const next = end.engine + ':' + end.conversationId
+      if (text) sourceDrafts.current.set(next, text)
+      sourceDrafts.current.delete(draftKey)
+      continueConversation(end)
+      select(fromUrl(), false)
+      return
+    }
     if (text) sourceDrafts.current.set(draftKey, text)
     if (end.engine === 'codex') selectAgent(end.conversationId)
     else select(end.conversationId)
@@ -292,7 +300,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   useEffect(() => {
     if (!desktop) return
     const models = () => openPage('models')
-    const workspace = () => openPage('workspace')
+    const workspace = () => openPage(localCore && !remote ? 'model-account' : 'workspace')
     window.addEventListener('aria-open-workspace', workspace)
     window.addEventListener('aria-open-models', models)
     document.documentElement.dataset.management = 'ready'
@@ -308,12 +316,13 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   useEffect(() => {
     if (!desktop) return
     const returnChat = () => {
-      if (currentPage() === 'models' || currentPage() === 'workspace') back()
+      if (currentPage()) back()
     }
     window.addEventListener('aria-return-chat', returnChat)
     return () => window.removeEventListener('aria-return-chat', returnChat)
   }, [back])
   useEffect(() => {
+    if (page !== 'models') requestModel(null)
     if (page) {
       setShowTrace(false)
       setEditing(null)
@@ -349,7 +358,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       }
       if ((agent ? agentFromUrl() : fromUrl()) === removedId) {
         const url = new URL(location.href)
-        url.searchParams.delete(agent ? 'agent' : 'chat')
+        url.searchParams.delete('agent')
+        url.searchParams.delete('chat')
         history.replaceState(history.state, '', url)
         setShowTrace(false)
         setLoaded(undefined)
@@ -529,7 +539,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       : null
   useEffect(() => {
     if (follow.current) bottom.current?.scrollIntoView({ block: 'end' })
-  }, [snapshot?.lastEventSeq, draft, page])
+  }, [snapshot?.lastEventSeq, draft, page, transfer.timeline.segments])
   const write = snapshot?.task?.write
   const locked = !!write && write.phase !== 'prepared'
   useEffect(() => {
@@ -870,7 +880,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       )}
       {pluginButton}
       {deviceButton}
-      <button className="workspace-link" title={remote?.origin ?? '登录服务器'} onClick={() => openPage('workspace')}>
+      <button
+        className="workspace-link"
+        title={remote?.origin ?? '登录服务器'}
+        onClick={() => openPage(remote ? 'workspace' : 'model-account')}
+      >
         <Server />
         <span>账号与服务器{remote && <small>{remote.username}</small>}</span>
       </button>
@@ -889,7 +903,13 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       setError('')
       resetAgent((v) => v + 1)
     },
-    requested: requestedModel,
+    startDirect: (choice) => {
+      select('')
+      preference.choose(choice)
+      setText(text)
+    },
+    requested: page === 'models' ? requestedModel : null,
+    returnToChat: page === 'models' ? back : undefined,
     clearRequest: () => requestModel(null),
     manage: () => openPage('models'),
     routeId: modelRouteId,
@@ -906,7 +926,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       )}
     </>
   )
-  const hasMessages = !!snapshot?.events.length
+  const hasMessages = !!snapshot?.events.length || !!transfer.incoming?.inline
   return (
     <>
       <MemoryOverlays personal={personal} />
@@ -921,11 +941,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             onPanel={updatePanel}
             codex={codex}
             currentModel={codex ? undefined : conversationModel}
-            defaultBinding={preference.saved}
-            chooseModel={(model) => {
-              back()
-              requestModel({ id: model })
-            }}
+            picker={picker}
+            chooseModel={requestModel}
             localChanged={() => refreshModel((version) => version + 1)}
             onSession={updateModels}
             info={info}
@@ -938,8 +955,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           side={side}
           close={() => setSide(false)}
           create={() => select('')}
-          select={(next) => select(next)}
-          selectAgent={selectAgent}
+          select={(next) => (next === id ? innerWidth <= 760 && setSide(false) : select(next))}
+          selectAgent={(next) => (next === agentId ? innerWidth <= 760 && setSide(false) : selectAgent(next))}
           items={items}
           agents={agents}
           currentId={id}
@@ -1001,12 +1018,6 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 </>
               )}
             </header>
-            {transfer.draft && (
-              <HandoffDialog
-                transfer={transfer}
-                source={conversationModel?.name ? conversationModel.name + ' · ' + title : title}
-              />
-            )}
             {trace.panel}
             <div {...trace.chatProps}>
               {trace.notice}
@@ -1026,6 +1037,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                     personal={personal}
                     loading={preference.loading}
                     noModel={noModel}
+                    retiredDefault={retiredGateway(preference.choice)}
                     profile={profile}
                     remote={!!remote}
                     localCore={!!localCore}
@@ -1046,6 +1058,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   />
                 )}
                 <ChatMessages
+                  transfer={transfer}
                   summary={trace.summary}
                   id={id}
                   snapshot={snapshot}
@@ -1069,6 +1082,14 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 />
               </div>
               <ChatComposer
+                handoff={
+                  transfer.draft && (
+                    <HandoffDialog
+                      transfer={transfer}
+                      source={conversationModel?.name ? conversationModel.name + ' · ' + title : title}
+                    />
+                  )
+                }
                 stepLimit={stepLimit}
                 saveStepLimit={(value) => {
                   setStepLimit(value)

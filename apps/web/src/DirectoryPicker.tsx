@@ -97,7 +97,7 @@ export function DirectoryPicker({
   codexDestination,
 }: Props) {
   const [open, setOpen] = useState(false)
-  const { trigger, dialog } = useAnchoredPicker(open)
+  const { trigger, dialog } = useAnchoredPicker(open, setOpen)
   useImperativeHandle(ref, () => ({ open: () => trigger.current?.click() }), [trigger])
   const [selected, setSelected] = useState<Choice[]>([])
   const [version, setVersion] = useState(0)

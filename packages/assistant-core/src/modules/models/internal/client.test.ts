@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, vi } from 'vitest'
 import type { LocalModelNotice } from '@aria/contracts'
-import { ClientModels } from './client.js'
+import { ClientModels, validBudget } from './client.js'
 
 const scope = { userId: 'one', assistantId: 'main', conversationId: 'chat' }
 const other = { ...scope, assistantId: 'life' }
@@ -81,13 +81,17 @@ test.each(['abort', 'close', 'invalid', 'timeout'])('%s 终止本机请求，撤
   }
 })
 
-test('Codex 本机入口通过同一会话契约接收流式回复，并与直接 Responses 区分接收方', async () => {
+test('拒绝旧 Codex App Server 预算，避免重定向为直连请求', () => {
   const broker = new ClientModels()
   const budget = { format: 'codex', contextWindow: 8192, maxOutputTokens: 2048 } as const
+  expect(validBudget(route, budget)).toBe(false)
+  expect(() => broker.provider(scope, route, budget)).toThrow('PROFILE_CHANGED')
+  broker.close()
+})
+test('Responses 本机直连接收流式回复', async () => {
+  const broker = new ClientModels()
+  const budget = { format: 'openai-responses', contextWindow: 8192, maxOutputTokens: 2048 } as const
   const provider = broker.provider(scope, route, budget)
-  expect(provider.recipient).not.toBe(
-    broker.provider(scope, route, { ...budget, format: 'openai-responses' }).recipient,
-  )
   const notices: LocalModelNotice[] = []
   broker.subscribe(scope, (notice) => notices.push(notice))
   const preview = vi.fn()

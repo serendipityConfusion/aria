@@ -149,6 +149,7 @@ export function saveDraft(
   } = {},
 ): Promise<LocalDraft> {
   return (async () => {
+    if (profile.format === 'codex') throw Error('旧版 Codex App Server 已停用，请另建直连。')
     const localId = previous?.localId ?? crypto.randomUUID()
     const version = crypto.randomUUID()
     const unchanged = previous && sameConnection(previous.profile, profile)

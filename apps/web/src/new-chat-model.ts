@@ -11,12 +11,13 @@ import { findLocal, isLocal, localChange, localProblem, localSelection } from '.
 import type { LocalDraft } from './model-drafts'
 
 import { modelPreferences } from './chat/source'
-import { codexProfile, sameModel } from './model-preferences'
+import { codexProfile, retiredDefaultLabel, retiredGateway, sameModel } from './model-preferences'
 import { serverBinding, codexOptions, codexSettings } from './model-options'
 import { effortsFor } from '@aria/contracts/reasoning'
 export { serverBinding }
 
 export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], choice: ModelChoice | null) {
+  if (retiredGateway(choice)) return retiredDefaultLabel
   const profile = codexProfile(choice)
   if (profile) return 'Codex · ' + (profile === 'local' ? '本机' : '独立') + ' · ' + (choice?.model || '跟随配置')
   const binding = choice ? (choice.binding ?? 'unavailable') : null
@@ -34,6 +35,7 @@ export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], choice: Mo
 type Selection = { preview?: ConversationModel; change?: ConversationModelChange; settings?: CodexSettings }
 
 async function resolve(choice: ModelChoice, modelRouteId: string): Promise<Selection> {
+  if (retiredGateway(choice)) throw Error(retiredDefaultLabel)
   const profile = codexProfile(choice)
   if (profile) {
     if (!choice.model && !choice.effort) return {}
@@ -137,7 +139,7 @@ export function useNewChatModel(
         preview: {
           id: local ? binding : 'unavailable',
           name: '默认模型不可用',
-          model: local ? '本机模型不可用' : '默认模型不可用',
+          model: retiredGateway(choice) ? '原 Codex 网关已停用' : local ? '本机模型不可用' : '默认模型不可用',
           profile: 'unavailable',
           destination: '请重新选择或清除默认模型',
           destinations: [],

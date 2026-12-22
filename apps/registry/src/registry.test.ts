@@ -65,6 +65,13 @@ test('发布、签名、按端安装与启用、离线运行、版本回退、�
     mutation.files[1]!.text = 'other'
     expect((await put('1.0.0', mutation)).statusCode).toBe(409)
     const two = (await put('2.0.0')).json().digest
+    const retired = await app.inject({
+      method: 'PUT',
+      url: '/v1/packages/model-template/starter/1.0.0',
+      headers,
+      payload: { ...template, format: 'codex' },
+    })
+    expect(retired.statusCode).toBe(400)
     const model = (
       await app.inject({ method: 'PUT', url: '/v1/packages/model-template/starter/1.0.0', headers, payload: template })
     ).json().digest

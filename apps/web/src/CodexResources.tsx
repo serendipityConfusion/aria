@@ -9,7 +9,6 @@ import {
   Puzzle,
   RefreshCw,
   Search,
-  Server,
   SlidersHorizontal,
   UserRound,
   X,
@@ -160,8 +159,6 @@ export function ResourcePanel({
   const [logout, setLogout] = useState(false)
   const [cancel, setCancel] = useState(false)
   const dirty = JSON.stringify(settings) !== JSON.stringify(snapshot.settings ?? empty)
-  const gateway = settings.gateway
-  const missing = gateway && data && !data.gateways?.some((g) => g.id === gateway.id)
   const account = data?.account
   async function refresh() {
     const catalog = await api<CodexResources>('agent/resources', { id })
@@ -326,112 +323,62 @@ export function ResourcePanel({
         )}
         {data?.warnings.length ? <p role="alert">{data.warnings.join('，')}。可刷新重试。</p> : null}
         {data && tab === '账号' && (
-          <>
-            {gateway ? (
-              <div className="resource-account gateway">
-                <strong>
-                  <Server />
-                  Codex Agent · {gateway.name}
-                </strong>
-                <p>{gateway.baseUrl}/responses</p>
-                {missing ? (
-                  <p role="alert">本机模型已更改或移除。请重新选择模型或新建对话。</p>
-                ) : (
-                  <>
-                    <small>
-                      使用本机保存的凭据。对话、项目指令和工具结果将发送到此地址。已有对话切换网关通常需要交接。
-                    </small>
-                    {gateway.format === 'openai' && (
-                      <small>此入口原用 Chat Completions。请先检查同一地址是否支持 Responses。</small>
-                    )}
-                    {gateway.baseUrl.startsWith('http:') && (
-                      <small className="gateway-warning">HTTP 会明文传输内容和 API Key，请仅在可信网络使用。</small>
-                    )}
-                    <button
-                      disabled={locked}
-                      onClick={() =>
-                        void run('probe', async () => {
-                          const result = await api<{ ok: boolean; diagnostic?: string }>('agent/probeGateway', {
-                            id,
-                            gateway: gateway.id,
-                            gatewayOrigin: new URL(gateway.baseUrl).origin,
-                          })
-                          if (result?.ok === false) throw Error(result.diagnostic)
-                          setNotice('测试通过，网关支持 Responses 流式输出和工具调用。')
-                        })
-                      }
-                    >
-                      {busy === 'probe' ? '正在测试…' : '测试工具调用'}
-                    </button>
-                    {notice ? (
-                      <p role="status">{notice}</p>
-                    ) : (
-                      <small>仅发送一次固定测试，不带项目和会话内容，可能产生费用。</small>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="resource-account profile">
-                <div className="profile-icon">{profile === 'aria' ? <UserRound /> : <Laptop />}</div>
-                <div>
-                  <strong>
-                    {profileName} · {data.provider}
-                  </strong>
-                  <p>
-                    {account
-                      ? [accounts[account.type] ?? account.type, account.email, account.plan]
-                          .filter(Boolean)
-                          .join(' · ')
-                      : '账号状态未知'}
-                  </p>
-                  {profile === 'aria' ? (
+          <div className="resource-account profile">
+            <div className="profile-icon">{profile === 'aria' ? <UserRound /> : <Laptop />}</div>
+            <div>
+              <strong>
+                {profileName} · {data.provider}
+              </strong>
+              <p>
+                {account
+                  ? [accounts[account.type] ?? account.type, account.email, account.plan].filter(Boolean).join(' · ')
+                  : '账号状态未知'}
+              </p>
+              {profile === 'aria' ? (
+                <>
+                  <small>本机所有使用 Aria 独立配置的对话共用此账号。</small>
+                  {busy === 'login' ? (
                     <>
-                      <small>本机所有使用 Aria 独立配置的对话共用此账号。</small>
-                      {busy === 'login' ? (
-                        <>
-                          <p>请在系统浏览器完成 ChatGPT 登录，然后回到 Aria。</p>
-                          <button
-                            disabled={cancel}
-                            onClick={() => {
-                              setCancel(true)
-                              void api('agent/cancelLogin', { id }).catch((e) => {
-                                setCancel(false)
-                                setError(message(e))
-                              })
-                            }}
-                          >
-                            取消登录
-                          </button>
-                        </>
-                      ) : account?.type === 'signedOut' ? (
-                        <button disabled={locked} onClick={() => void run('login')}>
-                          登录 ChatGPT <ExternalLink />
-                        </button>
-                      ) : (
-                        account &&
-                        account.type !== 'provider' &&
-                        (logout ? (
-                          <div>
-                            <button onClick={() => setLogout(false)}>取消</button>
-                            <button onClick={() => void run('logout')}>确认退出独立账号</button>
-                          </div>
-                        ) : (
-                          <button disabled={locked} onClick={() => setLogout(true)}>
-                            退出登录
-                          </button>
-                        ))
-                      )}
+                      <p>请在系统浏览器完成 ChatGPT 登录，然后回到 Aria。</p>
+                      <button
+                        disabled={cancel}
+                        onClick={() => {
+                          setCancel(true)
+                          void api('agent/cancelLogin', { id }).catch((e) => {
+                            setCancel(false)
+                            setError(message(e))
+                          })
+                        }}
+                      >
+                        取消登录
+                      </button>
                     </>
+                  ) : account?.type === 'signedOut' ? (
+                    <button disabled={locked} onClick={() => void run('login')}>
+                      登录 ChatGPT <ExternalLink />
+                    </button>
                   ) : (
-                    <small>
-                      如需登录，在终端运行 <code>codex login</code> 后刷新。
-                    </small>
+                    account &&
+                    account.type !== 'provider' &&
+                    (logout ? (
+                      <div>
+                        <button onClick={() => setLogout(false)}>取消</button>
+                        <button onClick={() => void run('logout')}>确认退出独立账号</button>
+                      </div>
+                    ) : (
+                      <button disabled={locked} onClick={() => setLogout(true)}>
+                        退出登录
+                      </button>
+                    ))
                   )}
-                </div>
-              </div>
-            )}
-          </>
+                </>
+              ) : (
+                <small>
+                  如需登录，在终端运行 <code>codex login</code> 后刷新。
+                </small>
+              )}
+            </div>
+          </div>
         )}
         {data && tab === '原生能力' && (
           <>
@@ -654,11 +601,7 @@ export function ResourcePanel({
         <button disabled={locked} onClick={close}>
           {dirty ? '放弃设置更改' : '关闭'}
         </button>
-        <button
-          className="primary"
-          disabled={locked || !data || !!(missing && dirty)}
-          onClick={() => void run('apply')}
-        >
+        <button className="primary" disabled={locked || !data} onClick={() => void run('apply')}>
           应用
         </button>
       </div>

@@ -424,7 +424,7 @@ export type ModelTemplate = {
   id: string
   version: string
   name: string
-  format: ModelFormat
+  format: Exclude<ModelFormat, 'codex'>
   baseUrl?: string
   candidates: { name: string; contextWindow: number; maxOutputTokens: number }[]
 }
@@ -535,7 +535,7 @@ export type CodexSummary = {
   waiting: boolean
 }
 export type CodexProfile = 'local' | 'aria'
-/** Reference to a locally saved Responses destination. Never includes authentication. */
+/** Read-only identity from a legacy snapshot. Contains no credentials and cannot authorize a new request. */
 export type CodexGateway = {
   id: string
   name: string
@@ -601,7 +601,6 @@ export type AgentServerStatus = {
   oauth?: { key: string; origin: string }
 }
 export type CodexResources = {
-  gateways?: CodexGateway[]
   account: { type: string; email: string; plan: string } | null
   provider: string
   defaultModel: string
@@ -619,6 +618,7 @@ export type CodexSnapshot = CodexSummary & {
   calendar?: WriteCard
   /** The host can start a fresh Codex thread for this unanswered first request. */
   canRecover?: boolean
+  canEditRetry?: boolean
   /** The last failed turn still has an uncertain dispatch or operation. */
   failureUncertain?: boolean
   canResume?: boolean

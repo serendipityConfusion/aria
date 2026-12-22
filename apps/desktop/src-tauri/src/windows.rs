@@ -252,7 +252,7 @@ pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> 
         // Isolate the smoke test's temporary origins from the user's persistent WebKit store.
         .incognito(ephemeral)
         .auto_resize()
-        .initialization_script("Object.defineProperties(window,{__ARIA_DESKTOP__:{value:true},__ARIA_MANAGEMENT__:{value:true},__ARIA_NATIVE_MODEL__:{value:true},__ARIA_NATIVE_MODEL_LIST__:{value:true},__ARIA_NATIVE_CODEX__:{value:true}})")
+        .initialization_script("Object.defineProperties(window,{__ARIA_DESKTOP__:{value:true},__ARIA_MANAGEMENT__:{value:true},__ARIA_NATIVE_MODEL__:{value:true},__ARIA_NATIVE_MODEL_LIST__:{value:true}})")
         .on_navigation(move |next| {
             let home = handle.state::<ChatHome>();
             let Ok(url) = home.0.read() else { return false };

@@ -27,7 +27,7 @@ export function validBudget(id: string | null, value: LocalModelBudget) {
     typeof value === 'object' &&
     Object.keys(value).length === 3 &&
     ['format', 'contextWindow', 'maxOutputTokens'].every((key) => Object.hasOwn(value, key)) &&
-    (value.format === 'codex' || modelModes.some((format) => format === value.format)) &&
+    modelModes.some((format) => format === value.format) &&
     Number.isSafeInteger(value.contextWindow) &&
     value.contextWindow <= 2147483647 &&
     Number.isSafeInteger(value.maxOutputTokens) &&
@@ -44,6 +44,7 @@ export class ClientModels implements LocalModels {
   private pending = new Map<string, Pending>()
   private events = new EventEmitter()
   provider(scope: Scope, id: string, budget: LocalModelBudget): Provider {
+    if (budget.format === 'codex') throw Error('PROFILE_CHANGED')
     const transport: typeof fetch = async (_url, init) => {
       if (typeof init?.body !== 'string') throw Error('INVALID_RESPONSE')
       const body = JSON.parse(init.body)
@@ -53,7 +54,7 @@ export class ClientModels implements LocalModels {
     const adapter =
       budget.format === 'openai'
         ? openAIProvider('unused', 'client', transport)
-        : budget.format === 'openai-responses' || budget.format === 'codex'
+        : budget.format === 'openai-responses'
           ? responsesProvider('unused', 'client', transport)
           : anthropicProvider('unused', 'client', transport)
     return {

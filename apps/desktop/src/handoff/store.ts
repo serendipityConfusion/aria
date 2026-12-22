@@ -116,8 +116,8 @@ export class HandoffStore {
             payload,
           ])
         : await sql.query(
-            'UPDATE desktop_handoffs SET phase=$1,version=version+1,target_removed=$2,payload=$3 WHERE assistant=$4 AND id=$5 AND version=$6',
-            [row.phase, row.target_removed, payload, assistant, row.id, version],
+            'UPDATE desktop_handoffs SET phase=$1,version=version+1,target_removed=$2,payload=$3,target_key=$7 WHERE assistant=$4 AND id=$5 AND version=$6',
+            [row.phase, row.target_removed, payload, assistant, row.id, version, row.target_key],
           )
     if (result.affectedRows !== 1) throw Error('STALE_REVISION')
     r.version++

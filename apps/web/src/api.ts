@@ -30,6 +30,7 @@ const messages: Record<string, string> = {
   HANDOFF_BLOCKED: '请先核对原任务、审批和写入结果，再重新预览。',
   HANDOFF_EMPTY: '没有可安全交接的内容，请保留至少一段原话。',
   HANDOFF_BUDGET: '模型上下文空间不足，请减少交接内容或选择更大的窗口。',
+  CODEX_GATEWAY_RETIRED: '原 Codex 网关已停用，请重新选择模型。',
   CODEX_GATEWAY_CHANGED: '本机模型已移除，或地址、凭据等配置已更改。请在新对话中重新选择。',
   CODEX_GATEWAY_LOCKED: '当前会话已绑定模型服务，请在模型选择器中切换或交接。',
   CODEX_GATEWAY_DENIED: '模型服务地址未获确认，请检查模型配置。',

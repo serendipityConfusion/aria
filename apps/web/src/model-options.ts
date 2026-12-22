@@ -1,5 +1,4 @@
 import type {
-  CodexGateway,
   CodexModels,
   CodexProfile,
   CodexSettings,
@@ -7,7 +6,7 @@ import type {
   ModelPanel,
   ProviderDescriptor,
 } from '@aria/contracts'
-import { codexGatewayEfforts, effortsFor } from '@aria/contracts/reasoning'
+import { effortsFor } from '@aria/contracts/reasoning'
 import { describeProtocol } from './provider-protocol'
 import { remote } from './api'
 import { localProblem } from './local-model'
@@ -26,7 +25,6 @@ export type Option = ModelChoice & {
   efforts: string[]
   saved: string
   ultra?: string | undefined
-  gateway?: CodexGateway
   direct?: { id: string | null; profile: Profile | LocalDraft['profile']; draft?: LocalDraft }
 }
 const capabilities = { switchModelInSession: true, handoff: true }
@@ -123,7 +121,7 @@ export function codexOptions(profile: CodexProfile, data: CodexModels): Option[]
     ultraEffort: primary?.ultraEffort,
   }
   const protocol = describeProtocol(native, data)
-  const options: Option[] = [follow, ...data.models].map((m) => ({
+  return [follow, ...data.models].map((m) => ({
     providerId,
     providerName,
     provider: native,
@@ -135,39 +133,8 @@ export function codexOptions(profile: CodexProfile, data: CodexModels): Option[]
     saved: data.defaultEffort || m.defaultEffort,
     ultra: m.ultraEffort,
   }))
-  for (const gateway of data.gateways ?? []) {
-    const id = 'gateway:' + profile + ':' + gateway.id
-    const name = providerName + ' · ' + gateway.name
-    const model = data.models.find((m) => m.id === gateway.model)
-    const efforts = codexGatewayEfforts(model?.efforts)
-    const provider: ProviderDescriptor = {
-      ...native,
-      id,
-      name,
-      format: gateway.format,
-      baseUrl: gateway.baseUrl,
-      models: [{ id: gateway.model, efforts }],
-      capabilities: { ...capabilities, switchModelInSession: 'before-binding' },
-    }
-    options.push({
-      providerId: id,
-      providerName: name,
-      provider,
-      protocol: describeProtocol(provider),
-      // A gateway binding identifies one model. Only group its display rows.
-      source: JSON.stringify([profile, gateway.name, gateway.baseUrl, gateway.format]),
-      model: gateway.model,
-      binding: gateway.id,
-      gateway,
-      label: gateway.model,
-      efforts,
-      saved: gateway.effort || data.defaultEffort || model?.defaultEffort || '',
-      ultra: model?.ultraEffort,
-    })
-  }
-  return options
 }
 export function codexSettings(option: Option, effort: string, current?: CodexSettings): CodexSettings {
   const { gateway: _, ...settings } = current ?? { disabled: [] }
-  return { ...settings, model: option.model, effort, ...(option.gateway && { gateway: option.gateway }) }
+  return { ...settings, model: option.model, effort }
 }

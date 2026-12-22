@@ -2,18 +2,14 @@ import { expect, test, vi } from 'vitest'
 import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { randomUUID, randomBytes } from 'node:crypto'
+import { Database } from '@aria/assistant-core/platform/db'
+import { createPgliteDriver } from '@aria/assistant-core/platform/pglite'
+import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
+import { randomUUID, randomBytes, createHmac } from 'node:crypto'
 import { openHost } from '../host.js'
 import { CodexDelivery } from './codex.js'
 import { HandoffStore } from './store.js'
-import type {
-  ChatSnapshot,
-  CodexGateway,
-  CodexSnapshot,
-  HandoffPreview,
-  HandoffStatus,
-  ModelChoice,
-} from '@aria/contracts'
+import type { ChatSnapshot, CodexSnapshot, HandoffPreview, HandoffStatus, ModelChoice } from '@aria/contracts'
 
 const peer = `#!/usr/bin/env node
 const fs=require('node:fs')
@@ -106,6 +102,41 @@ async function setup() {
     send,
     snapshot,
     calls,
+    retire: async (id: string, offline = true) => {
+      await host.close()
+      const db = new Database(await createPgliteDriver(join(data, 'postgres')))
+      try {
+        const key = (scope: string) => createHmac('sha256', seed).update(scope).digest()
+        const store = new HandoffStore(db, key('handoffs'))
+        const row = await store.find('main', 'target_key', 'codex:' + id)
+        if (row) {
+          row.input.to = retired
+          await store.save(row)
+        }
+        const result = await db
+          .sql()
+          .query<{ payload: Record<string, unknown> }>('SELECT payload FROM desktop_codex WHERE id=$1', [id])
+        const state = JSON.parse(unprotect(key('codex-sessions'), 'main:' + id, result.rows[0]!.payload))
+        state.settings.gateway = {
+          id: retired.binding,
+          name: '旧配置',
+          model: 'sample',
+          baseUrl: 'https://retired.invalid',
+          format: 'openai-responses',
+          effort: 'low',
+        }
+        await db
+          .sql()
+          .query('UPDATE desktop_codex SET payload=$1 WHERE id=$2', [
+            JSON.stringify(protect(key('codex-sessions'), 'main:' + id, JSON.stringify(state))),
+            id,
+          ])
+      } finally {
+        await db.close()
+      }
+      host = offline ? await openHost(data, '../../plugins', '1'.repeat(64), seed, null) : await open()
+      stub()
+    },
     restart: async (offline = false) => {
       await host.close()
       host = offline ? await openHost(data, '../../plugins', '1'.repeat(64), seed, null) : await open()
@@ -117,6 +148,7 @@ async function setup() {
     },
   }
 }
+const retired = { providerId: 'gateway:local:retired', binding: 'retired', model: 'sample' }
 const local = { providerId: 'codex:local', model: 'sample' }
 test('直连交给较早的 CLI，首发前可重启，双向关联和首轮上下文独立', async () => {
   const f = await setup()
@@ -276,7 +308,7 @@ test('直连来源只预览已完成的回合，暂停、审批、接收方能�
   }
 }, 30000)
 
-test('网关凭据变动阻止首发，删除空目标后来源仍只读，可重新确认交接', async () => {
+test('禁止新增网关和使用旧授权首发，删除空目标后来源仍只读，可重新确认交接', async () => {
   const f = await setup()
   try {
     const origin = 'https://example.invalid'
@@ -290,20 +322,21 @@ test('网关凭据变动阻止首发，删除空目标后来源仍只读，可�
       maxOutputTokens: 1024,
     }
     await f.request('drafts/import', { profile })
-    const [draft] = await f.request<{ localId: string; version: string }[]>('drafts')
-    const { gateways } = await f.request<{ gateways: CodexGateway[] }>('agent/models', { profile: 'local' })
-    const binding = gateways[0]!.id
-    const a = await f.start('direct', f.source, {
-      providerId: 'gateway:local:' + binding,
-      binding,
-      model: profile.model,
-    })
-    await f.request('drafts', {
-      localId: draft!.localId,
-      expected: draft!.version,
-      next: { ...draft, version: randomUUID(), profile: { ...profile, apiKey: 'new-test-value' } },
-    })
-    await expect(f.send(a.id, '不要发送', { gatewayOrigin: origin })).rejects.toThrow('CODEX_GATEWAY_CHANGED')
+    await expect(f.request('drafts/import', { profile: { ...profile, format: 'codex' } })).rejects.toThrow()
+    const localId = randomUUID()
+    await expect(
+      f.request('drafts', {
+        localId,
+        next: { localId, version: randomUUID(), profile: { ...profile, format: 'codex' } },
+      }),
+    ).rejects.toThrow('CODEX_GATEWAY_RETIRED')
+    const settings = { model: 'sample', effort: '', disabled: [], gateway: { id: 'retired' } }
+    for (const action of ['create', 'configure', 'recover'])
+      await expect(f.request('agent/' + action, { settings })).rejects.toThrow('CODEX_GATEWAY_RETIRED')
+    expect(await f.request('agent/models', { profile: 'local' })).not.toHaveProperty('gateways')
+    await expect(f.start('direct', f.source, retired)).rejects.toThrow('HANDOFF_RECIPIENT')
+    const a = await f.start('direct', f.source, local)
+    await expect(f.send(a.id, '不要发送', { gatewayOrigin: origin })).rejects.toThrow('CODEX_GATEWAY_RETIRED')
     expect((await f.poll(a.id)).handoffs![0]!.delivery).toBe('ready')
     await f.request('agent/remove', { id: a.id, confirm: true, revision: (await f.poll(a.id)).revision })
     await f.restart()
@@ -404,9 +437,11 @@ test('失败首轮切换配置后仅手动新建线程，已有答复后再次�
     const settings = { model: 'sample', effort: 'low', disabled: [] }
     await f.request('agent/configure', { id, revision: 0, settings })
     await f.send(id, '模拟失败')
-    await f.restart()
+    await f.retire(id, false)
     const failed = await f.poll(id)
     expect(failed.canRecover).toBe(true)
+    expect(failed.canEditRetry).toBe(false)
+    await expect(f.send(id, '未确认切换', { retryOf: failed.runId })).rejects.toThrow('CODEX_GATEWAY_RETIRED')
     const change = { id, revision: failed.revision, settings, profile: 'aria', confirm: true }
     const changed = await f.request('agent/recover', change)
     expect(changed).toMatchObject({ profile: 'aria', settings, canResume: false, runId: failed.runId })
@@ -415,7 +450,9 @@ test('失败首轮切换配置后仅手动新建线程，已有答复后再次�
       (await f.calls()).map((c) => c.method).filter((m) => ['turn/start', 'thread/start', 'thread/resume'].includes(m))
     await f.request('agent/send', { id, text: '模拟失败', revision: failed.revision, messageId: failed.runId })
     expect(await actions()).toEqual(['thread/start', 'turn/start'])
-    await f.send(id, '接着写')
+    await f.send(id, '接着写', { retryOf: failed.runId })
+    await f.restart()
+    expect((await f.poll(id)).entries.filter((e) => e.kind === 'user').map((e) => e.text)).toEqual(['接着写'])
     expect(await actions()).toEqual(['thread/start', 'turn/start', 'thread/start', 'turn/start'])
     await f.send(id, '模拟失败')
     const history = await f.poll(id)
@@ -428,6 +465,100 @@ test('失败首轮切换配置后仅手动新建线程，已有答复后再次�
     expect(preview.text).not.toContain('请检查本机 Codex')
     expect(status.delivery).toBe('ready')
     expect((await f.calls()).filter((c) => c.method === 'turn/start')).toHaveLength(3)
+  } finally {
+    await f.close()
+  }
+}, 30000)
+
+test('旧网关待首发可在无 CLI 时改交直连，失败回滚，保留原摘要且无自动发送', async () => {
+  const f = await setup()
+  try {
+    await f.request('drafts/import', {
+      profile: {
+        format: 'openai-responses',
+        name: '直连',
+        baseUrl: 'https://direct.invalid/v1',
+        model: 'sample',
+        apiKey: 'fixture',
+        contextWindow: 8192,
+        maxOutputTokens: 1024,
+      },
+    })
+    const [draft] = await f.request<{ localId: string; binding: string }[]>('drafts')
+    const a = await f.start('direct', f.source, local)
+    await f.retire(a.id)
+    expect((await f.poll(a.id)).settings?.gateway?.id).toBe('retired')
+    await expect(f.request('agent/send', { id: a.id })).rejects.toThrow('CODEX_GATEWAY_RETIRED')
+    const proposal = {
+      from: { engine: 'codex', conversationId: a.id },
+      strategy: 'summary',
+      retarget: a.status.handoffId,
+      to: { providerId: 'local:' + draft!.localId, binding: 'local:' + draft!.binding, model: 'sample' },
+    }
+    const preview = await f.request<HandoffPreview>('handoff/preview', proposal)
+    expect(preview.text).toEqual(a.preview.text)
+    const input = { ...proposal, revision: preview.revision, confirm: true, actionId: randomUUID() }
+    const failed = vi.spyOn(HandoffStore.prototype, 'save').mockRejectedValueOnce(Error('SAVE_FAILED'))
+    try {
+      await expect(f.request('handoff/start', input)).rejects.toThrow('SAVE_FAILED')
+    } finally {
+      failed.mockRestore()
+    }
+    expect((await f.poll(a.id)).settings?.gateway?.id).toBe('retired')
+    const status = await f.request<HandoffStatus>('handoff/start', input)
+    expect(status).toMatchObject({ to: { engine: 'direct' }, awaitingMessage: true, handoffId: a.status.handoffId })
+    expect(await f.request('handoff/start', input)).toEqual(status)
+    await f.restart(true)
+    expect(await f.request('handoff/status?id=' + a.status.handoffId)).toEqual(status)
+    await expect(f.poll(a.id)).rejects.toThrow('NOT_FOUND')
+    expect((await f.calls()).some((c) => c.method === 'turn/start')).toBe(false)
+  } finally {
+    await f.close()
+  }
+}, 30000)
+test('已完成的旧网关可交给同一配置中的原生模型，不恢复旧线程', async () => {
+  const f = await setup()
+  try {
+    const a = await f.start('direct', f.source, local)
+    await f.send(a.id, '继续整理')
+    await f.retire(a.id, false)
+    expect((await f.poll(a.id)).canResume).toBe(false)
+    for (const action of ['send', 'steer', 'review', 'compact', 'fork', 'configure', 'resources'])
+      await expect(f.request('agent/' + action, { id: a.id })).rejects.toThrow('CODEX_GATEWAY_RETIRED')
+    const b = await f.start('codex', a.id, local)
+    expect(b.preview.text).toContain('继续整理')
+    expect((await f.calls()).filter((c) => c.method === 'turn/start')).toHaveLength(1)
+  } finally {
+    await f.close()
+  }
+}, 30000)
+
+test('旧网关待首发改选本机模型，确认时不发送，首条只附带原摘要一次', async () => {
+  const f = await setup()
+  try {
+    const a = await f.start('direct', f.source, local)
+    await f.retire(a.id, false)
+    const proposal = {
+      from: { engine: 'codex', conversationId: a.id },
+      to: local,
+      strategy: 'summary',
+      retarget: a.status.handoffId,
+    }
+    const preview = await f.request<HandoffPreview>('handoff/preview', proposal)
+    expect(preview.text).toEqual(a.preview.text)
+    const status = await f.request<HandoffStatus>('handoff/start', {
+      ...proposal,
+      revision: preview.revision,
+      actionId: randomUUID(),
+      confirm: true,
+    })
+    expect(status.to).toEqual(a.status.to)
+    expect((await f.poll(a.id)).settings?.gateway).toBeUndefined()
+    expect((await f.calls()).some((c) => c.method === 'turn/start')).toBe(false)
+    await f.send(a.id, '继续')
+    await f.send(a.id, '然后')
+    const turns = (await f.calls()).filter((c) => c.method === 'turn/start')
+    expect(turns.map((c) => c.params.additionalContext.aria_handoff?.value)).toEqual([a.preview.text, undefined])
   } finally {
     await f.close()
   }

@@ -3,6 +3,7 @@ import type { ModelChoice } from './providers.js'
 
 export type HandoffEnd = { engine: 'direct' | 'codex'; conversationId: string }
 export type HandoffProposal = {
+  inline?: true
   from: HandoffEnd
   to: ModelChoice
   strategy: 'summary'
@@ -22,6 +23,8 @@ export type HandoffPreview = {
 }
 export type HandoffStart = HandoffProposal & { actionId: string; revision: string; confirm: true }
 export type HandoffStatus = {
+  /** The two engine sessions form a single visible conversation. */
+  inline?: true
   handoffId: string
   status: 'pending' | 'departing' | 'departed' | 'failed' | 'cancelled'
   from?: HandoffEnd

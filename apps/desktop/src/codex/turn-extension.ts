@@ -7,7 +7,6 @@ export interface CodexTurnExtension {
   verify?(
     client: import('./rpc.js').CodexRpc,
     native: import('./rpc.js').NativeCodex,
-    gateways: import('./gateway.js').Gateways,
     provider: string,
     model: string,
   ): Promise<void>

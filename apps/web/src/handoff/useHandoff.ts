@@ -8,7 +8,8 @@ import type {
   ModelChoice,
 } from '@aria/contracts'
 import { api, ApiError, message } from '../api'
-import { agentFromUrl, fromUrl } from '../chat/source'
+import { useSegments } from './segments'
+import { agentFromUrl, continueConversation, fromUrl } from '../chat/source'
 
 const changed = () => {
   window.dispatchEvent(new Event('codex-changed'))
@@ -17,7 +18,7 @@ const changed = () => {
 export function useHandoff(
   engine: HandoffEnd['engine'],
   id: string,
-  open: (end: HandoffEnd) => void,
+  open: (end: HandoffEnd, inline?: boolean) => void,
   history?: HandoffStatus[],
   snapshot?: HandoffStatus[],
   onRetarget?: () => void,
@@ -50,6 +51,16 @@ export function useHandoff(
       departed: source.some((s) => s.status === 'departed'),
     }
   }, [engine, id, history, snapshot, result])
+  const timeline = useSegments(incoming)
+  useLayoutEffect(() => {
+    const root = timeline.segments[0]?.link.from
+    if (root && current()) continueConversation({ engine, conversationId: id }, root)
+  }, [timeline.segments, engine, id])
+  // Also follows a queued handoff after polling, or an old bookmark on reload.
+  useLayoutEffect(() => {
+    if (status?.inline && status.status === 'departed' && !status.targetRemoved && status.to && current() && !draft)
+      open(status.to, true)
+  }, [status?.handoffId, status?.status, status?.targetRemoved, draft])
   const pending = status?.status === 'pending' || status?.status === 'departing'
   const uncertain = incoming?.delivery === 'unknown' || incoming?.delivery === 'bound'
   const frozen = departed || pending || uncertain
@@ -106,7 +117,7 @@ export function useHandoff(
       from: { engine, conversationId: id },
       to,
       strategy: 'summary',
-      ...(incoming?.awaitingMessage ? { retarget: incoming.handoffId } : { omit }),
+      ...(incoming?.awaitingMessage ? { retarget: incoming.handoffId } : { omit, inline: true }),
     }
     setDraft((old) => (old ? { ...old, proposal } : { proposal }))
     setBusy(true)
@@ -129,8 +140,14 @@ export function useHandoff(
     setResult(next)
     setDraft(undefined)
     if (next.status === 'departed' && !next.targetRemoved && next.to && current()) {
-      if (input.retarget) onRetarget?.()
-      else open(next.to)
+      if (input.retarget) {
+        if (next.to.engine !== engine || next.to.conversationId !== id) {
+          // A retired gateway can hand its unsent summary to a direct model.
+          // The empty target was replaced. Keep the existing draft and anchor.
+          if (!next.inline) continueConversation(next.to, next.to)
+          open(next.to, true)
+        } else onRetarget?.()
+      } else if (!next.inline) open(next.to)
     }
   }
   // A double-click accepts the chosen recipient for the already approved
@@ -231,6 +248,7 @@ export function useHandoff(
     status,
     incoming,
     links,
+    timeline,
     departed,
     frozen,
     pickerLocked,

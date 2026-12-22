@@ -6,14 +6,15 @@ type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem'>
 const invalid: ModelChoice = { providerId: 'unavailable', model: '' }
 export const refKey = (c: ModelRef) => JSON.stringify([c.providerId, c.model])
 export const sameModel = (a: ModelRef, b: ModelRef) => a.providerId === b.providerId && a.model === b.model
+export const retiredGateway = (choice?: ModelRef | null) => !!choice?.providerId.startsWith('gateway:')
+export const retiredDefaultLabel = '原 Codex 网关已停用，请重新选择'
 export function codexProfile(choice?: ModelChoice | null): CodexProfile | undefined {
-  return /^(codex|gateway):local(:|$)/.test(choice?.providerId ?? '')
-    ? 'local'
-    : /^(codex|gateway):aria(:|$)/.test(choice?.providerId ?? '')
-      ? 'aria'
-      : undefined
+  return choice?.providerId === 'codex:local' ? 'local' : choice?.providerId === 'codex:aria' ? 'aria' : undefined
 }
 export function switchAllowed(current: ModelChoice, next: ModelChoice, pinned: boolean) {
+  // Old gateway IDs are readable as source identities only. A matching
+  // native model name can never authorize a change of recipient.
+  if (retiredGateway(current) || retiredGateway(next)) return false
   if (!pinned) return true
   const profile = codexProfile(current)
   if (profile !== codexProfile(next)) return false
@@ -39,15 +40,11 @@ function parse(c: ModelChoice | null, scope: Scope): ModelChoice | null {
     (c.effort !== undefined && typeof c.effort !== 'string')
   )
     return invalid
-  if (codexProfile(c)) {
-    if (scope.workspace || scope.host !== 'mac') return invalid
-    const profile = codexProfile(c)
-    if (
-      c.binding
-        ? c.providerId !== 'gateway:' + profile + ':' + c.binding || !c.model
-        : c.providerId !== 'codex:' + profile || c.binding !== undefined
-    )
-      return invalid
+  if (retiredGateway(c)) {
+    if (scope.workspace || scope.host !== 'mac' || !c.binding || !c.model) return invalid
+    if (c.providerId !== 'gateway:local:' + c.binding && c.providerId !== 'gateway:aria:' + c.binding) return invalid
+  } else if (codexProfile(c)) {
+    if (scope.workspace || scope.host !== 'mac' || c.binding !== undefined) return invalid
   } else {
     if (!c.binding || !validBinding(c.binding)) return invalid
     const local = c.binding.startsWith('local:')
@@ -81,6 +78,7 @@ export function modelStore(scope: Scope, storage?: Storage) {
   const oldSource = 'aria.chat.source.' + scope.assistant
   const oldBinding = 'aria.new-chat-model.' + scope.host + '.' + scope.assistant
   function save(c: ModelChoice | null) {
+    if (retiredGateway(c)) throw Error(retiredDefaultLabel)
     const choice = c
       ? {
           providerId: c.providerId,
@@ -143,8 +141,9 @@ export function modelStore(scope: Scope, storage?: Storage) {
     db().setItem(preferences, JSON.stringify(next))
   }
   function recent({ providerId, model }: ModelRef) {
-    const p = prefs()
     const choice = { providerId, model }
+    if (retiredGateway(choice)) return
+    const p = prefs()
     p.recent = [choice, ...p.recent.filter((x) => !sameModel(x, choice))].slice(0, 6)
     try {
       update(p)

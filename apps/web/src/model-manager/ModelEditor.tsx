@@ -4,16 +4,14 @@ import { localCore } from '../api'
 import { httpWarning, localSelection } from '../local-model'
 import { ModelCatalog } from '../ModelCatalog'
 import { modelName } from '../local-response'
-import { nativeCodex } from '../native-model'
 import type { LocalDraft } from '../model-drafts'
-import { identifyEndpoint, protocols, wireFormat } from '../provider-protocol'
+import { identifyEndpoint, protocols } from '../provider-protocol'
 import { defaults } from './shared'
 
 export function ModelEditor({
   draft,
   editing,
   current,
-  original,
   localKey,
   localAuth,
   panel,
@@ -35,7 +33,6 @@ export function ModelEditor({
   draft: ModelDraft
   editing: LocalDraft | undefined
   current: ModelEntry | undefined
-  original: ModelDraft | undefined
   localKey: string | undefined
   localAuth: string | null | undefined
   panel: ModelPanel
@@ -48,18 +45,19 @@ export function ModelEditor({
   patch: (delta: Partial<ModelDraft>) => void
   saveLocal: (profile: ModelDraft, config: ModelPanel) => Promise<void>
   tryResponses: () => Promise<void>
-  prepareResponses: (format: 'openai-responses' | 'codex') => void
+  prepareResponses: () => void
   cancel: () => void
   canTryResponses: boolean
   canPrepareResponses: boolean
   currentModel: ConversationModel | undefined
 }) {
   const detected = identifyEndpoint(draft.baseUrl)
-  const currentWire = wireFormat(draft.format)
+  if (draft.format === 'codex') return null
+  const currentWire = draft.format
   const endpoint = detected?.endpoint
   const service = detected?.service
-  function changeFormat(format: ModelDraft['format'], root?: string) {
-    const official = draft.baseUrl === defaults[draft.format].baseUrl
+  function changeFormat(format: keyof typeof defaults, root?: string) {
+    const official = draft.baseUrl === defaults[currentWire].baseUrl
     const switchFamily = (draft.format === 'anthropic') !== (format === 'anthropic')
     patch({
       format,
@@ -100,11 +98,10 @@ export function ModelEditor({
           <select
             aria-label="接口格式"
             value={draft.format}
-            onChange={(e) => changeFormat(e.target.value as ModelDraft['format'])}
+            onChange={(e) => changeFormat(e.target.value as keyof typeof defaults)}
           >
             <option value="openai">OpenAI · Chat Completions</option>
             <option value="openai-responses">OpenAI Responses</option>
-            {(nativeCodex || draft.format === 'codex') && <option value="codex">Codex App Server（Mac）</option>}
             <option value="anthropic">Anthropic · Messages</option>
           </select>
         </label>
@@ -122,10 +119,7 @@ export function ModelEditor({
           {detected && endpoint ? (
             <>
               <span>已识别完整接口地址，使用根地址可避免重复追加路径。</span>
-              <button
-                type="button"
-                onClick={() => changeFormat(endpoint === currentWire ? draft.format : endpoint, detected.root)}
-              >
+              <button type="button" onClick={() => changeFormat(endpoint, detected.root)}>
                 使用 {protocols[endpoint].name} · {detected.root}
               </button>
             </>
@@ -148,9 +142,6 @@ export function ModelEditor({
             </>
           )}
         </div>
-        {draft.format === 'codex' && (
-          <p>使用这台 Mac 上安装的 Codex CLI。填写 Responses 网关地址和供应商 API Key。该入口仅在本机使用。</p>
-        )}
         {httpWarning(draft.baseUrl) && <p className="http-warning">{httpWarning(draft.baseUrl)}</p>}
         <label>
           模型名称
@@ -273,13 +264,8 @@ export function ModelEditor({
           <p>更改连接、密钥、预算或移除当前模型后，会话需重新确认模型。</p>
         )}
         {canPrepareResponses && draft.format === 'openai' && (
-          <button type="button" onClick={() => prepareResponses('openai-responses')}>
+          <button type="button" onClick={prepareResponses}>
             按当前地址配置 Responses
-          </button>
-        )}
-        {canPrepareResponses && nativeCodex && (
-          <button type="button" onClick={() => prepareResponses('codex')}>
-            按当前地址配置 Codex
           </button>
         )}
         {canTryResponses && <p>可使用此入口保存的密钥向当前同源地址发送一条固定测试消息。测试不会保存或发布修改。</p>}
@@ -287,22 +273,12 @@ export function ModelEditor({
         <div className="model-actions">
           {canTryResponses && (
             <button type="button" onClick={() => void tryResponses()}>
-              {draft.format === 'codex' ? '试用 Codex' : '试用 Responses'}
+              试用 Responses
             </button>
           )}
-          {draft.format === 'codex' && canTryResponses && !draft.apiKey && original?.apiKey ? (
-            <button
-              className="model-save"
-              type="button"
-              onClick={() => void saveLocal({ ...draft, apiKey: original.apiKey ?? '' }, panel)}
-            >
-              保存到本地并沿用密钥
-            </button>
-          ) : (
-            <button className="model-save" type="submit">
-              保存到本地
-            </button>
-          )}
+          <button className="model-save" type="submit">
+            保存到本地
+          </button>
           <button type="button" onClick={cancel}>
             取消编辑
           </button>
