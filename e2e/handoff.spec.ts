@@ -415,6 +415,12 @@ test('网关换绑与切回原生均需交接，能力不兼容或首发回执�
       await page.locator('[data-provider="' + provider + '"] [data-model="mock"]').click()
       await page.getByRole('button', { name: '交接对话', exact: true }).click()
     }
+    // A binding locks the recipient, not the current gateway's effort.
+    await picker.click()
+    await expect(page.locator('.effort-grid input[value=high]')).toBeChecked()
+    await page.locator('.effort-grid input[value=low]').check()
+    await expect(page.getByRole('button', { name: '确认切换', exact: true })).toBeEnabled()
+    await page.keyboard.press('Escape')
     await select('codex:local')
     await expect(dialog.getByRole('alert')).toContainText('未受信任')
     await expect(confirm).toBeDisabled()

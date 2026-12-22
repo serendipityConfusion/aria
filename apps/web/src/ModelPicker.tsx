@@ -88,7 +88,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     setKeepHistory(false)
   }
   const [requestedId, setRequestedId] = useState<string>()
-  const [effort, setEffort] = useState<string>()
+  const [effort, setEffort] = useState<{ value: string; defaultOnly: boolean }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const current = direct?.current
@@ -106,8 +106,6 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
         ? rows.find((r) => r.direct?.id === requestedId)
         : selected && rows.find((r) => sameModel(r, selected))
   const changed = !!pending && (!selected || !sameModel(selected, pending))
-  const initialEffort = changed ? '' : (direct?.effort ?? codex?.settings?.effort ?? '')
-  const pendingEffort = effort ?? initialEffort
   const pinned = codex
     ? !!snapshot?.canResume || !!snapshot?.runId || snapshot?.fileScope?.state === 'selected'
     : !blank
@@ -162,11 +160,34 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     }
     if (control.transfer.departed) return '原对话只读。请选择可交接的接收方。'
     if (active) return '请先完成或停止当前任务，再切换模型。'
-    if (blocked) return '当前会话已绑定。切换接收方需要交接，请选择支持交接的模型，或为新对话设置默认模型。'
+    if (blocked) return '当前会话已绑定，无法原地切换到这个接收方。'
     if (cross && codex.hasAttachments) return '请先移除图片和已选技能，再切换提供方。'
     return ''
   }
   const reason = selectionNotice()
+  const defaultRow = options.find(
+    (row) =>
+      saved &&
+      (saved.providerId === 'legacy'
+        ? row.binding === saved.binding
+        : sameModel(saved, row) && row.binding === saved.binding),
+  )
+  // A locked conversation cannot change recipients, but a concrete model
+  // can still be saved with its own effort for future conversations.
+  function effortScope() {
+    if (pending?.direct && remote) return 'locked'
+    if (handoff) return 'handoff'
+    if (!reason) return 'chat'
+    if (pending?.efforts.length && pending.providerId !== 'assistant') return 'default'
+    return 'locked'
+  }
+  const scope = effortScope()
+  const defaultOnly = scope === 'default'
+  const savedEffort = pending === defaultRow ? saved?.effort : undefined
+  const currentEffort = changed ? undefined : (direct?.effort ?? codex?.settings?.effort)
+  const initialEffort = (defaultOnly ? savedEffort : currentEffort) ?? ''
+  // A task can finish with the picker open. Do not carry a draft default into a live chat.
+  const pendingEffort = effort?.defaultOnly === defaultOnly ? effort.value : initialEffort
   function browse(id?: string) {
     setSource('all')
     setQuery('')
@@ -328,12 +349,6 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     pending?.direct?.id === null ? panel?.profiles.find((p) => p.id === panel.effective.compact) : undefined
   const loading = (!panel && !error) || (available && (!catalogs.local || !catalogs.aria))
   const showApply = pending && (changed || pendingEffort !== initialEffort)
-  const isDefault = (row: Option) =>
-    saved &&
-    (saved.providerId === 'legacy'
-      ? row.binding === saved.binding
-      : sameModel(saved, row) && row.binding === saved.binding)
-  const defaultRow = options.find(isDefault)
   return (
     <>
       <button
@@ -438,7 +453,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                     <p>
                       新对话默认 ·{' '}
                       {defaultRow
-                        ? defaultRow.label + ' · ' + defaultRow.providerName
+                        ? [defaultRow.label, saved.effort, defaultRow.providerName].filter(Boolean).join(' · ')
                         : loading
                           ? '正在核对…'
                           : '默认模型不可用'}
@@ -495,10 +510,9 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   key={pending?.source}
                   row={pending}
                   value={pendingEffort}
-                  change={setEffort}
+                  change={(value) => setEffort({ value, defaultOnly })}
                   disabled={busy}
-                  adjustable={(!reason || handoff) && (!main || !remote)}
-                  handoff={handoff}
+                  scope={scope}
                 />
                 <div className="picker-notices" key={pending && refKey(pending)}>
                   {error && <p role="alert">{error}</p>}
@@ -607,6 +621,14 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                   onClick={() => preview(pending)}
                 >
                   {retarget ? '更换接收方' : '交接对话'}
+                </button>
+              ) : pending && defaultOnly ? (
+                <button
+                  className="apply-model"
+                  disabled={busy || disabled || (pending === defaultRow && initialEffort === pendingEffort)}
+                  onClick={() => void apply(pending, 'default')}
+                >
+                  设为新对话默认
                 </button>
               ) : pending && showApply && !reason ? (
                 <button

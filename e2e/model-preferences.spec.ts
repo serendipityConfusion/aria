@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { localHost } from './local-host.js'
 import { test, expect } from '@playwright/test'
 import { identifyEndpoint, describeProtocol } from '../apps/web/src/provider-protocol.js'
@@ -268,6 +269,66 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
     await page.close()
     await host.close()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('已绑定且没有历史时仍可设置网关的默认推理强度，不改动当前会话', async ({ page }) => {
+  const id = randomUUID()
+  const model = 'gpt-6.3-astra'
+  const gateway = {
+    id: 'gw',
+    name: 'codeProxy',
+    baseUrl: 'https://example.org/v1',
+    model,
+    format: 'openai',
+    effort: '',
+  }
+  const host = await localHost(page, ({ url }, forward) => {
+    if (url === 'agent/list') return { available: true, items: [] }
+    if (url === 'agent/models')
+      return { provider: 'test', models: [], gateways: [gateway], defaultModel: '', defaultEffort: '' }
+    if (url === 'conversations') return [{ conversationId: id, title: '已授权目录' }]
+    if (url === 'conversations/' + id) return { messages: [], events: [], task: null, lastEventSeq: 0 }
+    if (url === 'conversations/' + id + '/requests') return []
+    if (url === 'conversations/' + id + '/poll')
+      return new Promise((resolve) => setTimeout(() => resolve({ page: [], notices: [], mark: '1' }), 250))
+    return forward()
+  })
+  try {
+    await page.goto('http://localhost/?chat=' + id)
+    const picker = page.getByRole('button', { name: '选择会话模型' })
+    const field = page.locator('.composer textarea')
+    await field.fill('保留当前草稿')
+    const open = async () => {
+      await picker.click()
+      await page.getByRole('button', { name: 'Codex · 本机 · codeProxy · Responses', exact: true }).click()
+      await page.getByLabel('搜索模型').fill('as')
+      await page.locator('[data-provider="gateway:local:gw"] [data-model]').click()
+    }
+    await open()
+    await expect(page.locator('.picker-notices')).toContainText('已绑定')
+    await expect(page.locator('.effort-options legend')).toHaveText('新对话默认推理强度')
+    const high = page.locator('.effort-grid input[value=high]')
+    await expect(high).toBeVisible()
+    await high.check()
+    await page.locator('[data-provider="gateway:local:gw"] [data-model]').dblclick()
+    await expect(page.locator('.picker-preference')).toHaveCount(0)
+    await page.getByRole('button', { name: '设为新对话默认', exact: true }).click()
+    await expect(field).toHaveValue('保留当前草稿')
+    await expect(page).toHaveURL('http://localhost/?chat=' + id)
+    await open()
+    await expect(high).toBeChecked()
+    await expect(page.locator('.picker-preference')).toContainText('high')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '新对话', exact: true }).click()
+    await expect(picker).toContainText(model + ' · high')
+    await picker.click()
+    await expect(page.locator('.effort-options legend')).toHaveText('推理强度')
+    await expect(high).toBeChecked()
+    await expect(page.getByRole('button', { name: '设为新对话默认', exact: true })).toHaveCount(0)
+    expect(host.calls.filter(({ url }) => /agent\/(create|configure|send)|handoff\/|\/model$/.test(url))).toEqual([])
+  } finally {
+    await host.close()
   }
 })
 

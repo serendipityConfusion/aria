@@ -95,15 +95,13 @@ export function ModelDetails({
   value,
   change,
   disabled,
-  adjustable,
-  handoff,
+  scope,
 }: {
   row: Option | undefined
   value: string
   change: (next: string) => void
   disabled: boolean
-  adjustable: boolean
-  handoff: boolean
+  scope: 'chat' | 'handoff' | 'default' | 'locked'
 }) {
   if (!row)
     return (
@@ -112,12 +110,16 @@ export function ModelDetails({
       </section>
     )
   const codex = row.provider.engine === 'codex'
-  const hint = codex
-    ? effortHint(value || row.saved, codexRequestEffort(value || row.saved, row.ultra)) ||
-      '模型和推理强度仅用于当前对话。'
-    : handoff
-      ? '所选强度会保留到首条消息发送，之后刷新会恢复模型设置。'
-      : '仅本次对话生效，刷新后恢复模型设置。'
+  const adjustable = scope !== 'locked'
+  const defaultOnly = scope === 'default'
+  const hint = defaultOnly
+    ? '保存后仅用于新对话，当前会话不变。'
+    : codex
+      ? effortHint(value || row.saved, codexRequestEffort(value || row.saved, row.ultra)) ||
+        '模型和推理强度仅用于当前对话。'
+      : scope === 'handoff'
+        ? '所选强度会保留到首条消息发送，之后刷新会恢复模型设置。'
+        : '仅本次对话生效，刷新后恢复模型设置。'
   const hintId = codex ? 'codex-effort-hint' : 'direct-effort-hint'
   return (
     <section className="model-details" aria-label="模型详情">
@@ -132,7 +134,7 @@ export function ModelDetails({
           aria-describedby={hintId}
           disabled={disabled}
         >
-          <legend>推理强度</legend>
+          <legend>{defaultOnly ? '新对话默认推理强度' : '推理强度'}</legend>
           <div className="effort-grid">
             {[...new Set(['', ...row.efforts])].map((level) => (
               <label key={level}>

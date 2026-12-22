@@ -176,8 +176,16 @@ test.skipIf(!process.env.ARIA_TEST_CODEX_BIN)(
       await expect(
         request('configure', { id, revision: restored.revision, settings: { model: '', effort: '', disabled: [] } }),
       ).rejects.toThrow()
-      const next = await send(restored.revision, '继续')
+      const adjusted = await request('configure', {
+        id,
+        revision: restored.revision,
+        settings: { ...settings, effort: 'high' },
+      })
+      expect(adjusted.settings?.gateway).toEqual(gateway)
+      const next = await send(adjusted.revision, '继续')
       expect(requests).toHaveLength(4)
+      expect(requests[3].reasoning?.effort).toBe('high')
+      expect(next.effectiveEffort).toBe('high')
       expect(JSON.stringify(requests[3])).toContain('第一轮读取项目')
       expect(headers).toEqual(Array(4).fill('Bearer ' + profile.apiKey))
       expect(JSON.stringify(requests)).not.toContain(profile.apiKey)
