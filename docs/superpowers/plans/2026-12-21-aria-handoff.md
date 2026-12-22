@@ -1,10 +1,10 @@
 # Aria 同机对话交接（Handoff）Implementation Plan
 
+> 历史方案。最终行为与验收已合并到[交付记录](../../delivery.md)。下文的阶段提案与未勾选项不代表[当前排期](../../roadmap.md)。
+
 > 2026-12-22 更新　下文记录原设计和阶段验收。[退出专用网关](../plans/2026-12-22-aria-codex-gateway-retirement.md) 已取代原网关目标和旧直连兼容策略。Codex 仅接收本机与独立 CLI 配置，旧网关仅可交出。
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
-**Goal:** 用户在模型选择器里换提供方或引擎时，可以检查要带走的内容，确认后在新对话接着做，随时回看原对话。
+**原始目标（现已改为在原对话显示交接提示）**　 用户在模型选择器里换提供方或引擎时，可以检查要带走的内容，确认后在新对话接着做，随时回看原对话。
 
 **Architecture:** Aria 桌面宿主负责接收方校验、摘要、加密记录、恢复和导航，复用现有 assistant-core 作为默认执行路径。两端只提供可见历史和接收能力，继续各自保存会话。Codex 原生线程 ID、RPC 和 CLI 检查留在适配层。
 

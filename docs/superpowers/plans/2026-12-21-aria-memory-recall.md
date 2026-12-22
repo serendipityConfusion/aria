@@ -1,19 +1,19 @@
-# Aria 个人记忆召回 Implementation Plan
+# Aria 个人记忆召回计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> 产品 P1 #8 正在进行。M1 和 M2 首轮实验已完成，下一步是 M2 补充实验。M3–M4 暂缓，M5 尚未验收。详见[路线图](../../roadmap.md)。
 
-**Goal:** 用户换一种说法提问时也能在输入框找到有用的记忆，无关时保持安静，用户决定是否引用。
+**目标**　用户换一种说法提问时也能在输入框找到有用的记忆，无关时保持安静，用户决定是否引用。
 
-**Architecture:** 先用固定题集和留出样本评估排序，再给现有草稿建议增加可选的 macOS 本机语义信号。沿用加密资料库、版本校验与引用流程，只在进程内缓存条目向量。Aria 管理召回与引用，先验证完全没有 CLI 的直连输入框，再让可选的 Codex Agent 复用相同结果。召回独立于 [Handoff](2026-12-21-aria-handoff.md) 发布。
+**方案**　先用固定题集和留出样本评估排序，再给现有草稿建议增加可选的 macOS 本机语义信号。沿用加密资料库、版本校验与引用流程，只在进程内缓存条目向量。Aria 管理召回与引用，先验证完全没有 CLI 的直连输入框，再让可选的 Codex Agent 复用相同结果。召回独立于 [Handoff](2026-12-21-aria-handoff.md) 发布。
 
-**Tech Stack:** Node.js ≥24、pnpm 11.3.0、JavaScript / TypeScript、React、Web Worker、Tauri、Rust、Swift 6、NaturalLanguage、Vitest、Playwright。
+**技术栈**　Node.js ≥24、pnpm 11.3.0、JavaScript / TypeScript、React、Web Worker、Tauri、Rust、Swift 6、NaturalLanguage、Vitest、Playwright。
 
-**Spec:** [产品路线图 P1 #8](../../roadmap.md) · [个人记忆插件契约 §4–5](../specs/2026-12-19-aria-conversation-plugin.md) · [产品隐私边界](../../product.md)
+**相关文档**　[产品路线图 P1 #8](../../roadmap.md) · [个人记忆插件契约 §4–5](../specs/2026-12-19-aria-conversation-plugin.md) · [产品隐私边界](../../product.md)
 
-## Global Constraints
+## 实施边界
 
-- 基线 `47c5c49`，P1 #8 部分完成。首批可与 Handoff 同时做 M1，M2 达标后再投入 M3–M4。
-- 遵循[引擎兼容策略](../specs/2026-12-20-aria-model-provider-handoff-plan.md#51-codex-兼容策略)。记忆库与排序逻辑不依赖 Codex 的安装、账号、profile、网关、线程或当前直连模型。引擎只在用户发送时按已确认接收方使用允许附带的资料。
+- 原始基线 `47c5c49`。M2 达标后再投入 M3–M4。
+- 遵循[当前引擎边界](../../delivery.md#模型与会话)。记忆库与排序逻辑不依赖 Codex 的安装、账号、profile、网关、线程或当前直连模型。引擎只在用户发送时按已确认接收方使用允许附带的资料。
 - 记忆按当前 Mac、本机工作区和助手隔离。每助手 2,000 条 / 10,000,000 字节，每次附带 8 条 / 6,000 字，沿用 `withinPersonalBudget`。
 - M3–M4 获准接入后，草稿语义建议按助手独立选择，默认关闭。关闭时保持既有词法行为。开启后只使用系统已安装的中文句向量模型，不自动下载，不传给外部服务。
 - 保留手动混合检索。外部兼容端点每次确认，最多 32 条，每条正文前 512 字。导入、合并资料限本机，草稿、标签和来源不外发给嵌入服务。
@@ -28,7 +28,7 @@ M1、M2 已交付[评估工具与复测说明](../../../apps/desktop/evaluation/
 
 按停止条件，`recallPersonal` 仅用于离线实验，未批准运行时阈值。保留既有输入框词法建议与记忆页手动检索。M3–M4 暂缓，M5 尚未验收。留出集读入仅用合成数据验证，未采集用户资料。
 
-**第三阶段 · 现有词法建议回归**　[输入框测试](../../../e2e/memory.spec.ts)使用临时加密库和合成资料，先验证无 CLI 的直连，再重启宿主，模拟 Codex 本机、独立配置和网关会话。打开含匹配词的历史消息时没有建议。输入相同草稿后，工作助手在四种入口展示相同的两条建议，顺序一致，静音项均未展示。切换生活助手后只展示该助手的一条资料。
+**历史回归 · 网关退出前的词法建议**　[输入框测试](../../../e2e/memory.spec.ts)使用临时加密库和合成资料，先验证无 CLI 的直连，再重启宿主，模拟 Codex 本机、独立配置和网关会话。打开含匹配词的历史消息时没有建议。输入相同草稿后，工作助手在四种入口展示相同的两条建议，顺序一致，静音项均未展示。切换生活助手后只展示该助手的一条资料。
 
 每个场景分别检查未点击直接发送、点击后发送、再发一条，只有第二次请求包含所选条目的 ID 和版本。曝光与点击计数符合预期，草稿只进入发送请求，历史原文和记忆正文未出现在请求中。未触发登录、嵌入调用或外部网络请求。
 
@@ -73,7 +73,7 @@ M1、M2 已交付[评估工具与复测说明](../../../apps/desktop/evaluation/
 | M1 评估 | `apps/desktop/evaluation/{metrics.mjs,metrics.test.mjs,negatives.mjs}` | `apps/desktop/evaluation/{run.mjs,recall.mjs,Score.swift}`，`.github/workflows/ci.yml` |
 | M2 排序 | 在现有 personal 子路径导出新函数 | `packages/contracts/{personal.js,personal.d.ts}`，`apps/desktop/src/plugins/memory/retrieval.test.ts`，`apps/desktop/evaluation/run.mjs` |
 | M3 本机计算 | `apps/desktop/src-tauri/native/macos/Tests/MemoryTests.swift` | `apps/desktop/src-tauri/{native/macos/Memory.swift,src/embedding.rs,src/assistant.rs}`，`apps/desktop/src/plugins/memory/{index,personal,plugin.test}.ts`，`apps/desktop/test-native.mjs`，`apps/desktop/benchmark-memory.mjs` |
-| M4 输入框 | `apps/web/src/plugins/memory/useLocalRecall.ts` | `apps/web/src/plugins/memory/{useMemoryPlugin.ts,useSuggestions.ts,suggestions.worker.ts,Personal.tsx,personal.css}`，`apps/web/src/{api.ts,chat/ChatComposer.tsx,CodexAgent.tsx}`，`e2e/memory.spec.ts` |
+| M4 输入框 | `packages/ui/src/plugins/memory/useLocalRecall.ts` | `packages/ui/src/plugins/memory/{useMemoryPlugin.ts,useSuggestions.ts,suggestions.worker.ts,Personal.tsx,personal.css}`，`packages/ui/src/{api.ts,chat/ChatComposer.tsx,CodexAgent.tsx}`，`e2e/memory.spec.ts` |
 | M5 验收 | 扩展现有回归样本 | `e2e/memory.spec.ts`，`apps/desktop/src/plugins/memory/{personal.test,plugin.test}.ts`，`apps/desktop/src/usage.ts`，`apps/desktop/src-tauri/examples/chat_smoke.rs`，`apps/desktop/test-chat.mjs`，`README.md`，`docs/roadmap.md` |
 
 ## M1 · 把改写命中和误推荐分开测
@@ -280,7 +280,7 @@ expect(calls.filter(c => c.url === 'personal/recall')
 expect(calls.some(c => c.url === 'personal/recall')).toBe(true)
 ```
 
-- [ ] 用同一草稿在普通直连、Codex 本机、独立配置及网关中比较结果，固定资料、模型 revision 和排除集时预期 ID 与顺序一致。切换引擎或迁移旧直连格式不复制资料、不改变助手策略。发送时重新核对接收方与条目版本，旧请求不得向新目标补发。没有 CLI 时只运行完整的 Aria 路径，单列可选适配的验收状态。
+- [ ] 用同一草稿在普通直连、「Codex · 系统配置」和「Codex · Aria 配置」中比较结果，固定资料、模型 revision 和排除集时预期 ID 与顺序一致。切换引擎或从旧网关历史交接不复制资料、不改变助手策略。发送时重新核对接收方与条目版本，旧请求不得向新目标补发。没有 CLI 时只运行完整的 Aria 路径，单列可选适配的验收状态。
 - [ ] 运行 M4 测试，先用人为混入摘要的测试替身验证保护断言会失败。再还原替身，确认预览、取消、查看链路和切换对话不产生记忆写入。交接后清空原会话的一次性引用，既有固定附带规则照常展示，目标按新草稿重新召回。按交接计划 H3、H5 在携带摘要的第一轮暂停自动提取，后续恢复原设置，禁止从交接包抽取偏好。
 - [ ] 检查 `MemoryBadge` 的可见曝光和成功点击计数。按助手在固定观察窗口比较 `Δattached / Δshown`，同一草稿同条目版本仅记一次，分母为零报告「样本不足」。现有总数混合词法与语义时只能比较开关保持不变的独立时段，不推断因果。保留用量页面现有展示范围。
 - [ ] 在 `chat_smoke.rs` 和 `test-chat.mjs` 增加临时满额库原生测量路径，记录从两端输入框发起到结果可见的时间。无系统模型时明确报告降级，性能验收保持未完成。依次执行下表，记录实际成绩、耗时、未通过用例和留出集授权状态。建议提交 `test(memory): verify recall quality and privacy boundaries`。
