@@ -13,16 +13,11 @@ type Props = {
   saved: LocalDraft | undefined
   models: string[]
   disabled: boolean
-  update: (names: string[], selected?: string) => Promise<void> | void
-} & (
-  | { mode: 'picker'; selected: string; choose: (name: string) => void }
-  | {
-      mode: 'editor'
-      efforts: ReadonlyMap<string, ReasoningEffort>
-      setEffort: (model: string, v: ReasoningEffort | undefined) => void
-      makeDefault: (name: string) => void
-    }
-)
+  update: (names: string[]) => Promise<void> | void
+  efforts: ReadonlyMap<string, ReasoningEffort>
+  setEffort: (model: string, v: ReasoningEffort | undefined) => void
+  makeDefault: (name: string) => void
+}
 
 export function ModelCatalog(props: Props) {
   const { profile, models, saved, disabled, update } = props
@@ -35,7 +30,7 @@ export function ModelCatalog(props: Props) {
   const request = useRef<AbortController | null>(null)
   const primary = profile.model.trim()
   const names = [...new Set([primary, ...models].filter(Boolean))]
-  const selected = props.mode === 'picker' ? props.selected : names.includes(focused) ? focused : primary
+  const selected = names.includes(focused) ? focused : primary
   const busy = !!loading || disabled
   useEffect(() => {
     setLoading(null)
@@ -44,10 +39,6 @@ export function ModelCatalog(props: Props) {
     return () => request.current?.abort()
   }, [profile.baseUrl, profile.format, profile.apiKey, profile.proxy, profile.anthropicVersion, primary])
 
-  function choose(name: string) {
-    if (props.mode === 'picker') props.choose(name)
-    else setFocused(name)
-  }
   async function add(fromProvider: boolean) {
     if (busy) return
     setError('')
@@ -69,14 +60,9 @@ export function ModelCatalog(props: Props) {
       const added = merged.length - names.length
       if (merged.length > 4097) throw Error('此入口的可选模型过多，请先移除不需要的模型。')
       const target = fromProvider ? selected : name
-      if (added)
-        await update(
-          merged.filter((n) => n !== primary),
-          fromProvider ? undefined : target,
-        )
-      else if (!fromProvider) choose(name)
+      if (added) await update(merged.filter((n) => n !== primary))
       if (controller.signal.aborted) return
-      if (props.mode === 'editor') setFocused(target)
+      setFocused(target)
       if (fromProvider) setNotice('已获取 ' + incoming.length + ' 个模型，新增 ' + added + ' 个。')
       else {
         setManual(false)
@@ -92,9 +78,7 @@ export function ModelCatalog(props: Props) {
   return (
     <div className="model-catalog">
       <div className="catalog-heading">
-        <strong title={profile.baseUrl}>
-          {props.mode === 'picker' ? profile.name : '可选模型'} · {names.length}
-        </strong>
+        <strong title={profile.baseUrl}>可选模型 · {names.length}</strong>
         <button type="button" disabled={busy} onClick={() => void add(true)}>
           <RefreshCw />
           {loading === 'list' ? '正在获取…' : '获取模型'}
@@ -113,13 +97,13 @@ export function ModelCatalog(props: Props) {
           手动添加
         </button>
       </div>
-      {props.mode === 'editor' && models.length > 0 && (
+      {models.length > 0 && (
         <select
           aria-label="管理可选模型"
           disabled={busy}
           value={selected}
           onChange={(e) => {
-            choose(e.target.value)
+            setFocused(e.target.value)
             setNotice('')
           }}
         >
@@ -136,7 +120,7 @@ export function ModelCatalog(props: Props) {
           ))}
         </select>
       )}
-      {props.mode === 'editor' && selected && (
+      {selected && (
         <>
           <label>
             Reasoning effort · {selected}
@@ -150,7 +134,7 @@ export function ModelCatalog(props: Props) {
           <p>仅影响所选模型。较高强度可能增加耗时与费用。若服务商不支持此档位，请选「Default」。</p>
         </>
       )}
-      {props.mode === 'editor' && selected && selected !== primary && (
+      {selected && selected !== primary && (
         <div className="catalog-edit">
           <button
             type="button"
@@ -166,10 +150,7 @@ export function ModelCatalog(props: Props) {
             type="button"
             disabled={busy}
             onClick={() => {
-              void update(
-                models.filter((m) => m !== selected),
-                primary,
-              )
+              void update(models.filter((m) => m !== selected))
               setFocused('')
               setNotice('保存后，使用已移除模型的会话需重新选择。')
             }}
@@ -202,9 +183,7 @@ export function ModelCatalog(props: Props) {
         </div>
       )}
       {error ? <p role="alert">{error}</p> : notice && <p role="status">{notice}</p>}
-      {props.mode === 'editor' && (
-        <p>共用此入口的地址和密钥。{profile.format === 'codex' ? '仅在本机使用。' : '发布时只包含默认模型。'}</p>
-      )}
+      <p>共用此入口的地址和密钥。{profile.format === 'codex' ? '仅在本机使用。' : '发布时只包含默认模型。'}</p>
     </div>
   )
 }

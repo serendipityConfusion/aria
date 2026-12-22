@@ -1,196 +1,298 @@
-import { Check, ChevronDown, SlidersHorizontal, X, Search, Layers, Cloud, Laptop, Undo2 } from 'lucide-react'
+import { ChevronDown, Eye, EyeOff, Search, SlidersHorizontal, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ConversationModel, ConversationModelChange, ModelPanel } from '@aria/contracts'
-import { api, assistant, message, localCore, remote } from './api'
-import { defaultLabel, serverBinding } from './new-chat-model'
-import { listDrafts, checkDraft, modelBindings, saveDraft, type LocalDraft } from './model-drafts'
-import { httpWarning, localChange, localProblem, localSelection, isLocal } from './local-model'
-import { ModelCatalog } from './ModelCatalog'
+import type {
+  CodexModels,
+  CodexProfile,
+  CodexSettings,
+  CodexSnapshot,
+  ConversationModel,
+  ConversationModelChange,
+  ModelChoice,
+  ModelPanel,
+  ModelPrefs,
+  ReasoningEffort,
+} from '@aria/contracts'
+import { effortsFor } from '@aria/contracts/reasoning'
+import { api, message, localCore, remote, damagedWorkspace } from './api'
+import { listDrafts, checkDraft } from './model-drafts'
+import { httpWarning, localChange, localSelection, isLocal } from './local-model'
+import type { Transfer } from './handoff/useHandoff'
+import { modelPreferences } from './chat/source'
+import { codexProfile, refKey, sameModel, switchAllowed } from './model-preferences'
+import { directOptions, codexOptions, codexSettings, codexChoice, type Option } from './model-options'
+import { ProviderMenu, ModelDetails, visibleModels } from './ProviderMenu'
+import { ModelRows } from './ModelRows'
 import { useAnchoredPicker } from './useAnchoredPicker'
 import './picker.css'
+import './provider-picker.css'
 
-type Props = {
-  current: ConversationModel | undefined
-  defaultBinding: string | null
-  saveDefault: (binding: string | null) => void
-  fallback: string
-  routeId: string | undefined
-  disabled: boolean
-  active: boolean
-  offline: boolean
+export type PickerControl = {
+  available: boolean
+  compatibility: string
+  transfer: Transfer
+  blank: boolean
+  saved: ModelChoice | null
+  save: (choice: ModelChoice | null) => void
+  choose: (choice: ModelChoice | null) => void
   requested: { id: string | undefined } | null
   clearRequest: () => void
   manage: () => void
-  select: (change: ConversationModelChange) => Promise<void>
+  routeId: string | undefined
 }
-
-export function ModelPicker({
-  current,
-  defaultBinding,
-  saveDefault,
-  fallback,
-  routeId,
-  disabled,
-  active,
-  offline,
-  manage,
-  select,
-  requested,
-  clearRequest,
-}: Props) {
+type Props = {
+  control: PickerControl
+  fallback: string
+  disabled: boolean
+  active: boolean
+  offline?: boolean
+  direct?: {
+    hasHistory: boolean
+    blocked: boolean
+    current: ConversationModel | undefined
+    effort: ReasoningEffort | undefined
+    change: (
+      change: ConversationModelChange | undefined,
+      effort: ReasoningEffort | undefined,
+      target: Option,
+    ) => Promise<void>
+  }
+  codex?: {
+    profile: CodexProfile
+    snapshot: CodexSnapshot | undefined
+    settings: CodexSettings | undefined
+    title: string
+    account: () => void
+    change: (settings: CodexSettings) => Promise<void>
+    hasAttachments: boolean
+  }
+}
+export function ModelPicker({ control, direct, codex, fallback, disabled, active, offline }: Props) {
+  const { saved, requested, clearRequest, routeId, available, blank } = control
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  const [query, setQuery] = useState('')
-  const [group, setGroup] = useState<string>()
   const [open, setOpen] = useState(false)
-  const [locals, setLocals] = useState<LocalDraft[]>([])
-  const [choices, setChoices] = useState<ModelPanel>()
-  const [candidate, setPending] = useState<string | null>()
+  const { dialog, trigger } = useAnchoredPicker(open, search)
+  const [source, setSource] = useState('all')
+  const [query, setQuery] = useState('')
+  const [hidden, showHidden] = useState(false)
+  const [prefs, setPrefs] = useState(() => modelPreferences().prefs())
+  const [panel, setPanel] = useState<ModelPanel>()
+  const [directRows, setDirect] = useState<Option[]>([])
+  const [catalogs, setCatalogs] = useState<Partial<Record<CodexProfile, Option[]>>>({})
+  const [warning, setWarning] = useState('')
+  const [candidate, setCandidate] = useState<string>()
+  const [keepHistory, setKeepHistory] = useState(false)
+  function pick(key: string | undefined) {
+    setCandidate(key)
+    setKeepHistory(false)
+  }
+  const [requestedId, setRequestedId] = useState<string>()
+  const [effort, setEffort] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [defaults, setDefaults] = useState(false)
-  const defaultId =
-    defaultBinding === null
-      ? null
-      : isLocal(defaultBinding)
-        ? defaultBinding
-        : (choices?.profiles.find((p) => serverBinding(p) === defaultBinding)?.id ?? 'unavailable')
-  const selected = defaults ? defaultId : (current?.id ?? null)
-  const pending = candidate === undefined ? selected : candidate
-  const blocked = active && !defaults
+  const current = direct?.current
+  const snapshot = codex?.snapshot
+  const profile = codex?.profile
+  const currentId = current?.id ?? null
+  const selectedDirect = directRows.find((r) => r.direct?.id === currentId)
+  const selected = codex ? codexChoice(codex.profile, codex.settings) : selectedDirect
+  const options = [...directRows, ...(catalogs.local ?? []), ...(catalogs.aria ?? [])]
+  const rows = visibleModels(options, prefs, source, query, hidden)
+  const pending =
+    candidate !== undefined
+      ? rows.find((r) => refKey(r) === candidate)
+      : requestedId !== undefined
+        ? rows.find((r) => r.direct?.id === requestedId)
+        : selected && rows.find((r) => sameModel(r, selected))
+  const changed = !!pending && (!selected || !sameModel(selected, pending))
+  const initialEffort = changed ? '' : (direct?.effort ?? codex?.settings?.effort ?? '')
+  const pendingEffort = effort ?? initialEffort
+  const pinned = codex
+    ? !!snapshot?.canResume || !!snapshot?.runId || snapshot?.fileScope?.state === 'selected'
+    : !blank
+  const cross = codex && pending && codex.profile !== codexProfile(pending)
+  const blocked =
+    pending &&
+    ((cross && !blank) ||
+      !pending.provider.capabilities.switchModelInSession ||
+      !switchAllowed(selected ?? { providerId: 'assistant', model: '' }, pending, pinned))
+  const canTransfer = !!(
+    localCore &&
+    !damagedWorkspace &&
+    !remote &&
+    (codex ? snapshot?.entries.length : direct?.hasHistory) &&
+    !blank &&
+    pending?.provider.capabilities.handoff
+  )
+  // A local model binding identifies one model. The provider owns the connection.
+  // Resolve the assistant alias to the same ID as its concrete server entry.
+  const provider = (row: Option | undefined) =>
+    row?.providerId === 'assistant' ? 'server:' + panel?.effective.main : row?.providerId
+  const crossDirect = !!(
+    canTransfer &&
+    direct &&
+    pending?.direct &&
+    changed &&
+    provider(selectedDirect) !== provider(pending)
+  )
+  const needsAttention = !!(
+    direct?.blocked ||
+    snapshot?.waiting ||
+    snapshot?.approvals.length ||
+    snapshot?.calendar ||
+    snapshot?.devicePermission ||
+    (snapshot && !['completed', 'running'].includes(snapshot.status))
+  )
+  const offerSwitch = crossDirect && !active && !needsAttention && !control.transfer.frozen
+  const switching = offerSwitch && keepHistory
+  const handoff = canTransfer && (blocked || (crossDirect && !switching))
+  const reason = handoff
+    ? needsAttention
+      ? '请先处理审批、写入或未完成的任务。'
+      : crossDirect
+        ? '提供方将变更。交接会新建对话，仅带入你确认的摘要，原对话保留为只读。'
+        : pending?.provider.engine === 'codex'
+          ? '将预览可交接的内容，在新的 Codex 工作区中继续。'
+          : '将预览可交接的内容，在新的 Aria 直连对话中继续。'
+    : control.transfer.departed
+      ? '原对话只读。请选择可交接的接收方。'
+      : active
+        ? '请先完成或停止当前任务，再切换模型。'
+        : blocked
+          ? '当前会话已绑定。切换接收方需要交接，请选择支持交接的模型，或为新对话设置默认模型。'
+          : cross && codex.hasAttachments
+            ? '请先移除图片和已选技能，再切换提供方。'
+            : ''
+  function browse(id?: string) {
+    setSource('all')
+    setQuery('')
+    setError('')
+    setWarning('')
+    setPrefs(modelPreferences().prefs())
+    setRequestedId(id)
+    pick(undefined)
+    setEffort(undefined)
+    showHidden(id !== undefined)
+    setOpen(true)
+  }
   useEffect(() => {
     if (requested && !disabled) {
-      setError('')
-      setChoices(undefined)
-      setDefaults(requested.id === undefined && !remote)
-      setPending(requested.id)
-      setOpen(true)
+      browse(requested.id)
       clearRequest()
     }
   }, [requested, disabled, clearRequest])
-  const { dialog, trigger } = useAnchoredPicker(open, search)
-  useLayoutEffect(() => {
-    if (open) {
-      setQuery('')
-      setGroup(undefined)
-    }
-  }, [open])
   useEffect(() => {
     if (!open) {
-      setLocals([])
-      setChoices(undefined)
+      // Release references to decrypted local drafts as soon as the picker closes.
+      setDirect([])
+      setCatalogs({})
+      setPanel(undefined)
       return
     }
     let disposed = false
     Promise.all([api<ModelPanel>('models'), remote ? [] : listDrafts().catch(() => [])])
       .then(([data, drafts]) => {
         if (disposed) return
-        setLocals(drafts.filter((d) => !localProblem(d.profile)))
-        if (data.profiles.some((entry) => entry.conversationCount === undefined)) {
-          setError('当前服务端版本尚不支持会话模型，请重启新版服务。')
-          return
-        }
-        setChoices(data)
+        if (data.profiles.some((p) => p.conversationCount === undefined)) throw Error('请重启新版服务以支持会话模型。')
+        setDirect(directOptions(data, drafts))
+        setPanel(data)
       })
       .catch((e) => {
         if (!disposed) setError(message(e))
       })
+    if (available)
+      for (const p of ['local', 'aria'] as const) {
+        const body = p === profile && snapshot ? { id: snapshot.id } : { profile: p }
+        api<CodexModels>('agent/models', body)
+          .then((data) => {
+            if (!disposed) setCatalogs((old) => ({ ...old, [p]: codexOptions(p, data) }))
+          })
+          .catch((e) => {
+            if (!disposed) {
+              setWarning('Codex 列表暂不可用。' + message(e))
+              setCatalogs((old) => ({ ...old, [p]: [] }))
+            }
+          })
+      }
     return () => {
       disposed = true
     }
-  }, [open])
-  const inherited = choices?.profiles.find((p) => p.id === choices.effective.main)
-  const pinned = choices?.profiles.find((p) => p.id === pending)
-  const entry = locals.find((d) => localSelection(d, pending))
-  const local = entry && localSelection(entry, pending)
-  const tab = group ?? entry?.localId ?? 'all'
-  const provider = locals.find((d) => d.localId === tab)
-  const queryText = query.trim().toLowerCase()
-  const options: { id: string | null; model: string; detail: string; local?: LocalDraft }[] = [
-    ...(inherited && !defaults ? [{ id: null, model: '跟随助手默认', detail: inherited.model }] : []),
-    ...locals
-      .filter((d) => queryText || tab === 'all' || tab === d.localId)
-      .flatMap((d) =>
-        modelBindings(d).map(({ model, binding }) => ({
-          id: 'local:' + binding,
-          model,
-          local: d,
-          detail: d.profile.name + (model === d.profile.model ? ' · 入口默认' : ''),
-        })),
-      ),
-    ...(queryText || !provider
-      ? (choices?.profiles.map((p) => ({ id: p.id, model: p.model, detail: p.name })) ?? [])
-      : []),
-  ].filter((o) => !queryText || (o.model + ' ' + o.detail).toLowerCase().includes(queryText))
-  if (queryText) {
-    const rank = (model: string) =>
-      model.toLowerCase() === queryText ? 0 : model.toLowerCase().startsWith(queryText) ? 1 : 2
-    options.sort((a, b) => rank(a.model) - rank(b.model))
+  }, [open, available, profile, snapshot?.id])
+  useLayoutEffect(() => {
+    if (effort !== undefined && codex)
+      dialog.current?.querySelector('#codex-effort-hint')?.scrollIntoView({ block: 'nearest' })
+  }, [effort, codex])
+  useLayoutEffect(() => {
+    if (!list.current) return
+    if (!candidate) list.current.scrollTop = 0
+    if (!query || candidate)
+      list.current.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [query, panel, catalogs, candidate, source])
+  function edit(next: ModelPrefs) {
+    try {
+      modelPreferences().update(next)
+      setPrefs(next)
+      setError('')
+    } catch {
+      setError('无法保存模型偏好，请检查本机存储权限。')
+    }
   }
-  useEffect(() => {
-    const results = list.current
-    if (!results) return
-    results.scrollTop = 0
-    if (!queryText) results.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [tab, queryText, choices, pending])
-  function browse(next: string, reset = true) {
-    if (reset) setPending(selected)
-    setGroup(next)
-    setQuery('')
+  function choose(row: Option) {
+    pick(refKey(row))
+    setEffort(undefined)
     setError('')
+  }
+  function filterBy(next: string) {
+    setSource(next)
+    setQuery('')
+    setRequestedId(undefined)
+    setEffort(undefined)
+    setError('')
+    const matches = visibleModels(options, prefs, next, '', hidden)
+    const current = selected && matches.find((row) => sameModel(row, selected))
+    const first = current || matches[0]
+    pick(first && next !== 'all' ? refKey(first) : undefined)
     if (!matchMedia('(pointer: coarse)').matches) search.current?.focus({ preventScroll: true })
   }
-  function mode(next: boolean) {
-    setDefaults(next)
-    setPending(next ? defaultId : (current?.id ?? null))
-    browse('all', false)
-  }
-  function pick(id: string | null, source?: LocalDraft) {
-    if (blocked || busy || disabled) return
-    setError('')
-    if (!defaults && source && localSelection(source, selected) && id !== selected) {
-      void apply(id)
-      return
-    }
-    setPending(id)
-    browse(source?.localId ?? 'all', false)
-  }
-  function choose(draft: LocalDraft, name: string) {
-    const model = modelBindings(draft).find((m) => m.model === name)
-    if (model) {
-      setPending('local:' + model.binding)
-      setError('')
-      setQuery('')
-    }
-  }
-  const main = local?.profile ?? pinned ?? inherited
-  const compact = local?.profile ?? pinned ?? choices?.profiles.find((p) => p.id === choices.effective.compact)
-  const changed = pending !== selected && (!pending || !!pinned || !!local)
-  async function apply(target: string | null = pending) {
-    if (!choices || !routeId || target === selected || busy || blocked || disabled) return
-    const draft = locals.find((d) => localSelection(d, target))
-    const chosen = draft && localSelection(draft, target)
-    if (isLocal(target) && (!chosen || !choices.localModels)) return
-    if (target && !chosen && !choices.profiles.some((p) => p.id === target)) return
+  async function apply(target: Option, asDefault = false) {
+    if (busy || disabled || (!asDefault && reason)) return
     setBusy(true)
     setError('')
+    const isPending = pending && sameModel(pending, target)
+    const preset = isPending ? pendingEffort : ''
+    const { providerId, model, binding } = target
+    const choice: ModelChoice | null =
+      providerId === 'assistant'
+        ? null
+        : { providerId, model, ...(binding && { binding }), ...(preset && { effort: preset }) }
     try {
-      if (chosen) await checkDraft(chosen)
-      if (defaults) {
-        if (target === null || chosen) saveDefault(target)
-        else {
-          const binding = pinned && serverBinding(pinned)
-          if (!binding) throw Error('请更新服务端，再设置新对话默认模型。')
-          saveDefault(binding)
-        }
-      } else
-        await select({
-          ...(chosen ? localChange(chosen) : { id: target }),
-          confirm: true,
-          revision: choices.revision,
-          modelRouteId: routeId,
-        })
+      const d = target.direct
+      const draft = d?.draft && localSelection(d.draft, d.id)
+      if (d?.draft && !draft) throw Error('本机模型不可用，请重新选择。')
+      if (draft) await checkDraft(draft)
+      if (d && choice && !binding) throw Error('服务端缺少模型绑定，请更新服务。')
+      if (asDefault) control.save(choice)
+      else if (d && direct) {
+        if (!panel || !routeId) return
+        const change = changed
+          ? {
+              ...(draft ? localChange(draft) : { id: d.id }),
+              confirm: true as const,
+              revision: panel.revision,
+              modelRouteId: routeId,
+            }
+          : undefined
+        await direct.change(
+          change,
+          effortsFor(d.profile.format).find((e) => e === preset),
+          target,
+        )
+      } else if (codex && codexProfile(target) === codex.profile)
+        await codex.change(codexSettings(target, preset, codex.settings))
+      else if (blank) control.choose(choice)
+      else throw Error('请新建对话后切换提供方。')
+      if (!asDefault && changed) modelPreferences().recent(target)
       setOpen(false)
     } catch (e) {
       setError(message(e))
@@ -198,24 +300,32 @@ export function ModelPicker({
       setBusy(false)
     }
   }
-  const label = current?.profile === 'demo' ? '本地演示' : (current?.model ?? fallback) || '选择模型'
+  const label = codex ? fallback : current?.profile === 'demo' ? '本地演示' : (current?.model ?? fallback) || '选择模型'
+  const main = pending?.direct?.profile
+  const compact =
+    pending?.direct?.id === null ? panel?.profiles.find((p) => p.id === panel.effective.compact) : undefined
+  const loading = (!panel && !error) || (available && (!catalogs.local || !catalogs.aria))
+  const showApply = pending && (changed || pendingEffort !== initialEffort)
+  const isDefault = (row: Option) =>
+    saved &&
+    (saved.providerId === 'legacy'
+      ? row.binding === saved.binding
+      : sameModel(saved, row) && row.binding === saved.binding)
+  const defaultRow = options.find(isDefault)
   return (
     <>
       <button
         ref={trigger}
-        className={'model-trigger status ' + (offline ? 'offline' : '')}
+        className={'model-trigger ' + (codex ? 'agent-options' : 'status ') + (offline ? 'offline' : '')}
         aria-label="选择会话模型"
-        title={current?.model ? (current.id ? current.name : '跟随助手默认') + ' · ' + current.destination : label}
+        title={
+          codex?.title ??
+          (current?.model ? (current.id ? current.name : '跟随助手默认') + ' · ' + current.destination : label)
+        }
         aria-haspopup="dialog"
         aria-expanded={open}
         disabled={disabled}
-        onClick={() => {
-          setChoices(undefined)
-          setDefaults(false)
-          setPending(current?.id ?? null)
-          setError('')
-          setOpen(true)
-        }}
+        onClick={() => browse()}
       >
         <span>{offline ? '正在重连' : (isLocal(current?.id) ? '本机 · ' : remote ? '远端 · ' : '') + label}</span>
         <ChevronDown />
@@ -224,7 +334,7 @@ export function ModelPicker({
         createPortal(
           <dialog
             ref={dialog}
-            className="model-picker"
+            className="model-picker provider-picker"
             aria-label="选择会话模型"
             onClick={(e) => {
               if (e.target !== dialog.current || busy) return
@@ -233,233 +343,260 @@ export function ModelPicker({
                 setOpen(false)
             }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return
-              const rows = Array.from(list.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
-              const index = rows.indexOf(e.target as HTMLButtonElement)
+              if (e.nativeEvent.isComposing || busy) return
+              if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+                const row = rows[Number(e.key) - 1]
+                if (row) {
+                  e.preventDefault()
+                  choose(row)
+                }
+                return
+              }
+              if (!['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return
+              const buttons = Array.from(
+                list.current?.querySelectorAll<HTMLButtonElement>('button[data-model]:enabled') ?? [],
+              )
+              const index = buttons.indexOf(e.target as HTMLButtonElement)
               if (e.target !== search.current && index < 0) return
               if (e.key === 'Enter') {
-                if (index < 0 && queryText) {
+                if (index < 0 && query) {
                   e.preventDefault()
-                  rows[0]?.click()
+                  buttons[0]?.click()
                 }
                 return
               }
               e.preventDefault()
               const next = index + (e.key === 'ArrowDown' ? 1 : -1)
               if (next < 0) search.current?.focus()
-              else rows[next]?.focus()
+              else buttons[next]?.focus()
             }}
             onCancel={(e) => {
               e.preventDefault()
               if (!busy) setOpen(false)
             }}
           >
-            <div className="picker-heading">
-              <Search />
-              <input
-                ref={search}
-                readOnly={!choices || busy}
-                aria-label="搜索模型"
-                placeholder="搜索模型或入口…"
-                autoComplete="off"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value)
-                  setPending(selected)
-                  setError('')
-                }}
-              />
-              <button aria-label="关闭模型选择" disabled={busy} onClick={() => setOpen(false)}>
-                <X />
-              </button>
-            </div>
-            {!remote && choices && (
-              <>
-                <div className="picker-mode" role="group" aria-label="模型使用范围">
-                  <button disabled={busy} aria-pressed={!defaults} onClick={() => mode(false)}>
-                    当前对话
+            <div className="picker-body">
+              <ProviderMenu options={options} source={source} change={filterBy} busy={busy} />
+              <section className="model-browser">
+                <div className="picker-heading">
+                  <Search />
+                  <input
+                    ref={search}
+                    readOnly={busy}
+                    aria-label="搜索模型"
+                    placeholder="搜索模型、提供方或协议…"
+                    autoComplete="off"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value)
+                      pick(undefined)
+                      setRequestedId(undefined)
+                      setEffort(undefined)
+                    }}
+                  />
+                  <button
+                    disabled={busy}
+                    onClick={() => showHidden(!hidden)}
+                    aria-label={hidden ? '收起隐藏' : '显示隐藏'}
+                    title={hidden ? '收起隐藏' : '显示隐藏'}
+                  >
+                    {hidden ? <Eye /> : <EyeOff />}
                   </button>
-                  <button disabled={busy} aria-pressed={defaults} onClick={() => mode(true)}>
-                    新对话默认模型
+                  <button aria-label="关闭模型选择" disabled={busy} onClick={() => setOpen(false)}>
+                    <X />
                   </button>
                 </div>
-                {defaults && (
+                {saved && (
                   <div className="picker-preference">
                     <p>
-                      仅用于{localCore ? '这台 Mac' : '此浏览器'}的{assistant === 'life' ? '生活助手' : '工作助手'}
-                      新对话。
-                      <br />
-                      {defaultLabel(choices, locals, defaultBinding)}
+                      新对话默认 ·{' '}
+                      {defaultRow
+                        ? defaultRow.label + ' · ' + defaultRow.providerName
+                        : loading
+                          ? '正在核对…'
+                          : '默认模型不可用'}
                     </p>
-                    {defaultBinding !== null && (
-                      <button disabled={busy} onClick={() => void apply(null)}>
-                        清除默认模型
-                      </button>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-            {choices ? (
-              <div className="picker-body">
-                {!!locals.length && !queryText && (
-                  <nav className="picker-providers" aria-label="模型入口">
-                    <button disabled={busy} aria-pressed={tab === 'all'} onClick={() => browse('all')}>
-                      <Layers />
-                      全部模型
-                    </button>
-                    {locals.map((d) => (
-                      <button
-                        key={d.localId}
-                        disabled={busy || !choices.localModels}
-                        aria-pressed={tab === d.localId}
-                        title={d.profile.name + ' · ' + d.profile.baseUrl}
-                        onClick={() => browse(d.localId)}
-                      >
-                        <Laptop />
-                        <span>{d.profile.name}</span>
-                      </button>
-                    ))}
-                    {!localCore && (
-                      <button disabled={busy} aria-pressed={tab === 'server'} onClick={() => browse('server')}>
-                        <Cloud />
-                        服务端
-                      </button>
-                    )}
-                  </nav>
-                )}
-                <div className="picker-options">
-                  {choices.localModels && provider && !blocked && !queryText && (
-                    <ModelCatalog
-                      key={provider.localId}
-                      mode="picker"
-                      profile={provider.profile}
-                      saved={provider}
-                      models={provider.models?.map((m) => m.model) ?? []}
-                      disabled={busy || disabled}
-                      selected={localSelection(provider, pending)?.profile.model ?? provider.profile.model}
-                      choose={(name) => choose(provider, name)}
-                      update={async (models, name) => {
-                        setBusy(true)
+                    <button
+                      disabled={busy}
+                      onClick={() => {
                         try {
-                          const next = await saveDraft(provider.profile, provider.serverRevision, provider, { models })
-                          setLocals((prev) => prev.map((d) => (d.localId === next.localId ? next : d)))
-                          if (name) choose(next, name)
-                        } finally {
-                          setBusy(false)
+                          control.save(null)
+                          setOpen(false)
+                        } catch (e) {
+                          setError(message(e))
                         }
                       }}
-                    />
-                  )}
-                  <div ref={list} className="picker-list" role="group" aria-label="可用模型">
-                    {options.map((o) => (
-                      <button
-                        key={o.id ?? 'follow'}
-                        type="button"
-                        disabled={busy || blocked || (!!o.local && !choices.localModels)}
-                        aria-pressed={pending === o.id}
-                        title={o.model + ' · ' + o.detail}
-                        onClick={() => pick(o.id, o.local)}
-                      >
-                        {o.id === null ? <Undo2 /> : o.local ? <Laptop /> : <Cloud />}
-                        <span>{o.model}</span>
-                        {(!provider || queryText || !o.id) && <small>{o.detail}</small>}
-                        {pending === o.id && <Check />}
-                      </button>
-                    ))}
-                    {!options.length && (
+                    >
+                      清除默认模型
+                    </button>
+                  </div>
+                )}
+                <div ref={list} className="picker-list" role="group" aria-label="可用模型">
+                  <ModelRows
+                    rows={rows}
+                    source={source}
+                    pending={pending}
+                    defaultRow={defaultRow}
+                    busy={busy}
+                    prefs={prefs}
+                    edit={edit}
+                    choose={choose}
+                    saveDefault={(row) => void apply(row, true)}
+                  />
+                  {loading ? (
+                    <p role="status">正在获取可用模型…</p>
+                  ) : (
+                    !rows.length && (
                       <p>
-                        {queryText
+                        {query
                           ? '没有匹配的模型'
-                          : remote
-                            ? '服务器尚未提供模型。'
-                            : localCore
-                              ? '尚无可用模型，请添加本机模型或登录服务器。'
-                              : '尚无可用模型，请前往模型管理。'}
+                          : source === 'favorites'
+                            ? '暂无可见收藏，点击模型旁的星标即可收藏。'
+                            : source === 'recent'
+                              ? '暂无最近使用的模型'
+                              : options.length
+                                ? '模型已隐藏，请选择「显示隐藏」。'
+                                : '尚无可用模型，请添加提供方。'}
                       </p>
+                    )
+                  )}
+                </div>
+              </section>
+              <ModelDetails
+                key={pending?.source}
+                row={pending}
+                value={pendingEffort}
+                change={setEffort}
+                disabled={busy}
+                adjustable={(!reason || (handoff && pending?.provider.engine === 'codex')) && (!main || !remote)}
+              />
+            </div>
+            <div className="picker-notices">
+              {control.compatibility && (!available || pending?.provider.engine === 'codex' || !pending) && (
+                <p>{control.compatibility}</p>
+              )}
+              {warning && <p>{warning}</p>}
+              {reason ? (
+                <p>{reason}</p>
+              ) : (
+                pending && (
+                  <div className="picker-review">
+                    {changed && main && (
+                      <div className="picker-impact">
+                        {switching && (
+                          <p>
+                            <strong>原地切换会保留历史和会话目录授权。</strong>新提供方可能收到已读取的文件内容。
+                          </p>
+                        )}
+                        <p>
+                          后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
+                          {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
+                        </p>
+                        {main.baseUrl !== 'local' && (
+                          <p>
+                            {main.baseUrl}
+                            {main.proxy ? ' · 代理 ' + main.proxy : ''}
+                          </p>
+                        )}
+                        {compact && compact !== main && (
+                          <p>
+                            压缩入口 · {compact.baseUrl}
+                            {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
+                          </p>
+                        )}
+                        {pending.direct?.draft ? (
+                          <p>
+                            {localCore ? '对话和任务保存在本机。' : 'Aria 服务端仍负责对话和任务处理。'}
+                            密钥只发给模型服务。已授权目录的读取结果可能发给该模型，日历不可用。
+                          </p>
+                        ) : (
+                          !!pending.direct?.id &&
+                          !remote && <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
+                        )}
+                        {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
+                      </div>
+                    )}
+                    {pending.gateway && (
+                      <div className="picker-impact">
+                        <p>
+                          对话、项目指令和工具结果将发送到 {pending.gateway.baseUrl}
+                          /responses，授权目录或首次发送后网关固定。
+                        </p>
+                        {pending.gateway.format === 'openai' && (
+                          <p>入口配置为 Chat Completions，请先核对网关支持 Responses 流式输出与工具调用。</p>
+                        )}
+                        {pending.gateway.baseUrl.startsWith('http:') && (
+                          <p className="http-warning">HTTP 会明文传输内容和 API Key，请仅在可信网络使用。</p>
+                        )}
+                      </div>
                     )}
                   </div>
-                </div>
-              </div>
-            ) : (
-              !error && <p role="status">正在获取可用模型…</p>
-            )}
-            {!!locals.length && choices && !choices.localModels && (
-              <p role="alert">请重启新版服务并刷新页面以启用本机直连。</p>
-            )}
-            {provider && !queryText && provider !== entry && httpWarning(provider.profile.baseUrl) && (
-              <p className="http-warning">{httpWarning(provider.profile.baseUrl)}</p>
-            )}
-            {!changed && local && httpWarning(local.profile.baseUrl) && (
-              <p className="http-warning">{httpWarning(local.profile.baseUrl)}</p>
-            )}
-            {blocked ? (
-              <p>请先完成或停止当前任务，再切换模型。</p>
-            ) : changed && main && compact ? (
-              <div className="picker-impact">
-                <p>
-                  {defaults ? '新对话和上下文压缩将使用' : '后续对话和上下文压缩将使用'} <strong>{main.model}</strong>
-                  {main !== compact ? ' 和 ' + compact.model : ''}
-                  {defaults ? '，已有对话保持不变。' : '，可能包含已有消息和摘要。'}
-                </p>
-                {main.baseUrl !== 'local' && (
-                  <p>
-                    {main.baseUrl}
-                    {main.proxy ? ' · 代理 ' + main.proxy : ''}
-                  </p>
-                )}
-                {compact !== main && (
-                  <p>
-                    压缩入口 · {compact.baseUrl}
-                    {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
-                  </p>
-                )}
-                {localCore && local && (
-                  <p>
-                    Mac
-                    直连模型，密钥仅发送给模型服务。对话和任务保存在本机。已授权目录的读取结果可能发给该模型，日历不可用。
-                  </p>
-                )}
-                {!localCore && local && (
-                  <p>
-                    由此客户端直连。密钥只发给模型服务，Aria
-                    服务端仍负责对话和任务处理。文件按会话目录授权，日历不可用。
-                  </p>
-                )}
-                {local && httpWarning(local.profile.baseUrl) && (
-                  <p className="http-warning">{httpWarning(local.profile.baseUrl)}</p>
-                )}
-                {!remote &&
-                  pinned &&
-                  (pinned.id !== choices?.effective.main || pinned.id !== choices?.effective.compact) && (
-                    <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
-                  )}
-              </div>
-            ) : null}
-            {error && <p role="alert">{error}</p>}
+                )
+              )}
+              {error && <p role="alert">{error}</p>}
+            </div>
             <div className="picker-actions">
               <button
                 disabled={busy}
                 onClick={() => {
                   setOpen(false)
-                  manage()
+                  control.manage()
                 }}
               >
                 <SlidersHorizontal />
-                {remote ? '账号与服务器' : '模型管理'}
+                {remote ? '账号与服务器' : '提供方管理'}
               </button>
-              {changed ? (
+              {codex && available && (
+                <button
+                  className="provider-account"
+                  disabled={busy || active}
+                  onClick={() => {
+                    setOpen(false)
+                    codex.account()
+                  }}
+                >
+                  账号
+                </button>
+              )}
+              {offerSwitch && (
+                <button
+                  disabled={busy || disabled}
+                  onClick={() => {
+                    setKeepHistory(!switching)
+                    setEffort(undefined)
+                    setError('')
+                  }}
+                >
+                  {switching ? '改为交接' : '原地切换'}
+                </button>
+              )}
+              {handoff && pending ? (
                 <button
                   className="apply-model"
-                  disabled={busy || blocked || disabled || !choices || !routeId || (!!local && !choices.localModels)}
-                  onClick={() => void apply()}
+                  disabled={busy || disabled || needsAttention}
+                  onClick={() => {
+                    const { providerId, model, binding } = pending
+                    setOpen(false)
+                    void control.transfer.preview({
+                      providerId,
+                      model,
+                      ...(binding && { binding }),
+                      ...(pendingEffort && pending.provider.engine === 'codex' && { effort: pendingEffort }),
+                    })
+                  }}
                 >
-                  {defaults ? (busy ? '正在保存…' : '保存默认模型') : busy ? '正在切换…' : '确认切换'}
+                  交接对话
+                </button>
+              ) : pending && showApply && !reason ? (
+                <button
+                  className="apply-model"
+                  disabled={busy || disabled || (!!main && !routeId)}
+                  onClick={() => void apply(pending)}
+                >
+                  {busy ? '正在切换…' : blank ? '选用模型' : switching ? '确认原地切换' : '确认切换'}
                 </button>
               ) : (
-                <span>
-                  {busy ? '正在处理…' : defaults ? '选中模型后保存' : local ? '同入口点选即切换' : '仅当前对话生效'}
-                </span>
+                <span>{busy ? '正在处理…' : '仅当前对话生效'}</span>
               )}
             </div>
           </dialog>,

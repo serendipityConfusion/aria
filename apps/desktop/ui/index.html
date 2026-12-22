@@ -1,7 +1,8 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="UTF-8" />
+    <meta charset="utf-8" />
+    <script src="appearance.js"></script>
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="style.css" />
@@ -67,7 +68,7 @@
             <svg><use href="#history-icon" /></svg>设备活动
           </button>
           <button class="open-models">
-            <svg><use href="#model-icon" /></svg>模型管理
+            <svg><use href="#model-icon" /></svg>提供方管理
           </button>
         </nav>
       </div>
@@ -163,6 +164,13 @@
                   <span class="row"><span id="folder-name"></span><small id="folder-status"></small></span>
                 </button>
               </div>
+              <section id="model-grants" hidden>
+                <h2 class="section-title">模型直连授权</h2>
+                <div class="panel">
+                  <div id="model-origins"></div>
+                  <p>直连模型与 Codex 网关共用这些地址。撤销后，下次连接时会重新询问。</p>
+                </div>
+              </section>
               <div class="row section-title">
                 <h2>最近设备活动</h2>
                 <button class="link" data-view="activity">
@@ -199,7 +207,7 @@
           <section id="activity" hidden>
             <p>
               本机仅保留最近 50
-              条连接、配对和策略记录，退出或断开配对后清空。工具调用请在对话右上角的「会话活动」中查看。
+              条连接、配对和策略记录，退出或断开配对后清空。工具调用请在对话右上角的「调用链路」中查看。
             </p>
             <div class="filters" role="group" aria-label="筛选活动">
               <button data-filter="all" aria-pressed="true">全部</button>

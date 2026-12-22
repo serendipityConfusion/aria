@@ -1,0 +1,171 @@
+import { useEffect, useRef, useState } from 'react'
+import { Archive, ArchiveRestore, Pencil, Trash2 } from 'lucide-react'
+import type { ConversationItem, CodexSummary, CodexSnapshot } from '@aria/contracts'
+import { maxConversationTitle, type HistoryChange } from '@aria/contracts/history'
+import { api, ApiError, message, removeConversation } from '../api'
+
+type HistoryItem = ConversationItem | CodexSummary
+export type HistoryAction = { item: HistoryItem; kind: 'rename' | 'delete' }
+export type HistoryControls = {
+  edit: (action: HistoryAction) => void
+  archive: (item: HistoryItem) => void
+}
+
+export function organize(item: HistoryItem, change: HistoryChange) {
+  return 'id' in item
+    ? api('agent/history', { id: item.id, change })
+    : api('conversations/' + encodeURIComponent(item.conversationId) + '/history', change)
+}
+
+export function HistoryActions({
+  item,
+  controls,
+  disabled,
+}: {
+  item: HistoryItem
+  controls: HistoryControls
+  disabled: boolean
+}) {
+  const locked = item.handoffs?.some(
+    (h) =>
+      h.delivery === 'unknown' ||
+      (h.status === 'departed' &&
+        ('id' in item
+          ? h.from?.engine === 'codex' && h.from.conversationId === item.id
+          : h.from?.engine === 'direct' && h.from.conversationId === item.conversationId)),
+  )
+  disabled =
+    disabled ||
+    !!item.handoffs?.some((h) => h.status === 'pending' || h.status === 'departing' || h.delivery === 'bound')
+  return (
+    <>
+      <button disabled={disabled || locked} onClick={() => controls.edit({ item, kind: 'rename' })}>
+        <Pencil />
+        重命名
+      </button>
+      <button className="archive-chat" disabled={disabled || locked} onClick={() => controls.archive(item)}>
+        {item.archived ? <ArchiveRestore /> : <Archive />}
+        {item.archived ? '取消归档' : '归档对话'}
+      </button>
+      <hr />
+      <button className="remove-chat" disabled={disabled} onClick={() => controls.edit({ item, kind: 'delete' })}>
+        <Trash2 />
+        删除对话
+      </button>
+    </>
+  )
+}
+
+export function HistoryDialog({
+  action,
+  cancel,
+  done,
+}: {
+  action: HistoryAction
+  cancel: () => void
+  done: (action: HistoryAction) => void
+}) {
+  const { item, kind } = action
+  const rename = kind === 'rename'
+  const agent = 'id' in item ? item : undefined
+  const dialog = useRef<HTMLDialogElement>(null)
+  const field = useRef<HTMLInputElement>(null)
+  const [title, setTitle] = useState(() => item.title.replace(/\s+/g, ' ').trim())
+  const [revision, setRevision] = useState<number>()
+  const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState('')
+  useEffect(() => {
+    dialog.current?.showModal()
+    field.current?.select()
+  }, [])
+  useEffect(() => {
+    if (rename || !agent) return
+    // Confirm against the version seen on opening, never a newer turn.
+    let closed = false
+    void api<CodexSnapshot>('agent/poll', { id: agent.id }).then(
+      (s) => {
+        if (closed) return
+        if (s.title !== agent.title) setFailure('对话名称已更改，请重新选择。')
+        else setRevision(s.revision)
+      },
+      (e) => {
+        if (closed) return
+        if (e instanceof ApiError && e.code === 'NOT_FOUND') done(action)
+        else setFailure(message(e))
+      },
+    )
+    return () => {
+      closed = true
+    }
+  }, [agent, rename, action, done])
+  const disabled =
+    busy || (rename ? !title.trim() || title.trim().length > maxConversationTitle : !!agent && revision === undefined)
+  async function confirm() {
+    if (disabled) return
+    setBusy(true)
+    setFailure('')
+    try {
+      if (rename) await organize(item, { title: title.trim() })
+      else if ('id' in item) await api('agent/remove', { id: item.id, confirm: true, revision })
+      else await removeConversation(item.conversationId)
+    } catch (error) {
+      if (rename || !(error instanceof ApiError && error.code === 'NOT_FOUND')) {
+        setFailure(message(error))
+        setBusy(false)
+        return
+      }
+    }
+    done(action)
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="history-dialog"
+      aria-labelledby="history-title"
+      aria-describedby={rename ? undefined : 'delete-description'}
+      onCancel={(e) => {
+        if (busy) e.preventDefault()
+      }}
+      onClose={cancel}
+    >
+      <h2 id="history-title">{rename ? '重命名对话' : '删除这段对话？'}</h2>
+      {rename ? (
+        <input
+          aria-label="对话名称"
+          ref={field}
+          maxLength={maxConversationTitle}
+          value={title}
+          disabled={busy}
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) void confirm()
+          }}
+        />
+      ) : (
+        <>
+          <p className="delete-title">{item.title}</p>
+          <p id="delete-description">
+            {agent
+              ? '将永久删除 Aria 中的对话记录。Codex 自身的历史和工作区文件会保留。此操作无法撤销。'
+              : '将停止这段对话的任务，永久删除消息、摘要和工具调用明细。仅保留脱敏审计记录。此操作无法撤销。'}
+            {item.handoffs?.some((h) => h.awaitingMessage) && <small>删除会同时丢弃尚未发送的交接摘要。</small>}
+            {agent?.scratch && <small>工作区 · {agent.path}</small>}
+          </p>
+        </>
+      )}
+      {failure && (
+        <p className="error" role="alert">
+          {failure}
+        </p>
+      )}
+      <div>
+        <button disabled={busy} onClick={() => dialog.current?.close()}>
+          取消
+        </button>
+        <button className="primary" disabled={disabled} onClick={() => void confirm()}>
+          {rename ? (busy ? '正在保存…' : '保存') : busy ? '正在删除…' : '确认删除'}
+        </button>
+      </div>
+    </dialog>
+  )
+}

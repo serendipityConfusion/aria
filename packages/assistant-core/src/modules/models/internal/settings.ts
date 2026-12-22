@@ -355,7 +355,15 @@ export class ModelRegistry {
   async select(
     scope: Scope,
     action: ConversationModelChange,
-    apply: (write: () => Promise<boolean>, swap: () => void) => Promise<void>,
+    apply: (
+      write: () => Promise<{
+        fromModel: string
+        fromProvider: string
+        toModel: string
+        toProvider: string
+      } | null>,
+      swap: () => void,
+    ) => Promise<void>,
   ) {
     this.assert(scope)
     if (
@@ -399,7 +407,15 @@ export class ModelRegistry {
             assistantId,
             JSON.stringify({ conversationId, id }),
           )
-          return before.modelRouteId !== next.recipient
+          // The timeline receives public labels only, never route bindings, endpoints or keys.
+          return before.modelRouteId === next.recipient
+            ? null
+            : {
+                fromModel: before.model,
+                fromProvider: before.profile,
+                toModel: next.main.view.model,
+                toProvider: next.primary.profileId,
+              }
         },
         () => {
           if (!pin) this.pins.delete(conversationId)

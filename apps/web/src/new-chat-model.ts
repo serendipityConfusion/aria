@@ -1,19 +1,25 @@
-import { useEffect, useState } from 'react'
-import type { ConversationModel, ConversationModelChange, ModelPanel } from '@aria/contracts'
-import { api, assistant, localCore, remote } from './api'
+import { useCallback, useEffect, useState } from 'react'
+import type {
+  ConversationModel,
+  ConversationModelChange,
+  ModelPanel,
+  ModelChoice,
+  CodexSettings,
+} from '@aria/contracts'
+import { api } from './api'
 import { findLocal, isLocal, localChange, localProblem, localSelection } from './local-model'
 import type { LocalDraft } from './model-drafts'
 
-const key = 'aria.new-chat-model.' + (localCore ? 'mac.' : 'web.') + assistant
-type Entry = Pick<ModelPanel['profiles'][number], 'id' | 'modelRouteId'>
+import { modelPreferences } from './chat/source'
+import { codexProfile, sameModel } from './model-preferences'
+import { serverBinding, codexOptions, codexSettings } from './model-options'
+import { effortsFor } from '@aria/contracts/reasoning'
+export { serverBinding }
 
-// Local bindings rotate on connection changes. Server entry IDs can be reused,
-// so remember the recipient as well. Never persist a draft or its credentials here.
-export function serverBinding(entry: Entry) {
-  return entry.modelRouteId ? JSON.stringify([entry.id, entry.modelRouteId]) : undefined
-}
-
-export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], binding: string | null) {
+export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], choice: ModelChoice | null) {
+  const profile = codexProfile(choice)
+  if (profile) return 'Codex · ' + (profile === 'local' ? '本机' : '独立') + ' · ' + (choice?.model || '跟随配置')
+  const binding = choice ? (choice.binding ?? 'unavailable') : null
   if (binding === null) return panel.profiles.some((p) => p.id === panel.effective.main) ? '跟随助手默认' : '未设置'
   if (isLocal(binding) && panel.localModels) {
     for (const draft of drafts) {
@@ -25,26 +31,38 @@ export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], binding: s
   return entry ? entry.name + ' · ' + entry.model : '默认模型不可用'
 }
 
-function read() {
-  if (remote) return null
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    // Keep a blocked storage read distinct from an explicit reset.
-    return 'unreadable'
+type Selection = { preview?: ConversationModel; change?: ConversationModelChange; settings?: CodexSettings }
+
+async function resolve(choice: ModelChoice, modelRouteId: string): Promise<Selection> {
+  const profile = codexProfile(choice)
+  if (profile) {
+    if (!choice.model && !choice.effort) return {}
+    const rows = codexOptions(profile, await api('agent/models', { profile }))
+    const row = rows.find((r) => sameModel(r, choice) && r.binding === choice.binding)
+    if (!row || (choice.effort && !row.efforts.includes(choice.effort))) throw Error('默认模型不可用')
+    return { settings: codexSettings(row, choice.effort ?? '') }
   }
-}
-
-type Selection = { preview: ConversationModel; change?: ConversationModelChange }
-
-async function resolve(binding: string, modelRouteId: string): Promise<Selection> {
+  if (choice.providerId === 'assistant') return {}
+  const { binding } = choice
+  if (!binding) throw Error('默认模型不可用')
+  function matches(providerId: string, model: string, format: string) {
+    return (
+      (choice.providerId === 'legacy' || sameModel(choice, { providerId, model })) &&
+      (!choice.effort || effortsFor(format).some((e) => e === choice.effort))
+    )
+  }
   const [panel, draft] = await Promise.all([
     api<ModelPanel>('models'),
     isLocal(binding) ? findLocal(binding) : undefined,
   ])
   const entry = panel.profiles.find((p) => serverBinding(p) === binding)
   const common = { confirm: true as const, revision: panel.revision, modelRouteId }
-  if (draft && panel.localModels && !localProblem(draft.profile)) {
+  if (
+    draft &&
+    panel.localModels &&
+    !localProblem(draft.profile) &&
+    matches('local:' + draft.localId, draft.profile.model, draft.profile.format)
+  ) {
     const { name, model, baseUrl } = draft.profile
     return {
       change: { ...common, ...localChange(draft) },
@@ -61,7 +79,7 @@ async function resolve(binding: string, modelRouteId: string): Promise<Selection
       },
     }
   }
-  if (!entry) throw Error('默认模型不可用')
+  if (!entry || !matches('server:' + entry.id, entry.model, entry.format)) throw Error('默认模型不可用')
   return {
     change: { ...common, id: entry.id },
     preview: {
@@ -78,23 +96,48 @@ async function resolve(binding: string, modelRouteId: string): Promise<Selection
   }
 }
 
-export function useNewChatModel(blank: boolean, route: string | undefined, refresh: number) {
-  const [binding, setBinding] = useState(read)
-  const [loaded, setLoaded] = useState<{ binding: string; refresh: number; selection: Selection }>()
+export function useNewChatModel(
+  blank: boolean,
+  route: string | undefined,
+  refresh: number,
+  available: boolean | undefined,
+) {
+  const [saved, setSaved] = useState(() => modelPreferences().read())
+  // A choice for this draft stays independent from defaults saved for subsequent conversations.
+  const [override, choose] = useState<ModelChoice | null>()
+  const choice = override === undefined ? saved : override
+  const binding = choice?.binding ?? null
+  const [loaded, setLoaded] = useState<{ key: string; selection: Selection }>()
+  const modelRouteId = route ?? ''
+  const profile = codexProfile(choice)
+  // A direct reasoning adjustment has no effect on the recipient. Keep its
+  // verified preview usable until the refreshed selection is available.
+  const key = JSON.stringify([
+    choice?.providerId,
+    choice?.model,
+    binding,
+    modelRouteId,
+    profile ? choice?.effort : refresh,
+    profile && available,
+  ])
+  const reset = useCallback(() => {
+    choose(undefined)
+    setSaved(modelPreferences().read())
+  }, [])
   useEffect(() => {
-    setBinding(read())
-  }, [blank])
-  useEffect(() => {
-    setLoaded(undefined)
-    if (!blank || binding === null) return
+    if (!blank || !choice || (profile && available === undefined)) {
+      setLoaded(undefined)
+      return
+    }
     let disposed = false
-    const modelRouteId = route ?? ''
-    resolve(binding, modelRouteId)
+    const local = override && isLocal(binding)
+    const result = profile && !available ? Promise.reject() : resolve(choice, modelRouteId)
+    result
       .catch((): Selection => ({
         preview: {
-          id: 'unavailable',
+          id: local ? binding : 'unavailable',
           name: '默认模型不可用',
-          model: '默认模型不可用',
+          model: local ? '本机模型不可用' : '默认模型不可用',
           profile: 'unavailable',
           destination: '请重新选择或清除默认模型',
           destinations: [],
@@ -103,42 +146,51 @@ export function useNewChatModel(blank: boolean, route: string | undefined, refre
         },
       }))
       .then((selection) => {
-        if (!disposed) setLoaded({ binding, refresh, selection })
+        if (!disposed) setLoaded({ key, selection })
       })
     return () => {
       disposed = true
     }
-  }, [blank, binding, route, refresh])
-  const selection =
-    blank &&
-    loaded?.binding === binding &&
-    loaded.refresh === refresh &&
-    loaded.selection.preview.modelRouteId === (route ?? '')
-      ? loaded.selection
-      : undefined
-  const loading = blank && binding !== null && !selection
-  const check = () => {
-    const latest = read()
-    if (latest !== binding) {
-      setBinding(latest)
+  }, [blank, key, choice, profile, modelRouteId, override, binding])
+  const selection = blank && loaded?.key === key ? loaded.selection : undefined
+  const loading = blank && !!choice && choice.providerId !== 'assistant' && !selection
+  function check() {
+    const latest = modelPreferences().read()
+    if (JSON.stringify(latest) !== JSON.stringify(saved)) {
+      setSaved(latest)
       throw Error('新对话默认模型已在其他窗口更改，请核对后再试。')
     }
   }
-  function save(next: string | null) {
+  function save(next: ModelChoice | null) {
     check()
     try {
-      if (next === null) localStorage.removeItem(key)
-      else localStorage.setItem(key, next)
+      modelPreferences().save(next)
     } catch {
       throw Error('无法保存默认模型，请检查本机存储权限。')
     }
-    setBinding(next)
+    // Clearing a broken default must allow recovery without losing the unsent text.
+    if (blank && override === undefined && selection?.preview?.profile !== 'unavailable') choose(choice)
+    setSaved(next)
   }
   function forCreation() {
-    check()
-    if (binding === null) return {}
+    if (override === undefined) check()
+    if (!choice || choice.providerId === 'assistant') return {}
     if (!selection?.change) throw Error('默认模型不可用，请重新选择或清除默认模型。')
     return { model: selection.change }
   }
-  return { binding, save, preview: selection?.preview, loading, forCreation }
+  return {
+    binding,
+    choice,
+    saved,
+    save,
+    choose,
+    reset,
+    settings: selection?.settings,
+    preview: selection?.preview,
+    loading,
+    forCreation,
+    check: () => {
+      if (override === undefined) check()
+    },
+  }
 }

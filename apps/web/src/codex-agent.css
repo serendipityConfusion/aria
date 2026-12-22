@@ -36,7 +36,7 @@
   max-height: 42dvh;
   overflow: auto;
   width: min(var(--max), calc(100% - 32px));
-  background: #fffefa;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 18px;
@@ -44,19 +44,19 @@
 .agent-scope p {
   font-size: 14px;
   line-height: 1.6;
-  color: #635f57;
+  color: var(--text);
   margin: 8px 0;
 }
 .agent-tools {
-  color: #5e5b55;
-  background: #faf9f6;
-  border: 1px solid #e9e6df;
+  color: var(--text);
+  background: var(--soft);
+  border: 1px solid var(--line);
   flex: none;
   border-radius: 50%;
 }
 .agent-tools[aria-expanded='true'] {
   background: var(--tint);
-  border-color: #e9bb9f;
+  border-color: var(--focus);
   color: var(--accent);
 }
 .agent-room .controls .agent-options {
@@ -75,12 +75,6 @@
 .agent-room .controls .key-hint {
   margin-left: 0;
 }
-.agent-step[data-failed='true'] small {
-  color: var(--accent);
-}
-.agent-count {
-  margin-bottom: 12px;
-}
 .agent-room .agent-project {
   max-width: 40%;
   white-space: nowrap;
@@ -94,47 +88,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.agent-step {
-  background: #f6f4ee;
-  border-radius: 11px;
-  margin: 8px 0;
-  font-size: 13px;
-}
-.agent-step > div,
-.agent-step summary {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 12px;
-  color: #55554c;
-  cursor: pointer;
-  list-style: none;
-}
-.agent-step summary::-webkit-details-marker {
-  display: none;
-}
-.agent-step[open] summary svg:first-child {
-  transform: rotate(90deg);
-}
-.agent-step > div span,
-.agent-step summary span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-}
-.agent-step > div span,
-.agent-step[open] summary span {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.agent-step > div {
-  cursor: auto;
-}
-.agent-step small {
-  font-size: 12px;
-}
-.agent-step pre,
 .agent-approval pre {
   font:
     13px/1.6 ui-monospace,
@@ -146,7 +99,7 @@
   overflow: auto;
   padding: 14px;
   margin: 0;
-  background: #eeece4;
+  background: var(--soft);
   border-radius: 0 0 11px 11px;
 }
 .agent-approval {
@@ -154,8 +107,8 @@
   overflow: auto;
   padding: 15px;
   margin-bottom: 10px;
-  background: #fffaf1;
-  border: 1px solid #dfcdb7;
+  background: var(--caution);
+  border: 1px solid var(--edge);
   border-radius: 15px;
 }
 .agent-approval pre {
@@ -163,8 +116,7 @@
   padding: 8px 0;
   max-height: none;
 }
-.agent-actions,
-.agent-remove {
+.agent-actions {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -181,14 +133,6 @@
 }
 .agent-actions button:disabled {
   opacity: 0.6;
-}
-.agent-remove {
-  padding: 12px 18px;
-  background: var(--soft);
-  flex-wrap: wrap;
-}
-.agent-remove button:last-child {
-  color: var(--accent);
 }
 .agent-room .dialog {
   min-height: 0;
@@ -233,8 +177,8 @@
   display: block;
   color: inherit;
   font: inherit;
-  background: white;
-  border: 1px solid #dcd9cf;
+  background: var(--surface);
+  border: 1px solid var(--edge);
   border-radius: 10px;
   padding: 10px;
   width: 100%;
@@ -270,11 +214,8 @@
 }
 .agent-resources {
   --gutter: 24px;
-  --muted: #6e6b64;
-  --line: #e8e5df;
-  --tint: #fcf0e9;
-  color: #322f29;
-  background: #fffefc;
+  color: var(--ink);
+  background: var(--surface);
   width: min(calc(100vw - 24px), 606px);
   max-width: 100vw;
   height: min(calc(100dvh - 36px), 566px);
@@ -326,14 +267,14 @@
 .resource-tabs {
   margin-inline: var(--gutter);
   padding: 4px;
-  background: #f3f1ec;
+  background: var(--soft);
   border-radius: 12px;
   gap: 2px;
 }
 .resource-tabs button {
   font-size: 13px;
   font-weight: 500;
-  color: #68655e;
+  color: var(--muted);
   flex: 1;
   min-height: 33px;
   padding: 6px 3px;
@@ -346,8 +287,8 @@
   height: 16px;
 }
 .resource-tabs button[aria-pressed='true'] {
-  color: #98391d;
-  background: #fff;
+  color: var(--accent);
+  background: var(--surface);
   box-shadow:
     0 1px 4px #49351c18,
     0 0 1px #49351c21;
@@ -371,7 +312,7 @@
   margin: 4px 0;
 }
 .resource-account {
-  background: #f8f6f1;
+  background: var(--soft);
   padding: 14px 16px;
   border-radius: 13px;
   margin-bottom: 20px;
@@ -385,8 +326,8 @@
 .profile-icon {
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: white;
-  color: #665a4c;
+  background: var(--surface);
+  color: var(--text);
   width: 38px;
   height: 38px;
   display: grid;
@@ -411,19 +352,19 @@
 }
 .resource-account code {
   font-size: 12px;
-  color: #534d44;
+  color: var(--text);
 }
 .resource-account.gateway [role='status'] {
-  color: #366147;
+  color: var(--success);
 }
 .resource-account .gateway-warning {
-  color: #9d351c;
+  color: var(--danger);
   font-weight: 550;
 }
 .resource-account button,
 .resource-check {
   color: var(--accent);
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
   margin: 6px 0;
   padding: 8px 12px;
@@ -441,8 +382,8 @@
   font: inherit;
   font-weight: 400;
   color: inherit;
-  background-color: white;
-  border: 1px solid #ddd9d0;
+  background-color: var(--surface);
+  border: 1px solid var(--edge);
   border-radius: 10px;
   padding: 0 36px 0 13px;
   height: 42px;
@@ -452,10 +393,10 @@
   text-overflow: ellipsis;
 }
 .agent-resources select:enabled:hover {
-  border-color: #c1b9ab;
+  border-color: var(--edge);
 }
 .agent-resources select:disabled {
-  background-color: #f6f5f1;
+  background-color: var(--soft);
 }
 .effort-options {
   padding: 0;
@@ -481,9 +422,9 @@
   font-size: 13px;
   font-weight: 450;
   text-align: center;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
-  color: #534f49;
+  color: var(--text);
   border-radius: 9px;
 }
 .effort-grid input {
@@ -499,12 +440,12 @@
   cursor: pointer;
 }
 .effort-grid label:has(input:enabled:not(:checked)):hover {
-  background: #f8f6f1;
+  background: var(--soft);
 }
 .effort-grid label:has(input:checked) {
-  color: #a03919;
+  color: var(--accent);
   font-weight: 600;
-  border-color: #dc9474;
+  border-color: var(--focus);
   background: var(--tint);
 }
 @media (forced-colors: active) {
@@ -515,7 +456,7 @@
 .effort-grid label:has(input:focus-visible),
 .agent-resources select:focus-visible,
 .resource-body .resource-search:focus-within {
-  outline: 2px solid #ce785d;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .effort-options:disabled {
@@ -527,15 +468,15 @@
 }
 .resource-body .resource-search {
   display: flex;
-  background: white;
+  background: var(--surface);
   color: var(--muted);
   border-radius: 11px;
-  border: 1px solid #ddd9d0;
+  border: 1px solid var(--edge);
   padding: 0 12px;
   margin-bottom: 12px;
 }
 .resource-search input {
-  color: #34312c;
+  color: var(--ink);
   font-weight: 400;
   min-width: 0;
   border: 0;
@@ -548,7 +489,7 @@
 .resource-server {
   margin-top: 9px;
   padding: 13px 15px;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
   width: 100%;
@@ -568,7 +509,7 @@
 .resource-skill[aria-pressed='true'] {
   color: var(--accent);
   background: var(--tint);
-  border-color: #e7b598;
+  border-color: var(--focus);
 }
 .resource-server input {
   width: 17px;
@@ -589,8 +530,8 @@
   cursor: pointer;
 }
 .agent-resources [role='alert'] {
-  color: #9d351c;
-  background: #fff0e9;
+  color: var(--danger);
+  background: var(--negative);
   border-radius: 9px;
   padding: 9px 12px;
   margin-bottom: 10px;
@@ -610,11 +551,11 @@
   min-width: 76px;
   padding: 9px 16px;
   border-radius: 10px;
-  color: #57534c;
+  color: var(--text);
 }
 .resource-footer .primary {
   width: auto;
-  color: white;
+  color: var(--on-accent);
   padding-inline: 24px;
 }
 @media (min-width: 581px) {
@@ -707,11 +648,6 @@
   width: 14px;
   height: 14px;
 }
-.agent-remove small {
-  display: block;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
 .agent-proposal {
   background: var(--soft);
   padding: 6px 16px;
@@ -798,7 +734,7 @@
   position: sticky;
   bottom: -15px;
   padding-block: 8px;
-  background: #fffaf1;
+  background: var(--caution);
   flex-wrap: wrap;
 }
 
@@ -833,8 +769,8 @@
   margin: 8px auto;
   padding: 10px 14px;
   border-radius: 12px;
-  color: #854522;
-  background: #fff2de;
+  color: var(--warning);
+  background: var(--caution);
   font-size: 13px;
   line-height: 1.6;
 }

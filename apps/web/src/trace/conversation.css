@@ -1,0 +1,191 @@
+.conversation-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  background: var(--soft);
+  border-radius: 10px;
+}
+.conversation-tabs button[role='tab'] {
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  height: auto;
+  width: auto;
+  gap: 5px;
+}
+.conversation-tabs button[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #142c5018;
+  font-weight: 550;
+}
+.conversation-tabs span {
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.conversation-chat:not([hidden]) {
+  display: contents;
+}
+.trace-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.trace-panel > p,
+.trace-pending {
+  margin: 8px 18px 0;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.trace-panel > [role='alert'],
+.trace-pending {
+  color: var(--accent);
+}
+.trace-pending {
+  padding: 9px 13px;
+  background: var(--tint);
+  justify-content: center;
+}
+.tool-group {
+  margin: 12px 0 12px 34px;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.tool-group summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.tool-group summary::-webkit-details-marker {
+  display: none;
+}
+.tool-group summary:hover,
+.tool-group summary:focus-visible {
+  background: var(--soft);
+}
+.tool-group summary strong {
+  font-weight: 500;
+  color: var(--text);
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool-group summary span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.tool-group summary small {
+  font-size: 12px;
+}
+.tool-group svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.tool-group summary svg:last-child {
+  width: 13px;
+}
+.tool-group[open] > summary svg:last-child,
+.tool-row[open] > summary svg:last-child {
+  transform: rotate(90deg);
+}
+.tool-group:not([open]) .collapse,
+.tool-group[open] .expand {
+  display: none;
+}
+.tool-group[data-tone='done'] > summary svg:first-child,
+.tool-row small[data-state='succeeded'] {
+  color: var(--success);
+}
+.tool-group:is([data-tone='error'], [data-tone='wait']) > summary :is(strong, svg:first-child),
+.tool-row
+  small:is(
+    [data-state='failed'],
+    [data-state='pending'],
+    [data-state='unknown'],
+    [data-state='denied'],
+    [data-state='interrupted']
+  ) {
+  color: var(--warning);
+}
+.tool-group[data-tone='error'] > summary :is(strong, svg:first-child),
+.tool-row small:is([data-state='failed'], [data-state='denied']) {
+  color: var(--danger);
+}
+.tool-steps {
+  margin: 4px 0 10px 13px;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.tool-steps button,
+.audit-trail summary,
+.tool-details button {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 5px 6px;
+  gap: 4px;
+  cursor: pointer;
+}
+.tool-inline {
+  margin: 3px 6px 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.tool-output,
+.tool-details pre {
+  font:
+    12px/1.6 ui-monospace,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(38vh, 380px);
+  overflow: auto;
+}
+.tool-output {
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.tool-output .added {
+  color: var(--success);
+}
+.tool-output .removed {
+  color: var(--danger);
+}
+@container (max-width:540px) {
+  .conversation-tabs button[role='tab'] {
+    padding: 6px 8px;
+  }
+  .tool-group {
+    margin-left: 0;
+  }
+  .tool-group summary {
+    gap: 5px;
+  }
+  .tool-group summary :is(.expand, .collapse) {
+    display: none;
+  }
+  .tool-steps {
+    padding-left: 5px;
+  }
+}

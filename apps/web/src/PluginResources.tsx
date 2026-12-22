@@ -166,7 +166,7 @@ export function PluginResources({
       if (template) {
         const name = await importTemplate(template, updated.source!.origin)
         setImported(true)
-        setStatus('已创建「' + name + '」。请在模型管理核对地址并补充密钥。')
+        setStatus('已创建「' + name + '」。请在提供方管理核对地址并补充密钥。')
       } else if (action.kind === 'download') setStatus('技能已安装。点击「启用此版」即可供当前助手使用。')
       else if (action.kind === 'disconnect') {
         setOrigin('')
@@ -382,7 +382,7 @@ export function PluginResources({
             {status}
             {imported && (
               <button onClick={() => navigate('models')}>
-                打开模型管理
+                打开提供方管理
                 <ArrowRight />
               </button>
             )}

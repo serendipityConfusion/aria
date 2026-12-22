@@ -68,11 +68,14 @@ function gatewayFailure(code: string) {
     case 'CODEX_GATEWAY_NETWORK':
       return '无法连接本机配置的网关，请检查网络和服务状态。'
     default:
-      return 'Codex 未能完成任务，请在「模型与账号」中检查网关的 Responses 流式输出和工具调用兼容性。'
+      return 'Codex 未能完成任务，请在「账号」中检查网关的 Responses 流式输出和工具调用兼容性。'
   }
 }
 type Skills = Awaited<ReturnType<typeof skillInputs>>
 export type Saved = Omit<CodexSnapshot, 'approvals' | 'runId' | 'devicePermission' | 'calendar' | 'fileScope'> & {
+  handoffId?: string
+  handoffPin?: string
+  customTitle?: boolean
   deviceUsed?: boolean
   deviceRecipient?: string
   identity: string
@@ -90,7 +93,17 @@ export function active(status: CodexSummary['status'] | 'deciding') {
 }
 export function summary(s: Saved): CodexSummary {
   const { id, title, path, status, updated, waiting } = s
-  return { id, title, path, status, updated, waiting, scratch: !!s.scratch, ...(s.mode && { mode: s.mode }) }
+  return {
+    id,
+    title,
+    path,
+    status,
+    updated,
+    waiting,
+    archived: !!s.archived,
+    scratch: !!s.scratch,
+    ...(s.mode && { mode: s.mode }),
+  }
 }
 function checkThread(
   info: Frame['params'],
@@ -137,6 +150,7 @@ export class Session {
   private wake = new Set<() => void>()
   private closing = false
   private failedSave = false
+  private readonly missingApprovalState: boolean
   private pendingSaves = 0
   private generation = 0
   private setup?: ChatExtensions | undefined
@@ -155,6 +169,9 @@ export class Session {
     private gateways?: Gateways,
     deviceFactory?: () => ReturnType<Runtime['codexTools']>,
   ) {
+    // A later poll can refresh the device state, but cannot reconstruct
+    // whether a legacy snapshot had an outstanding native approval.
+    this.missingApprovalState = typeof state.waiting !== 'boolean'
     if (deviceFactory)
       this.devices = new DeviceTools(
         state,
@@ -172,6 +189,70 @@ export class Session {
   }
   get busy() {
     return active(this.state.status)
+  }
+  async handoffSource(queued = false) {
+    if (this.missingApprovalState || this.state.waiting !== false) throw Error('HANDOFF_BLOCKED')
+    await this.devices?.checkHandoff()
+    await this.saving
+    const s = this.state
+    const running = s.status === 'running'
+    if (
+      (!running && s.status !== 'completed') ||
+      this.closing ||
+      this.failedSave ||
+      this.steering ||
+      s.waiting ||
+      this.requests.size ||
+      this.setup?.view ||
+      this.devices?.busy ||
+      this.devices?.waiting ||
+      this.children.running.length ||
+      (this.action !== 'send' && running) ||
+      typeof s.truncated !== 'boolean' ||
+      !Number.isSafeInteger(s.revision) ||
+      !Array.isArray(s.entries) ||
+      s.entries.some(
+        (e) =>
+          !e ||
+          typeof e.id !== 'string' ||
+          !e.id ||
+          typeof e.text !== 'string' ||
+          typeof e.title !== 'string' ||
+          typeof e.kind !== 'string' ||
+          (e.status !== undefined && typeof e.status !== 'string') ||
+          (e.turnId !== undefined && typeof e.turnId !== 'string') ||
+          (e.personalRefs !== undefined && !Array.isArray(e.personalRefs)) ||
+          e.id.endsWith(':warning') ||
+          ['unknown', 'reconciling', 'pending', 'uncertain'].includes(e.status ?? '') ||
+          (e.status === 'inProgress' && (!running || (e.kind !== 'answer' && e.kind !== 'commentary'))),
+      )
+    )
+      throw Error('HANDOFF_BLOCKED')
+    const cut =
+      running || queued ? s.entries.findIndex((e) => e.id === s.lastMessageId && e.kind === 'user') : s.entries.length
+    if (cut < 0) throw Error('HANDOFF_BLOCKED')
+    return {
+      entries: structuredClone(s.entries.slice(0, cut)),
+      running,
+      truncated: s.truncated,
+      stamp: JSON.stringify([
+        s.id,
+        // Running sessions advance revision for token usage and completion.
+        // Their content and permission fields below must still match exactly.
+        running || queued ? null : s.revision,
+        s.title,
+        s.archived,
+        s.identity,
+        s.settings,
+        s.profile,
+        s.truncated,
+        s.entries,
+        this.devices?.snapshot.fileScope,
+        s.deviceRecipient,
+        s.lastMessageId,
+        s.mode,
+      ]),
+    }
   }
   get disposable() {
     return (
@@ -254,6 +335,26 @@ export class Session {
       },
     )
     return write
+  }
+  async organize(change: import('@aria/contracts/history').HistoryChange) {
+    if (this.busy || this.closing) throw Error('CODEX_BUSY')
+    const s = this.state
+    const previous = { title: s.title, customTitle: !!s.customTitle, archived: !!s.archived }
+    if ('title' in change) {
+      s.title = change.title
+      s.customTitle = true
+    } else s.archived = change.archived
+    // Keep recency tied to the conversation, not its position in the sidebar.
+    s.revision++
+    try {
+      await this.flush()
+    } catch (error) {
+      Object.assign(s, previous)
+      s.revision++
+      throw error
+    } finally {
+      for (const wake of this.wake) wake()
+    }
   }
   private changed() {
     this.state.revision++
@@ -452,6 +553,11 @@ export class Session {
         approval({ ...frame, params }, this.state)
       if (request) {
         if (child) request.view.agent = child.label
+        request.view.startedAtMs = Date.now()
+        if (typeof params.turnId === 'string') {
+          request.view.turnId = params.turnId
+          if (typeof params.itemId === 'string') request.view.toolEntryId = params.turnId + ':' + params.itemId
+        }
         this.requests.set(request.view.key, { ...request, thread: p.threadId })
         this.changed()
       } else {
@@ -534,6 +640,8 @@ export class Session {
       }
       this.startingTurn = false
       this.turn = turn
+      const message = this.state.entries.find((e) => e.kind === 'user' && e.id === this.state.lastMessageId)
+      if (message) message.turnId = turn
       if (this.action === 'review') this.reviewTurn = p.turn.id
       if (this.state.status === 'stopping') {
         this.interrupt(client)
@@ -620,7 +728,7 @@ export class Session {
       throw Error('CODEX_DEVICE_RECIPIENT')
     s.deviceRecipient = digest
   }
-  private async connect() {
+  private async connect(extension?: CodexTurnExtension) {
     const s = this.state
     if (!this.native) throw Error('CODEX_MISSING')
     const mode = s.mode ?? 'chat'
@@ -669,6 +777,11 @@ export class Session {
     const display = await modelDisplay(this.native, info.model, preset)
     if (client !== this.rpc) throw Error('CODEX_OFFLINE')
     checkThread(info, settings, s.path, s.threadId)
+    if (extension?.verify) {
+      if (!this.gateways) throw Error('HANDOFF_RECIPIENT')
+      await extension.verify(client, this.native, this.gateways, info.modelProvider, info.model)
+      if (client !== this.rpc || this.closing) throw Error('CODEX_OFFLINE')
+    }
     if (!s.threadId && mode === 'auto' && this.devices) s.deviceTools = true
     s.threadId = info.thread.id
     this.effort = preset
@@ -764,8 +877,18 @@ export class Session {
     if ((s.threadId || s.lastMessageId || this.devices?.bound) && settings.gateway?.id !== s.settings?.gateway?.id)
       throw Error('CODEX_GATEWAY_LOCKED')
     if (this.closing || revision !== s.revision) throw Error('STALE_REVISION')
+    const nextModel = settings.model || data.defaultModel
+    if (s.model && s.model !== nextModel && s.entries.some((e) => e.kind === 'user')) {
+      put(s, {
+        id: randomUUID(),
+        kind: 'notice',
+        title: '模型切换',
+        startedAtMs: Date.now(),
+        text: '模型已切换 · ' + s.model + ' → ' + nextModel,
+      })
+    }
     s.settings = settings
-    s.model = settings.model || data.defaultModel
+    s.model = nextModel
     const model = data.models.find((m) => m.id === (settings.model || data.defaultModel))
     s.effortPreset = settings.effort || settings.gateway?.effort || data.defaultEffort || model?.defaultEffort || ''
     s.effectiveEffort = codexRequestEffort(s.effortPreset, model?.ultraEffort)
@@ -830,6 +953,10 @@ export class Session {
           mode: 'auto',
         })
         // A fork can contain past results, but its directory scope starts empty.
+        delete fork.handoffId
+        delete fork.handoffPin
+        delete fork.archived
+        delete fork.customTitle
         delete fork.lastMessageId
         delete fork.usage
         delete fork.decisionTokens
@@ -879,7 +1006,7 @@ export class Session {
     if (!this.native) throw Error('CODEX_MISSING')
     const s = this.state
     s.mode = mode
-    if (!s.entries.length) s.title = text.slice(0, 56)
+    if ((!s.entries.length || (s.handoffId && !s.lastMessageId)) && !s.customTitle) s.title = text.slice(0, 56)
     const title = [
       ...(extension?.label ? [extension.label] : []),
       ...skills.map((x) => '$' + x.name),
@@ -897,7 +1024,7 @@ export class Session {
     if (s.mode !== 'auto') await this.resetClient()
     if (this.busy || this.closing || s.revision !== revision) throw Error('STALE_REVISION')
     const title = action === 'review' ? '审查未提交的更改' : '压缩上下文'
-    if (!s.entries.length) s.title = title
+    if (!s.entries.length && !s.customTitle) s.title = title
     notice(s, title)
     this.begin(action, randomUUID(), '', [], [])
   }
@@ -930,7 +1057,8 @@ export class Session {
     try {
       if ((await identity(s.path)) !== s.identity) throw Error('ROOT_CHANGED')
       if (generation !== this.generation) return
-      const client = this.rpc ?? (await this.connect())
+      if (extension?.verify) await this.disconnect()
+      const client = this.rpc ?? (await this.connect(extension))
       if (generation !== this.generation) return
       // Never dispatch before both the resumable mapping and the user input are committed.
       await this.flush()
@@ -939,7 +1067,8 @@ export class Session {
       const contribution = await extension?.resolve()
       if (generation !== this.generation) return
       this.references = contribution?.refs ?? []
-      const hook = s.mode === 'auto' && !skills.length && !images.length ? contribution?.hook : undefined
+      const hook =
+        !contribution?.handoff && s.mode === 'auto' && !skills.length && !images.length ? contribution?.hook : undefined
       if (hook) this.reply = new ReplyStream(hook)
       this.startingTurn = true
       client.relay?.observeNextEffort((effort) => {
@@ -967,6 +1096,9 @@ export class Session {
             : await client.call('turn/start', {
                 additionalContext: {
                   ...context,
+                  ...(contribution?.handoff && {
+                    aria_handoff: { name: 'aria_handoff', kind: 'untrusted', value: contribution.handoff },
+                  }),
                   ...(contribution?.reference && {
                     aria_reference: { name: 'aria_reference', kind: 'untrusted', value: contribution.reference },
                   }),
@@ -1025,17 +1157,19 @@ export class Session {
       const code = (e as Error).message
       this.end(
         'failed',
-        code === 'PLUGIN_DISABLED' || code === 'PERSONAL_CHANGED'
-          ? '随消息附带的资料已变更或插件已停用，请核对后重新发送。'
-          : code === 'CODEX_DEVICE_RECIPIENT'
-            ? 'Codex 模型服务已变化。为保护本机数据，请恢复原配置或新建对话。'
-            : code === 'ROOT_CHANGED'
-              ? '项目目录已移动或被替换，请重新选择目录新建任务。'
-              : code === 'CODEX_POLICY'
-                ? 'Codex 返回的工作目录或权限与请求不一致，已停止。'
-                : s.settings?.gateway
-                  ? gatewayFailure(code)
-                  : '无法启动或恢复任务。请确认本机 Codex 已登录、版本兼容且项目目录可用。未自动重发。',
+        extension?.verify && (code === 'HANDOFF_RECIPIENT' || code === 'STALE_REVISION')
+          ? '交接配置已变化，未发送摘要。请核对接收方后重新预览。'
+          : code === 'PLUGIN_DISABLED' || code === 'PERSONAL_CHANGED'
+            ? '随消息附带的资料已变更或插件已停用，请核对后重新发送。'
+            : code === 'CODEX_DEVICE_RECIPIENT'
+              ? 'Codex 模型服务已变化。为保护本机数据，请恢复原配置或新建对话。'
+              : code === 'ROOT_CHANGED'
+                ? '项目目录已移动或被替换，请重新选择目录新建任务。'
+                : code === 'CODEX_POLICY'
+                  ? 'Codex 返回的工作目录或权限与请求不一致，已停止。'
+                  : s.settings?.gateway
+                    ? gatewayFailure(code)
+                    : '无法启动或恢复任务。请确认本机 Codex 已登录、版本兼容且项目目录可用。未自动重发。',
       )
     }
   }
@@ -1083,7 +1217,7 @@ export class Session {
       )
       if (result.turnId !== turn || this.closing || s.lastMessageId !== runId) throw Error('STALE_REVISION')
       this.devices?.corrected()
-      put(s, { id: messageId, kind: 'user', title: '补充要求', text })
+      put(s, { id: messageId, turnId: turn, kind: 'user', title: '补充要求', text })
       this.changed()
       if (!this.busy) await this.flush()
     } finally {
@@ -1100,8 +1234,12 @@ export class Session {
     if (!request || !this.rpc || this.state.status !== 'running') throw Error('STALE_REVISION')
     this.rpc.respond(request.id, request.reply(accept, answers))
     this.requests.delete(key)
+    const { startedAtMs, turnId, toolEntryId } = request.view
     put(this.state, {
-      id: randomUUID(),
+      id: key,
+      ...(turnId && { turnId }),
+      ...(toolEntryId && { toolEntryId }),
+      ...(startedAtMs !== undefined && { startedAtMs, durationMs: Math.max(0, Date.now() - startedAtMs) }),
       kind: 'approval',
       title: request.view.title,
       ...(request.view.agent && { agent: request.view.agent }),

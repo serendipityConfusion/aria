@@ -1,4 +1,6 @@
 import { localCore, remote } from './api'
+import { display } from './trace/display'
+import { withoutAutomaticSkips } from './compaction'
 import { setupMessage } from './Devices'
 import { Check, ChevronDown, LoaderCircle, Minus, X } from 'lucide-react'
 import { useState } from 'react'
@@ -142,8 +144,7 @@ export function StepActivity({ events, requests }: { events: readonly TimelineEv
     .map(([id, step]) => <Progress key={id} events={step} requests={attempts.get(id) ?? []} />)
 }
 
-function Progress({ events, requests }: { events: TimelineEvent[]; requests: ModelAttempt[] }) {
-  const [expanded, toggle] = useState(false)
+export function stepInfo(events: TimelineEvent[]) {
   const first = events[0]!
   const last = events.at(-1)!
   const done = last.type === 'step.completed',
@@ -222,6 +223,43 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
                         : choice
                           ? '已加载 · ' + choice.data.skill
                           : '识别意图'
+  return {
+    title,
+    first,
+    last,
+    done,
+    failed,
+    choice,
+    tool,
+    result,
+    searching,
+    operation,
+    writeEvents,
+    ranking,
+    read,
+    selected,
+    resultStep,
+  }
+}
+function Progress({ events, requests }: { events: TimelineEvent[]; requests: ModelAttempt[] }) {
+  const [expanded, toggle] = useState(true)
+  const {
+    title,
+    first,
+    last,
+    done,
+    failed,
+    choice,
+    tool,
+    result,
+    searching,
+    operation,
+    writeEvents,
+    ranking,
+    read,
+    selected,
+    resultStep,
+  } = stepInfo(events)
   const icon = ['device.waiting', 'permission.requested', 'write.prepared', 'write.reconciling'].includes(last.type) ? (
     <Minus />
   ) : failed ? (
@@ -345,7 +383,7 @@ export function Timeline({
   renderMessage: (n: number) => React.ReactNode
 }) {
   const steps = Map.groupBy(events, (e) => e.stepId)
-  return events.map((e) => {
+  return withoutAutomaticSkips(events).map((e) => {
     if (e.type === 'message.created') return <div key={e.seq}>{renderMessage(Number(e.data.messageSeq))}</div>
     if (e.type === 'task.waiting_input' && e.data.reason === 'SEARCH_EXPIRED')
       return (
@@ -369,6 +407,19 @@ export function Timeline({
       return (
         <p key={e.seq} className="error">
           已达到本轮处理步数上限，请缩小范围后再试。
+        </p>
+      )
+    if (e.type === 'model.changed')
+      return (
+        <p className="notice" key={e.seq}>
+          模型已切换 · {display(String(e.data.fromModel))} → {display(String(e.data.toModel))}
+        </p>
+      )
+    if (e.type === 'command.executed' && e.data.command === 'compact') return null
+    if (e.type === 'command.executed' && e.data.command === 'continue')
+      return (
+        <p className="notice" key={e.seq}>
+          已继续执行
         </p>
       )
     if (e.type === 'command.executed')

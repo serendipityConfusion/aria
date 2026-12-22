@@ -19,6 +19,7 @@ export function useMemoryPlugin(
   panel: PluginPanel | undefined,
   settings: RuntimeSettings | undefined,
   conversation: string,
+  suspendAutomatic = false,
 ) {
   const enabled =
     local &&
@@ -27,7 +28,8 @@ export function useMemoryPlugin(
   const [loaded, setLoaded] = useState(false)
   const [failure, setFailure] = useState('')
   const [policy, setPolicy] = useState<MemoryPolicy>({ enabled: false, version: null })
-  const [paused, setPaused] = useState(false)
+  const [userPaused, setPaused] = useState(false)
+  const paused = userPaused || suspendAutomatic
   const [learned, setLearned] = useState<PersonalItem>()
   const stamp = useRef('')
   const known = useRef<Set<string> | undefined>(undefined)
@@ -195,6 +197,7 @@ export function useMemoryPlugin(
     policy,
     configure,
     paused,
+    suspendAutomatic,
     setPaused,
     learned,
     setLearned,

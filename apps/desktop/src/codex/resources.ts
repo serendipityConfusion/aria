@@ -7,6 +7,7 @@ import type {
   AgentServerStatus,
   AgentSkill,
   CodexMode,
+  CodexModels,
   CodexModelDisplay,
   CodexNative,
   CodexResources,
@@ -113,6 +114,32 @@ async function models(client: CodexRpc) {
     })
   }
   return { list: [...items.values()], fallback }
+}
+// Listing model choices before a first turn must not create a session, inspect skills or read the account.
+export async function modelChoices(client: CodexRpc, native: NativeCodex, cwd: string): Promise<CodexModels> {
+  const [{ config }, available] = await Promise.all([
+    client.call('config/read', { cwd, includeLayers: false }),
+    models(client),
+  ])
+  const defaultEffort = effort(config?.model_reasoning_effort)
+  if (defaultEffort === 'ultra' || available.list.some((m) => m.efforts.includes('ultra'))) {
+    const levels = await bundledEfforts(native)
+    for (const model of available.list) {
+      const level = levels.get(model.id)?.ultraEffort
+      if (level) model.ultraEffort = level
+    }
+  }
+  const provider = label(config?.model_provider) || 'openai'
+  const wire = config?.model_providers?.[provider]?.wire_api
+  // Never expose the provider settings (headers, credentials or environment).
+  const wireApi = wire === 'responses' ? 'openai-responses' : wire === 'chat' ? 'openai' : undefined
+  return {
+    provider,
+    ...(wireApi && { wireApi }),
+    defaultModel: label(config?.model) || available.fallback || '',
+    defaultEffort,
+    models: available.list,
+  }
 }
 async function nativeSkills(client: CodexRpc, cwd: string) {
   const result = await client.call('skills/list', { cwds: [cwd], forceReload: true })

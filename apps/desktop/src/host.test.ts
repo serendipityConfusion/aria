@@ -62,6 +62,7 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     })
   try {
     expect(await request('workspace')).toEqual({ remote: null })
+    expect(await request('agent/list')).toMatchObject({ available: false, items: [] })
     expect(await request('session')).toMatchObject({ profile: 'unconfigured', model: '' })
     expect(await request('models')).toMatchObject({ profiles: [] })
     expect(calls).toEqual([])
@@ -145,6 +146,10 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
       'FORBIDDEN',
     )
     expect(calls.join('')).not.toContain('local-only-personal')
+    for (const action of ['preview', 'start', 'cancel'])
+      await expect(request('handoff/' + action, { text: 'local-only-transfer' }, id)).rejects.toThrow('FORBIDDEN')
+    await expect(request('handoff/status?id=' + randomUUID(), undefined, id)).rejects.toThrow('FORBIDDEN')
+    expect(calls.join('')).not.toContain('local-only-transfer')
     await expect(request('agent/list', undefined, id)).rejects.toThrow('FORBIDDEN')
     await expect(request('agent/send', { text: 'local-only-agent' }, id)).rejects.toThrow('FORBIDDEN')
     for (const action of ['resources', 'servers', 'configure', 'login', 'logout', 'cancelLogin'])
@@ -233,28 +238,77 @@ test('本机插件预览与确认绑定，离线持久化且各助手独立启�
   }
 }, 30000)
 
-test('启动探测过旧的 Codex 时仍能查看列表，阻止创建和发送，重启才重新探测', async () => {
+test('较早的 CLI 允许创建和发送，实际协议不兼容时停止该回合', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aria-cli-check-'))
   const binary = join(dir, 'codex')
-  await writeFile(binary, '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho "codex-cli 0.80.0"\n', { mode: 0o700 })
+  await writeFile(
+    binary,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "codex-cli 0.80.0"; exit 0; fi
+[ "$1" = "app-server" ] || exit 1
+read -r frame
+echo "$frame" > "$HOME/first-frame"
+echo '{"id":1,"error":{"code":-32601,"message":"unsupported"}}'
+cat >/dev/null
+`,
+    { mode: 0o700 },
+  )
   const host = await openHost(dir, '../../plugins', '1'.repeat(64), randomBytes(32), {
     binary,
     home: dir,
     codexHome: dir,
   })
   try {
-    await rm(binary)
-    const list = () => host.request({ assistant: 'main', url: 'agent/list', method: 'GET' })
-    expect(await list()).toMatchObject({
-      available: false,
-      compatibility: { version: '0.80.0', status: 'old', warning: expect.stringContaining('版本过低') },
+    const post = (url: string, body: unknown) => host.request({ assistant: 'main', method: 'POST', url, body })
+    expect(await host.request({ assistant: 'main', url: 'agent/list', method: 'GET' })).toMatchObject({
+      available: true,
+      compatibility: { version: '0.80.0', status: 'old', warning: expect.stringContaining('尚未验证') },
       items: [],
     })
-    for (const url of ['agent/create', 'agent/send'])
-      await expect(host.request({ assistant: 'main', method: 'POST', url, body: {} })).rejects.toThrow('CODEX_OUTDATED')
-    expect(await list()).toMatchObject({ available: false, compatibility: { status: 'old' } })
+    const { id, revision } = (await post('agent/create', { workspace: 'scratch' })) as { id: string; revision: number }
+    const sent = await post('agent/send', { id, revision, text: '测试', messageId: randomUUID() })
+    expect(sent).toMatchObject({ id })
+    await expect
+      .poll(async () => ((await post('agent/poll', { id, revision: -1 })) as { status: string }).status)
+      .toBe('failed')
+    expect(JSON.parse(await readFile(join(dir, 'first-frame'), 'utf8'))).toMatchObject({ method: 'initialize' })
   } finally {
     await host.close()
     await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
+
+test.each([
+  ['0.80.0', 'old'],
+  ['0.179.0', 'verified'],
+  ['99.0.0', 'unknown'],
+])(
+  'CLI %s 仅探测版本，普通助手不创建线程或登录',
+  async (version, status) => {
+    const dir = await mkdtemp(join(tmpdir(), 'aria-cli-optional-'))
+    const binary = join(dir, 'codex')
+    await writeFile(binary, '#!/bin/sh\necho "$*" >> "$HOME/calls"\necho "codex-cli ' + version + '"\n', {
+      mode: 0o700,
+    })
+    const host = await openHost(dir, '../../plugins', '1'.repeat(64), randomBytes(32), {
+      binary,
+      home: dir,
+      codexHome: dir,
+    })
+    try {
+      expect(await host.request({ assistant: 'main', method: 'GET', url: 'agent/list' })).toMatchObject({
+        available: true,
+        compatibility: { version, status },
+      })
+      expect(await host.request({ assistant: 'main', method: 'GET', url: 'session' })).toMatchObject({
+        profile: 'unconfigured',
+      })
+      expect(await host.request({ assistant: 'main', method: 'GET', url: 'personal' })).toEqual([])
+      expect(await readFile(join(dir, 'calls'), 'utf8')).toBe('--version\n')
+    } finally {
+      await host.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+  30000,
+)

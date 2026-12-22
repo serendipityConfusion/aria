@@ -6,6 +6,7 @@ export function WorkspaceSettings({ failure }: { failure?: string }) {
   const [origin, setOrigin] = useState(remote?.origin ?? '')
   const [username, setUsername] = useState(remote?.username ?? '')
   const [password, setPassword] = useState('')
+  const [showLogin, setShowLogin] = useState(!remote && !failure)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function change(logout: boolean) {
@@ -28,21 +29,26 @@ export function WorkspaceSettings({ failure }: { failure?: string }) {
         {remote ? <Server /> : <Laptop />}
         <div>
           <strong>{remote ? '远端工作区 · ' + remote.username : '本机工作区'}</strong>
-          <p>{remote ? remote.origin : '本机会话和模型保存在这台 Mac。'}</p>
+          <p>{remote ? remote.origin : '无需登录。会话和模型保存在这台 Mac。'}</p>
         </div>
       </div>
       {failure && <p role="alert">{failure}</p>}
-      {damagedWorkspace && <p role="alert">无法读取原登录信息，请重新登录。</p>}
-      {remote && (
+      {(remote || damagedWorkspace) && (
         <>
-          <p>远端会话、插件和模型由服务器管理。退出后可继续使用本机会话。</p>
+          {remote && <p>远端会话、插件和模型由服务器管理。退出后可继续使用本机会话。</p>}
           <button type="button" className="workspace-logout" disabled={busy} onClick={() => void change(true)}>
             <LogOut />
-            退出登录并返回本机
+            {damagedWorkspace ? '清除失效登录并使用本机' : '退出登录并返回本机'}
           </button>
         </>
       )}
-      {(!remote || failure) && (
+      {failure && !showLogin && (
+        <button type="button" disabled={busy} onClick={() => setShowLogin(true)}>
+          <Server />
+          重新登录服务器
+        </button>
+      )}
+      {showLogin && (
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -50,7 +56,7 @@ export function WorkspaceSettings({ failure }: { failure?: string }) {
           }}
         >
           <h2>{remote ? '重新登录' : '登录服务器'}</h2>
-          <p>使用服务器管理员预先创建的账号。登录后切换到该账号的会话和模型，本机历史、目录和密钥不会上传。</p>
+          <p>仅使用远端工作区时需要填写。请使用管理员创建的账号，本机历史、目录和密钥不会上传。</p>
           <label>
             服务器网址
             <input
@@ -96,7 +102,7 @@ export function WorkspaceSettings({ failure }: { failure?: string }) {
         </form>
       )}
       {error && <p role="alert">{error}</p>}
-      <p>切换工作区会清空未发送的草稿。</p>
+      {!failure && <p>切换工作区会清空未发送的草稿。</p>}
     </section>
   )
 }

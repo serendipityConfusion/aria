@@ -5,12 +5,11 @@ import { Module, type ArgumentsHost, type ExceptionFilter, HttpException } from 
 import { NestFactory } from '@nestjs/core'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { FastifyReply } from 'fastify'
-import type { AuthMode } from '@aria/contracts'
+import { randomBytes } from 'node:crypto'
 import type { Database } from '@aria/assistant-core/platform/db'
 import { AUDIT_READER } from '@aria/assistant-core/contracts/audit'
 import { DEVICES } from '@aria/assistant-core/contracts/devices'
-import { IDENTITY, PLUGIN_MANAGEMENT } from '@aria/assistant-core/contracts/access'
-import { localIdentity, passkeyIdentity } from './local-identity.js'
+import { PLUGIN_MANAGEMENT } from '@aria/assistant-core/contracts/access'
 import { AGENT_COMMANDS, AGENT_QUERIES, USER_ACTIONS } from '@aria/assistant-core/contracts/agent'
 import { LOCAL_MODELS, MODEL_REQUEST_LOG, MODEL_PROBE, MODEL_SETTINGS } from '@aria/assistant-core/contracts/models'
 import { CHANNEL_SETTINGS, ChatController } from '../modules/channels/internal/controller.js'
@@ -68,7 +67,6 @@ const codes = new Map(
     ROOT_CHANGED: 409,
     PERMISSIONS_DISABLED: 409,
     PERMISSION_DENIED: 403,
-    AUTH_EXPIRED: 401,
     AUDIT_FAILED: 503,
   }),
 )
@@ -86,13 +84,13 @@ export async function createHttpApp(options: {
   db: Database
   runtime: Runtime
   origin: string
-  authMode?: AuthMode
   library?: import('@aria/assistant-core/distribution/client').Library
   accounts?: AccountOptions
   webRoot?: string
-}): Promise<{ app: NestFastifyApplication; setupCode: string | null }> {
-  const { db, runtime, origin, webRoot, authMode = 'local' } = options
-  const { identity, setupCode } = authMode === 'local' ? localIdentity(owner) : await passkeyIdentity(db, origin, owner)
+}): Promise<{ app: NestFastifyApplication }> {
+  const { db, runtime, origin, webRoot } = options
+  // Shared by local tabs for this process only. Account requests have their own authentication.
+  const csrf = randomBytes(32).toString('base64url')
   @Module({
     providers: [
       { provide: USER_ACTIONS, useValue: runtime.actions },
@@ -100,7 +98,6 @@ export async function createHttpApp(options: {
       { provide: AGENT_QUERIES, useValue: runtime.queries },
       { provide: PLUGIN_MANAGEMENT, useValue: runtime.plugins },
       { provide: DEVICES, useValue: runtime.devices },
-      { provide: IDENTITY, useValue: identity },
       { provide: AUDIT_READER, useValue: runtime.audit },
       { provide: LOCAL_MODELS, useValue: runtime.localModels },
       { provide: MODEL_SETTINGS, useValue: runtime.modelSettings },
@@ -113,7 +110,6 @@ export async function createHttpApp(options: {
       DEVICES,
       AGENT_COMMANDS,
       AGENT_QUERIES,
-      IDENTITY,
       MODEL_REQUEST_LOG,
       AUDIT_READER,
       MODEL_SETTINGS,
@@ -128,7 +124,14 @@ export async function createHttpApp(options: {
     providers: [
       {
         provide: CHANNEL_SETTINGS,
-        useValue: { origin, library: options.library, runtime: runtime.settingsFor, modelFor: runtime.modelFor },
+        useValue: {
+          origin,
+          owner,
+          csrf,
+          library: options.library,
+          runtime: runtime.settingsFor,
+          modelFor: runtime.modelFor,
+        },
       },
     ],
   })
@@ -159,14 +162,12 @@ export async function createHttpApp(options: {
         : "default-src 'self'; img-src 'self' data:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
     )
     reply.header('X-Content-Type-Options', 'nosniff')
+    const accountRequest =
+      options.accounts && req.method === 'POST' && /^\/api\/workspace\/v1\/(login|logout|request)$/.test(req.url)
+    const forwarded =
+      'forwarded' in req.headers || 'x-forwarded-for' in req.headers || 'x-forwarded-host' in req.headers
     if (
-      (authMode === 'local' &&
-        req.hostname !== 'localhost' &&
-        !(
-          options.accounts &&
-          req.method === 'POST' &&
-          /^\/api\/workspace\/v1\/(login|logout|request)$/.test(req.url)
-        )) ||
+      (!accountRequest && (req.hostname !== 'localhost' || forwarded)) ||
       (req.headers['sec-fetch-site'] === 'cross-site' && req.url.startsWith('/api/'))
     ) {
       return reply.code(403).send({ code: 'FORBIDDEN' })
@@ -174,5 +175,5 @@ export async function createHttpApp(options: {
   })
   if (options.accounts) await accountApi(adapter.getInstance(), db, options.accounts, codes)
   if (webRoot) app.useStaticAssets({ root: webRoot, serveDotFiles: false })
-  return { app, setupCode }
+  return { app }
 }

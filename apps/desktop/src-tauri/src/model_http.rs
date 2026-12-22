@@ -25,13 +25,48 @@ const LIMIT: usize = 4 * 1024 * 1024;
 #[derive(Default)]
 pub struct ModelHttp {
     client: std::sync::OnceLock<reqwest::Client>,
+    local: Option<crate::client::Shared>,
     approved: Mutex<HashSet<(String, String)>>,
     active: Mutex<HashMap<String, Option<oneshot::Sender<()>>>>,
     prompt: tokio::sync::Mutex<()>,
 }
 
 impl ModelHttp {
+    pub(crate) fn with_local(local: crate::client::Shared) -> Self {
+        Self {
+            local: Some(local),
+            ..Self::default()
+        }
+    }
+
+    // Only the bundled assistant can use durable grants. Compatibility
+    // webviews keep their own session permissions.
+    fn persistent(&self, home: &Url) -> Option<&crate::client::Shared> {
+        self.local
+            .as_ref()
+            .filter(|_| home.as_str() == super::windows::LOCAL_HOME)
+    }
+
+    fn is_allowed(&self, home: &Url, target: &Url) -> Result<bool, &'static str> {
+        if let Some(local) = self.persistent(home) {
+            return Ok(crate::client::lock(local)
+                .map_err(|_| "native-network")?
+                .model_origins()
+                .contains(&target.origin().ascii_serialization()));
+        }
+        self.approved
+            .lock()
+            .map(|grants| grants.contains(&origin_pair(home, target)))
+            .map_err(|_| "native-network")
+    }
+
     pub(crate) fn allow(&self, home: &Url, target: &Url) -> Result<(), &'static str> {
+        if let Some(local) = self.persistent(home) {
+            return crate::client::lock(local)
+                .map_err(|_| "native-network")?
+                .set_model_origin(&target.origin().ascii_serialization(), true)
+                .map_err(|_| "native-network");
+        }
         self.approved
             .lock()
             .map_err(|_| "native-network")?
@@ -124,33 +159,28 @@ pub(crate) async fn approve(
     home: &Url,
     url: &Url,
 ) -> Result<(), &'static str> {
-    let grant = origin_pair(home, url);
-    let approved = || {
-        state
-            .approved
-            .lock()
-            .map(|grants| grants.contains(&grant))
-            .map_err(|_| "native-network")
-    };
-    if !approved()? {
+    if !state.is_allowed(home, url)? {
         let _prompt = state.prompt.lock().await;
-        if !approved()? {
+        if !state.is_allowed(home, url)? {
+            let (source, origin) = origin_pair(home, url);
+            let (action, detail) = if state.persistent(home).is_some() {
+                ("允许并记住", format!("允许本机助手直接连接 {origin}？\n\n这台 Mac 会记住该地址的授权，直连模型和 Codex 网关共用。可在「本机管理 → 连接概览」撤销。"))
+            } else {
+                ("允许", format!("允许 Aria（{source}）在本次应用运行期间，从这台 Mac 直接访问模型服务 {origin}？"))
+            };
             // Anchor the permission prompt to Aria's window. Without a parent,
             // rfd uses a separate macOS system alert.
             let accepted = rfd::AsyncMessageDialog::new()
                 .set_parent(&view.window())
                 .set_title("允许本机模型连接")
-                .set_description(format!(
-                    "允许 Aria（{}）在本次应用运行期间，从这台 Mac 直接访问模型服务 {}？",
-                    grant.0, grant.1,
-                ))
+                .set_description(detail)
                 .set_buttons(rfd::MessageButtons::OkCancelCustom(
-                    "允许".into(),
+                    action.into(),
                     "取消".into(),
                 ))
                 .show()
                 .await;
-            if accepted != rfd::MessageDialogResult::Custom("允许".into()) {
+            if accepted != rfd::MessageDialogResult::Custom(action.into()) {
                 return Err("native-denied");
             }
             // The paired server may have changed while the confirmation was open.
@@ -166,6 +196,14 @@ pub(crate) async fn approve(
         return Err("destination");
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn revoke_model_origin(
+    host: State<'_, crate::assistant::Assistant>,
+    origin: String,
+) -> Result<(), &'static str> {
+    crate::client::lock(&host.local)?.set_model_origin(&origin, false)
 }
 
 #[tauri::command]
@@ -365,7 +403,98 @@ async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{client::Local, store::Store, windows::LOCAL_HOME};
     use serde_json::json;
+
+    #[test]
+    fn local_consent_survives_restart_and_is_scoped_to_the_exact_origin() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("device.sqlite3");
+        let open = || {
+            let local = Local::new(Store::open(&file, [7; 32]).unwrap(), [6; 32]).unwrap();
+            ModelHttp::with_local(local)
+        };
+        let home = Url::parse(LOCAL_HOME).unwrap();
+        let remote = Url::parse("https://workspace.test/").unwrap();
+        let list = Url::parse("http://Gateway.test:80/v1/models").unwrap();
+        let chat = Url::parse("http://gateway.test/coding/v1/responses").unwrap();
+        let state = open();
+        assert!(!state.is_allowed(&home, &list).unwrap());
+        state.allow(&home, &list).unwrap();
+        assert!(!state.is_allowed(&remote, &list).unwrap());
+        state.allow(&remote, &list).unwrap();
+        assert!(state.is_allowed(&remote, &chat).unwrap());
+        drop(state);
+        let state = open();
+        assert!(state.is_allowed(&home, &chat).unwrap());
+        assert!(!state.is_allowed(&remote, &chat).unwrap());
+        for other in [
+            "https://gateway.test",
+            "http://gateway.test:81",
+            "http://other.test",
+        ] {
+            assert!(!state
+                .is_allowed(&home, &Url::parse(other).unwrap())
+                .unwrap());
+        }
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes
+            .windows(b"gateway.test".len())
+            .any(|w| w == b"gateway.test"));
+    }
+
+    #[test]
+    fn old_config_starts_unapproved_and_a_failed_save_cannot_grant_access() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("device.sqlite3");
+        let store = Store::open(&file, [7; 32]).unwrap();
+        // Empty grants are omitted on disk, just like the previous config format.
+        store.save(&crate::store::Config::default()).unwrap();
+        let local = Local::new(store, [6; 32]).unwrap();
+        let state = ModelHttp::with_local(local.clone());
+        let home = Url::parse(LOCAL_HOME).unwrap();
+        let target = Url::parse("https://models.test/v1").unwrap();
+        assert!(!state.is_allowed(&home, &target).unwrap());
+        rusqlite::Connection::open(file).unwrap().execute_batch(
+            "CREATE TRIGGER fail_save BEFORE INSERT ON config BEGIN SELECT RAISE(ABORT, 'read-only'); END;"
+        ).unwrap();
+        assert!(state.allow(&home, &target).is_err());
+        assert!(!state.is_allowed(&home, &target).unwrap());
+        assert_eq!(
+            local.lock().unwrap().local_state()["modelOrigins"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn revoking_one_origin_takes_effect_immediately_and_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("device.sqlite3");
+        let open = || Local::new(Store::open(&file, [7; 32]).unwrap(), [6; 32]).unwrap();
+        let local = open();
+        let home = Url::parse(LOCAL_HOME).unwrap();
+        let first = Url::parse("http://localhost:8000/v1/models").unwrap();
+        let other = Url::parse("http://localhost:8001/v1/models").unwrap();
+        let state = ModelHttp::with_local(local.clone());
+        state.allow(&home, &first).unwrap();
+        state.allow(&home, &other).unwrap();
+        assert_eq!(
+            local.lock().unwrap().local_state()["modelOrigins"],
+            json!(["http://localhost:8000", "http://localhost:8001"])
+        );
+        assert!(local.lock().unwrap().state().get("modelOrigins").is_none());
+        local
+            .lock()
+            .unwrap()
+            .set_model_origin("http://localhost:8000", false)
+            .unwrap();
+        assert!(!state.is_allowed(&home, &first).unwrap());
+        drop(state);
+        drop(local);
+        let state = ModelHttp::with_local(open());
+        assert!(!state.is_allowed(&home, &first).unwrap());
+        assert!(state.is_allowed(&home, &other).unwrap());
+    }
 
     #[test]
     fn listing_uses_only_the_providers_models_endpoint_and_keeps_legacy_chat_urls() {

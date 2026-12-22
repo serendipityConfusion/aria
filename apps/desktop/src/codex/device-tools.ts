@@ -159,6 +159,22 @@ export class DeviceTools {
   corrected() {
     this.declined = false
   }
+  async checkHandoff() {
+    if (this.active || this.waiting) throw Error('HANDOFF_BLOCKED')
+    await this.refresh()
+    if (!this.state.deviceUsed) return
+    const tools = this.factory()
+    const { detail, write, permission } = await tools.status()
+    if (
+      !detail ||
+      write ||
+      permission ||
+      !['succeeded', 'failed', 'cancelled'].includes(detail.status) ||
+      ['WRITE_UNCERTAIN', 'RECEIPT_UNAVAILABLE', 'WRITE_PENDING'].includes(detail.code ?? '')
+    )
+      throw Error('HANDOFF_BLOCKED')
+    await tools.check()
+  }
   async ready() {
     await this.done
     await this.refresh()

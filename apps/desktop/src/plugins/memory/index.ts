@@ -120,6 +120,10 @@ export class MemoryPlugin implements ConversationPlugin {
     return response
   }
   // Keep the existing on-disk turn bindings and wire format for 0.2.26/27.
+  async hasReferences(scope: Scope) {
+    // Disabling the plugin hides references but cannot make old answers safe to share.
+    return (await this.library.history(scope)).size > 0
+  }
   async annotate(scope: Scope, snapshot: import('@aria/contracts').ChatSnapshot) {
     if (!(await this.enabled(scope.assistantId))) return snapshot
     const history = await this.library.history(scope)

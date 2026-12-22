@@ -1,3 +1,5 @@
+import { type CodexDelivery, resolveCodex, type CodexRecipient } from '../handoff/codex.js'
+import { historyChange } from '@aria/contracts/history'
 import { probeCodex, type compatibility } from './protocol.js'
 import type { CodexTurnExtension } from './turn-extension.js'
 import type { Runtime } from '@aria/assistant-core'
@@ -6,10 +8,17 @@ import { join } from 'node:path'
 import { mkdir, realpath, lstat, rmdir } from 'node:fs/promises'
 import type { Database } from '@aria/assistant-core/platform/db'
 import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
-import type { CodexModelDisplay, CodexProfile, CodexSummary, WorkspaceRequest } from '@aria/contracts'
+import type {
+  ModelChoice,
+  CodexModels,
+  CodexModelDisplay,
+  CodexProfile,
+  CodexSummary,
+  WorkspaceRequest,
+} from '@aria/contracts'
 import { McpAuthorization } from './oauth.js'
 import { AccountChange } from './account.js'
-import { effectiveSettings, modelDisplay, type TextSkills } from './resources.js'
+import { effectiveSettings, modelChoices, modelDisplay, type TextSkills } from './resources.js'
 import { CodexRpc, type NativeCodex } from './rpc.js'
 import type { Gateways } from './gateway.js'
 import { active, identity, Session, summary, type Saved } from './session.js'
@@ -18,11 +27,11 @@ const uuid = (s: unknown): s is string =>
   typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
 type Row = { id: string; metadata: Record<string, unknown>; payload: Record<string, unknown> }
 // An unlinked scratch conversation is private to the composer until its first send.
-const draft = (s: Saved) => s.scratch && !s.threadId && !s.lastMessageId && s.status === 'idle'
+const draft = (s: Saved) => s.scratch && !s.handoffId && !s.threadId && !s.lastMessageId && s.status === 'idle'
 type Grant = { grant: string; path: string; identity: string; expires: number }
 
 export class CodexHost {
-  private previews = new Map<string, { client: CodexRpc; result: Promise<CodexModelDisplay> }>()
+  private previews = new Map<string, { client: CodexRpc; result: Promise<CodexModelDisplay | CodexModels> }>()
   private grants = new Map<string, Grant>()
   private sessions = new Map<string, Session>()
   private closed = false
@@ -40,6 +49,9 @@ export class CodexHost {
     private gateways: Gateways,
     private tools: Runtime['codexTools'],
     private usage: import('../usage.js').Usage,
+    private onRemove?: (assistant: string, id: string) => Promise<void>,
+    private onSave?: () => void,
+    private delivery?: CodexDelivery,
   ) {}
   private deviceFactory(assistant: string, state: Saved) {
     return () =>
@@ -54,20 +66,28 @@ export class CodexHost {
         'CREATE TABLE IF NOT EXISTS desktop_codex (id text PRIMARY KEY, assistant text NOT NULL, metadata jsonb NOT NULL, payload jsonb NOT NULL)',
       )
   }
-  private async save(assistant: string, s: Saved) {
+  private async save(assistant: string, s: Saved, createOnly = false) {
     if (draft(s)) return
     const scope = assistant + ':' + s.id
-    await this.db
-      .sql()
-      .query(
-        'INSERT INTO desktop_codex VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata,payload=excluded.payload WHERE desktop_codex.assistant=excluded.assistant',
-        [
-          s.id,
-          assistant,
-          JSON.stringify(protect(this.key, scope + ':meta', JSON.stringify(summary(s)))),
-          JSON.stringify(protect(this.key, scope, JSON.stringify(s))),
-        ],
-      )
+    await this.db.transaction(async () => {
+      const result = await this.db
+        .sql()
+        .query(
+          'INSERT INTO desktop_codex VALUES($1,$2,$3,$4)' +
+            (createOnly
+              ? ''
+              : ' ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata,payload=excluded.payload WHERE desktop_codex.assistant=excluded.assistant'),
+          [
+            s.id,
+            assistant,
+            JSON.stringify(protect(this.key, scope + ':meta', JSON.stringify(summary(s)))),
+            JSON.stringify(protect(this.key, scope, JSON.stringify(s))),
+          ],
+        )
+      if (result.affectedRows !== 1) throw Error('STALE_REVISION')
+      await this.delivery?.observe(assistant, s)
+    })
+    this.onSave?.()
   }
   private async list(assistant: string) {
     const { rows } = await this.db
@@ -131,7 +151,7 @@ export class CodexHost {
   }
   // A preview must not reserve the session or delay a send. Share only concurrent
   // reads, never a stale result from another project or CODEX_HOME.
-  private async defaults(profile: CodexProfile, state?: Saved) {
+  private async preview(profile: CodexProfile, list: boolean, state?: Saved) {
     const native = await this.profile(profile)
     if (!native) throw Error('CODEX_MISSING')
     const cwd = state?.path ?? (await this.workspaceRoot())
@@ -140,7 +160,7 @@ export class CodexHost {
     if (this.closed) throw Error('CODEX_OFFLINE')
     if (this.changing.has(profile) || (profile === 'aria' && this.account)) throw Error('CODEX_BUSY')
     const settings = state?.settings ?? { model: '', effort: '', disabled: [] }
-    const key = JSON.stringify([profile, cwd, settings.model, settings.effort])
+    const key = JSON.stringify([list, profile, cwd, settings.model, settings.effort])
     const current = this.previews.get(key)
     if (current) return current.result
     if (this.previews.size >= 4) throw Error('CODEX_BUSY')
@@ -156,8 +176,14 @@ export class CodexHost {
     const timeout = setTimeout(() => void client.close(), 5000)
     const result = client
       .initialize()
-      .then(() => effectiveSettings(client, cwd, settings))
-      .then(({ model, effort }) => modelDisplay(native, model, effort))
+      .then(async () => {
+        if (list) {
+          const choices = await modelChoices(client, native, cwd)
+          return { ...choices, gateways: await this.gateways.list() }
+        }
+        const { model, effort } = await effectiveSettings(client, cwd, settings)
+        return modelDisplay(native, model, effort)
+      })
       .finally(async () => {
         clearTimeout(timeout)
         this.previews.delete(key)
@@ -188,6 +214,82 @@ export class CodexHost {
         this.deviceFactory(assistant, state),
       )
     return this.remember(key, session)
+  }
+  async resolveHandoff(profile: CodexProfile, choice: ModelChoice) {
+    if (this.oauth.has(profile) || this.changing.has(profile) || (profile === 'aria' && this.account))
+      throw Error('HANDOFF_BLOCKED')
+    const result = await resolveCodex(
+      await this.profile(profile),
+      await this.workspaceRoot(),
+      profile,
+      choice,
+      this.gateways,
+    )
+    this.check()
+    if (this.closed) throw Error('CODEX_OFFLINE')
+    return result
+  }
+  async createHandoff(assistant: string, id: string, handoffId: string, dest: CodexRecipient, chars: number) {
+    this.check()
+    if (!this.native || this.closed) throw Error('CODEX_MISSING')
+    const workspace = await this.scratch(id)
+    const s: Saved = {
+      id,
+      ...workspace,
+      profile: dest.profile,
+      settings: dest.settings,
+      model: dest.model,
+      handoffId,
+      handoffPin: dest.stamp,
+      mode: 'auto',
+      scratch: true,
+      updated: Date.now(),
+      revision: 0,
+      status: 'idle',
+      waiting: false,
+      truncated: false,
+      title: '接手的对话',
+      entries: [
+        { id: 'handoff:' + handoffId, kind: 'notice', title: '', text: '交接自来源会话 · 摘要 ' + chars + ' 字' },
+      ],
+    }
+    try {
+      await this.save(assistant, s, true)
+    } catch (error) {
+      // Never remove a scratch directory when the outcome of a commit is unknown.
+      if ((await this.inspectHandoff(assistant, id, handoffId)) === null) await this.release(s)
+      throw error
+    }
+  }
+  async inspectHandoff(assistant: string, id: string, handoffId: string, restart = false) {
+    const { rows } = await this.db
+      .sql()
+      .query<Row>('SELECT payload FROM desktop_codex WHERE id=$1 AND assistant=$2', [id, assistant])
+    if (!rows[0]) return null
+    const s: Saved = JSON.parse(unprotect(this.key, assistant + ':' + id, rows[0].payload))
+    if (s.id !== id || s.handoffId !== handoffId || !s.handoffPin) throw Error('RESULT_UNKNOWN')
+    if (restart) await this.delivery?.observe(assistant, s, true)
+    return { id: s.handoffPin, modelRouteId: s.handoffPin }
+  }
+  async handoffSource(assistant: string, id: string, queued = false) {
+    if (!uuid(id)) throw Error('INVALID_MESSAGE')
+    const session = await this.load(assistant, id)
+    this.check()
+    const profile = session.state.profile ?? 'local'
+    if (
+      this.oauth.has(profile) ||
+      this.changing.has(profile) ||
+      (profile === 'aria' && this.account) ||
+      this.pending.has(session) ||
+      session.state.id !== id ||
+      draft(session.state)
+    )
+      throw Error('HANDOFF_BLOCKED')
+    return {
+      ...(await session.handoffSource(queued)),
+      profile,
+      ...(session.state.settings?.gateway && { gateway: session.state.settings.gateway.id }),
+    }
   }
   private remember(key: string, session: Session) {
     // Only cache a small number of inactive transcripts. In-flight requests and unsaved state stay live.
@@ -248,23 +350,22 @@ export class CodexHost {
     if (this.closed) throw Error('CODEX_OFFLINE')
     if (method === 'GET' && url === 'agent/list')
       return {
-        available: !!this.native && this.cli?.status !== 'old',
+        available: !!this.native,
         compatibility: this.cli,
         items: await this.list(assistant),
       }
-    if (this.cli?.status === 'old' && !['agent/poll', 'agent/remove', 'agent/discard'].includes(url))
-      throw Error('CODEX_OUTDATED')
     if (method !== 'POST') throw Error('INVALID_MESSAGE')
-    if (url === 'agent/defaults') {
+    if (url === 'agent/defaults' || url === 'agent/models') {
+      const list = url === 'agent/models'
       if (b.path !== undefined) throw Error('INVALID_MESSAGE')
       if (b.id === undefined) {
         if (b.profile !== 'aria' && b.profile !== 'local') throw Error('INVALID_MESSAGE')
-        return this.defaults(b.profile)
+        return this.preview(b.profile, list)
       }
       if (!uuid(b.id) || b.profile !== undefined) throw Error('INVALID_MESSAGE')
       const { state } = await this.load(assistant, b.id)
-      if (state.settings?.gateway) throw Error('INVALID_MESSAGE')
-      return this.defaults(state.profile ?? 'local', state)
+      if (!list && state.settings?.gateway) throw Error('INVALID_MESSAGE')
+      return this.preview(state.profile ?? 'local', list, state)
     }
     if (url === 'agent/project') {
       if (!this.native) throw Error('CODEX_MISSING')
@@ -290,6 +391,7 @@ export class CodexHost {
       return { grant, path }
     }
     if (url === 'agent/create') {
+      if (b.id !== undefined || b.handoffId !== undefined) throw Error('INVALID_MESSAGE')
       if (!this.native) throw Error('CODEX_MISSING')
       if (b.profile !== undefined && b.profile !== 'aria' && b.profile !== 'local') throw Error('INVALID_MESSAGE')
       const scratch = b.workspace === 'scratch'
@@ -490,6 +592,15 @@ export class CodexHost {
           if (url === 'agent/steer') await session.steer(b.runId, b.messageId, b.text.trim())
           else {
             const replay = session.state.lastMessageId === b.messageId
+            if (!replay && session.state.entries.some((e) => e.kind === 'user' && e.id === b.messageId))
+              throw Error('ID_REUSED')
+            if (session.state.handoffId && !replay && this.delivery) {
+              const row = await this.delivery.pending(assistant, session.state.id)
+              if (row) {
+                const dest = await this.resolveHandoff(profile, row.input.to)
+                extension = await this.delivery.prepare(assistant, session.state, b.messageId, dest, extension)
+              }
+            }
             await session.send(b.text.trim(), b.messageId, b.revision, b.skills ?? [], b.mode, b.images, extension)
             if (!replay) await this.usage.count(assistant, 'turns').catch(() => {})
           }
@@ -509,11 +620,18 @@ export class CodexHost {
           this.sessions.delete(assistant + ':' + b.id)
           await this.release(session.state)
           return null
+        case 'agent/history':
+          if (draft(session.state)) throw Error('NOT_FOUND')
+          await session.organize(historyChange(b.change))
+          return null
         case 'agent/remove':
           if (b.confirm !== true || session.busy || b.revision !== session.state.revision) throw Error('STALE_REVISION')
           await session.devices?.remove()
           await session.close()
-          await this.db.sql().query('DELETE FROM desktop_codex WHERE id=$1 AND assistant=$2', [b.id, assistant])
+          await this.db.transaction(async () => {
+            await this.onRemove?.(assistant, session.state.id)
+            await this.db.sql().query('DELETE FROM desktop_codex WHERE id=$1 AND assistant=$2', [b.id, assistant])
+          })
           this.sessions.delete(assistant + ':' + b.id)
           await this.release(session.state)
           return null

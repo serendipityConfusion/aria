@@ -1,4 +1,6 @@
-import type { ReasoningEffort } from '@aria/contracts'
+import { historyChange } from '@aria/contracts/history'
+import type { ReasoningEffort, StepOptions } from '@aria/contracts'
+import { automaticStepLimit, validStepLimit } from '@aria/contracts/steps'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { countExtension } from '@aria/contracts/file-count'
 import type { CalendarTools, CalendarUpdate } from '../../tools/contract/index.js'
@@ -53,8 +55,16 @@ function answerText(text: string, excerpted = false) {
   return text && excerpted ? ('以下回答基于文件摘录，未覆盖全文。\n\n' + text).slice(0, 32000).toWellFormed() : text
 }
 
+export interface HandoffContext {
+  bind(scope: Scope, seq: number, clientMessageId: string, recipient: string): Promise<void>
+  context(scope: Scope, seq: number, recipient: string): Promise<string | undefined>
+  clear(scope: Scope): Promise<void>
+}
+
 export class Agent implements AgentCommands, AgentQueries {
   private readonly previews = new Previews()
+  // 同一次 worker 执行共用一个 signal。摘要失败后，后续工具步骤不再为同一条输入重试。
+  private readonly failedCompaction = new WeakMap<AbortSignal, number>()
   readonly subscribePreview = this.previews.subscribe.bind(this.previews)
   private readonly bus = new EventEmitter()
   private readonly queue: Queue
@@ -72,6 +82,7 @@ export class Agent implements AgentCommands, AgentQueries {
     private calendar: CalendarTools,
     private audit: DeletionAudit,
     private conversationPlugin?: ConversationPlugin,
+    private handoff?: HandoffContext,
   ) {
     this.queue = new Queue(db)
     this.worker = new Worker(this.queue, (scope, token, signal) => this.step(scope, token, signal))
@@ -253,7 +264,12 @@ export class Agent implements AgentCommands, AgentQueries {
         await write()
       })
       swap?.()
+      if (!create) this.bus.emit('events:' + scope.conversationId)
     })
+  }
+  organize(scope: Scope, input: unknown) {
+    const change = historyChange(input)
+    return this.db.transaction(() => this.conversations.organize(scope, change))
   }
   async remove(scope: Scope) {
     // 先校验归属，再中断执行。等待结束时不占用数据库连接。
@@ -296,6 +312,11 @@ export class Agent implements AgentCommands, AgentQueries {
       const task = state.task_id ? await this.tasks.get(scope, state.task_id) : null
       const write = task?.skill ? await this.calendar.card(scope) : null
       const fileScope = await this.access.fileScope(scope)
+      const stepBudget =
+        state.step_pause ??
+        (state.steps > 0 && !scope.conversationId.startsWith('codex:')
+          ? { used: state.steps, limit: state.step_limit ?? automaticStepLimit(fileScope?.state === 'selected') }
+          : null)
       const fileChoices =
         state.search_call && !state.search_call.mode && task?.status === 'waiting_input'
           ? await this.tools.candidates(scope, task.taskId, state.search_call.callId)
@@ -306,7 +327,16 @@ export class Agent implements AgentCommands, AgentQueries {
         if (!page.length) throw new Error('EVENT_GAP')
         events.push(...page)
       }
+      const receipts = events.some(
+        (e) =>
+          e.type === 'tool.result' &&
+          e.data.status === 'succeeded' &&
+          ['reports.read', 'files.read', 'files.write'].includes(String(e.data.toolId)),
+      )
+        ? await this.tools.fileReceipts(scope)
+        : []
       return {
+        ...(receipts.length ? { fileReceipts: receipts } : {}),
         ...(fileScope ? { fileScope } : {}),
         messages: snapshot.messages,
         lastEventSeq: snapshot.lastEventSeq,
@@ -316,6 +346,7 @@ export class Agent implements AgentCommands, AgentQueries {
               taskId: task.taskId,
               ...(state.step_id ? { stepId: state.step_id } : {}),
               retryAvailable: !!state.retry_seq,
+              ...(stepBudget ? { stepBudget } : {}),
               ...(write ? { write } : {}),
               status: write
                 ? write.phase === 'prepared'
@@ -540,20 +571,31 @@ export class Agent implements AgentCommands, AgentQueries {
     fileVersion = 0,
     reasoningEffort?: ReasoningEffort,
     selection?: unknown,
+    { stepLimit, continueId }: StepOptions = {},
   ): Promise<Submission> {
     if (!isId(id) || typeof text !== 'string' || !text.trim() || text.length > 32000 || text.includes('\0'))
       throw new Error('INVALID_MESSAGE')
-    const digest = fingerprint(
+    const command = /^\/(stop|new|retry|continue|compact|skill\s+[\w.]+|choose [a-f0-9-]{36} \d{1,3})$/.exec(
+      text.trim(),
+    )?.[1]
+    if (
+      (stepLimit !== undefined && (!validStepLimit(stepLimit) || (command && command !== 'continue'))) ||
+      (command === 'continue' ? !isId(continueId) || reasoningEffort !== undefined : continueId !== undefined)
+    )
+      throw Error('INVALID_MESSAGE')
+    if (selection !== undefined && (!this.conversationPlugin || command || !modelRouteId))
+      throw Error('INVALID_MESSAGE')
+    if (!command && (text.trim().startsWith('/choose') || /^\/continue\s/.test(text.trim())))
+      throw Error('INVALID_MESSAGE')
+    const payload =
       selection !== undefined
         ? [text, reasoningEffort ?? null, selection]
         : reasoningEffort === undefined
           ? text
-          : [text, reasoningEffort],
+          : [text, reasoningEffort]
+    const digest = fingerprint(
+      stepLimit === undefined && continueId === undefined ? payload : { payload, stepLimit, continueId },
     )
-    const command = /^\/(stop|new|retry|compact|skill\s+[\w.]+|choose [a-f0-9-]{36} \d{1,3})$/.exec(text.trim())?.[1]
-    if (selection !== undefined && (!this.conversationPlugin || command || !modelRouteId))
-      throw Error('INVALID_MESSAGE')
-    if (text.trim().startsWith('/choose') && !command) throw Error('INVALID_MESSAGE')
     let interrupt = false
     let superseded: string | null = null
     const receipt = await this.commit(scope, async (state) => {
@@ -606,6 +648,19 @@ export class Agent implements AgentCommands, AgentQueries {
       if (command !== 'compact') superseded = state.step_id
       let task = await this.tasks.current(scope)
       let messageSeq = null
+      if (state.step_pause && command?.startsWith('skill')) throw Error('RETRY_UNAVAILABLE')
+      if (command === 'continue') {
+        if (
+          !state.step_pause ||
+          state.step_pause.continueId !== continueId ||
+          state.pending_seq ||
+          !task ||
+          task.taskId !== state.task_id ||
+          task.status !== 'waiting_input'
+        )
+          throw Error('STALE_REVISION')
+        if (state.recipient !== this.models.profile(scope).recipient) throw Error('PROFILE_CHANGED')
+      }
       if (task?.skill) {
         const card = await this.calendar.card(scope)
         if (card && (card.phase === 'dispatching' || card.phase === 'reconciling')) throw Error('WRITE_PENDING')
@@ -642,8 +697,12 @@ export class Agent implements AgentCommands, AgentQueries {
         await this.queue.remember(scope, id, digest, result)
         return result
       }
-      // 普通消息是新请求。仅显式点选或重试可以继续上一轮检索，避免沿用旧技能和候选。
-      if (!command && state.search_call && !state.search_call.mode && task?.status === 'waiting_input') {
+      // 到限或等待选文件时，只有显式操作才能续接。普通消息开启新任务。
+      if (
+        !command &&
+        (state.step_pause || (state.search_call && !state.search_call.mode)) &&
+        task?.status === 'waiting_input'
+      ) {
         await this.transition(task, { kind: 'cancel' })
         await this.event(scope, 'task.cancelled', {}, task.taskId)
         task = null
@@ -663,7 +722,13 @@ export class Agent implements AgentCommands, AgentQueries {
       if (command !== 'compact') state.offline = false
       if (command) {
         const [name, skillId] = command.split(/\s+/)
-        if (name === 'retry') {
+        if (name === 'continue' && task) {
+          task = await this.transition(task, { kind: 'resume' })
+          state.pending_seq = state.through_seq
+          state.step_pause = null
+          state.step_limit = stepLimit ?? null
+          state.epoch++
+        } else if (name === 'retry') {
           if (!state.retry_seq || state.pending_seq || !task || task.status !== 'waiting_input')
             throw Error('RETRY_UNAVAILABLE')
           task = await this.transition(task, { kind: 'resume' })
@@ -676,6 +741,7 @@ export class Agent implements AgentCommands, AgentQueries {
           const cancelled = await this.tools.next(scope, state.epoch, true)
           if (cancelled) await this.notices(scope, cancelled)
           state.retry_seq = null
+          state.step_pause = null
           if (task) {
             task = await this.transition(task, { kind: 'cancel' })
             await this.event(scope, 'task.cancelled', {}, task.taskId)
@@ -688,7 +754,7 @@ export class Agent implements AgentCommands, AgentQueries {
           interrupt = true
         } else if (name === 'compact') {
           state.compact = true
-          if (!state.pending_seq) state.recipient = this.models.profile(scope).recipient
+          if (!state.pending_seq && !state.step_pause) state.recipient = this.models.profile(scope).recipient
         } else if (skillId) {
           const result = await this.catalog.load({ assistant: scope, skillId })
           if (!result.ok) throw new Error('SKILL_UNAVAILABLE')
@@ -697,10 +763,14 @@ export class Agent implements AgentCommands, AgentQueries {
         }
         await this.event(scope, 'command.executed', { command: name, ...(skillId ? { skillId } : {}) }, task?.taskId)
       } else {
+        state.step_pause = null
+        // 运行期间的补充仍属同一轮，不能重置已用步数或改变本段上限。
+        if (!state.steps) state.step_limit = stepLimit ?? null
         state.reasoning_effort = reasoningEffort ?? null
         const m = await this.conversations.append({ scope, clientMessageId: id, role: 'user', content: text })
         if (!m.ok) throw new Error(m.code)
         messageSeq = m.seq
+        await this.handoff?.bind(scope, m.seq, id, this.models.profile(scope).recipient)
         await this.conversationPlugin?.bind(scope, m.seq, this.models.profile(scope).recipient, selection)
         task ??= await this.apply({
           kind: 'start',
@@ -726,8 +796,10 @@ export class Agent implements AgentCommands, AgentQueries {
     return receipt
   }
 
-  private async compactEvent(scope: Scope, report: CompactionReport) {
+  private async compactEvent(scope: Scope, report: CompactionReport, manual = false) {
+    if (!manual && report.status === 'skipped') return
     await this.event(scope, report.status === 'failed' ? 'compact.failed' : 'compact.completed', {
+      manual,
       status: report.status,
       before: report.beforeTokens,
       after: report.afterTokens,
@@ -1011,7 +1083,7 @@ export class Agent implements AgentCommands, AgentQueries {
         return null
       }
       if (s.compact) {
-        await this.event(scope, 'compact.started', {})
+        await this.event(scope, 'compact.started', { manual: true })
         return { kind: 'compact' as const, seq: s.through_seq }
       }
       if (!s.pending_seq) return null
@@ -1022,13 +1094,18 @@ export class Agent implements AgentCommands, AgentQueries {
         s.step_id = null
       }
       const search = s.search_call?.mode === 'select' ? s.search_call : null
-      if (!search && s.steps >= 8 && (s.steps >= 32 || (await this.access.fileScope(scope))?.state !== 'selected')) {
-        await this.transition(task, { kind: 'fail', code: 'STEP_LIMIT' })
-        await this.event(scope, 'task.failed', { code: 'STEP_LIMIT' }, task.taskId)
-        await this.endStep(scope, s, 'STEP_LIMIT')
-        s.pending_seq = null
-        s.forced_skill = null
-        return null
+      // File selection belongs to the search step. Only pause before another dialogue decision.
+      if (!search && s.steps >= (s.step_limit ?? automaticStepLimit(false))) {
+        const limit = s.step_limit ?? automaticStepLimit((await this.access.fileScope(scope))?.state === 'selected')
+        if (s.steps >= limit) {
+          if (task.status === 'running')
+            await this.transition(task, { kind: 'ask', question: '已达到步数上限，是否继续执行？', fields: [] })
+          s.step_pause = { used: s.steps, limit, continueId: randomUUID() }
+          await this.event(scope, 'task.waiting_input', { reason: 'STEP_LIMIT', used: s.steps, limit }, task.taskId)
+          await this.endStep(scope, s, 'STEP_LIMIT')
+          s.pending_seq = null
+          return null
+        }
       }
       const stepId = (s.step_id = randomUUID())
       if (!search && s.steps++ === 0) await this.event(scope, 'turn.started', { through: s.pending_seq }, task.taskId)
@@ -1100,7 +1177,7 @@ export class Agent implements AgentCommands, AgentQueries {
       await this.commit(scope, async (s) => {
         if (s.lease === token && s.compact) {
           s.compact = false
-          await this.compactEvent(scope, report)
+          await this.compactEvent(scope, report, true)
         }
       })
       return true
@@ -1199,8 +1276,10 @@ export class Agent implements AgentCommands, AgentQueries {
             .slice(0, 24)
             .map(({ name, description }) => ({ name, description: description.slice(0, 256).toWellFormed() }))
         : []
+    const handoff = await this.handoff?.context(scope, f.seq, budget.recipient)
     const reference = await this.conversationPlugin?.context(scope, f.seq, budget.recipient)
     const prepared = await this.context.prepare({
+      ...(handoff && { handoff }),
       ...(reference && { reference }),
       ...(f.replyHook && { replyInstruction: f.replyHook.instruction }),
       codex,
@@ -1210,7 +1289,7 @@ export class Agent implements AgentCommands, AgentQueries {
       throughMessageSeq: f.seq,
       tools,
       results,
-      skipCompact,
+      skipCompact: skipCompact || this.failedCompaction.get(signal) === f.seq,
       signal,
       onCompactStart: async () => {
         await this.checkpoint(f, async () => this.event(scope, 'compact.started', {}, task.taskId))
@@ -1226,7 +1305,11 @@ export class Agent implements AgentCommands, AgentQueries {
       ...(skill ? { skill } : {}),
       runtime: { now: new Date().toISOString(), timeZone: 'Asia/Shanghai' },
     })
-    if (prepared.compaction) await this.checkpoint(f, async () => this.compactEvent(scope, prepared.compaction!))
+    const report = prepared.compaction
+    if (report) {
+      if (report.status === 'failed') this.failedCompaction.set(signal, f.seq)
+      await this.checkpoint(f, async () => this.compactEvent(scope, report))
+    }
     if (!prepared.ok) throw new Error(prepared.code)
     f.excerpted = !!prepared.excerpted
     const access = await this.access.check({ scope, operation: 'model_input', profileId: budget.profileId })
@@ -1250,9 +1333,11 @@ export class Agent implements AgentCommands, AgentQueries {
       return await run(false)
     } catch (error) {
       if (!(error instanceof Error) || error.message !== 'CONTEXT_TOO_LONG') throw error
-      if (!(await this.checkpoint(f, async () => this.event(f.scope, 'compact.started', {}, f.task.taskId))))
-        throw error
       const report = await this.context.compact({
+        onCompactStart: async () => {
+          if (!(await this.checkpoint(f, async () => this.event(f.scope, 'compact.started', {}, f.task.taskId))))
+            throw error
+        },
         scope: f.scope,
         budget: this.models.profile(f.scope),
         throughMessageSeq: f.seq,
@@ -1400,7 +1485,13 @@ export class Agent implements AgentCommands, AgentQueries {
       const first = history?.messages.find((m) => m.seq === f.task.originMessageSeq)
       if (first) f.calendarOrigin = new Date(first.time).toISOString()
     }
-    if (!calendarSkill && !results.length && !f.forced && this.conversationPlugin) {
+    if (
+      !calendarSkill &&
+      !results.length &&
+      !f.forced &&
+      this.conversationPlugin &&
+      !(await this.handoff?.context(scope, f.seq, this.models.profile(scope).recipient))
+    ) {
       const hook = await this.conversationPlugin.forReply(scope, f.seq, this.models.profile(scope).recipient, query)
       if (hook) f.replyHook = hook
     }

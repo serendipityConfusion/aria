@@ -1,0 +1,114 @@
+footer .appearance-trigger {
+  flex: none;
+  margin: 0;
+}
+.appearance-trigger[aria-expanded='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.appearance-options {
+  padding: 6px 10px 10px;
+}
+.appearance-heading,
+.simple-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 550;
+}
+.appearance-heading button {
+  color: var(--accent);
+  font-size: 13px;
+  margin-right: -6px;
+}
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 10px 0 16px;
+}
+.theme-grid label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.theme-grid input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.theme-sample {
+  flex-basis: 100%;
+  height: 58px;
+  border-radius: 9px;
+  border: 1px solid var(--edge);
+  background:
+    linear-gradient(var(--accent) 0 0) 10% 25% / 18% 10%,
+    linear-gradient(var(--edge) 0 0) 10% 48% / 18% 5%,
+    linear-gradient(var(--edge) 0 0) 9% 65% / 12% 5%,
+    linear-gradient(var(--tint) 0 0) 89% 24% / 30% 18%,
+    linear-gradient(var(--muted) 0 0) 63% 54% / 39% 5%,
+    linear-gradient(var(--edge) 0 0) 51% 68% / 25% 5%,
+    linear-gradient(90deg, var(--sidebar) 33%, var(--canvas) 33%);
+  background-repeat: no-repeat;
+}
+.theme-grid :checked + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.theme-grid :focus-visible + span {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+}
+.theme-grid label:hover,
+.theme-grid label:has(:checked) {
+  color: var(--accent);
+}
+.theme-grid svg {
+  margin-left: auto;
+  width: 15px;
+  stroke-width: 2.4;
+}
+.simple-option {
+  border-top: 1px solid var(--line);
+  padding: 14px 0 5px;
+  cursor: pointer;
+}
+.simple-option input {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 3px;
+  border: none;
+  border-radius: 12px;
+  background: var(--switch);
+  cursor: pointer;
+}
+.simple-option input::before {
+  display: block;
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: white;
+  border-radius: 50%;
+}
+.simple-option input:checked {
+  background: var(--accent);
+}
+.simple-option input:checked::before {
+  background: var(--on-accent);
+  transform: translateX(14px);
+}
+[data-simple] .welcome :is(img, .prompts, .workflow-templates) {
+  display: none;
+}

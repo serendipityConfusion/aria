@@ -9,7 +9,7 @@ import type { CodexSnapshot, CodexSummary, CodexProject, CodexResources, AgentSe
 import { openHost } from '../host.js'
 import { approval, projectEvent, type Transcript } from './events.js'
 
-test('过程说明在流式更新和完成后仍归入会话活动，未标阶段的正常回复照常显示', () => {
+test('过程说明在流式更新和完成后仍归入调用链路，未标阶段的正常回复照常显示', () => {
   const view: Transcript = { entries: [], truncated: false }
   const turnId = 'turn'
   const item = { id: 'step', type: 'agentMessage' }
@@ -104,6 +104,50 @@ test('目录来自原生选择器，授权只用一次，按助手隔离，替�
     await rm(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })
+
+test('归档和改名按助手隔离，重启保留，删除需确认当前版本且保留项目文件', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aria-history-'))
+  const project = join(root, 'project')
+  const dir = join(root, 'data')
+  const seed = randomBytes(32)
+  await mkdir(dir)
+  await mkdir(project)
+  await writeFile(join(project, 'note.txt'), 'keep')
+  const open = () =>
+    openHost(dir, '../../plugins', '1'.repeat(64), seed, {
+      binary: '/missing',
+      home: root,
+      codexHome: join(root, '.codex'),
+    })
+  let host = await open()
+  const call = (url: string, body?: object, assistant = 'main', path?: string) =>
+    host.request({ url: 'agent/' + url, assistant, body, method: body ? 'POST' : 'GET' }, path)
+  try {
+    const { grant } = (await call('project', {}, 'main', project)) as CodexProject
+    const { id, updated } = (await call('create', { grant, confirm: true })) as CodexSummary
+    const edit = (change: object, assistant = 'main') => call('history', { id, change }, assistant)
+    await expect(edit({ archived: true }, 'life')).rejects.toThrow('NOT_FOUND')
+    await expect(edit({ title: '   ' })).rejects.toThrow('INVALID_MESSAGE')
+    await edit({ archived: true })
+    await edit({ title: '  已归档项目  ' })
+    await host.close()
+    host = await open()
+    await expect(call('list')).resolves.toMatchObject({ items: [{ id, title: '已归档项目', archived: true, updated }] })
+    const archived = (await call('poll', { id })) as CodexSnapshot
+    expect(archived).toMatchObject({ title: '已归档项目', archived: true, entries: [] })
+    await edit({ archived: false })
+    const restored = (await call('poll', { id })) as CodexSnapshot
+    expect(restored).toMatchObject({ title: '已归档项目', archived: false, updated })
+    await expect(call('remove', { id, confirm: true, revision: archived.revision })).rejects.toThrow('STALE_REVISION')
+    await expect(call('remove', { id, revision: restored.revision })).rejects.toThrow('STALE_REVISION')
+    await call('remove', { id, confirm: true, revision: restored.revision })
+    await expect(call('list')).resolves.toMatchObject({ items: [] })
+    expect(await readFile(join(project, 'note.txt'), 'utf8')).toBe('keep')
+  } finally {
+    await host.close()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30000)
 
 // Opt in with an absolute path. No user config, login, remote model, or real project is involved.
 test.skipIf(!process.env.ARIA_TEST_CODEX_BIN)(
@@ -420,6 +464,11 @@ enabled = false
         settings: { model: '', effort: '', disabled: ['aria_demo'] },
       })
       expect(state.model).toBe('gpt-5.4')
+      expect(state.entries.at(-1)).toMatchObject({
+        kind: 'notice',
+        title: '模型切换',
+        text: expect.stringContaining(model.id + ' → gpt-5.4'),
+      })
       const disabled = await req<AgentServerStatus[]>('servers', { id })
       expect(disabled.find((s) => s.name === 'aria_demo')?.status).toBe('disabled')
       state = await req('send', { id, revision: state.revision, messageId: randomUUID(), text: '继续' })

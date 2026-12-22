@@ -17,21 +17,17 @@ export const codexPath = [
 
 export function compatibility(output: string) {
   const version = /^codex(?:-cli)?\s+(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)$/i.exec(output.trim())?.[1]
-  const target = verified[verified.length - 1]!
   if (version && verified.some((v) => v === version)) return { version, status: 'verified', warning: '' } as const
   const parts = version?.split(/[.+-]/).slice(0, 3).map(Number)
   const floor = verified[0].split('.').map(Number)
   const difference = parts?.map((n, i) => n - floor[i]!).find((n) => n !== 0)
   const old = difference !== undefined && difference < 0
-  const detail = !version
-    ? '无法识别本机 Codex CLI 版本'
-    : old
-      ? 'Codex CLI ' + version + ' 版本过低，已暂停新回合'
-      : 'Codex CLI ' + version + ' 尚未验证，部分功能可能不可用'
+  // A version can describe test coverage, but cannot establish App Server capabilities.
+  const detail = version ? 'Codex CLI ' + version + ' 尚未验证' : '无法识别本机 Codex CLI 版本'
   return {
     version,
     status: old ? 'old' : 'unknown',
-    warning: detail + '。请安装已验证的 ' + target + '，用 codex --version 检查后重启 Aria。',
+    warning: detail + '，可继续使用。如遇兼容问题，请检查 CLI 是否支持 App Server。',
   } as const
 }
 

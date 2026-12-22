@@ -53,7 +53,7 @@
   height: 22px;
   padding: 3px;
   border-radius: 14px;
-  background: #b6b6ae;
+  background: var(--switch);
   transition: background 0.16s;
 }
 .plugin-toggle span::before {
@@ -70,13 +70,14 @@
   background: var(--accent);
 }
 .plugin-toggle[aria-checked='true'] span::before {
+  background: var(--on-accent);
   transform: translateX(16px);
 }
 .plugin-toggle:disabled {
   opacity: 0.5;
 }
 .plugin-details {
-  background: #f8f6f0;
+  background: var(--soft);
   padding: 12px 20px 16px 44px;
 }
 .plugin-details .tool-setting {
@@ -103,7 +104,7 @@
   border-bottom: 1px solid var(--line);
 }
 .plugin-manager [role='alert'] {
-  color: #a3381c;
+  color: var(--danger);
   font-size: 13px;
 }
 .markdown {
@@ -152,8 +153,8 @@
 }
 .markdown blockquote {
   padding-left: 1em;
-  border-left: 3px solid #d9a890;
-  color: #626157;
+  border-left: 3px solid var(--focus);
+  color: var(--text);
 }
 .markdown hr {
   border: 0;
@@ -161,7 +162,7 @@
   margin: 1.25em 0;
 }
 .markdown a {
-  color: #a03c1d;
+  color: var(--accent);
   text-underline-offset: 3px;
 }
 .markdown code {
@@ -180,7 +181,7 @@
   border: 1px solid var(--line);
 }
 .markdown pre {
-  background: #f6f4ed;
+  background: var(--soft);
   padding: 14px;
   line-height: 1.5;
 }
@@ -225,12 +226,4 @@
   to {
     opacity: 0.3;
   }
-}
-.welcome .demo-preview {
-  color: var(--accent);
-  border-radius: 6px;
-  padding: 0 4px;
-  text-underline-offset: 4px;
-  text-decoration: underline;
-  text-decoration-color: #dcae9d;
 }

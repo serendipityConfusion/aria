@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -13,8 +14,31 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
 import { packageDesktop } from './build-desktop.mjs'
+import { pinIdentity, signingIdentity, verifyIdentity, createLocalIdentity } from './signing.mjs'
+import { compileKeychainHelper } from './keychain-helper.mjs'
 
 const mac = test.skipIf(process.platform !== 'darwin')
+
+mac('钥匙串组件独立于主程序构建路径，拒绝未经签名验证的调用，不向标准输出写入数据', (ctx) => {
+  const { desktop } = fixture(ctx)
+  const compile = (folder, fingerprint) => {
+    const output = join(desktop, folder, 'Aria Keychain')
+    mkdirSync(dirname(output))
+    compileKeychainHelper(import.meta.dirname, output, fingerprint)
+    return output
+  }
+  const first = compile('one', 'A1'.repeat(20))
+  const second = compile('two', 'A1'.repeat(20))
+  const other = compile('other', 'B2'.repeat(20))
+  expect(readFileSync(first).equals(readFileSync(second))).toBe(true)
+  expect(readFileSync(first).equals(readFileSync(other))).toBe(false)
+  // A plain invocation and a socket from a non-Aria process must fail before any Keychain operation.
+  for (const stdin of ['ignore', 'pipe']) {
+    const result = spawnSync(first, { stdio: [stdin, 'pipe', 'pipe'] })
+    expect(result.status).toBe(77)
+    expect(result.stdout.length + result.stderr.length).toBe(0)
+  }
+})
 const suffix = 'release/bundle/macos/Aria.app'
 const put = (file, data) => {
   mkdirSync(dirname(file), { recursive: true })
@@ -142,4 +166,78 @@ mac('不允许把成品保存在待清理目录，也不沿符号链接清理', 
   symlinkSync(other, join(desktop, 'ui'))
   expect(() => packageDesktop(desktop, build, {})).toThrow('符号链接')
   expect(existsSync(join(other, 'assistant/keep'))).toBe(true)
+})
+
+mac('固定签名配置损坏时不退回临时签名，也不替换现有应用', (ctx) => {
+  const { desktop, current, build, clean } = fixture(ctx)
+  bundle(current, '0.2.10', 'old')
+  const pin = join(desktop, 'Library/Application Support/Aria Build/signing-identity')
+  for (const bad of ['', '-', 'Other Developer', 'A'.repeat(39)]) {
+    put(pin, bad)
+    expect(() => packageDesktop(desktop, build, { HOME: desktop })).toThrow(/签名证书指纹/)
+    expect(marker(current)).toBe('old')
+    clean()
+  }
+})
+
+test('同一用户的不同构建复用固定证书，缺失、过期或同名不同指纹时停止打包', (ctx) => {
+  const { desktop } = fixture(ctx)
+  const pin = join(desktop, 'Library/Application Support/Aria Build/signing-identity')
+  const fingerprint = 'A1'.repeat(20)
+  const available = `  1) ${fingerprint} "Aria Local Code Signing"`
+  const select = (list) => signingIdentity({ HOME: desktop }, () => list)
+  expect(select(available)).toBeUndefined()
+  put(pin, fingerprint.toLowerCase() + '\n')
+  expect(select(available)).toBe(fingerprint)
+  expect(select(`  1) ${'F0'.repeat(20)} "Other"\n${available}`)).toBe(fingerprint)
+  expect(() => select('0 valid identities found')).toThrow(/签名证书不可用/)
+  expect(() => select(available.replace(fingerprint, 'F0'.repeat(20)))).toThrow(/签名证书不可用/)
+})
+
+test('只保存用户选定的有效指纹，重复设置幂等，错误设置保留原选择', (ctx) => {
+  const { desktop } = fixture(ctx)
+  const env = { HOME: desktop }
+  const fp = '5A'.repeat(20)
+  const identities = () => `  1) ${fp} "Aria Local Code Signing"\n     1 valid identities found`
+  expect(() => pinIdentity('Aria Local Code Signing', env, identities)).toThrow(/指纹/)
+  expect(signingIdentity(env, identities)).toBeUndefined()
+  pinIdentity(fp.toLowerCase(), env, identities)
+  pinIdentity(fp, env, identities)
+  expect(() => pinIdentity('AB'.repeat(20), env, identities)).toThrow(/签名证书不可用/)
+  expect(signingIdentity(env, identities)).toBe(fp)
+  expect(readFileSync(join(desktop, 'Library/Application Support/Aria Build/signing-identity'), 'utf8').trim()).toBe(fp)
+})
+
+mac('临时签名能通过完整性检查，但不允许冒充已固定的签名证书', (ctx) => {
+  const { current } = fixture(ctx)
+  bundle(current, '0.2.10', '')
+  execFileSync('/usr/bin/plutil', ['-convert', 'xml1', join(current, 'Contents/Info.plist')])
+  execFileSync('/usr/bin/clang', ['-x', 'c', '-', '-o', join(current, 'Contents/MacOS/aria-desktop')], {
+    input: 'int main(){return 0;}',
+  })
+  execFileSync('/usr/bin/codesign', ['-f', '-s', '-', current], { stdio: 'pipe' })
+  execFileSync('/usr/bin/codesign', ['--verify', '--strict', current])
+  expect(() => verifyIdentity(current, 'A1'.repeat(20))).toThrow(/签名与固定证书不符/)
+})
+
+test('已有固定证书时重复初始化不创建或信任新证书', (ctx) => {
+  const { desktop } = fixture(ctx)
+  const env = { HOME: desktop }
+  const fp = 'B2'.repeat(20)
+  put(join(desktop, 'Library/Application Support/Aria Build/signing-identity'), fp)
+  const valid = () => `  1) ${fp} "My Signing Certificate"`
+  expect(
+    createLocalIdentity(env, valid, () => {
+      throw Error('不应创建证书')
+    }),
+  ).toBe(fp)
+  expect(() =>
+    createLocalIdentity(
+      env,
+      () => '',
+      () => {
+        throw Error('不应创建证书')
+      },
+    ),
+  ).toThrow(/签名证书不可用/)
 })

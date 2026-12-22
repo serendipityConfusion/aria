@@ -1,12 +1,5 @@
 import type { ComponentProps, RefObject } from 'react'
-import {
-  ArrowUp,
-  ChevronRight,
-  FoldVertical,
-  LoaderCircle,
-  Square,
-  X,
-} from 'lucide-react'
+import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle, Square, X } from 'lucide-react'
 import type {
   ChatSnapshot,
   ConversationModel,
@@ -16,9 +9,11 @@ import type {
   ReasoningEffort,
   Workspace,
 } from '@aria/contracts'
+import { automaticStepLimit } from '@aria/contracts/steps'
+import { HandoffBanner } from '../handoff/HandoffBanner'
+import { StepLimit } from './StepLimit'
 import { DirectoryPicker, FilePluginNotice } from '../DirectoryPicker'
-import { EffortSelect } from '../EffortSelect'
-import { ModelPicker } from '../ModelPicker'
+import { ModelPicker, type PickerControl } from '../ModelPicker'
 import { SkillSuggestions } from '../CodexSkills'
 import { MemoryBadge, type Personal } from '../plugins/memory'
 import type { SpacePage } from '../space'
@@ -27,6 +22,8 @@ type Task = NonNullable<ChatSnapshot['task']>
 type DirectoryPlugins = ComponentProps<typeof DirectoryPicker>['plugins']
 
 export function ChatComposer({
+  stepLimit,
+  saveStepLimit,
   error,
   clearError,
   canRetry,
@@ -60,27 +57,22 @@ export function ChatComposer({
   conversationModel,
   demo,
   fallback,
-  modelRouteId,
+  picker,
   snapshot,
   offline,
   selectModel,
-  requestedModel,
-  clearRequest,
-  openModels,
   openDevices,
   profile,
   effort,
-  savedEffort,
-  setTemporary,
   directoryPicker,
   filePlugins,
   selectDirectory,
   destinations,
-  defaultBinding,
-  saveDefault,
   localCore,
   needsModel,
 }: {
+  stepLimit: number | undefined
+  saveStepLimit: (value: number | undefined) => void
   error: string
   clearError: () => void
   canRetry: boolean
@@ -114,29 +106,32 @@ export function ChatComposer({
   conversationModel: ConversationModel | undefined
   demo: boolean
   fallback: string
-  modelRouteId: string | undefined
+  picker: PickerControl
   snapshot: ChatSnapshot | undefined
   offline: boolean
-  selectModel: (change: ConversationModelChange) => Promise<void>
-  requestedModel: { id: string | undefined } | null
-  clearRequest: () => void
-  openModels: () => void
+  selectModel: (
+    change: ConversationModelChange | undefined,
+    effort: ReasoningEffort | undefined,
+    target: import('../model-options').Option,
+  ) => Promise<void>
   openDevices: () => void
   profile: string
   effort: ReasoningEffort | undefined
-  savedEffort: ReasoningEffort | undefined
-  setTemporary: (value: ReasoningEffort | undefined) => void
   directoryPicker: RefObject<{ open: () => void } | null>
   filePlugins: DirectoryPlugins
   selectDirectory: (change: FileScopeChange) => Promise<void>
   destinations: string[]
-  defaultBinding: string | null
-  saveDefault: (binding: string | null) => void
   localCore: boolean
   needsModel: (input: string) => boolean
 }) {
+  const budget = snapshot?.task?.stepBudget
+  const { transfer } = picker
+  const { frozen } = transfer
+  const paused = budget?.continueId
+  const automatic = automaticStepLimit(snapshot?.fileScope?.state === 'selected')
   return (
     <div className="dock">
+      <HandoffBanner transfer={transfer} />
       {error && (
         <div className="error" role="alert">
           {error}
@@ -145,7 +140,23 @@ export function ChatComposer({
           </button>
         </div>
       )}
-      {canRetry && (
+      {paused && !frozen && (
+        <div className="step-pause">
+          <div role="status">
+            <strong>已达到 {budget.limit} 步上限，任务已暂停</strong>
+            <span>继续后最多再执行 {stepLimit ?? automatic} 步，可在下方调整。</span>
+          </div>
+          <div className="step-actions">
+            <button disabled={sending} onClick={() => void send('/stop')}>
+              结束任务
+            </button>
+            <button className="primary" disabled={sending || noModel} onClick={() => void send('/continue')}>
+              继续执行
+            </button>
+          </div>
+        </div>
+      )}
+      {canRetry && !frozen && (
         <div className="retry-actions">
           <button disabled={sending} onClick={() => void send('/retry')}>
             {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
@@ -155,7 +166,7 @@ export function ChatComposer({
           </button>
         </div>
       )}
-      {!remote && directoryVersion !== undefined && panel && (
+      {!frozen && !remote && directoryVersion !== undefined && panel && (
         <FilePluginNotice
           panel={panel}
           disabled={sending || running || deviceWaiting || !!write || !!card}
@@ -163,25 +174,27 @@ export function ChatComposer({
         />
       )}
       <div className="composer">
-        {regular(text) && <MemoryBadge personal={personal} disabled={sending} text={text} />}
+        {!frozen && regular(text) && <MemoryBadge personal={personal} disabled={sending} text={text} />}
         <textarea
           ref={field}
           autoFocus={desktop}
           aria-label="发送消息"
           disabled={locked}
-          readOnly={loading}
+          readOnly={loading || frozen}
           aria-busy={loading}
           maxLength={32000}
           value={text}
           rows={2}
           placeholder={
-            choices
-              ? '输入 grep 关键词，或从上方选择文件…'
-              : waiting
-                ? '补充信息，继续刚才的任务…'
-                : remote
-                  ? '输入消息，或输入 / 查看命令'
-                  : '输入消息，/ 查看命令，$ 选择技能'
+            paused
+              ? '发送新消息将结束已暂停的任务…'
+              : choices
+                ? '输入 grep 关键词，或从上方选择文件…'
+                : waiting
+                  ? '补充信息，继续刚才的任务…'
+                  : remote
+                    ? '输入消息，或输入 / 查看命令'
+                    : '输入消息，/ 查看命令，$ 选择技能'
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -191,7 +204,7 @@ export function ChatComposer({
             }
           }}
         />
-        {!remote && /^\$[a-z0-9-]*$/i.test(text) && (
+        {!frozen && !remote && /^\$[a-z0-9-]*$/i.test(text) && (
           <SkillSuggestions
             query={text.slice(1).toLowerCase()}
             select={(name) => {
@@ -200,7 +213,7 @@ export function ChatComposer({
             }}
           />
         )}
-        {text === '/' && (
+        {!frozen && text === '/' && (
           <div className="commands">
             {[
               ['/new', '结束当前任务'],
@@ -216,43 +229,36 @@ export function ChatComposer({
               ...(available('reports') ? [['/skill reports.weekly', '指定周报摘要']] : []),
               ...(available('calendar') ? [['/skill calendar.schedule', '指定日程安排']] : []),
               ...(weather ? [['/skill weather.city', '指定实时天气']] : []),
+              ...(paused ? [['/continue', '继续执行']] : []),
               ...(canRetry ? [['/retry', '重试当前步骤']] : []),
               ['/stop', '停止处理'],
-            ].map(([cmd, label]) => (
-              <button key={cmd} onClick={() => setText(cmd!)}>
-                {cmd}
-                <span>{label}</span>
-                <ChevronRight />
-              </button>
-            ))}
+            ]
+              .filter(([cmd]) => !paused || !cmd?.startsWith('/skill'))
+              .map(([cmd, label]) => (
+                <button key={cmd} onClick={() => setText(cmd!)}>
+                  {cmd}
+                  <span>{label}</span>
+                  <ChevronRight />
+                </button>
+              ))}
           </div>
         )}
         <div className="controls">
           {!page && (
             <ModelPicker
               key={id}
-              current={conversationModel}
-              defaultBinding={defaultBinding}
-              saveDefault={saveDefault}
+              control={picker}
+              direct={{
+                current: conversationModel,
+                effort,
+                change: selectModel,
+                hasHistory: !!snapshot?.messages.length,
+                blocked: deviceWaiting || !!write || !!card || choices,
+              }}
               fallback={loading ? '读取默认模型…' : demo ? '本地演示' : fallback}
-              routeId={modelRouteId}
-              disabled={sending || loading || (!!id && !snapshot)}
+              disabled={sending || loading || (!!id && !snapshot) || transfer.pickerLocked}
               active={running || waiting || deviceWaiting || !!write || !!card}
               offline={offline}
-              select={selectModel}
-              requested={requestedModel}
-              clearRequest={clearRequest}
-              manage={openModels}
-            />
-          )}
-          {!page && !remote && (
-            <EffortSelect
-              temporary
-              format={profile}
-              value={effort}
-              saved={savedEffort}
-              disabled={sending || running || waiting || deviceWaiting || !!write || !!card || (!!id && !snapshot)}
-              change={(v) => setTemporary(v)}
             />
           )}
           {!page && !remote && (
@@ -262,11 +268,19 @@ export function ChatComposer({
               key={'dir-' + id}
               current={snapshot?.fileScope}
               defaultAllowed={conversationModel?.deviceAllowed !== false}
-              disabled={sending || loading || (!id && profile === 'unavailable') || (!!id && !snapshot)}
+              disabled={frozen || sending || loading || (!id && profile === 'unavailable') || (!!id && !snapshot)}
               active={running || waiting || deviceWaiting || !!write || !!card}
-              stop={canRetry && !write && !card ? () => send('/stop') : undefined}
+              stop={(canRetry || paused) && !write && !card ? () => send('/stop') : undefined}
               select={selectDirectory}
               manage={openDevices}
+            />
+          )}
+          {!page && (
+            <StepLimit
+              value={stepLimit}
+              automatic={automatic}
+              disabled={frozen || sending || loading}
+              save={saveStepLimit}
             />
           )}
           <span className={running || card || write || deviceWaiting || waiting ? 'task-hint' : 'key-hint'}>
@@ -280,13 +294,15 @@ export function ChatComposer({
                 ? '等待授权'
                 : deviceWaiting
                   ? '等待电脑上线'
-                  : waiting
-                    ? '等待补充'
-                    : running
-                      ? '正在处理'
-                      : 'Shift + Enter 换行'}
+                  : paused
+                    ? '已暂停'
+                    : waiting
+                      ? '等待补充'
+                      : running
+                        ? '正在处理'
+                        : 'Shift + Enter 换行'}
           </span>
-          {id && !noModel && !write && !running && !card && !deviceWaiting && (
+          {!frozen && id && !noModel && !write && !running && !card && !deviceWaiting && (
             <button
               aria-label="压缩上下文"
               title="压缩上下文"
@@ -307,7 +323,7 @@ export function ChatComposer({
           <button
             className="send"
             aria-label="发送"
-            disabled={sending || loading || locked || (!!id && !snapshot) || !text.trim() || needsModel(text)}
+            disabled={frozen || sending || loading || locked || (!!id && !snapshot) || !text.trim() || needsModel(text)}
             onClick={() => void send(text)}
           >
             {sending ? <LoaderCircle className="spin" /> : <ArrowUp />}

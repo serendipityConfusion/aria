@@ -1,6 +1,12 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
-export function useAnchoredPicker(open: boolean, search?: RefObject<HTMLInputElement | null>, below = false) {
+export function useAnchoredPicker(
+  open: boolean,
+  search?: RefObject<HTMLInputElement | null>,
+  below = false,
+  point?: { x: number; y: number },
+  alignEnd = false,
+) {
   const dialog = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
@@ -9,9 +15,11 @@ export function useAnchoredPicker(open: boolean, search?: RefObject<HTMLInputEle
     const position = () => {
       if (!trigger.current) return
       const rect = trigger.current.getBoundingClientRect()
-      modal.style.left = Math.max(10, Math.min(rect.left, innerWidth - modal.offsetWidth - 10)) + 'px'
-      if (below) {
-        modal.style.top = Math.max(10, Math.min(rect.bottom + 8, innerHeight - modal.offsetHeight - 10)) + 'px'
+      const left = alignEnd ? rect.right - modal.offsetWidth : rect.left
+      modal.style.left = Math.max(10, Math.min(point?.x ?? left, innerWidth - modal.offsetWidth - 10)) + 'px'
+      if (below || point) {
+        modal.style.top =
+          Math.max(10, Math.min(point?.y ?? rect.bottom + 8, innerHeight - modal.offsetHeight - 10)) + 'px'
         return
       }
       modal.style.bottom =
@@ -28,6 +36,6 @@ export function useAnchoredPicker(open: boolean, search?: RefObject<HTMLInputEle
       window.removeEventListener('resize', position)
       modal.close()
     }
-  }, [open, search, below])
+  }, [open, search, below, point, alignEnd])
   return { dialog, trigger }
 }

@@ -39,6 +39,7 @@ export interface HistoryReader {
 
 export const EVENT_TYPES = [
   'message.created',
+  'model.changed',
   'turn.started',
   'turn.ended',
   'step.started',
@@ -121,6 +122,7 @@ export type ConversationSnapshot = Readonly<{
 
 export interface ConversationLog {
   list(owner: Pick<Scope, 'userId' | 'assistantId'>): Promise<ConversationList>
+  organize(scope: Scope, change: import('@aria/contracts/history').HistoryChange): Promise<void>
   remove(scope: Scope): Promise<void>
   create(scope: Scope): Promise<CreateResult>
   append(input: AppendMessage): Promise<AppendResult>
@@ -129,4 +131,4 @@ export interface ConversationLog {
   events(scope: Scope, afterSeq: number, limit?: number): Promise<EventsResult>
 }
 
-export type ConversationList = { conversationId: string; title: string; updated?: number }[]
+export type ConversationList = import('@aria/contracts').ConversationItem[]

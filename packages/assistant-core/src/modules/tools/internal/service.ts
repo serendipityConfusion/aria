@@ -936,6 +936,9 @@ export class ToolService implements ToolExecution {
       final: code,
     }
   }
+  fileReceipts(scope: Scope) {
+    return this.reads.fileReceipts(scope)
+  }
   // 历史回执仅投影已知工具的展示字段，不向前端返回原始派发记录。
   async detail(scope: Scope, callId: string): Promise<import('@aria/contracts').ToolCallDetail> {
     const row = await this.reads.detail(scope, callId)

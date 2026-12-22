@@ -91,7 +91,15 @@ test('发送前只读当前配置的模型和强度，不启动对话或加载�
     await expect(defaults({ profile: '../other' })).rejects.toThrow('INVALID_MESSAGE')
     await expect(defaults({ profile: 'local', path: native.home })).rejects.toThrow('INVALID_MESSAGE')
     const config = join(native.codexHome, 'defaults.json')
-    await writeFile(config, JSON.stringify({ model: 'first', model_reasoning_effort: 'ultra', private: 'secret' }))
+    await writeFile(
+      config,
+      JSON.stringify({
+        model: 'first',
+        model_reasoning_effort: 'ultra',
+        model_provider: 'custom',
+        model_providers: { custom: { wire_api: 'responses', http_headers: { private: 'secret' } } },
+      }),
+    )
     const local = () => defaults({ profile: 'local' })
     const ultra = { model: 'first', effortPreset: 'ultra', effectiveEffort: 'xhigh' }
     expect(await Promise.all([local(), local()])).toEqual([ultra, ultra])
@@ -101,6 +109,22 @@ test('发送前只读当前配置的模型和强度，不启动对话或加载�
       'config/read',
     ])
     expect(await defaults({ profile: 'aria' })).toEqual({ model: 'custom', effortPreset: 'ultra', effectiveEffort: '' })
+    const catalog = await host.request({
+      assistant: 'main',
+      url: 'agent/models',
+      method: 'POST',
+      body: { profile: 'local' },
+    })
+    expect(catalog).toMatchObject({
+      provider: 'custom',
+      wireApi: 'openai-responses',
+      defaultModel: 'first',
+      defaultEffort: 'ultra',
+      models: [{ id: 'first', ultraEffort: 'xhigh' }, { id: 'second' }],
+      gateways: [],
+    })
+    expect(JSON.stringify(catalog)).not.toContain('secret')
+    expect(await readFile(join(native.codexHome, 'activity'), 'utf8')).not.toMatch(/account|skills|thread/)
     await writeFile(config, '{}')
     expect(await local()).toEqual({ model: 'second', effortPreset: 'high', effectiveEffort: 'high' })
     await writeFile(config, JSON.stringify({ model: 'first' }))

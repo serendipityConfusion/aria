@@ -14,16 +14,10 @@ export function UsagePage({ personal }: { personal: Personal }) {
   if (failure) return <p role="alert">{failure}</p>
   if (!counts) return <p>正在读取本机统计…</p>
   const rows = [
-    ['当前记忆', counts.memories + ' 条'],
-    ['建议展示', counts.shown],
-    ['点击引用', counts.attached],
-    ['点击引用率', counts.shown ? ((100 * counts.attached) / counts.shown).toFixed(1) + '%' : '暂无展示'],
     [
       '自动记忆',
       !personal.enabled ? '插件已停用' : !personal.loaded ? '未知' : personal.policy.enabled ? '已开启' : '已关闭',
     ],
-    ['开启 / 关闭', counts.enabled + ' / ' + counts.disabled],
-    ['撤销自动记忆', counts.undo],
     ['文件调用', counts.files],
     ['日历调用', counts.calendar],
     ['Codex 回合', counts.turns],
@@ -40,9 +34,7 @@ export function UsagePage({ personal }: { personal: Personal }) {
           </div>
         ))}
       </dl>
-      <p>
-        同一份草稿中，每条可见建议计一次展示。点击引用率按成功附带的点击次数除以展示次数计算。文件和日历使用已有本机审计，按实际派发的调用去重。其余次数从本版本开始累计。
-      </p>
+      <p>文件和日历使用已有本机审计，按实际派发的调用去重。其余次数从本版本开始累计。</p>
     </section>
   )
 }

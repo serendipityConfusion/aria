@@ -20,20 +20,32 @@ private func segment(_ text: String) -> String {
     return result.joined(separator: " ")
 }
 
+// Shared by manual search and the offline evaluation batch. Only the latter
+// can compare unsegmented queries; the native request format stays unchanged.
+struct MemoryVector {
+    private let values: [Double]
+    private let norm: Double
+
+    init?(_ model: NLEmbedding, _ text: String, segmentWords: Bool = true) {
+        guard let vector = model.vector(for: segmentWords ? segment(text) : text) else { return nil }
+        values = vector
+        norm = sqrt(vector.reduce(0) { $0 + $1 * $1 })
+        guard norm > 0 else { return nil }
+    }
+
+    func cosine(_ other: MemoryVector?) -> Double {
+        guard let other, other.values.count == values.count else { return 0 }
+        return zip(values, other.values).reduce(0) { $0 + $1.0 * $1.1 } / (norm * other.norm)
+    }
+}
+
 func memoryScores(_ data: Data) -> Data? {
     guard let input = try? JSONDecoder().decode(MemoryInput.self, from: data),
           !input.query.isEmpty, input.texts.count <= 2000,
           let model = NLEmbedding.sentenceEmbedding(for: .simplifiedChinese),
-          let query = model.vector(for: segment(input.query)) else { return nil }
-    let norm = sqrt(query.reduce(0) { $0 + $1 * $1 })
-    guard norm > 0 else { return nil }
+          let query = MemoryVector(model, input.query) else { return nil }
     let scores = input.texts.map { text -> Double in
-        autoreleasepool {
-            guard let v = model.vector(for: segment(text)), v.count == query.count else { return 0 }
-            let size = sqrt(v.reduce(0) { $0 + $1 * $1 })
-            if size == 0 { return 0 }
-            return zip(query, v).reduce(0) { $0 + $1.0 * $1.1 } / (norm * size)
-        }
+        autoreleasepool { query.cosine(MemoryVector(model, text)) }
     }
     return try? JSONEncoder().encode(scores)
 }

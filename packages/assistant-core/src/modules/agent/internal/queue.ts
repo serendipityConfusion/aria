@@ -1,4 +1,4 @@
-import type { Submission } from '@aria/contracts'
+import type { StepBudget, Submission } from '@aria/contracts'
 import type { Database } from '../../../platform/db.js'
 import type { Migration } from '../../../platform/migrate.js'
 import type { Scope } from '../../../platform/scope.js'
@@ -37,6 +37,10 @@ export const agentMigrations: Migration[] = [
   { id: 'agent/006_report_choices', statements: ['ALTER TABLE agent_queue ADD COLUMN search_call jsonb'] },
   { id: 'agent/007_effort', statements: ['ALTER TABLE agent_queue ADD COLUMN reasoning_effort text'] },
   { id: 'agent/008_device_call', statements: ['ALTER TABLE agent_queue ADD COLUMN device_call jsonb'] },
+  {
+    id: 'agent/009_step_budget',
+    statements: ['ALTER TABLE agent_queue ADD COLUMN step_limit int, ADD COLUMN step_pause jsonb'],
+  },
 ]
 
 export type State = {
@@ -59,6 +63,8 @@ export type State = {
   compact: boolean
   forced_skill: string | null
   steps: number
+  step_limit: number | null
+  step_pause: Required<StepBudget> | null
   epoch: number
   step_id: string | null
   lease: string | null
@@ -99,7 +105,7 @@ export class Queue {
   async save(scope: Scope, s: State) {
     await this.sql().query(
       `UPDATE agent_queue SET task_id=$2,pending_seq=$3,through_seq=$4,
-      compact=$5,forced_skill=$6,epoch=$7,step_id=$8,steps=$9,recipient=$10,retry_seq=$11,permission=$12,offline=$13,search_call=$14,reasoning_effort=$15,device_call=$16 WHERE conversation_id=$1`,
+      compact=$5,forced_skill=$6,epoch=$7,step_id=$8,steps=$9,recipient=$10,retry_seq=$11,permission=$12,offline=$13,search_call=$14,reasoning_effort=$15,device_call=$16,step_limit=$17,step_pause=$18 WHERE conversation_id=$1`,
       [
         scope.conversationId,
         s.task_id,
@@ -117,6 +123,8 @@ export class Queue {
         s.search_call ? JSON.stringify(s.search_call) : null,
         s.reasoning_effort,
         s.device_call ? JSON.stringify(s.device_call) : null,
+        s.step_limit,
+        s.step_pause ? JSON.stringify(s.step_pause) : null,
       ],
     )
   }

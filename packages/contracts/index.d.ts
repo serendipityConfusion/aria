@@ -1,3 +1,5 @@
+import type { HandoffStatus } from './handoff.js'
+export * from './handoff.js'
 export type Principal = { userId: string; assistantId: string }
 export type ChatMessage = {
   personalRefs?: PersonalRef[]
@@ -14,7 +16,13 @@ export type TimelineEvent = {
   time: string
   data: Readonly<Record<string, unknown>>
 }
-export type ConversationItem = { conversationId: string; title: string; updated?: number }
+export type ConversationItem = {
+  handoffs?: HandoffStatus[]
+  conversationId: string
+  title: string
+  updated?: number
+  archived?: boolean
+}
 export type AnswerPreview = { taskId: string; stepId: string; messageSeq: number; text: string }
 export type ConversationModel = {
   reasoningEffort?: ReasoningEffort
@@ -68,7 +76,13 @@ export type ConversationFiles = {
   root?: RootInfo
   path?: string
 }
+export type FileReceipt = { callId: string; name: string; bytes: number }
+export type StepOptions = { stepLimit?: number; continueId?: string }
+export type StepBudget = { used: number; limit: number; continueId?: string }
 export type ChatSnapshot = {
+  handoffs?: HandoffStatus[]
+  /** Successful file operations only. No directory, candidate list or file contents. */
+  fileReceipts?: readonly FileReceipt[]
   fileScope?: ConversationFiles
   conversationModel?: ConversationModel
   messages: readonly ChatMessage[]
@@ -78,6 +92,7 @@ export type ChatSnapshot = {
     taskId: string
     stepId?: string
     retryAvailable: boolean
+    stepBudget?: StepBudget
     write?: WriteCard
     permission?: PermissionCard
     fileChoices?: FileChoices
@@ -95,7 +110,6 @@ export type ChatSnapshot = {
     skill: { id: string; version: string } | null
   }
 }
-export type AuthMode = 'local' | 'passkey'
 export type RuntimeSettings = {
   configurationId: string
   plugins: string[]
@@ -126,15 +140,16 @@ export type SessionInfo = {
   reasoningEffort?: ReasoningEffort
   modelRouteId?: string
   settings?: RuntimeSettings
-  authMode: AuthMode | 'account'
+  authMode: 'local' | 'account'
   authenticated: boolean
-  registered: boolean
   csrf: string
   profile: string
   model: string
 }
 export type Submission = { taskId: string | null; messageSeq: number | null }
 export type ModelAttempt = {
+  /** Stable log row ID. Absent from snapshots produced by older servers. */
+  requestId?: string
   reasoningEffort?: ReasoningEffort
   startedAt: string
   errorCode: string | null
@@ -480,6 +495,12 @@ export type RegistryResult = { panel: RegistryPanel; template?: ModelTemplate }
 // Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
 export type CodexProject = { grant: string; path: string }
 export type CodexEntry = {
+  /** Optional host metadata. Older transcripts contain only entry IDs and display fields. */
+  turnId?: string
+  startedAtMs?: number
+  durationMs?: number
+  /** Only set when a native approval explicitly identifies the tool item. */
+  toolEntryId?: string
   personalRefs?: PersonalRef[]
   id: string
   kind: 'user' | 'answer' | 'command' | 'file' | 'plan' | 'diff' | 'notice' | 'tool' | 'commentary' | 'approval'
@@ -489,6 +510,9 @@ export type CodexEntry = {
   agent?: string
 }
 export type CodexApproval = {
+  turnId?: string
+  toolEntryId?: string
+  startedAtMs?: number
   extension?: 'install' | 'app' | 'check' | 'inspect' | 'oauth' | 'waiting'
   reason?: string
   key: string
@@ -499,6 +523,8 @@ export type CodexApproval = {
 }
 export type CodexMode = 'auto' | 'chat' | 'plan' | 'execute'
 export type CodexSummary = {
+  handoffs?: HandoffStatus[]
+  archived?: boolean
   scratch?: boolean
   mode?: CodexMode
   id: string
@@ -648,3 +674,4 @@ export type UsageCounts = Record<
   LocalMetric | 'enabled' | 'disabled' | 'turns' | 'files' | 'calendar' | 'memories',
   number
 >
+export type { ModelChoice, ProviderDescriptor, ModelPrefs, ModelRef, CodexModels } from './providers.js'

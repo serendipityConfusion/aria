@@ -7,13 +7,13 @@ test('只认可已验收的完整 CLI 版本，未知输出不回显', async () 
   expect(compatibility('codex-cli 0.179.0\n').status).toBe('verified')
   expect(compatibility('codex-cli 0.99.10')).toMatchObject({
     status: 'old',
-    warning: expect.stringContaining('版本过低'),
+    warning: expect.stringContaining('尚未验证'),
   })
-  for (const text of ['codex-cli 0.179.0-beta.2', 'codex 1.0.0', 'private output']) {
+  for (const text of ['codex-cli 0.179.0-beta.2', 'codex 0.179.1', 'codex 1.0.0', 'private output']) {
     const result = compatibility(text)
     expect(result.status).toBe('unknown')
     expect(result.warning).not.toContain('private')
-    expect(result.warning).toContain('重启')
+    expect(result.warning).not.toMatch(/请安装|已暂停|重启/)
   }
   expect((await probeCodex({ binary: '/missing', home: '/', codexHome: '/' })).status).toBe('unknown')
 })
@@ -53,4 +53,28 @@ test.each(verified)('Codex CLI %s 的回合、增量、审批与最终回复契�
     ['file', 'add report.md\n+ OK'],
     ['answer', '最终答复'],
   ])
+})
+
+test('执行条目保留原生回合和已上报的零耗时，迟到增量不能覆盖终态', () => {
+  const view: Transcript = { entries: [], truncated: false }
+  const params = { turnId: 't', item: { id: 'c', type: 'commandExecution', command: 'pwd' } }
+  projectEvent(view, 'item/started', params)
+  projectEvent(view, 'item/commandExecution/outputDelta', { turnId: 't', itemId: 'c', delta: 'progress' })
+  projectEvent(view, 'item/completed', {
+    ...params,
+    item: { ...params.item, exitCode: 0, durationMs: 0, aggregatedOutput: 'done' },
+  })
+  projectEvent(view, 'item/commandExecution/outputDelta', { turnId: 't', itemId: 'c', delta: 'late' })
+  expect(view.entries).toMatchObject([{ turnId: 't', text: 'done', durationMs: 0, status: '退出码 0' }])
+  projectEvent(view, 'item/completed', { ...params, item: { ...params.item, id: 'legacy', exitCode: 1 } })
+  expect(view.entries[1]?.durationMs).toBeUndefined()
+})
+
+test('仅有单项耗时的回执不补造开始时间，重复回执保留已知计时', () => {
+  const view: Transcript = { entries: [], truncated: false }
+  const item = { id: 'c', type: 'commandExecution', command: 'pwd', exitCode: 0 }
+  projectEvent(view, 'item/completed', { turnId: 't', item: { ...item, durationMs: 123 } })
+  expect(view.entries[0]?.startedAtMs).toBeUndefined()
+  projectEvent(view, 'item/completed', { turnId: 't', item })
+  expect(view.entries[0]?.durationMs).toBe(123)
 })

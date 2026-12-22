@@ -140,6 +140,23 @@ export class Reads implements ReadLedger {
       [taskId, scope.conversationId, scope.userId, scope.assistantId],
     )
   }
+  // Keep filenames out of the event and audit logs. A single scoped projection
+  // avoids loading every tool detail (or any file contents) to render the trace.
+  async fileReceipts(scope: Scope) {
+    const { rows } = await this.sql().query<{ callId: string; path: string; bytes: number }>(
+      `SELECT call_id AS "callId", spec->'params'->>'relativePath' AS path, result->'bytes' AS bytes
+       FROM task_reads WHERE conversation_id=$1 AND spec->'scope'->>'userId'=$2 AND spec->'scope'->>'assistantId'=$3
+       AND state='done' AND code='OK' AND NOT (spec ? 'localTool')
+       AND spec->>'toolId' IN ('reports.read','files.read','files.write')
+       AND jsonb_typeof(spec->'params'->'relativePath')='string' AND jsonb_typeof(result->'bytes')='number'
+       ORDER BY seq`,
+      [scope.conversationId, scope.userId, scope.assistantId],
+    )
+    return rows.flatMap(({ callId, path, bytes }) => {
+      const name = path.split('/').at(-1)
+      return name && Number.isSafeInteger(bytes) && bytes >= 0 ? [{ callId, name, bytes }] : []
+    })
+  }
   async detail(scope: Scope, callId: string): Promise<ReadDetail | null> {
     const sql = this.sql()
     const row = (

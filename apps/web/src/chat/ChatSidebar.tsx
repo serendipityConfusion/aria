@@ -1,7 +1,10 @@
-import type { ReactNode } from 'react'
-import { LogOut, MessageCircle, PanelLeft, Plus, Settings2, Trash2 } from 'lucide-react'
-import type { CodexSummary, ConversationItem, SessionInfo } from '@aria/contracts'
-import { AgentRow } from '../CodexAgent'
+import { useState, type ReactNode } from 'react'
+import { Archive, Ellipsis, MessageCircle, PanelLeft, Plus, Settings2 } from 'lucide-react'
+import type { CodexSummary, ConversationItem } from '@aria/contracts'
+import { AgentButton, working } from '../CodexAgent'
+import { QuickMenu } from '../QuickMenu'
+import { HistoryActions, type HistoryControls } from './HistoryActions'
+import { Appearance } from '../Appearance'
 import { Brand } from '../Brand'
 
 export function ChatSidebar({
@@ -16,15 +19,13 @@ export function ChatSidebar({
   agentId,
   sending,
   locked,
-  onDelete,
+  controls,
   localCore,
   pluginButton,
   deviceButton,
   macSettings,
   hasSettings,
   openDevices,
-  authMode,
-  leave,
 }: {
   side: boolean
   close: () => void
@@ -37,21 +38,21 @@ export function ChatSidebar({
   agentId: string
   sending: boolean
   locked: boolean
-  onDelete: (item: ConversationItem) => void
+  controls: HistoryControls
   localCore: boolean
   pluginButton: ReactNode
   deviceButton: ReactNode
   macSettings: ReactNode
   hasSettings: boolean
   openDevices: () => void
-  authMode: SessionInfo['authMode']
-  leave: () => void
 }) {
+  const [archived, setArchived] = useState(false)
   if (!side) return null
-  const historyRows = [
-    ...items.map((item) => ({ updated: item.updated ?? 0, item, agent: null })),
-    ...agents.items.map((agent) => ({ updated: agent.updated, item: null, agent })),
-  ].sort((a, b) => b.updated - a.updated)
+  const all = [...items, ...agents.items]
+  const count = all.filter((row) => row.archived).length
+  const historyRows = all
+    .filter((row) => !!row.archived === archived)
+    .sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))
   return (
     <>
       <button className="scrim" aria-label="关闭会话列表" onClick={close} />
@@ -62,39 +63,64 @@ export function ChatSidebar({
             <PanelLeft />
           </button>
         </header>
-        <button className="new" onClick={create}>
+        <button
+          className="new"
+          onClick={() => {
+            setArchived(false)
+            create()
+          }}
+        >
           <Plus />
           新对话
         </button>
-        <h2>最近对话</h2>
-        <nav aria-label="最近对话">
+        <div className="history-tabs" role="group" aria-label="对话列表">
+          <button aria-pressed={!archived} onClick={() => setArchived(false)}>
+            最近对话
+          </button>
+          <button aria-pressed={archived} onClick={() => setArchived(true)}>
+            <Archive />
+            已归档{count > 0 && <span>{count}</span>}
+          </button>
+        </div>
+        <nav aria-label={archived ? '已归档' : '最近对话'}>
           {agents.error && <small role="alert">{agents.error}</small>}
-          {historyRows.map(({ item: i, agent }) =>
-            agent ? (
-              <AgentRow key={agent.id} s={agent} current={agentId} select={selectAgent} />
-            ) : (
-              <div className={'conversation-row' + (currentId === i.conversationId ? ' selected' : '')} key={i.conversationId}>
-                <button
-                  title={i.title}
-                  aria-current={currentId === i.conversationId ? 'page' : undefined}
-                  onClick={() => select(i.conversationId)}
+          {historyRows.map((item) => {
+            const agent = 'id' in item
+            const selected = agent ? agentId === item.id : currentId === item.conversationId
+            const pending = agent ? working(item) : selected && locked
+            return (
+              <div
+                className={'conversation-row' + (agent ? ' codex-row' : '') + (selected ? ' selected' : '')}
+                key={agent ? 'agent:' + item.id : item.conversationId}
+              >
+                {agent ? (
+                  <AgentButton s={item} current={agentId} select={selectAgent} />
+                ) : (
+                  <button
+                    title={item.title}
+                    aria-current={selected ? 'page' : undefined}
+                    onClick={() => select(item.conversationId)}
+                  >
+                    <MessageCircle />
+                    <span>{item.title}</span>
+                  </button>
+                )}
+                <QuickMenu
+                  className="history-trigger"
+                  label={'对话操作 ' + item.title}
+                  below
+                  contextOnParent
+                  trigger={<Ellipsis />}
                 >
-                  <MessageCircle />
-                  <span>{i.title}</span>
-                </button>
-                <button
-                  className="delete-conversation"
-                  title="删除对话"
-                  disabled={sending || (locked && i.conversationId === currentId)}
-                  aria-label={'删除对话 ' + i.title}
-                  onClick={() => onDelete(i)}
-                >
-                  <Trash2 />
-                </button>
+                  {pending && <div className="menu-info">请先结束当前任务或核对写入结果。</div>}
+                  <HistoryActions item={item} controls={controls} disabled={sending || pending} />
+                </QuickMenu>
               </div>
-            ),
+            )
+          })}
+          {!historyRows.length && (
+            <small className="empty-chats">{archived ? '暂无已归档对话' : '对话会保存在这里'}</small>
           )}
-          {!historyRows.length && <small className="empty-chats">对话会保存在这里</small>}
         </nav>
         {!localCore && pluginButton}
         {!localCore && deviceButton}
@@ -116,11 +142,7 @@ export function ChatSidebar({
               <Settings2 />
             </button>
           )}
-          {authMode === 'passkey' && (
-            <button title="退出登录" aria-label="退出登录" onClick={leave}>
-              <LogOut />
-            </button>
-          )}
+          <Appearance />
         </footer>
       </aside>
     </>

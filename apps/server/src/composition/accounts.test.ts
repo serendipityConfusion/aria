@@ -54,6 +54,7 @@ test('预设账号、远端会话与模型隔离，退出和过期撤销，旧�
         payload,
         headers: {
           host: 'aria.example',
+          'x-forwarded-host': 'aria.example',
           'x-aria-client': 'workspace-v1',
           ...(token ? { authorization: 'Bearer ' + token } : {}),
           ...extra,
@@ -67,6 +68,8 @@ test('预设账号、远端会话与模型隔离，退出和过期撤销，旧�
       (await app.inject({ method: 'GET', url: '/api/session', headers: { host: 'aria.example' } })).statusCode,
     ).toBe(403)
     expect((await post('login', { username: 'alice', password: 'wrong' })).statusCode).toBe(401)
+    expect((await post('login', { username: 'alice' })).statusCode).toBe(401)
+    expect((await post('login', { password })).statusCode).toBe(401)
     expect(
       (await post('login', { username: 'alice', password }, undefined, { origin: 'https://aria.example' })).statusCode,
     ).toBe(403)
@@ -93,6 +96,23 @@ test('预设账号、远端会话与模型隔离，退出和过期撤销，旧�
     expect((await command(a, url)).body).toContain('伦敦当地时间为')
     expect((await command(b, 'conversations')).json().data).toEqual([])
     expect((await command(b, url)).statusCode).toBe(404)
+    const history = url + '/history'
+    expect((await command(b, history, { archived: true })).statusCode).toBe(404)
+    for (const bad of [
+      { title: '  ' },
+      { title: 'a'.repeat(81) },
+      { title: 'a\nb' },
+      { archived: 'yes' },
+      { title: 'x', archived: true },
+    ])
+      expect((await command(a, history, bad)).statusCode).toBe(400)
+    expect((await command(a, history, { archived: true })).statusCode).toBe(200)
+    expect((await command(a, history, { title: ' 伦敦时间 ' })).statusCode).toBe(200)
+    expect((await command(a, 'conversations')).json().data).toMatchObject([
+      { conversationId: id, title: '伦敦时间', archived: true },
+    ])
+    expect((await command(a, history, { archived: false })).statusCode).toBe(200)
+    expect((await command(a, 'conversations')).json().data).toMatchObject([{ title: '伦敦时间', archived: false }])
     expect(await runtime.queries.list(owner)).toEqual([])
     expect((await post('logout', {}, a)).statusCode).toBe(200)
     expect((await command(a, url)).statusCode).toBe(401)

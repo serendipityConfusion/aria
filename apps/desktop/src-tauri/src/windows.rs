@@ -151,7 +151,7 @@ fn open_settings(app: AppHandle, event: &str) -> Result<(), &'static str> {
     }
     drop(home);
     chat.eval(format!("window.dispatchEvent(new Event('{event}'))"))
-        .map_err(|_| "无法打开模型管理")?;
+        .map_err(|_| "无法打开提供方管理")?;
     show(&app, "chat");
     Ok(())
 }

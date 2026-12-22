@@ -2,10 +2,67 @@ import { expect, test } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import type { WorkspaceRequest } from '../packages/contracts/index.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+
+test('Mac 可清除损坏的服务器登录并直接使用本机，主动登录才填写账号', async ({ page }) => {
+  const modulePath = '../apps/desktop/dist/host.js'
+  const { openHost } = await import(modulePath)
+  const dir = await mkdtemp(join(tmpdir(), 'aria-local-'))
+  await writeFile(join(dir, 'workspace.enc'), 'damaged')
+  const host = await openHost(dir, 'plugins', '2'.repeat(64), randomBytes(32))
+  const changes: unknown[] = []
+  try {
+    await page.exposeFunction('invokeLocal', async (_: string, { payload }: { payload: WorkspaceRequest }) => {
+      if (!payload) return { error: 'INVALID_MESSAGE' }
+      if (payload.url === 'workspace' && payload.method === 'POST') changes.push(payload.body)
+      if (payload.url === 'agent/list') return { data: { available: false, items: [] } }
+      try {
+        return { data: (await host.request(payload)) ?? null }
+      } catch (e) {
+        return { error: (e as Error).message }
+      }
+    })
+    await page.addInitScript(() => {
+      Object.assign(window, {
+        __ARIA_LOCAL_CORE__: true,
+        __TAURI__: { core: { invoke: Reflect.get(window, 'invokeLocal') } },
+      })
+    })
+    await page.route('http://localhost/**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
+    })
+    await page.goto('http://localhost/')
+    const fields = page.locator('.account-settings input')
+    await expect(page.getByRole('alert')).toContainText('无法读取上次的服务器登录信息')
+    await expect(fields).toHaveCount(0)
+    expect(changes).toEqual([])
+    await page.getByRole('button', { name: '清除失效登录并使用本机' }).click()
+    const input = page.getByLabel('发送消息')
+    await expect(input).toBeVisible()
+    await expect(fields).toHaveCount(0)
+    expect(await host.request({ url: 'workspace', method: 'GET', assistant: 'main' })).toEqual({ remote: null })
+    await input.fill('仅本机草稿')
+    await page.getByRole('button', { name: '登录服务器', exact: true }).click()
+    await expect(fields).toHaveCount(3)
+    await expect(page.getByLabel('服务器网址')).toBeVisible()
+    await expect(page.getByLabel('用户名')).toBeVisible()
+    await expect(page.getByLabel('密码', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '登录并切换工作区' })).toBeDisabled()
+    await page.getByRole('button', { name: '返回对话' }).click()
+    await expect(input).toHaveValue('仅本机草稿')
+    expect(changes).toEqual([{ logout: true }])
+  } finally {
+    await page.close()
+    await host.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test('账号使用服务端启动模型，重启延续登录，更改密码保留历史并撤销旧登录', async () => {
   test.setTimeout(120000)

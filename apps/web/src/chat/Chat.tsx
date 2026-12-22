@@ -3,8 +3,10 @@ import {
   Bookmark,
   ChevronsUpDown,
   ChartNoAxesColumn,
+  Ellipsis,
   LoaderCircle,
   Menu,
+  SquarePen,
   Puzzle,
   Server,
   Settings as SettingsIcon,
@@ -12,19 +14,22 @@ import {
 import type { ReasoningEffort } from '@aria/contracts'
 import { countExtension } from '@aria/contracts/file-count'
 import { CodexAgent, useAgentHistory } from '../CodexAgent'
-import { localCore, remote, damagedWorkspace } from '../api'
+import { localCore, remote } from '../api'
 import { conversationEvents } from '../conversation-events'
-import { DeleteConversation } from '../DeleteConversation'
+import { HistoryDialog, HistoryActions, organize, type HistoryAction, type HistoryControls } from './HistoryActions'
 import { displayModel, findLocal, isLocal, localListener, localProblem } from '../local-model'
 import { QuickMenu } from '../QuickMenu'
 import { serverBinding, useNewChatModel } from '../new-chat-model'
 import { api, sendMessage, assistant, scoped, ApiError, message, session } from '../api'
 import { currentPage, pushPage, returnToChat, type SpacePage } from '../space'
-import { ActivityTrigger } from '../ActivityPanel'
-import { ConversationActivity } from '../ConversationActivity'
+import { useHandoff } from '../handoff/useHandoff'
+import { HandoffDialog } from '../handoff/HandoffDialog'
+import { useTrace } from '../trace/useTrace'
 import { desktop, DeviceWindow } from '../Desktop'
 import { MemoryOverlays, useMemoryPlugin } from '../plugins/memory'
 import type {
+  HandoffEnd,
+  HandoffStatus,
   AnswerPreview,
   ConversationModel,
   ConversationModelChange,
@@ -36,7 +41,11 @@ import type {
   SessionInfo,
   ModelAttempt,
 } from '@aria/contracts'
-import { agentFromUrl, fromUrl, preferredSource, type ChatSource } from './source'
+import { agentFromUrl, fromUrl, modelPreferences } from './source'
+import { codexProfile } from '../model-preferences'
+import type { PickerControl } from '../ModelPicker'
+import type { Option } from '../model-options'
+import { effortsFor } from '@aria/contracts/reasoning'
 import { ChatSidebar } from './ChatSidebar'
 import { ChatWelcome } from './ChatWelcome'
 import { ChatMessages } from './ChatMessages'
@@ -44,49 +53,50 @@ import { ChatComposer } from './ChatComposer'
 
 const Settings = lazy(() => import('../Settings').then(({ Settings }) => ({ default: Settings })))
 
-export function Chat({
-  info,
-  leave,
-  onSession,
-}: {
-  info: SessionInfo
-  leave: () => void
-  onSession: (s: SessionInfo) => void
-}) {
+export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: SessionInfo) => void }) {
   const [panel, setPanel] = useState<PluginPanel>()
   const updatePanel = useCallback((next: PluginPanel) => {
     setPanel((current) => (current && current.revision > next.revision ? current : next))
   }, [])
   const [preview, setPreview] = useState<(AnswerPreview & { id: string }) | null>(null)
   const follow = useRef(true)
-  const [page, setPage] = useState<SpacePage | null>(() => (damagedWorkspace ? 'workspace' : currentPage()))
-  const [deleting, setDeleting] = useState<ConversationItem | null>(null)
+  const [page, setPage] = useState<SpacePage | null>(currentPage)
+  const [editing, setEditing] = useState<HistoryAction | null>(null)
   const changes = useRef<BroadcastChannel | null>(null)
   const listVersion = useRef(0)
   const [items, setItems] = useState<ConversationItem[]>([])
   const [id, setId] = useState(fromUrl)
-  const [agentId, setAgentId] = useState(agentFromUrl)
-  const onMac = localCore && !remote && !damagedWorkspace
-  const agents = useAgentHistory(onMac)
-  const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id)
-  const resetPersonal = personal.reset
-  const [source, setSource] = useState(preferredSource)
-  const [agentKey, resetAgent] = useState(0)
-  const empty = !id && (!agentId || agentId === 'new')
-  const codex = !!agentId || (empty && agents.available === true && source !== 'direct')
-  function chooseSource(next: ChatSource) {
-    resetAgent((v) => v + 1)
-    setSource(next)
-    setError('')
-    if (agentId === 'new') {
-      history.replaceState(null, '', scoped(location.pathname))
-      setAgentId('')
+  const [stepLimit, setStepLimit] = useState(() => modelPreferences().stepLimit())
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (!e.key || e.key.startsWith('aria.step-limit.')) setStepLimit(modelPreferences().stepLimit())
     }
-    try {
-      localStorage.setItem('aria.chat.source.' + assistant, next)
-    } catch {}
-  }
-  const [showActivity, setShowActivity] = useState(false)
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  const sourceDrafts = useRef(new Map<string, string>())
+  const [agentId, setAgentId] = useState(agentFromUrl)
+  const onMac = localCore && !remote
+  const agents = useAgentHistory(onMac)
+  const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
+  // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
+  const current = loaded?.id === id ? loaded : undefined
+  const snapshot = current?.snapshot
+  const currentItem = items.find((i) => i.conversationId === id)
+  const [agentLinks, setAgentLinks] = useState<HandoffStatus[]>()
+  const engine = agentId ? 'codex' : 'direct'
+  const sourceLinks = agentId ? agents.items.find((a) => a.id === agentId)?.handoffs : currentItem?.handoffs
+  const transfer = useHandoff(engine, agentId || id, openLinked, sourceLinks, agentId ? agentLinks : snapshot?.handoffs)
+  const awaitingHandoff = !!transfer.incoming?.awaitingMessage
+  const personal = useMemoryPlugin(onMac, panel, info.settings, agentId || id, awaitingHandoff)
+  const resetPersonal = personal.reset
+  const [agentKey, resetAgent] = useState(0)
+  const empty = !id && !agentId
+  const [modelRefresh, refreshModel] = useState(0)
+  const preference = useNewChatModel(empty, info.modelRouteId, modelRefresh, agents.error ? false : agents.available)
+  const source = codexProfile(preference.choice)
+  const codex = !!agentId || (empty && !preference.loading && !!source && !preference.preview && onMac)
+  const [showTrace, setShowTrace] = useState(false)
   const selectAgent = useCallback(
     (key: string, created = false) => {
       history.pushState(null, '', scoped(key ? '?agent=' + encodeURIComponent(key) : location.pathname))
@@ -95,22 +105,17 @@ export function Chat({
       if (!created) {
         resetPersonal()
         resetAgent((v) => v + 1)
-        setText('')
+        setAgentLinks(undefined)
+        setText(sourceDrafts.current.get('codex:' + key) ?? '')
       }
       setError('')
       setAgentId(key)
-      setShowActivity(false)
-      setDeleting(null)
+      setShowTrace(false)
+      setEditing(null)
       if (innerWidth <= 760) setSide(false)
     },
     [resetPersonal],
   )
-  const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
-  // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
-  const current = loaded?.id === id ? loaded : undefined
-  const snapshot = current?.snapshot
-  const [modelRefresh, refreshModel] = useState(0)
-  const preference = useNewChatModel(!id && !codex, info.modelRouteId, modelRefresh)
   const conversationModel = snapshot?.conversationModel ?? preference.preview
   const modelRouteId = conversationModel?.modelRouteId ?? info.modelRouteId
   const [overrides, setOverrides] = useState(new Map<string, ReasoningEffort>())
@@ -121,9 +126,11 @@ export function Chat({
       conversationModel?.model ?? info.model,
       conversationModel?.profile ?? info.profile,
     ])
-  const effort = overrides.get(effortKey(id))
-  function setTemporary(value: ReasoningEffort | undefined, target = id) {
-    const key = effortKey(target)
+  const effort = id
+    ? overrides.get(effortKey(id))
+    : effortsFor(conversationModel?.profile ?? info.profile).find((e) => e === preference.choice?.effort)
+  function setTemporary(value: ReasoningEffort | undefined, target = id, modelKey = effortKey(target)) {
+    const key = modelKey
     setOverrides((current) => {
       const next = new Map(current)
       if (!id && target) next.delete(effortKey(''))
@@ -152,11 +159,34 @@ export function Chat({
     [onSession],
   )
   const requests = current?.requests ?? []
-  const title = items.find((i) => i.conversationId === id)?.title ?? (id ? '当前对话' : '新对话')
+  const title = currentItem?.title ?? (id ? '当前对话' : '新对话')
   const [text, setText] = useState('')
+  const draftKey = engine + ':' + (agentId || id)
+  useEffect(() => {
+    if (!text) sourceDrafts.current.delete(draftKey)
+    else if (transfer.links.length) sourceDrafts.current.set(draftKey, text)
+  }, [draftKey, transfer.links, text])
+  function openLinked(end: HandoffEnd) {
+    setShowTrace(false)
+    if (text) sourceDrafts.current.set(draftKey, text)
+    if (end.engine === 'codex') selectAgent(end.conversationId)
+    else select(end.conversationId)
+  }
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
+  const trace = useTrace({
+    engine: 'direct',
+    id,
+    snapshot,
+    transfer,
+    requests,
+    offline,
+    error,
+    hasTabs: !codex && (!localCore || !empty),
+    active: showTrace && !page,
+    setActive: setShowTrace,
+  })
   const [side, setSide] = useState(() => innerWidth > 760)
   useEffect(() => {
     const narrow = matchMedia('(max-width: 760px)')
@@ -198,7 +228,11 @@ export function Chat({
       void refreshPlugins()
     }
     window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
+    window.addEventListener('handoff-changed', refreshList)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('handoff-changed', refreshList)
+    }
   }, [refreshList, refreshPlugins])
   const select = useCallback(
     (next: string, push = true, keepSelection = false) => {
@@ -208,15 +242,20 @@ export function Chat({
         setPage(null)
       }
       if (next !== fromUrl() && !push) return
+      if (!next) {
+        if (push) setShowTrace(false)
+        preference.reset()
+      }
       setAgentId(agentFromUrl())
       resetAgent((v) => v + 1)
       setId((prev) => (prev === next ? prev : next))
       setError('')
-      setText('')
+      setAgentLinks(undefined)
+      setText(sourceDrafts.current.get(agentFromUrl() ? 'codex:' + agentFromUrl() : 'direct:' + next) ?? '')
       if (innerWidth <= 760) setSide(false)
       field.current?.focus()
     },
-    [resetPersonal],
+    [resetPersonal, preference.reset],
   )
   useEffect(() => {
     const listener = () => {
@@ -261,8 +300,8 @@ export function Chat({
   }, [back])
   useEffect(() => {
     if (page) {
-      setShowActivity(false)
-      setDeleting(null)
+      setShowTrace(false)
+      setEditing(null)
     } else if (returnFocus.current) {
       const target = returnFocus.current
       returnFocus.current = null
@@ -270,39 +309,82 @@ export function Chat({
       else (sidebarButton.current ?? field.current)?.focus({ preventScroll: true })
     }
   }, [page])
+  const refreshHistory = useCallback(
+    (agent: boolean) => {
+      if (agent) window.dispatchEvent(new Event('codex-changed'))
+      else void refreshList()
+    },
+    [refreshList],
+  )
   const forget = useCallback(
-    (removedId: string) => {
-      localTurns.current.get(removedId)?.stop()
-      localTurns.current.delete(removedId)
-      background.current.get(removedId)?.()
-      listVersion.current++
-      setItems((prev) => prev.filter((item) => item.conversationId !== removedId))
-      setDeleting((prev) => (prev?.conversationId === removedId ? null : prev))
-      if (retry.current?.conversation === removedId) retry.current = null
-      if (fromUrl() === removedId) {
+    (removedId: string, agent = false) => {
+      setEditing((prev) => {
+        if (!prev) return null
+        const item = prev.item
+        const matches = 'id' in item ? agent && item.id === removedId : !agent && item.conversationId === removedId
+        return matches ? null : prev
+      })
+      if (!agent) {
+        localTurns.current.get(removedId)?.stop()
+        localTurns.current.delete(removedId)
+        background.current.get(removedId)?.()
+        listVersion.current++
+        setItems((prev) => prev.filter((item) => item.conversationId !== removedId))
+        if (retry.current?.conversation === removedId) retry.current = null
+      }
+      if ((agent ? agentFromUrl() : fromUrl()) === removedId) {
         const url = new URL(location.href)
-        url.searchParams.delete('chat')
+        url.searchParams.delete(agent ? 'agent' : 'chat')
         history.replaceState(history.state, '', url)
-        setShowActivity(false)
+        setShowTrace(false)
         setLoaded(undefined)
         select('', false)
       }
-      void refreshList()
+      sourceDrafts.current.delete((agent ? 'codex:' : 'direct:') + removedId)
+      refreshHistory(agent)
+      refreshHistory(!agent)
+      if (agent) refreshModel((v) => v + 1)
     },
-    [select, refreshList],
+    [select, refreshHistory],
   )
+  const edited = useCallback(
+    ({ item, kind }: HistoryAction) => {
+      setEditing(null)
+      const agent = 'id' in item
+      const removed = kind === 'delete' ? (agent ? item.id : item.conversationId) : undefined
+      if (removed) forget(removed, agent)
+      else refreshHistory(agent)
+      changes.current?.postMessage({ agent, removed })
+    },
+    [forget, refreshHistory],
+  )
+  const controls: HistoryControls = {
+    edit: setEditing,
+    async archive(item) {
+      const agent = 'id' in item
+      try {
+        await organize(item, { archived: !item.archived })
+        changes.current?.postMessage({ agent })
+      } catch (e) {
+        setError(message(e))
+      }
+      refreshHistory(agent)
+    },
+  }
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return
-    const channel = new BroadcastChannel('aria-deleted')
+    const channel = new BroadcastChannel('aria-history:' + assistant + ':' + (remote?.id ?? 'local'))
     changes.current = channel
     channel.onmessage = (e) => {
-      if (typeof e.data === 'string' && e.data) forget(e.data)
+      if (typeof e.data?.agent !== 'boolean') return
+      if (typeof e.data.removed === 'string' && e.data.removed) forget(e.data.removed, e.data.agent)
+      else refreshHistory(e.data.agent)
     }
     return () => {
       changes.current = null
       channel.close()
     }
-  }, [forget])
+  }, [forget, refreshHistory])
   useEffect(() => {
     setLoaded(undefined)
     setPreview(null)
@@ -485,6 +567,7 @@ export function Chat({
   }
   const filePlugins = { panel, refresh: refreshPlugins, enable: enableFileSetting }
   const selectDirectory = async (change: FileScopeChange) => {
+    if (transfer.frozen) return
     setSending(true)
     setError('')
     try {
@@ -513,22 +596,32 @@ export function Chat({
       setSending(false)
     }
   }
-  const selectModel = async (change: ConversationModelChange) => {
+  const selectModel = async (
+    change: ConversationModelChange | undefined,
+    nextEffort: ReasoningEffort | undefined,
+    target: Option,
+  ) => {
+    const { providerId, model, binding, direct } = target
+    if (!direct || transfer.frozen || awaitingHandoff) return
+    if (!id) {
+      const choice = { providerId, model, ...(binding && { binding }), ...(nextEffort && { effort: nextEffort }) }
+      preference.choose(providerId === 'assistant' && !nextEffort ? null : choice)
+      setError('')
+      return
+    }
     setSending(true)
     setError('')
     try {
-      if (id) {
+      if (change) {
         await api('conversations/' + encodeURIComponent(id) + '/model', change)
         setTemporary(undefined)
         refreshModel((version) => version + 1)
-      } else {
-        const { conversationId } = await api<{ conversationId: string }>('conversations', { model: change })
-        if (!fromUrl() && !currentPage()) {
-          history.pushState(null, '', scoped('?chat=' + encodeURIComponent(conversationId)))
-          setId(conversationId)
-        }
-        void refreshList()
       }
+      setTemporary(
+        nextEffort,
+        id,
+        JSON.stringify([id, direct.id, model || direct.profile.model, direct.profile.format]),
+      )
     } catch (e) {
       if (e instanceof ApiError && ['STALE_REVISION', 'PROFILE_CHANGED'].includes(e.code)) {
         setError('模型配置已改变，请核对当前模型后重新选择。')
@@ -547,9 +640,20 @@ export function Chat({
     !(profile === 'unconfigured' && !remote && countExtension(input) !== null)
   const regular = (value: string) => !value.trim().startsWith('/') && !choices && countExtension(value.trim()) === null
   const send = async (value: string) => {
-    if (locked || preference.loading || (id && !snapshot)) return
+    if (
+      locked ||
+      (transfer.frozen && !(transfer.status?.status === 'pending' && value === '/stop')) ||
+      preference.loading ||
+      (id && !snapshot)
+    )
+      return
     const content = value.trim()
     if (!content || sending) return
+    const continueId = content === '/continue' ? snapshot?.task?.stepBudget?.continueId : undefined
+    if (content === '/continue' && !continueId) {
+      setError('当前没有因达到步数上限而暂停的任务。')
+      return
+    }
     if (needsModel(content)) {
       setError(
         profile === 'unavailable' && isLocal(conversationModel?.id)
@@ -605,7 +709,12 @@ export function Chat({
         localTurns.current.set(conversation, turn)
       }
       const references = regular(content) ? personal.references : {}
-      const retryKey = JSON.stringify([content, references])
+      const command = /^\/(?:new|stop|compact|retry|continue|choose|skill)(?:\s|$)/.test(content)
+      const steps = {
+        ...(continueId ? { continueId } : {}),
+        ...(stepLimit !== undefined && (!command || continueId) ? { stepLimit } : {}),
+      }
+      const retryKey = JSON.stringify([content, references, steps])
       const old = retry.current
       const clientMessageId =
         old?.conversation === conversation && old.text === retryKey ? old.clientMessageId : crypto.randomUUID()
@@ -617,22 +726,27 @@ export function Chat({
           clientMessageId,
           text: content,
           ...references,
-          ...(reasoningEffort && !/^\/(?:new|stop|compact|retry|choose|skill)(?:\s|$)/.test(content)
-            ? { reasoningEffort }
-            : {}),
+          ...steps,
+          ...(reasoningEffort && !command ? { reasoningEffort } : {}),
         },
         sendRoute,
         snapshot?.fileScope?.version,
       )
       if (turn || content === '/stop' || content === '/new') previous?.stop()
       if (content === '/stop' || content === '/new') localTurns.current.delete(conversation)
+      if (regular(content) && !id && preference.choice && preference.choice.providerId !== 'legacy')
+        modelPreferences().recent(preference.choice)
       retry.current = null
       if (regular(content)) personal.reset()
       if (content === text.trim()) setText('')
       void refreshList()
     } catch (e) {
       personal.changed(e)
-      setError(message(e))
+      setError(
+        e instanceof ApiError && e.code === 'STALE_REVISION' && awaitingHandoff
+          ? '交接后模型配置已变化，消息未发送。请保留草稿，删除这个空对话，再从原对话重新预览交接。'
+          : message(e),
+      )
       if (turn) {
         turn.stop()
         if (previous) localTurns.current.set(conversation, previous)
@@ -719,34 +833,6 @@ export function Chat({
       }
     >
       <label>当前助手{assistantPicker}</label>
-      {empty && agents.available && (
-        <div className="chat-source-choice">
-          <p>
-            {source === 'direct'
-              ? '已检测到本机 Codex，当前新对话使用原有模型。'
-              : source === 'aria'
-                ? '已检测到本机 Codex，当前新对话使用独立 Codex。'
-                : '已检测到本机 Codex，新对话默认使用本机 Codex（推荐）。'}
-          </p>
-          <details>
-            <summary>高级</summary>
-            <label>
-              新对话配置
-              <select
-                className="assistant-picker chat-source"
-                aria-label="新对话使用的配置"
-                disabled={sending}
-                value={codex && source === 'direct' ? 'local' : source}
-                onChange={(e) => chooseSource(e.target.value as ChatSource)}
-              >
-                <option value="local">本机 Codex（推荐）</option>
-                <option value="aria">独立 Codex</option>
-                <option value="direct">原有模型</option>
-              </select>
-            </label>
-          </details>
-        </div>
-      )}
       <hr />
       {personal.enabled && (
         <button
@@ -774,6 +860,36 @@ export function Chat({
       </button>
     </QuickMenu>
   )
+  const picker: PickerControl = {
+    available: !!agents.available,
+    compatibility: agents.warning,
+    transfer,
+    blank: empty,
+    saved: preference.saved,
+    save: preference.save,
+    choose: (choice) => {
+      if (!empty) return
+      preference.choose(choice)
+      setError('')
+      resetAgent((v) => v + 1)
+    },
+    requested: requestedModel,
+    clearRequest: () => requestModel(null),
+    manage: () => openPage('models'),
+    routeId: modelRouteId,
+  }
+  const navigation = !side && (
+    <>
+      <button ref={sidebarButton} aria-label="展开侧栏" onClick={() => setSide(true)}>
+        <Menu />
+      </button>
+      {!empty && (
+        <button aria-label="新对话" title="新对话" disabled={sending} onClick={() => select('')}>
+          <SquarePen />
+        </button>
+      )}
+    </>
+  )
   const hasMessages = !!snapshot?.events.length
   return (
     <>
@@ -789,16 +905,9 @@ export function Chat({
             onPanel={updatePanel}
             codex={codex}
             currentModel={codex ? undefined : conversationModel}
-            defaultBinding={preference.binding}
+            defaultBinding={preference.saved}
             chooseModel={(model) => {
-              if (codex && !empty) {
-                // An existing Codex thread always keeps its provider and history.
-                select('')
-                chooseSource('direct')
-              } else {
-                if (codex) chooseSource('direct')
-                back()
-              }
+              back()
               requestModel({ id: model })
             }}
             localChanged={() => refreshModel((version) => version + 1)}
@@ -808,16 +917,7 @@ export function Chat({
         </Suspense>
       )}
       <main hidden={!!page && !!settings} className={'workspace ' + (side ? 'open' : '')}>
-        {!page && deleting && (
-          <DeleteConversation
-            item={deleting}
-            cancel={() => setDeleting(null)}
-            removed={(key) => {
-              forget(key)
-              changes.current?.postMessage(key)
-            }}
-          />
-        )}
+        {!page && editing && <HistoryDialog action={editing} cancel={() => setEditing(null)} done={edited} />}
         <ChatSidebar
           side={side}
           close={() => setSide(false)}
@@ -830,193 +930,187 @@ export function Chat({
           agentId={agentId}
           sending={sending}
           locked={locked}
-          onDelete={setDeleting}
+          controls={controls}
           localCore={localCore}
           pluginButton={pluginButton}
           deviceButton={deviceButton}
           macSettings={macSettings}
           hasSettings={!!settings}
           openDevices={() => openPage('devices')}
-          authMode={info.authMode}
-          leave={leave}
         />
-        {empty && source !== 'direct' && onMac && agents.available === undefined ? (
-          <section className="room">
-            {agents.error ? (
-              <div className="agent-scope" role="alert">
-                <p>无法确认本机 Codex 配置。{agents.error}</p>
-                <div className="agent-actions">
-                  <button onClick={() => chooseSource('direct')}>使用原有模型</button>
-                  <button className="primary" onClick={() => window.dispatchEvent(new Event('codex-changed'))}>
-                    重试
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <LoaderCircle className="spin loading" aria-label="正在检查本机配置" />
-            )}
-          </section>
-        ) : codex ? (
+        {codex ? (
           <CodexAgent
+            controls={controls}
             personal={personal}
             openPersonal={() => openPage('personal')}
             key={agentKey}
             plugins={filePlugins}
             id={agentId || 'new'}
-            side={side}
-            showSide={() => setSide(true)}
+            navigation={navigation}
             select={selectAgent}
             manageDevices={() => openPage('devices')}
-            profile={source === 'aria' ? 'aria' : 'local'}
+            profile={source ?? 'local'}
+            picker={picker}
+            initialSettings={empty ? preference.settings : undefined}
+            checkDefault={preference.check}
             text={text}
             setText={setText}
             busy={sending}
             setBusy={setSending}
+            setAgentLinks={setAgentLinks}
             warning={agents.warning}
             outerError={error}
             clearError={() => setError('')}
           />
         ) : (
-          <section className={localCore && empty && !noModel ? 'room chat-start' : 'room'}>
+          <section className={empty ? 'room chat-start' : 'room'}>
             <header>
-              {!side && (
-                <button ref={sidebarButton} aria-label="展开侧栏" onClick={() => setSide(true)}>
-                  <Menu />
-                </button>
-              )}
+              {navigation}
               {(!localCore || !empty) && (
                 <>
-                  <span className="title">{title}</span>
+                  <span className="title" title={title}>
+                    {title}
+                  </span>
                   {!localCore && assistantPicker}
-                  <ActivityTrigger open={showActivity} toggle={() => setShowActivity((open) => !open)} />
+                  {trace.tabs}
+                  {currentItem && (
+                    <QuickMenu className="chat-details" label="对话详情" below trigger={<Ellipsis />}>
+                      <HistoryActions
+                        item={{ ...currentItem, handoffs: transfer.links }}
+                        controls={controls}
+                        disabled={sending || locked}
+                      />
+                    </QuickMenu>
+                  )}
                 </>
               )}
             </header>
-            <div
-              className={'dialog ' + (!hasMessages ? 'blank' : '')}
-              onScroll={({ currentTarget: el }) => {
-                follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
-              }}
-            >
-              {empty && onMac && agents.warning && (
-                <p className="codex-compatibility" role="alert">
-                  {agents.warning}
-                </p>
-              )}
-              {!hasMessages && !id && (
-                <ChatWelcome
+            {transfer.draft && (
+              <HandoffDialog
+                transfer={transfer}
+                source={conversationModel?.name ? conversationModel.name + ' · ' + title : title}
+              />
+            )}
+            {trace.panel}
+            <div {...trace.chatProps}>
+              {trace.notice}
+              <div
+                className={'dialog ' + (!hasMessages ? 'blank' : '')}
+                onScroll={({ currentTarget: el }) => {
+                  follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+                }}
+              >
+                {empty && onMac && source && agents.warning && (
+                  <p className="codex-compatibility" role="alert">
+                    {agents.warning}
+                  </p>
+                )}
+                {!hasMessages && !id && (
+                  <ChatWelcome
+                    personal={personal}
+                    loading={preference.loading}
+                    noModel={noModel}
+                    profile={profile}
+                    remote={!!remote}
+                    localCore={!!localCore}
+                    demo={demo}
+                    sending={sending}
+                    send={send}
+                    fill={(value) => {
+                      setText(value)
+                      field.current?.focus()
+                    }}
+                    clock={clock}
+                    writing={writing}
+                    files={!!available('files')}
+                    calendar={!!available('calendar')}
+                    openDirectory={() => directoryPicker.current?.open()}
+                    directorySelected={snapshot?.fileScope?.state === 'selected'}
+                    openPage={openPage}
+                  />
+                )}
+                <ChatMessages
+                  summary={trace.summary}
+                  id={id}
+                  snapshot={snapshot}
+                  error={error}
                   personal={personal}
-                  loading={preference.loading}
-                  noModel={noModel}
-                  profile={profile}
-                  remote={!!remote}
-                  localCore={!!localCore}
-                  demo={demo}
-                  sending={sending}
+                  title={title}
+                  draft={draft}
+                  write={write}
+                  card={card}
+                  choices={choices}
+                  running={running}
+                  deviceWaiting={deviceWaiting}
+                  waiting={waiting}
+                  canRetry={!!canRetry}
+                  sending={sending || transfer.frozen}
+                  hasSettings={!!settings}
                   send={send}
-                  fill={(value) => {
-                    setText(value)
-                    field.current?.focus()
-                  }}
-                  clock={clock}
-                  writing={writing}
-                  files={!!available('files')}
-                  calendar={!!available('calendar')}
                   openDirectory={() => directoryPicker.current?.open()}
-                  directorySelected={snapshot?.fileScope?.state === 'selected'}
-                  openPage={openPage}
+                  openDevices={() => openPage('devices')}
+                  bottom={bottom}
                 />
-              )}
-              <ChatMessages
-                id={id}
-                snapshot={snapshot}
+              </div>
+              <ChatComposer
+                stepLimit={stepLimit}
+                saveStepLimit={(value) => {
+                  setStepLimit(value)
+                  try {
+                    modelPreferences().saveStepLimit(value)
+                  } catch {
+                    setError('无法保存步数上限，当前窗口仍会使用新设置。')
+                  }
+                }}
                 error={error}
-                personal={personal}
-                title={title}
-                draft={draft}
-                write={write}
-                card={card}
-                choices={choices}
-                running={running}
-                deviceWaiting={deviceWaiting}
-                waiting={waiting}
+                clearError={() => setError('')}
                 canRetry={!!canRetry}
                 sending={sending}
-                hasSettings={!!settings}
                 send={send}
-                openDirectory={() => directoryPicker.current?.open()}
+                deviceWaiting={deviceWaiting}
+                choices={!!choices}
+                remote={remote}
+                directoryVersion={directoryVersion}
+                panel={panel}
+                running={running}
+                write={write}
+                card={card}
+                enableFileSetting={enableFileSetting}
+                regular={regular}
+                text={text}
+                setText={setText}
+                personal={personal}
+                field={field}
+                loading={preference.loading}
+                locked={locked}
+                desktop={!!desktop}
+                waiting={waiting}
+                writing={writing}
+                clock={clock}
+                available={available}
+                weather={weather}
+                page={page}
+                id={id}
+                noModel={noModel}
+                conversationModel={conversationModel}
+                demo={demo}
+                fallback={info.model}
+                picker={picker}
+                snapshot={snapshot}
+                offline={offline}
+                selectModel={selectModel}
                 openDevices={() => openPage('devices')}
-                bottom={bottom}
+                profile={profile}
+                effort={effort}
+                directoryPicker={directoryPicker}
+                filePlugins={filePlugins}
+                selectDirectory={selectDirectory}
+                destinations={destinations}
+                localCore={!!localCore}
+                needsModel={needsModel}
               />
             </div>
-            <ChatComposer
-              error={error}
-              clearError={() => setError('')}
-              canRetry={!!canRetry}
-              sending={sending}
-              send={send}
-              deviceWaiting={deviceWaiting}
-              choices={!!choices}
-              remote={remote}
-              directoryVersion={directoryVersion}
-              panel={panel}
-              running={running}
-              write={write}
-              card={card}
-              enableFileSetting={enableFileSetting}
-              regular={regular}
-              text={text}
-              setText={setText}
-              personal={personal}
-              field={field}
-              loading={preference.loading}
-              locked={locked}
-              desktop={!!desktop}
-              waiting={waiting}
-              writing={writing}
-              clock={clock}
-              available={available}
-              weather={weather}
-              page={page}
-              id={id}
-              noModel={noModel}
-              conversationModel={conversationModel}
-              demo={demo}
-              fallback={info.model}
-              modelRouteId={modelRouteId}
-              snapshot={snapshot}
-              offline={offline}
-              selectModel={selectModel}
-              requestedModel={requestedModel}
-              clearRequest={() => requestModel(null)}
-              openModels={() => openPage('models')}
-              openDevices={() => openPage('devices')}
-              profile={profile}
-              effort={effort}
-              savedEffort={conversationModel ? conversationModel.reasoningEffort : info.reasoningEffort}
-              setTemporary={(v) => setTemporary(v)}
-              directoryPicker={directoryPicker}
-              filePlugins={filePlugins}
-              selectDirectory={selectDirectory}
-              destinations={destinations}
-              defaultBinding={preference.binding}
-              saveDefault={preference.save}
-              localCore={!!localCore}
-              needsModel={needsModel}
-            />
           </section>
-        )}
-        {!codex && !page && showActivity && (
-          <ConversationActivity
-            key={id}
-            id={id}
-            title={title}
-            snapshot={snapshot}
-            requests={requests}
-            offline={offline}
-            error={error}
-            close={() => setShowActivity(false)}
-          />
         )}
       </main>
     </>

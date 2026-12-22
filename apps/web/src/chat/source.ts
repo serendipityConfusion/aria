@@ -1,18 +1,19 @@
 import { assistant, damagedWorkspace, localCore, remote } from '../api'
+import { modelStore } from '../model-preferences'
 
-export type ChatSource = 'local' | 'aria' | 'direct'
-const sourceKey = 'aria.chat.source.' + assistant
-export function preferredSource(): ChatSource {
-  try {
-    const source = localStorage.getItem(sourceKey)
-    if (source === 'aria' || source === 'direct') return source
-  } catch {}
-  return 'local'
+export function modelPreferences() {
+  // Web and local Mac workspaces have one owner. A remote account has its own workspace.
+  return modelStore({
+    host: localCore ? 'mac' : 'web',
+    user: remote?.username ?? 'owner',
+    workspace: remote ? JSON.stringify([remote.origin, remote.id]) : '',
+    assistant,
+  })
 }
 export function agentFromUrl() {
   if (!localCore || remote || damagedWorkspace) return ''
   const id = new URLSearchParams(location.search).get('agent') ?? ''
-  return id === 'new' || /^[a-f0-9-]{36}$/.test(id) ? id : ''
+  return /^[a-f0-9-]{36}$/.test(id) ? id : ''
 }
 export function fromUrl() {
   if (agentFromUrl()) return ''

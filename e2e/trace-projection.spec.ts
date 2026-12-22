@@ -1,0 +1,556 @@
+import { expect, test } from '@playwright/test'
+import type {
+  AuditItem,
+  ChatSnapshot,
+  HandoffStatus,
+  ModelAttempt,
+  TimelineEvent,
+  CodexSnapshot,
+} from '../packages/contracts/index.js'
+import { projectDirect, projectCodex, projectHandoff } from '../apps/web/src/trace/project.js'
+
+const time = (ms: number) => new Date(ms).toISOString()
+const event = (seq: number, type: string, data: TimelineEvent['data'], ms = seq, stepId = 'first'): TimelineEvent => ({
+  seq,
+  type,
+  taskId: 'task',
+  stepId,
+  time: time(ms),
+  data,
+})
+const direct = (...events: TimelineEvent[]): ChatSnapshot => ({
+  events,
+  lastEventSeq: events.length,
+  task: null,
+  messages: [1, 3].map((seq) => ({ role: 'user', content: '查看周报', seq, time: time(seq) })),
+})
+const call = { callId: 'read', toolId: 'files.read' }
+const start = event(1, 'turn.started', { through: 1 }, 1, '')
+const request: ModelAttempt = {
+  startedAt: time(2),
+  errorCode: null,
+  stepId: 'first',
+  profileId: 'demo',
+  model: 'demo',
+  purpose: 'decision',
+  status: 'succeeded',
+  attempt: 1,
+  messageSeqs: [1],
+  toolVersions: [],
+  resultRefs: [],
+  destination: 'local',
+  action: 'call',
+  durationMs: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+}
+const audit: AuditItem = {
+  ...call,
+  taskId: 'task',
+  time: time(12),
+  version: '1',
+  attempt: 1,
+  policyRevision: 1,
+  event: 'tool.dispatched',
+  code: 'OK',
+}
+
+test('合并乱序回执、重试和审计，保留原调用与实际请求关联', () => {
+  const result = event(7, 'tool.result', { ...call, status: 'succeeded', attempt: 2, code: 'OK' }, 1309)
+  const snapshot = direct(
+    start,
+    event(2, 'step.started', { phase: 'decision' }),
+    result,
+    event(3, 'tool.call', call),
+    event(4, 'tool.attempt', { ...call, attempt: 1 }, 10),
+    event(5, 'tool.retry', { ...call, attempt: 1, code: 'TIMEOUT', delayMs: 1000 }, 251),
+    event(6, 'tool.attempt', { ...call, attempt: 2 }, 1251),
+    result,
+    event(8, 'turn.started', { through: 3 }, 1510, ''),
+    event(9, 'step.started', { phase: 'decision' }, 1511, 'second'),
+  )
+  const consumer = {
+    ...request,
+    action: 'finish',
+    stepId: 'second',
+    startedAt: time(1511),
+    resultRefs: [{ callId: 'read', attempt: 2 }],
+  }
+  const records = projectDirect(snapshot, [request, consumer], [audit])
+  const tools = records.filter((e) => e.isTool)
+  expect(tools).toHaveLength(1)
+  expect(tools[0]).toMatchObject({ turn: '1', duration: 1299, issue: true, retries: 1, state: 'succeeded' })
+  const models = records.filter((e) => e.kind === 'model')
+  expect(models[0]).toMatchObject({ duration: 0, turn: '1' })
+  expect(tools[0]?.refs).toContain(models[0]?.id)
+  expect(models[1]).toMatchObject({ turn: '3' })
+  expect(models[1]?.refs).toContain(tools[0]?.id)
+})
+
+test('两轮周报按 1 + 5 步统计，写入等待确认不算执行耗时', () => {
+  const events: TimelineEvent[] = []
+  const requests: ModelAttempt[] = []
+  let ms = 0
+  let stepId = ''
+  function push(type: string, data: TimelineEvent['data'], after = 0) {
+    ms += after
+    events.push(event(events.length + 1, type, data, ms, stepId))
+  }
+  for (const [through, tools] of [
+    [1, ['files.list']],
+    [3, ['files.search', 'files.read', 'files.read', 'files.read', 'files.write']],
+  ] as const) {
+    push('turn.started', { through }, 100)
+    let resultRefs: ModelAttempt['resultRefs'] = []
+    for (const toolId of [...tools, null]) {
+      stepId = 's' + requests.length
+      const action = toolId ? 'call' : 'finish'
+      push('step.started', { phase: 'decision' })
+      requests.push({
+        ...request,
+        action,
+        stepId,
+        resultRefs,
+        messageSeqs: [through],
+        startedAt: time(ms),
+        durationMs: 20,
+      })
+      ms += 20
+      if (toolId) {
+        const tool = { toolId, callId: 'c' + requests.length }
+        push('tool.call', tool)
+        if (toolId === 'files.write') {
+          push('permission.requested', { ...tool, policyRevision: 2 })
+          push('permission.decided', { callId: tool.callId, choice: 'once' }, 500)
+        }
+        const retry = tool.callId === 'c5'
+        push('tool.attempt', { ...tool, attempt: 1 })
+        if (retry) {
+          push('tool.retry', { ...tool, attempt: 1, delayMs: 1000, code: 'TIMEOUT' }, 241)
+          push('tool.attempt', { ...tool, attempt: 2 }, 1000)
+        }
+        const attempt = retry ? 2 : 1
+        push('tool.result', { ...tool, attempt, status: 'succeeded', code: 'OK' }, 58)
+        resultRefs = [{ callId: tool.callId, attempt }]
+      }
+      push('step.completed', { action })
+      stepId = ''
+    }
+  }
+  const trace = projectDirect(direct(...events), requests)
+  const tools = trace.filter((e) => e.isTool)
+  expect(tools.map((e) => e.turn)).toEqual(['1', '3', '3', '3', '3', '3'])
+  expect(trace.filter((e) => e.kind === 'model')).toHaveLength(8)
+  expect(trace.filter((e) => e.kind === 'step')).toHaveLength(8)
+  const approvals = trace.filter((e) => e.kind === 'permission')
+  expect(approvals).toHaveLength(1)
+  expect(approvals[0]).toMatchObject({ duration: 500, status: '仅本次' })
+  expect(tools.at(-1)?.duration).toBe(58)
+  expect(tools.at(-1)?.refs).toContain(approvals[0]?.id)
+  expect(tools.filter((e) => e.issue)).toMatchObject([{ duration: 1299, retries: 1, state: 'succeeded' }])
+})
+
+test('拒绝审计即使没有调用记录也可查，待核对写入或审批不能误报成功', () => {
+  const record = { ...audit, event: 'tool.denied', attempt: 0, code: 'PERMISSION_DENIED' }
+  const [refused] = projectDirect(direct(), [], [record])
+  expect(refused).toMatchObject({ kind: 'tool', state: 'denied', issue: true })
+  expect(refused?.status).toContain('未派发')
+  expect(refused?.duration).toBeUndefined()
+  const write = { callId: 'write', toolId: 'calendar.create' }
+  const calendar = [start, event(2, 'tool.call', write), event(3, 'write.prepared', write)]
+  const pending = projectDirect(direct(...calendar))
+  expect(pending.find((e) => e.isTool)?.state).toBe('pending')
+  const unknown = projectDirect(
+    direct(...calendar, event(4, 'write.confirmed', write), event(5, 'write.reconciling', write)),
+  )
+  expect(unknown.find((e) => e.isTool)).toMatchObject({ state: 'unknown', issue: true })
+  const file = { callId: 'file', toolId: 'files.write' }
+  expect(
+    projectDirect(
+      direct(
+        start,
+        event(2, 'tool.call', file),
+        event(3, 'tool.result', { ...file, code: 'WRITE_UNCERTAIN', status: 'failed' }),
+      ),
+    ).find((e) => e.isTool),
+  ).toMatchObject({ state: 'unknown', issue: true })
+})
+
+test('同一任务补充后，迟到结果仍归原轮，未关联的请求和审批不猜测因果', () => {
+  const trace = projectDirect(
+    direct(
+      start,
+      event(2, 'step.started', { phase: 'decision' }),
+      event(3, 'tool.call', call),
+      event(4, 'turn.started', { through: 3 }, 4, ''),
+      event(5, 'tool.result', { ...call, status: 'succeeded' }),
+      event(6, 'permission.replayed', {}, 6, ''),
+      event(7, 'compact.completed', { before: 2500, after: 1000 }, 7, ''),
+    ),
+    [{ ...request, stepId: null, messageSeqs: [] }],
+  )
+  expect(trace.filter((e) => e.kind === 'task')).toHaveLength(1)
+  expect(trace.find((e) => e.kind === 'compact')?.status).toContain('压缩')
+  expect(trace.find((e) => e.kind === 'permission')?.status).toContain('重复')
+  expect(trace.find((e) => e.isTool)).toMatchObject({ turn: '1' })
+  expect(trace.find((e) => e.isTool)?.refs ?? []).toEqual([])
+  expect(trace.find((e) => e.kind === 'model')?.turn).toBe('')
+})
+
+test('回放历史时忽略自动跳过的压缩，保留手动提示、实际压缩和失败', () => {
+  const skipped = { status: 'skipped', reason: 'NOTHING_TO_COMPACT' }
+  const snap = direct(
+    start,
+    event(2, 'compact.started', {}, 2, ''),
+    event(3, 'compact.completed', skipped, 3, ''),
+    event(4, 'command.executed', { command: 'compact' }, 4, ''),
+    { seq: 5, time: time(5), type: 'compact.started', data: {} },
+    { seq: 6, time: time(6), type: 'compact.completed', data: skipped },
+    event(7, 'compact.started', {}, 7, ''),
+    event(8, 'compact.completed', { status: 'completed', before: 2400, after: 1600 }, 8, ''),
+    event(9, 'compact.started', {}, 9, ''),
+    event(10, 'compact.failed', { reason: 'UNAVAILABLE' }, 10, ''),
+    event(11, 'compact.started', {}, 11, ''),
+    event(12, 'compact.completed', skipped, 12, ''),
+  )
+  expect(projectDirect(snap).filter((e) => e.kind === 'compact')).toMatchObject([
+    { id: 'compact:5', state: 'info', status: '暂无可压缩的历史' },
+    { id: 'compact:7', state: 'succeeded', subject: '2400 → 1600 tokens' },
+    { id: 'compact:9', state: 'failed', code: 'UNAVAILABLE' },
+  ])
+})
+
+test('切换模型按事件时的入口展示，不读当前会话默认项', () => {
+  const snapshot = direct(
+    event(1, 'model.changed', { fromModel: 'old', toModel: 'new', fromProvider: '甲', toProvider: '乙' }, 10, ''),
+  )
+  const row = projectDirect(snapshot).find((e) => e.kind === 'switch')
+  expect(row?.subject).toContain('甲')
+  expect(row?.subject).toContain('new')
+  expect(row?.isTool).toBe(false)
+})
+
+const codex: CodexSnapshot = {
+  id: 'session',
+  title: '检查文件',
+  path: '',
+  status: 'running',
+  updated: 1,
+  waiting: false,
+  runId: 'u',
+  model: 'demo',
+  revision: 2,
+  approvals: [],
+  truncated: true,
+  entries: [],
+  usage: { input: 8, output: 2, cached: 0, reasoning: 0, total: 10 },
+}
+const user = { id: 'u', kind: 'user', title: '', text: '检查文件', turnId: 'native' } as const
+const command = {
+  id: 'native:x',
+  kind: 'command',
+  title: 'pnpm test',
+  text: 'ok',
+  status: '退出码 0',
+  turnId: 'native',
+  startedAtMs: 100,
+  durationMs: 0,
+} as const
+test('Codex 旧记录与增量按条目 ID 合并，目标、进度、汇总差异和压缩不算工具', () => {
+  const rows = projectCodex({
+    ...codex,
+    entries: [
+      { id: 'old:file', kind: 'file', title: '修改文件', text: '+ line', status: 'completed' },
+      user,
+      { id: 'native:goal', kind: 'tool', title: '任务目标', text: '修复问题' },
+      { ...command, status: 'inProgress' },
+      command,
+      { ...command, status: 'inProgress', text: 'late' },
+      { id: 'native:diff', kind: 'diff', title: '本轮文件差异', text: '+ line' },
+      { id: 'native:progress', kind: 'commentary', title: '进度说明', text: '正在运行' },
+      { id: 'native:compact', kind: 'tool', title: '压缩上下文', text: '' },
+      { id: 'another', kind: 'user', title: '', text: '阅读文件', turnId: 'n2' },
+      { id: 'native:y', turnId: 'native', kind: 'tool', title: '网络搜索', text: '', status: 'failed' },
+    ],
+  })
+  const tools = rows.filter((e) => e.isTool)
+  expect(tools.map((e) => e.turn)).toEqual(['', 'u', 'u'])
+  expect(tools[0]?.duration).toBeUndefined()
+  expect(tools[1]).toMatchObject({ state: 'succeeded', duration: 0, start: 100, entry: { text: 'ok' } })
+  expect(tools[2]?.issue).toBe(true)
+  expect(rows.some((e) => e.kind === 'compact')).toBe(true)
+  expect(rows.some((e) => e.model)).toBe(false)
+})
+
+test('Codex 设备派发前被阻止仍可查，不能计入工具步骤', () => {
+  const rows = projectCodex({
+    ...codex,
+    entries: [user, { id: 'aria:blocked', kind: 'tool', title: '浏览目录', text: '插件已停用', status: 'blocked' }],
+  })
+  expect(rows).toMatchObject([{ kind: 'tool', issue: true, state: 'denied', isTool: false }])
+  expect(rows[0]?.status).toContain('未派发')
+})
+
+test('Codex 审批同一键在完成时替换，敏感输出和未知工具的任意正文不进入展示记录', () => {
+  const approval = {
+    key: 'ask',
+    title: '允许执行？',
+    detail: 'private-key',
+    turnId: 'native',
+    toolEntryId: 'native:x',
+    startedAtMs: 10,
+  }
+  const entries: CodexSnapshot['entries'] = [
+    user,
+    { ...command, title: 'curl -H "Authorization: Bearer private-key"', text: 'API_KEY=private-key' },
+    { id: 'plugin', kind: 'tool', title: 'demo · query', text: '{"untrusted": "private-key"}' },
+  ]
+  const pending = projectCodex({ ...codex, waiting: true, approvals: [approval], entries })
+  const permission = pending.find((e) => e.kind === 'permission')
+  expect(permission?.state).toBe('pending')
+  expect(JSON.stringify(pending)).not.toContain('private-key')
+  const decided = projectCodex({
+    ...codex,
+    entries: [...entries, { ...approval, id: 'ask', kind: 'approval', text: '', status: '已允许', durationMs: 42 }],
+  })
+  const record = decided.find((e) => e.kind === 'permission')
+  expect(record).toMatchObject({ id: permission?.id, duration: 42, state: 'succeeded' })
+  expect(decided.find((e) => e.kind === 'command')?.refs).toContain(record?.id)
+  expect(JSON.stringify(decided)).not.toContain('private-key')
+})
+
+test('请求标识区分同一毫秒的压缩请求，重放不追加且迟到的 sent 不回退终态', () => {
+  const a = { ...request, purpose: 'compact', stepId: null, requestId: 'request-a' }
+  const b = { ...a, requestId: 'request-b' }
+  const replay = projectDirect(direct(), [a, b, { ...a, status: 'sent' }])
+  expect(replay).toHaveLength(2)
+  expect(replay.map((r) => r.state)).toEqual(['succeeded', 'succeeded'])
+  expect(replay.map((r) => r.id)).toEqual(projectDirect(direct(), [a, b]).map((r) => r.id))
+})
+
+test('未派发的权限检查可在授权中查到，且不算实际调用', () => {
+  const trace = projectDirect(
+    direct(
+      start,
+      event(2, 'tool.denied', { ...call, code: 'PERMISSION_DENIED', reason: 'ROOT_NOT_BOUND', policyRevision: 5 }),
+    ),
+  )
+  expect(trace.some((e) => e.isTool)).toBe(false)
+  expect(trace.find((e) => e.kind === 'tool')).toMatchObject({ state: 'denied', code: 'ROOT_NOT_BOUND', issue: true })
+  expect(trace.find((e) => e.kind === 'permission')).toMatchObject({ state: 'denied', issue: true })
+})
+
+test('未知工具与敏感字段不透传原始对象，已授权文件仅投影相对文件名', () => {
+  const extra = { apiKey: 'sensitive-fixture', params: { body: 'sensitive-fixture' } }
+  const tool = { toolId: 'demo.tool', callId: 'other' }
+  const snapshot = direct(
+    start,
+    event(2, 'tool.call', { ...tool, ...extra }),
+    event(3, 'tool.result', { ...tool, status: 'succeeded', summary: 'sensitive-fixture' }),
+    event(4, 'tool.call', call),
+    event(5, 'permission.requested', { ...call, policyRevision: 3 }),
+  )
+  snapshot.task = {
+    taskId: 'task',
+    retryAvailable: false,
+    status: 'waiting_permission',
+    mode: 'skill',
+    skill: null,
+    permission: {
+      ...call,
+      requestId: 'p',
+      revision: 2,
+      policyRevision: 3,
+      expiresAt: 1,
+      purpose: '文件读取',
+      resource: 'sensitive-fixture',
+      relativePath: '项目/研发周报.md',
+      destination: 'local',
+    },
+  }
+  const rows = projectDirect(snapshot)
+  expect(JSON.stringify(rows)).not.toContain('sensitive-fixture')
+  expect(rows.find((e) => e.isTool && e.callId === 'read')).toMatchObject({ subject: '研发周报.md', state: 'pending' })
+})
+
+test('内置工具的摘要和切换目标也要过滤敏感值', () => {
+  const trace = projectDirect(
+    direct(
+      start,
+      event(2, 'tool.call', call),
+      event(3, 'tool.result', { ...call, status: 'succeeded', summary: 'Authorization: Bearer sensitive-fixture' }),
+      event(4, 'model.changed', { fromModel: '原模型', toModel: 'api_key=sensitive-fixture' }),
+    ),
+  )
+  expect(JSON.stringify(trace)).not.toContain('sensitive-fixture')
+  expect(trace.find((r) => r.kind === 'switch')?.subject).toContain('原模型')
+})
+
+test('意图识别后重新分派任务时，当前步骤与后续步骤留在原轮', () => {
+  const reassigned = (e: TimelineEvent) => ({ ...e, taskId: 'new' })
+  const snapshot = direct(
+    start,
+    event(2, 'step.started', { phase: 'intent' }),
+    reassigned(event(3, 'step.started', { phase: 'decision', skill: '世界时钟' })),
+    reassigned(event(4, 'step.completed', { action: 'call' })),
+    reassigned(event(5, 'step.started', { phase: 'intent' }, 5, 'followup')),
+    reassigned(event(6, 'tool.call', call, 6, 'followup')),
+    reassigned(event(7, 'device.waiting', {}, 7, 'followup')),
+  )
+  const rows = projectDirect(snapshot)
+  expect(rows.find((e) => e.kind === 'step')?.subject).toBe('世界时钟')
+  expect(rows.find((e) => e.isTool)).toMatchObject({ turn: '1', state: 'waiting', status: '等待电脑上线' })
+})
+
+test('Codex 等待审批时关联命令也显示为待处理，补充消息不分裂同一原生回合', () => {
+  const rows = projectCodex({
+    ...codex,
+    entries: [user, { ...user, id: 'steer', title: '补充要求' }, { ...command, status: 'inProgress' }],
+    approvals: [{ key: 'approval', title: '是否允许？', detail: '未展示', turnId: 'native', toolEntryId: 'native:x' }],
+  })
+  expect(rows.find((e) => e.isTool)).toMatchObject({ state: 'pending', turn: 'u' })
+  expect(rows.filter((e) => e.kind === 'permission')).toHaveLength(1)
+})
+
+test('设备接受调用与稍晚到达的进度不能使原终态倒退，审批后核对成功保留两类决定', () => {
+  const write = { callId: 'calendar', toolId: 'calendar.create' }
+  const snapshot = direct(
+    start,
+    event(2, 'tool.call', write),
+    event(3, 'permission.requested', write),
+    event(4, 'permission.decided', { ...write, choice: 'once' }),
+    event(5, 'write.prepared', write),
+    event(6, 'write.confirmed', write),
+    event(7, 'tool.attempt', write),
+    event(8, 'device.accepted', { callId: 'calendar', attempt: 1 }),
+    event(9, 'write.reconciling', write),
+    event(10, 'write.reconciled', write),
+    event(11, 'tool.result', { ...write, status: 'succeeded', code: 'OK' }),
+    event(12, 'device.accepted', { callId: 'calendar', attempt: 1 }),
+  )
+  const trace = projectDirect(snapshot, [], [{ ...audit, ...write, event: 'write.unknown' }])
+  expect(trace.filter((e) => e.kind === 'permission').map((e) => e.status)).toEqual(['仅本次', '用户已确认'])
+  const tool = trace.find((e) => e.isTool)
+  expect(tool).toMatchObject({ state: 'succeeded', status: '已核对结果' })
+  expect(tool?.events?.some((e) => e.type === 'device.accepted')).toBe(true)
+  expect(tool?.duration).toBeUndefined()
+})
+
+test('日历查空档无重试，无计时信息时保留空缺', () => {
+  const free = { callId: 'free', toolId: 'calendar.free_busy' }
+  const trace = projectDirect(
+    direct(
+      start,
+      event(2, 'tool.call', free),
+      event(3, 'tool.result', { ...free, status: 'succeeded', code: 'OK', summary: '找到空档' }),
+    ),
+  )
+  const tool = trace.find((e) => e.isTool)
+  expect(tool).toMatchObject({ title: '查空档', summary: '找到空档', issue: false })
+  expect(tool?.duration).toBeUndefined()
+})
+
+test('Codex 模型切换按历史名称提取，进入会话不误计为步骤', () => {
+  const trace = projectCodex({
+    ...codex,
+    entries: [
+      user,
+      { id: 'switch', kind: 'notice', title: '模型切换', text: '模型已切换 · old → new', startedAtMs: 123 },
+    ],
+  })
+  expect(trace).toMatchObject([{ kind: 'switch', start: 123, state: 'succeeded', isTool: false }])
+  expect(trace[0]?.subject).toContain('old → new')
+})
+
+test('历史读取只用本次成功回执的文件名和字节数，不从任意工具参数推断', () => {
+  const snapshot = direct(start, event(2, 'tool.call', call), event(3, 'tool.result', { ...call, status: 'succeeded' }))
+  snapshot.fileReceipts = [{ callId: 'read', name: '工作记录.md', bytes: 0 }]
+  expect(projectDirect(snapshot).find((r) => r.isTool)).toMatchObject({ subject: '工作记录.md', summary: '0 字节' })
+  snapshot.fileReceipts = [{ callId: 'other', name: '不可见.md', bytes: 42 }]
+  expect(JSON.stringify(projectDirect(snapshot))).not.toContain('不可见.md')
+})
+
+test('任务链路区分步数暂停和追问，继续后清除暂停状态，隐藏继续标识', () => {
+  const snapshot = direct(start, event(2, 'task.waiting_input', { reason: 'STEP_LIMIT', used: 1, limit: 1 }, 2, ''))
+  snapshot.task = {
+    taskId: 'task',
+    status: 'waiting_input',
+    retryAvailable: false,
+    mode: 'general',
+    skill: null,
+    stepBudget: { used: 1, limit: 1, continueId: 'private-id' },
+  }
+  const task = () => projectDirect(snapshot).find((e) => e.kind === 'task')
+  expect(task()).toMatchObject({ state: 'waiting', status: '已达步数上限', subject: '1 / 1 步', issue: false })
+  expect(JSON.stringify(task())).not.toContain('private-id')
+  snapshot.task.status = 'running'
+  snapshot.task.stepBudget = { used: 1, limit: 16 }
+  expect(task()).toMatchObject({ state: 'running', subject: '1 / 16 步' })
+  expect(task()?.code).toBeUndefined()
+})
+
+const handoff: HandoffStatus = {
+  handoffId: 'h1',
+  status: 'departed',
+  strategy: 'summary',
+  contextChars: 15,
+  truncated: true,
+  createdAt: 1,
+  updatedAt: 2,
+  from: { engine: 'direct', conversationId: 'source' },
+  to: { engine: 'codex', conversationId: 'session' },
+}
+
+test('交接链路仅展示状态和摘要元数据，未知回执仍可按异常定位', () => {
+  const record = Object.assign({}, handoff, {
+    text: 'PRIVATE_HANDOFF',
+    code: 'PRIVATE_HANDOFF',
+    model: 'PRIVATE_HANDOFF',
+  })
+  const row = projectHandoff(record)
+  expect(row).toMatchObject({ id: 'handoff:h1', kind: 'handoff', isTool: false, state: 'succeeded' })
+  expect(JSON.stringify(row)).not.toContain('PRIVATE_HANDOFF')
+  for (const [status, state] of [
+    ['pending', 'pending'],
+    ['departing', 'running'],
+    ['failed', 'failed'],
+    ['cancelled', 'cancelled'],
+  ] as const)
+    expect(projectHandoff({ ...handoff, status }).state).toBe(state)
+  expect(projectHandoff({ ...handoff, status: 'departing', code: 'RESULT_UNKNOWN' })).toMatchObject({
+    state: 'unknown',
+    issue: true,
+  })
+})
+
+test('同一交接按编号更新，直连和 Codex 中间会话区分接手和转出', () => {
+  const old: HandoffStatus = { ...handoff, updatedAt: 1, status: 'pending' }
+  const next: HandoffStatus = {
+    ...handoff,
+    handoffId: 'h2',
+    from: { engine: 'codex', conversationId: 'session' },
+    to: { engine: 'codex', conversationId: 'new' },
+    createdAt: 3,
+    updatedAt: 4,
+  }
+  const source = projectDirect({ ...direct(), handoffs: [handoff, old] })
+  expect(source).toMatchObject([{ id: 'handoff:h1', state: 'succeeded' }])
+  const middle = projectCodex({ ...codex, handoffs: [next, handoff, old] })
+  expect(middle).toMatchObject([
+    { id: 'handoff:h1', title: '接手对话', subject: '来自 Aria 直连', state: 'succeeded' },
+    { id: 'handoff:h2', title: '交接对话', subject: '转交给 Codex', state: 'succeeded' },
+  ])
+  expect(middle[0]?.summary).toContain('15 字')
+  expect(middle[0]?.summary).toContain('已截断')
+  expect(projectCodex({ ...codex, id: 'new', handoffs: [next] })).toMatchObject([
+    { id: 'handoff:h2', title: '接手对话', subject: '来自 Codex' },
+  ])
+})
+
+test('不显示无权查看的关联会话，首发结果未知时提示核对', () => {
+  const stale = { ...handoff, from: { engine: 'codex', conversationId: 'other' } as const }
+  expect(projectCodex({ ...codex, id: 'unrelated', handoffs: [stale] })).toEqual([])
+  expect(projectDirect({ ...direct(), handoffs: [handoff] }, [], [], 'another')).toEqual([])
+  expect(projectHandoff({ ...handoff, targetRemoved: true }).subject).not.toContain('Codex')
+  expect(projectHandoff({ ...handoff, delivery: 'unknown' }, true)).toMatchObject({ state: 'unknown', issue: true })
+})

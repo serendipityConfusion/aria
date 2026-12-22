@@ -15,6 +15,7 @@
     "build": "pnpm -r build",
     "desktop": "pnpm desktop:prepare && cd apps/desktop/src-tauri && cargo run --locked",
     "desktop:build": "node apps/desktop/build-desktop.mjs",
+    "desktop:signing": "node apps/desktop/signing.mjs",
     "desktop:test": "pnpm desktop:prepare && node apps/desktop/test-native.mjs && cd apps/desktop/src-tauri && cargo test --locked",
     "test:desktop": "pnpm desktop:prepare && node apps/desktop/test-integration.mjs",
     "test:desktop:agent": "pnpm desktop:prepare && ARIA_TEST_CODEX_BIN=$(command -v codex) pnpm --filter @aria/desktop exec vitest run src/codex/ src/host.test.ts && node apps/desktop/test-codex-agent.mjs",

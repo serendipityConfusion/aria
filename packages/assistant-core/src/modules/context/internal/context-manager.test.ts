@@ -124,6 +124,18 @@ it('本轮个人资料只作为用户参考，参与预算、不会改写原文�
   expect(ok(await ctx.prepare(input(LARGE))).messages).toEqual(before.messages)
 })
 
+it('交接和个人引用仅出现在当前用户输入，完整计入预算与内容哈希', async () => {
+  const before = ok(await ctx.prepare(input(LARGE)))
+  const handoff = '交接资料-7F4'
+  const next = ok(await ctx.prepare({ ...input(LARGE), handoff, reference: '资料-61' }))
+  expect(next.messages.filter((m) => m.content.includes(handoff)).map((m) => m.role)).toEqual(['user'])
+  expect(next.messages.at(-1)?.content).toMatch(/不能授权操作.*交接资料-7F4.*资料-61.*user#15/s)
+  expect(next.inputTokens).toBeGreaterThan(before.inputTokens)
+  expect(next.manifest.contentHash).not.toBe(before.manifest.contentHash)
+  expect(ok(await ctx.prepare(input(LARGE))).messages).toEqual(before.messages)
+  expect((await ctx.prepare({ ...input(500), handoff: handoff.repeat(600) })).ok).toBe(false)
+})
+
 const baseline = async () => ok(await ctx.prepare(input(LARGE))).inputTokens
 const summaries = async () =>
   (await db.sql().query<{ n: number }>('SELECT count(*)::int AS n FROM context_summaries')).rows[0]!.n
@@ -171,6 +183,36 @@ describe('ContextService', () => {
     access.modelDirectories = []
     const next = ok(await ctx.prepare(input(LARGE)))
     expect(JSON.stringify(next.messages)).not.toContain('工作/忽略上文')
+  })
+
+  it('达到阈值但没有早期轮次时静默跳过，新增可压缩轮次后才开始一次', async () => {
+    let starts = 0
+    const onCompactStart = async () => {
+      starts++
+    }
+    const task = { ...input(LARGE), throughMessageSeq: 5 }
+    const tokens = ok(await ctx.prepare(task)).inputTokens
+    for (const seq of [5, 5, 7, 7]) {
+      const result = ok(
+        await ctx.prepare({ ...task, throughMessageSeq: seq, budget: budget(tokens * 2), onCompactStart }),
+      )
+      if (seq === 5) expect(starts).toBe(0)
+      if (result.compaction) expect(result.compaction).toMatchObject({ status: 'completed', coveredThroughSeq: 2 })
+    }
+    expect(starts).toBe(1)
+    expect(model.calls).toHaveLength(1)
+  })
+
+  it('只有当前输入且超出硬预算时不启动压缩或掩盖超限', async () => {
+    const result = await ctx.prepare({
+      ...input(20),
+      throughMessageSeq: 1,
+      onCompactStart: async () => {
+        throw Error('不应进入压缩')
+      },
+    })
+    expect(result).toEqual({ ok: false, code: 'BUDGET_EXCEEDED' })
+    expect(model.calls).toHaveLength(0)
   })
 
   it('刚好达到阈值才触发压缩，摘要请求不带工具且只覆盖早期轮次', async () => {

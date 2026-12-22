@@ -223,20 +223,42 @@ test('单条消息换题后，重放返回最终实际处理这条消息的任�
   expect(replay.taskId).toBe(snap.task?.taskId)
 })
 
-test('多次补充共用一个步骤预算，连续改口超过上限后停止请求', async () => {
+test.each([undefined, 2])('连续补充共用原步数上限 %s，到限暂停，继续时处理最后一次补充', async (stepLimit) => {
   const scope = await create()
+  const limit = stepLimit ?? 8
   let calls = 0
   request = async (...args) => {
-    if (args[0] === 'intent' && ++calls <= 9) await commands.submit(scope, 'extra' + calls, '补充' + calls)
+    if (args[0] === 'intent' && ++calls <= limit)
+      await commands.submit(scope, 'extra' + calls, '补充' + calls, undefined, 0, undefined, undefined, {
+        stepLimit: 128,
+      })
     return demoProvider.request(...args)
   }
   try {
-    await send(scope, '你好')
+    const first = await commands.submit(
+      scope,
+      'first',
+      '你好',
+      undefined,
+      0,
+      undefined,
+      undefined,
+      stepLimit ? { stepLimit } : {},
+    )
+    await runtime.idle()
     const result = await queries.snapshot(scope)
-    expect(calls).toBe(8)
-    expect(result.task?.status).toBe('failed')
+    expect(calls).toBe(limit)
+    expect(result.task).toMatchObject({ status: 'waiting_input', stepBudget: { used: limit, limit } })
     expect(result.events.filter((e) => e.type === 'turn.started')).toHaveLength(1)
     expect(result.events.filter((e) => e.type === 'turn.ended')).toHaveLength(1)
+    await commands.submit(scope, 'resume', '/continue', undefined, 0, undefined, undefined, {
+      continueId: result.task!.stepBudget!.continueId!,
+    })
+    await runtime.idle()
+    const done = await queries.snapshot(scope)
+    expect(calls).toBe(limit + 1)
+    expect(done.task).toMatchObject({ taskId: first.taskId, status: 'completed' })
+    expect(done.events.findLast((e) => e.type === 'turn.started')?.data.through).toBe(limit + 1)
   } finally {
     request = demoProvider.request
   }

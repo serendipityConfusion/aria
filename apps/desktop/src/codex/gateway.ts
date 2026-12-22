@@ -174,6 +174,10 @@ export class Gateways {
     if (!d) throw Error('CODEX_GATEWAY_CHANGED')
     return d
   }
+  async handoff(id: string) {
+    const { view, context, budget } = await this.resolve(id)
+    return { view, context, output: budget }
+  }
   private async approved(id: unknown, origin: unknown) {
     const d = await this.resolve(id)
     if (origin !== new URL(d.view.baseUrl).origin) throw Error('CODEX_GATEWAY_DENIED')

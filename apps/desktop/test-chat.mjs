@@ -243,7 +243,8 @@ try {
         }),
       })
       if (!saved.ok) throw Error('无法创建临时模型 ' + saved.status)
-      if (process.env.ARIA_TEST_STANDALONE && !process.env.ARIA_TEST_MODEL_FORMAT) {
+      const approvalOnly = process.env.ARIA_TEST_MODEL_APPROVAL !== undefined
+      if (process.env.ARIA_TEST_STANDALONE && !approvalOnly && !process.env.ARIA_TEST_MODEL_FORMAT) {
         // The mock local client sees only files selected in this temporary runtime.
         await promisify(execFile)('cargo', ['test', '--locked', 'assistant::tests::standalone', '--', '--ignored'], {
           cwd,
@@ -262,7 +263,7 @@ try {
           ARIA_TEST_MODEL_HOST: modelHost,
           ARIA_TEST_MODEL_PORT: String(gateway.address().port),
         },
-        timeout: 90000,
+        timeout: Number(process.env.ARIA_TEST_WK_TIMEOUT_MS) || 90000,
       })
       run.child.stderr.pipe(process.stderr)
       const { stdout } = await run
@@ -270,11 +271,11 @@ try {
       if (process.env.ARIA_TEST_STANDALONE) {
         const list = await (await fetch(origin + '/api/conversations')).json()
         if (list.length !== 0 || panel.revision !== 1) throw Error('本机对话修改了 Web 数据')
-        if (!process.env.ARIA_TEST_MODEL_FORMAT && !sawInstalledSkill)
+        if (!approvalOnly && !process.env.ARIA_TEST_MODEL_FORMAT && !sawInstalledSkill)
           throw Error('本机模型没有收到已启用插件的技能说明')
       }
       const managementOnly = process.env.ARIA_TEST_MANAGEMENT_ONLY !== undefined
-      const approvalOnly = process.env.ARIA_TEST_MODEL_APPROVAL !== undefined
+      const approvedCalls = process.env.ARIA_TEST_STANDALONE ? 2 : 1
       if (
         process.env.ARIA_TEST_STANDALONE &&
         !approvalOnly &&
@@ -293,15 +294,15 @@ try {
       )
         throw Error('获取模型列表后，连接测试或会话使用的模型不正确')
       if (
-        directCalls !== (managementOnly ? 0 : approvalOnly ? 1 : 3) ||
+        directCalls !== (managementOnly ? 0 : approvalOnly ? approvedCalls : 3) ||
         panel.revision !==
           (managementOnly || approvalOnly || process.env.ARIA_TEST_STANDALONE || process.env.ARIA_TEST_MODEL_ONLY
             ? 1
             : 2)
       )
-        throw Error('模型直连次数或服务端配置版本不符合预期')
+        throw Error(`模型直连次数或服务端配置版本不符合预期（请求 ${directCalls} 次，版本 ${panel.revision}）`)
       passed = stdout.includes('ARIA_CHAT_OK')
-      if (passed && approvalOnly) console.log('拒绝时未发送请求，允许后网关收到一次经认证的 POST。')
+      if (passed && approvalOnly) console.log(`拒绝时未发送请求，允许后网关收到 ${approvedCalls} 次经认证的 POST。`)
       else if (passed && !managementOnly)
         console.log('Mac 已使用同一密钥获取列表，测试默认模型，再用所选模型完成两次对话请求。')
       break

@@ -131,9 +131,6 @@ export function ImportSheet({ personal, close, usedBytes }: Props & { usedBytes:
               )
             })}
           </div>
-          <p>
-            导入后 {quota.count} / {personalCapacity} 条 · {(quota.bytes / 1000000).toFixed(2)} / 10 MB
-          </p>
           {full && <p role="alert">超过记忆配额，请减少选择或精简内容。</p>}
           {invalid && <p role="alert">每段须为 1 至 {personalMaxChars} 字。</p>}
         </>

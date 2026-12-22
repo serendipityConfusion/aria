@@ -1,0 +1,353 @@
+import { localHost } from './local-host.js'
+import { test, expect } from '@playwright/test'
+import { identifyEndpoint, describeProtocol } from '../apps/web/src/provider-protocol.js'
+import { modelStore, rankModels, switchAllowed } from '../apps/web/src/model-preferences.js'
+
+const scope = { assistant: 'main', host: 'mac', user: 'owner', workspace: '' }
+const memory = (values: Record<string, string> = {}) => ({
+  getItem(key: string) {
+    return values[key] ?? null
+  },
+  setItem(key: string, value: string) {
+    values[key] = value
+  },
+  removeItem(key: string) {
+    delete values[key]
+  },
+})
+test('新装使用助手默认直连，迁移尊重明确选择的 Codex 配置且不重复覆盖', () => {
+  expect(modelStore(scope, memory()).read()).toBeNull()
+  const storage = memory({ 'aria.chat.source.main': 'aria', 'aria.new-chat-model.mac.main': 'local:old' })
+  const store = modelStore(scope, storage)
+  expect(store.read()).toEqual({ providerId: 'codex:aria', model: '' })
+  store.save(null)
+  expect(modelStore(scope, storage).read()).toBeNull()
+  expect(storage.getItem('aria.chat.source.main')).toBeNull()
+  expect(storage.getItem('aria.new-chat-model.mac.main')).toBeNull()
+})
+test('保留旧直连绑定，存储失败可恢复且不会静默回退', () => {
+  const key = 'aria.new-chat-model.mac.main'
+  const storage = memory({ [key]: 'local:abc' })
+  expect(
+    modelStore(scope, {
+      ...storage,
+      setItem: () => {
+        throw Error()
+      },
+    }).read(),
+  ).toMatchObject({ binding: 'local:abc' })
+  expect(storage.getItem(key)).toBe('local:abc')
+  expect(modelStore(scope, storage).read()).toMatchObject({ binding: 'local:abc' })
+  expect(
+    modelStore(scope, {
+      ...storage,
+      getItem: () => {
+        throw Error()
+      },
+    }).read(),
+  ).toMatchObject({ providerId: 'unavailable' })
+  expect(modelStore(scope, memory({ [key]: 'malformed' })).read()).toMatchObject({ providerId: 'unavailable' })
+})
+test('默认与偏好按用户、工作区和助手独立，远端不能继承本机绑定', () => {
+  const storage = memory({ 'aria.new-chat-model.mac.main': 'local:abc' })
+  const remote = { ...scope, workspace: 'remote:a', user: 'alice' }
+  const store = modelStore(remote, storage)
+  expect(store.read()).toBeNull()
+  const choice = { providerId: 'server:e', model: 'a', binding: '["e","v1"]' }
+  store.save(choice)
+  store.recent(choice)
+  expect(store.prefs().recent).toEqual([{ providerId: 'server:e', model: 'a' }])
+  for (const next of [
+    { ...remote, user: 'bob' },
+    { ...remote, workspace: 'remote:b' },
+    { ...remote, assistant: 'life' },
+  ]) {
+    expect(modelStore(next, storage).read()).toBeNull()
+    expect(modelStore(next, storage).prefs().recent).toEqual([])
+  }
+  expect(modelStore(scope, storage).read()).toMatchObject({ binding: 'local:abc' })
+})
+test('不同提供方同名模型可独立收藏隐藏，搜索恢复隐藏项，去重并按组排序', () => {
+  const models = ['a', 'b', 'c', 'd', 'e'].map((model) => ({ providerId: 'server:one', providerName: '服务端', model }))
+  const other = { providerId: 'codex:local', providerName: 'Codex', model: 'a' }
+  const prefs = {
+    favorites: [other],
+    recent: [other, models[3]!],
+    hidden: { 'server:one': ['a'] },
+    order: { 'server:one': ['e', 'c'] },
+  }
+  const all = [...models, other, other]
+  expect(rankModels(all, prefs, '', false).map((row) => row.model)).toEqual(['a', 'd', 'e', 'c', 'b'])
+  expect(rankModels(all, prefs, '服务', false)).toContainEqual(models[0])
+  expect(rankModels(all, prefs, 'CODEX', false)).toEqual([other])
+  expect(rankModels(all, prefs, '', true)).toHaveLength(6)
+})
+test('绑定后跨引擎、配置和网关切换受限；同一网关可改强度', () => {
+  const a = { providerId: 'codex:local', model: 'same' }
+  const b = { providerId: 'gateway:local:id', model: 'same', binding: 'id' }
+  const direct = { providerId: 'server:e', model: 'same' }
+  expect(switchAllowed(direct, a, false)).toBeTruthy()
+  for (const next of [b, direct, { ...a, providerId: 'codex:aria' }]) expect(switchAllowed(a, next, true)).toBeFalsy()
+  expect(switchAllowed(b, a, true)).toBeFalsy()
+  expect(switchAllowed(b, { ...b, effort: 'high' }, true)).toBeTruthy()
+  expect(switchAllowed(a, { ...a, model: 'another' }, true)).toBeTruthy()
+})
+
+test('协议识别只匹配明确的接口路径、服务根地址和 CLI 声明', () => {
+  for (const [suffix, format] of [
+    ['messages', 'anthropic'],
+    ['chat/completions', 'openai'],
+    ['responses', 'openai-responses'],
+  ]) {
+    expect(identifyEndpoint('https://proxy.test/team/v2/' + suffix + '/')).toEqual({
+      root: 'https://proxy.test/team/v2',
+      endpoint: format,
+      service: undefined,
+    })
+  }
+  expect(identifyEndpoint('https://api.openai.com/v1/')?.service?.formats).toEqual(['openai', 'openai-responses'])
+  expect(identifyEndpoint('https://api.anthropic.com/v1')?.service?.formats).toEqual(['anthropic'])
+  expect(identifyEndpoint('https://api.openai.com.example.org/v1')?.service).toBeUndefined()
+  expect(identifyEndpoint('https://responses')?.endpoint).toBeUndefined()
+  expect(identifyEndpoint('https://example.org/v1?token=test')).toBeUndefined()
+  expect(identifyEndpoint('https://name:pass@example.org/v1')).toBeUndefined()
+  const provider: import('../packages/contracts/index.js').ProviderDescriptor = {
+    id: 'codex:local',
+    engine: 'codex',
+    format: 'codex',
+    name: 'local',
+    models: [],
+    capabilities: { switchModelInSession: true, handoff: false },
+  }
+  expect(describeProtocol(provider, { provider: 'third-party' }).name).toBe('Codex App Server')
+  expect(describeProtocol(provider, { provider: 'third-party', wireApi: 'openai' }).name).toBe('Chat Completions')
+  expect(describeProtocol({ ...provider, baseUrl: 'https://example.org/v1', format: 'openai' }).name).toBe('Responses')
+  expect(describeProtocol({ ...provider, engine: 'direct', format: 'anthropic' }).name).toBe('Messages')
+})
+
+test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发送，保留草稿', async ({ page }) => {
+  const { join } = await import('node:path')
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { randomBytes } = await import('node:crypto')
+  const modulePath = '../apps/desktop/dist/host.js'
+  const { openHost } = await import(modulePath)
+  const dir = await mkdtemp(join(tmpdir(), 'aria-models-'))
+  const host = await openHost(dir, 'plugins', '2'.repeat(64), randomBytes(32))
+  const calls: string[] = []
+  let gatewayId = 'original'
+  try {
+    await page.exposeFunction(
+      'invokeLocal',
+      async (_: string, { payload }: { payload: import('../packages/contracts/index.js').WorkspaceRequest }) => {
+        if (!payload) return { error: 'INVALID_MESSAGE' }
+        calls.push(payload.url)
+        if (payload.url === 'agent/list') return { data: { available: true, items: [] } }
+        if (payload.url === 'agent/defaults')
+          return { data: { model: 'same', effortPreset: 'high', effectiveEffort: 'high' } }
+        if (payload.url === 'agent/models')
+          return {
+            data: {
+              provider: 'custom-cli',
+              wireApi: 'openai-responses',
+              defaultModel: 'same',
+              defaultEffort: 'high',
+              models: [{ id: 'same', label: 'same', efforts: ['low', 'high'], defaultEffort: 'high' }],
+              gateways: [
+                {
+                  id: gatewayId,
+                  name: '网关',
+                  model: 'same',
+                  baseUrl: 'https://example.org/v1',
+                  format: 'openai',
+                  effort: '',
+                },
+                {
+                  id: 'other',
+                  name: '网关',
+                  model: 'other',
+                  baseUrl: 'https://example.org/v1',
+                  format: 'openai',
+                  effort: '',
+                },
+              ],
+            },
+          }
+        try {
+          return { data: (await host.request(payload)) ?? null }
+        } catch (e) {
+          return { error: (e as Error).message }
+        }
+      },
+    )
+    await page.addInitScript(() => {
+      Object.assign(window, {
+        __ARIA_LOCAL_CORE__: true,
+        __TAURI__: { core: { invoke: Reflect.get(window, 'invokeLocal') } },
+      })
+    })
+    await page.route('http://localhost/**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
+    })
+    await page.goto('http://localhost/')
+    const picker = page.getByRole('button', { name: '选择会话模型' })
+    await expect(picker).toContainText('选择模型')
+    await page.locator('.composer textarea').fill('保留草稿')
+    await picker.click()
+    const sources = page.getByRole('navigation', { name: '筛选提供方' })
+    const search = page.getByLabel('搜索模型')
+    const list = page.locator('.picker-list')
+    const models = list.locator('[data-model]')
+    const aria = list.locator('[data-provider="codex:aria"] [data-model="same"]')
+    await expect(aria).toBeVisible()
+    await search.fill('custom-cli')
+    await expect(models).toHaveCount(4)
+    await sources.getByRole('button', { name: 'Codex · 独立 · Responses' }).click()
+    await expect(models).toHaveCount(2)
+    await search.press('Control+2')
+    await expect(aria).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.protocol-info')).toContainText('custom-cli')
+    await expect(page.locator('.effort-grid input')).toHaveCount(3)
+    await aria.locator('..').getByRole('button', { name: '收藏', exact: true }).click()
+    await sources.getByRole('button', { name: '我的收藏' }).click()
+    await expect(models).toHaveCount(1)
+    await expect(aria).toHaveAttribute('aria-pressed', 'true')
+    await search.fill('not-found')
+    await expect(page.locator('.apply-model')).toHaveCount(0)
+    await search.fill('/responses')
+    await expect(models).toHaveCount(1)
+    await aria.click()
+    await page.getByRole('button', { name: '选用模型' }).click()
+    await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
+    await expect(page.locator('.composer textarea')).toHaveValue('保留草稿')
+    await picker.click()
+    const row = page.locator('[data-provider="gateway:local:original"]')
+    await sources.getByRole('button', { name: 'Codex · 本机 · 网关 · Responses' }).click()
+    await expect(models).toHaveCount(2)
+    await row.locator('[data-model]').click()
+    await expect(page.locator('.picker-impact')).toContainText('入口配置为 Chat Completions')
+    await page.setViewportSize({ width: 320, height: 520 })
+    await expect(page.locator('.picker-actions')).toBeInViewport({ ratio: 1 })
+    await expect(sources.locator('[aria-pressed=true]')).toBeInViewport()
+    expect(
+      await page
+        .locator('.provider-picker,.picker-heading,.picker-list,.effort-grid,.picker-actions')
+        .evaluateAll((elements) => elements.every((el) => el.scrollWidth <= el.clientWidth)),
+    ).toBeTruthy()
+    await page.setViewportSize({ width: 1200, height: 840 })
+    await expect(page.locator('.picker-impact')).toContainText('https://example.org/v1/responses')
+    await row.locator('.set-default').click()
+    await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
+    await page.reload()
+    await expect(page.locator('.agent-room .note')).toContainText('网关')
+    await picker.click()
+    await sources.getByRole('button', { name: 'Codex · 本机 · 网关 · Responses' }).click()
+    await page.setViewportSize({ width: 600, height: 320 })
+    await expect(page.locator('.picker-preference')).toBeVisible()
+    await expect(page.locator('.picker-actions')).toBeInViewport({ ratio: 1 })
+    await expect.poll(() => list.evaluate((element) => element.clientHeight)).toBeGreaterThan(70)
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1200, height: 840 })
+    gatewayId = 'changed'
+    await page.reload()
+    await expect(picker).toContainText('默认模型不可用')
+    // A legacy new-chat URL must not override an unavailable default.
+    await page.goto('http://localhost/?agent=new')
+    await expect(picker).toContainText('默认模型不可用')
+    const composer = page.locator('.composer textarea')
+    await composer.fill('核对后再发送')
+    await composer.press('Enter')
+    await expect(composer).toHaveValue('核对后再发送')
+    expect(calls.filter((c) => ['agent/create', 'agent/send', 'agent/configure'].includes(c))).toEqual([])
+    await picker.click()
+    await page.getByRole('button', { name: '清除默认模型' }).click()
+    await expect(picker).toContainText('选择模型')
+    await expect(composer).toHaveValue('核对后再发送')
+  } finally {
+    await page.close()
+    await host.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('损坏的提供方标识不能把带接收方绑定的默认值解释为跟随助手', () => {
+  const storage = memory()
+  const store = modelStore(scope, storage)
+  store.save({ providerId: 'assistant', model: '', binding: 'local:old' })
+  expect(store.read()).toEqual({ providerId: 'unavailable', model: '' })
+  store.save({ providerId: 'server:one', model: 'same', binding: '["other","route"]' })
+  expect(store.read()).toEqual({ providerId: 'unavailable', model: '' })
+})
+
+test('直连步数上限按客户端、账号、工作区和助手隔离，自动模式清除偏好', () => {
+  const storage = memory()
+  const store = modelStore(scope, storage)
+  expect(store.stepLimit()).toBeUndefined()
+  store.saveStepLimit(13)
+  expect(modelStore(scope, storage).stepLimit()).toBe(13)
+  for (const other of [{ host: 'web' }, { user: 'bob' }, { assistant: 'life' }, { workspace: 'a' }])
+    expect(modelStore({ ...scope, ...other }, storage).stepLimit()).toBeUndefined()
+  store.saveStepLimit(undefined)
+  expect(store.stepLimit()).toBeUndefined()
+  expect(modelStore(scope, { ...storage, getItem: () => '999' }).stepLimit()).toBeUndefined()
+})
+
+test('CLI 缺失、兼容、较早、未知都不干扰直连，移除后保留已选偏好', async ({ page }) => {
+  let available = false,
+    warning = ''
+  const host = await localHost(page, ({ url }) =>
+    url === 'agent/list' ? { available, items: [], compatibility: { warning } } : undefined,
+  )
+  try {
+    const picker = page.getByRole('button', { name: '选择会话模型' })
+    for (const [enabled, message] of [
+      [false, ''],
+      [true, ''],
+      [true, 'Codex CLI 0.80.0 尚未验证'],
+      [true, 'Codex CLI 尚未验证'],
+    ] as const) {
+      available = enabled
+      warning = message
+      const before = host.calls.filter((c) => c.url === 'agent/list').length
+      await page.goto('http://localhost/')
+      await expect.poll(() => host.calls.filter((c) => c.url === 'agent/list').length).toBeGreaterThan(before)
+      await expect(picker).toContainText('选择模型')
+      await expect(page.locator('.codex-compatibility')).toHaveCount(0)
+      await expect(page.locator('.composer textarea')).toBeEditable()
+      expect(
+        host.calls
+          .slice()
+          .reverse()
+          .find((c) => c.url.startsWith('agent/'))?.url,
+      ).toBe('agent/list')
+      if (message) {
+        await picker.click()
+        await expect(page.locator('.picker-notices')).toContainText(message)
+        await page.keyboard.press('Escape')
+      }
+    }
+    expect(
+      host.calls.filter((c) => c.url.startsWith('agent/') && !['agent/list', 'agent/models'].includes(c.url)),
+    ).toEqual([])
+    available = false
+    warning = '未找到本机 Codex CLI'
+    await page.evaluate(() => localStorage.setItem('aria.chat.source.main', 'aria'))
+    await page.reload()
+    await expect(picker).toContainText('默认模型不可用')
+    await expect(page.getByText(warning)).toBeVisible()
+    const draft = page.locator('.composer textarea')
+    await draft.fill('请勿改投')
+    await draft.press('Enter')
+    await expect(draft).toHaveValue('请勿改投')
+    expect(host.calls.some((c) => /messages$|agent\/(create|send|login)/.test(c.url))).toBe(false)
+    available = true
+    warning = 'Codex CLI 0.80.0 尚未验证'
+    await page.reload()
+    await expect(page.locator('.agent-room .note')).toContainText('独立 Codex')
+    await expect(page.locator('.agent-room .codex-compatibility')).toContainText(warning)
+    await expect(page.locator('.agent-room textarea')).toBeEditable()
+  } finally {
+    await host.close()
+  }
+})

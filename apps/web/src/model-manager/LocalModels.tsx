@@ -96,7 +96,7 @@ export function LocalModels({
                     aria-label={'本机使用 ' + p.name}
                     onClick={() => use(localId(selected ?? item))}
                   >
-                    {codex ? '用于新对话' : selected && item.models?.length ? '切换模型' : '用于当前会话'}
+                    {codex ? '查看选择项' : selected && item.models?.length ? '切换模型' : '用于当前会话'}
                   </button>
                   <button disabled={busy} aria-label={'本机测试 ' + p.name} onClick={() => probe(selected ?? item)}>
                     测试连接

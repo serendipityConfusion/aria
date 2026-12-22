@@ -15,7 +15,7 @@ export type LocalDraft = {
 }
 type Stored = { localId: string; version: string; iv: Uint8Array<ArrayBuffer>; encrypted: ArrayBuffer }
 const storageError = '本机加密存储不可用，请检查站点存储权限。配置不会上传。'
-const stale = '本机配置已在其他窗口更改，请重新打开模型管理。'
+const stale = '本机配置已在其他窗口更改，请重新打开提供方管理。'
 const encoder = new TextEncoder()
 const aad = (id: string, version: string) => encoder.encode(JSON.stringify([location.origin, 'owner', id, version]))
 

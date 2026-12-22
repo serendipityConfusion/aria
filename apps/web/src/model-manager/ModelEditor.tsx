@@ -6,6 +6,7 @@ import { ModelCatalog } from '../ModelCatalog'
 import { modelName } from '../local-response'
 import { nativeCodex } from '../native-model'
 import type { LocalDraft } from '../model-drafts'
+import { identifyEndpoint, protocols, wireFormat } from '../provider-protocol'
 import { defaults } from './shared'
 
 export function ModelEditor({
@@ -53,6 +54,21 @@ export function ModelEditor({
   canPrepareResponses: boolean
   currentModel: ConversationModel | undefined
 }) {
+  const detected = identifyEndpoint(draft.baseUrl)
+  const currentWire = wireFormat(draft.format)
+  const endpoint = detected?.endpoint
+  const service = detected?.service
+  function changeFormat(format: ModelDraft['format'], root?: string) {
+    const official = draft.baseUrl === defaults[draft.format].baseUrl
+    const switchFamily = (draft.format === 'anthropic') !== (format === 'anthropic')
+    patch({
+      format,
+      apiKey: '',
+      ...(switchFamily && official && !root && defaults[format]),
+      ...(root && { baseUrl: root }),
+      ...(format === 'anthropic' && { anthropicVersion: draft.anthropicVersion ?? '2023-06-01' }),
+    })
+  }
   return (
     <form
       className="model-editor"
@@ -84,17 +100,12 @@ export function ModelEditor({
           <select
             aria-label="接口格式"
             value={draft.format}
-            onChange={(e) => {
-              const format = e.target.value as ModelDraft['format']
-              if (format === draft.format) return
-              if (format !== 'anthropic' && draft.format !== 'anthropic') patch({ format })
-              else patch({ format, ...defaults[format], apiKey: '', anthropicVersion: '2023-06-01' })
-            }}
+            onChange={(e) => changeFormat(e.target.value as ModelDraft['format'])}
           >
-            <option value="openai">OpenAI 兼容</option>
+            <option value="openai">OpenAI · Chat Completions</option>
             <option value="openai-responses">OpenAI Responses</option>
             {(nativeCodex || draft.format === 'codex') && <option value="codex">Codex App Server（Mac）</option>}
-            <option value="anthropic">Anthropic</option>
+            <option value="anthropic">Anthropic · Messages</option>
           </select>
         </label>
         <label>
@@ -102,12 +113,41 @@ export function ModelEditor({
           <input
             type="url"
             required
+            placeholder="https://example.com/v1"
             value={draft.baseUrl}
             onChange={(e) => patch({ baseUrl: e.target.value, apiKey: '' })}
           />
         </label>
-        <p>填写包含版本路径的 API 根地址，例如 /v1 或 /coding/v1。本机直连支持 HTTPS 和 HTTP。</p>
-        {draft.format === 'openai-responses' && <p>用于 Responses 网关。Aria 自动追加 /responses。</p>}
+        <div className="protocol-guide" aria-live="polite">
+          {detected && endpoint ? (
+            <>
+              <span>已识别完整接口地址，使用根地址可避免重复追加路径。</span>
+              <button
+                type="button"
+                onClick={() => changeFormat(endpoint === currentWire ? draft.format : endpoint, detected.root)}
+              >
+                使用 {protocols[endpoint].name} · {detected.root}
+              </button>
+            </>
+          ) : (
+            <>
+              <span>
+                {service && service.formats.includes(currentWire) ? service.name : '当前配置'} ·{' '}
+                {protocols[currentWire].name} · 自动追加 {protocols[currentWire].path}
+              </span>
+              {service && !service.formats.includes(currentWire) && (
+                <span>已识别 {service.name}，请核对接口格式。</span>
+              )}
+              {detected?.service?.formats
+                .filter((f) => f !== currentWire)
+                .map((format) => (
+                  <button type="button" key={format} onClick={() => changeFormat(format, detected.root)}>
+                    使用 {protocols[format].name}
+                  </button>
+                ))}
+            </>
+          )}
+        </div>
         {draft.format === 'codex' && (
           <p>使用这台 Mac 上安装的 Codex CLI。填写 Responses 网关地址和供应商 API Key。该入口仅在本机使用。</p>
         )}
@@ -139,7 +179,6 @@ export function ModelEditor({
         </label>
         {(current || localKey) && <p>更换接口格式、根地址或代理后须重新输入 API Key。</p>}
         <ModelCatalog
-          mode="editor"
           efforts={efforts}
           setEffort={(model, effort) => {
             const next = new Map(efforts)
@@ -243,9 +282,7 @@ export function ModelEditor({
             按当前地址配置 Codex
           </button>
         )}
-        {canTryResponses && (
-          <p>可使用此入口保存的密钥向当前同源地址发送一条固定测试消息。测试不会保存或发布修改。</p>
-        )}
+        {canTryResponses && <p>可使用此入口保存的密钥向当前同源地址发送一条固定测试消息。测试不会保存或发布修改。</p>}
         {feedback}
         <div className="model-actions">
           {canTryResponses && (
