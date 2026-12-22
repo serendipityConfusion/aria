@@ -1,3 +1,4 @@
+import { codexName } from '@aria/contracts/codex-profile'
 import { validStepLimit } from '@aria/contracts/steps'
 import type { CodexProfile, ModelChoice, ModelPrefs, ModelRef } from '@aria/contracts'
 
@@ -8,6 +9,11 @@ export const refKey = (c: ModelRef) => JSON.stringify([c.providerId, c.model])
 export const sameModel = (a: ModelRef, b: ModelRef) => a.providerId === b.providerId && a.model === b.model
 export const retiredGateway = (choice?: ModelRef | null) => !!choice?.providerId.startsWith('gateway:')
 export const retiredDefaultLabel = '原 Codex 网关已停用，请重新选择'
+export function savedModelName(choice: ModelChoice) {
+  const profile = codexProfile(choice)
+  if (profile) return codexName(profile) + ' · ' + (choice.model || '跟随配置')
+  return choice.model || '原模型'
+}
 export function codexProfile(choice?: ModelChoice | null): CodexProfile | undefined {
   return choice?.providerId === 'codex:local' ? 'local' : choice?.providerId === 'codex:aria' ? 'aria' : undefined
 }

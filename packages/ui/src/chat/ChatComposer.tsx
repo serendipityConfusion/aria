@@ -65,6 +65,7 @@ export function ChatComposer({
   openDevices,
   profile,
   effort,
+  modelPicker,
   directoryPicker,
   filePlugins,
   selectDirectory,
@@ -119,6 +120,7 @@ export function ChatComposer({
   openDevices: () => void
   profile: string
   effort: ReasoningEffort | undefined
+  modelPicker: RefObject<{ open: () => void } | null>
   directoryPicker: RefObject<{ open: () => void } | null>
   filePlugins: DirectoryPlugins
   selectDirectory: (change: FileScopeChange) => Promise<void>
@@ -249,6 +251,7 @@ export function ChatComposer({
         <div className="controls">
           {(!page || page === 'models') && (
             <ModelPicker
+              ref={modelPicker}
               key={page ?? id}
               control={picker}
               direct={{

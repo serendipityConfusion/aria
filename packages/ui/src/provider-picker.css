@@ -401,3 +401,36 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.provider-picker .picker-preference[data-broken] {
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--tint);
+  font-size: 12px;
+  line-height: 1.4;
+  max-height: 36%;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.default-problem {
+  display: grid;
+  width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.default-problem strong {
+  color: var(--text);
+}
+.provider-picker .repair-default {
+  font-weight: 600;
+}
+.provider-menu button span {
+  min-width: 0;
+}
+@media (min-width: 661px) {
+  .provider-menu button span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

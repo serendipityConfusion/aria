@@ -1,3 +1,4 @@
+import { codexName } from '@aria/contracts/codex-profile'
 import { randomUUID } from 'node:crypto'
 import type { CodexApp, CodexApproval, CodexPluginPreview } from '@aria/contracts'
 import { Extensions, type Inspect } from './extensions.js'
@@ -81,7 +82,7 @@ export class ChatExtensions {
     private update: (message?: string) => void,
     private verify: () => Promise<void>,
   ) {
-    this.profile = state.profile === 'aria' ? 'Aria 独立配置' : '本机 Codex'
+    this.profile = codexName(state.profile)
     // Changes to the live transcript advance revision while a card is open.
     this.ext = new Extensions({ ...state }, inspect)
   }

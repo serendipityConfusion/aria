@@ -8,6 +8,7 @@ import type {
 } from '@aria/contracts'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { describeProtocol } from './provider-protocol'
+import { codexName } from '@aria/contracts/codex-profile'
 import { remote } from './api'
 import { localProblem } from './local-model'
 import { modelBindings, type LocalDraft } from './model-drafts'
@@ -101,7 +102,7 @@ export function codexChoice(profile: CodexProfile, settings?: CodexSettings): Mo
   }
 }
 export function codexOptions(profile: CodexProfile, data: CodexModels): Option[] {
-  const providerName = 'Codex · ' + (profile === 'aria' ? '独立' : '本机')
+  const providerName = codexName(profile)
   const providerId = 'codex:' + profile
   const native: ProviderDescriptor = {
     id: providerId,

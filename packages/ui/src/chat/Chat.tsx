@@ -154,6 +154,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       return next
     })
   }
+  const modelPicker = useRef<{ open: () => void }>(null)
   const directoryPicker = useRef<{ open: () => void }>(null)
   const [requestedModel, requestModel] = useState<string | null>(null)
   const localTurns = useRef(new Map<string, ReturnType<typeof localListener>>())
@@ -1041,6 +1042,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                     loading={preference.loading}
                     noModel={noModel}
                     retiredDefault={retiredGateway(preference.choice)}
+                    unavailableDefault={profile === 'unavailable' && preference.choice ? conversationModel?.model : undefined}
+                    openPicker={() => modelPicker.current?.open()}
                     profile={profile}
                     remote={!!remote}
                     localCore={!!localCore}
@@ -1142,6 +1145,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 openDevices={() => openPage('devices')}
                 profile={profile}
                 effort={effort}
+                modelPicker={modelPicker}
                 directoryPicker={directoryPicker}
                 filePlugins={filePlugins}
                 selectDirectory={selectDirectory}

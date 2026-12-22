@@ -1,3 +1,4 @@
+import { codexName } from '@aria/contracts/codex-profile'
 import { randomUUID } from 'node:crypto'
 import type { Runtime } from '@aria/assistant-core'
 import type { CodexSnapshot, FileScopeChange, PermissionAction, WriteAction, ToolCallDetail } from '@aria/contracts'
@@ -205,9 +206,7 @@ export class DeviceTools {
     const gateway = this.state.settings?.gateway
     const destination = gateway
       ? '原 Codex 网关 · ' + (URL.parse(gateway.baseUrl)?.origin ?? '地址不可用')
-      : this.state.profile === 'aria'
-        ? '独立 Codex'
-        : '本机 Codex'
+      : codexName(this.state.profile)
     this.permission = s.permission
       ? { ...s.permission, destination: s.permission.destination + ' · ' + destination }
       : undefined

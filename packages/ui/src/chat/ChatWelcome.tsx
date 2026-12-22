@@ -93,6 +93,8 @@ export function ChatWelcome({
   loading,
   noModel,
   retiredDefault,
+  unavailableDefault,
+  openPicker,
   profile,
   remote,
   localCore,
@@ -112,6 +114,8 @@ export function ChatWelcome({
   loading: boolean
   noModel: boolean
   retiredDefault: boolean
+  unavailableDefault: string | undefined
+  openPicker: () => void
   profile: string
   remote: boolean
   localCore: boolean
@@ -138,7 +142,7 @@ export function ChatWelcome({
             {retiredDefault
               ? retiredDefaultLabel + '或清除默认模型。'
               : profile === 'unavailable'
-                ? '默认模型不可用，请在左下角重新选择或清除默认模型。'
+                ? (unavailableDefault || '默认模型不可用') + '。请核对提供方后重新绑定。'
                 : remote
                   ? '服务器未设置默认模型，请选择可用模型或联系管理员。'
                   : localCore
@@ -152,6 +156,7 @@ export function ChatWelcome({
                 提供方管理
               </button>
             )}
+            {profile === 'unavailable' && <button onClick={openPicker}>重新绑定默认模型</button>}
             {remote && (
               <button onClick={() => openPage('workspace')}>
                 <Server />

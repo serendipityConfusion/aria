@@ -566,7 +566,7 @@ test('对话中逐项确认安装和授权，回执不包含授权链接，拒�
     expect(current.approvals[0]!.reason).toBe(reason)
     expect(open).not.toHaveBeenCalled()
     await expect(readFile(join(codexHome, 'installed'))).rejects.toMatchObject({ code: 'ENOENT' })
-    expect(current.approvals[0]!.detail).toContain('本机 Codex')
+    expect(current.approvals[0]!.detail).toContain('Codex · 系统配置')
     await answer(false)
     await wait()
     expect(await receipt()).toContain('Do not ask again')

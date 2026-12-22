@@ -1,3 +1,4 @@
+import { codexName } from '@aria/contracts/codex-profile'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -87,7 +88,7 @@ async function identify(
   if (!selected || (!row && selected !== menu.defaultModel) || (effort && !row?.efforts.includes(effort)))
     throw Error('HANDOFF_RECIPIENT')
   const settings: CodexSettings = { model: selected, effort, disabled: [] }
-  const label = profile === 'aria' ? '独立 Codex' : '本机 Codex'
+  const label = codexName(profile)
   const { config } = await client.call('config/read', { cwd, includeLayers: false })
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('HANDOFF_RECIPIENT')
   const provider = config.model_provider ?? 'openai'

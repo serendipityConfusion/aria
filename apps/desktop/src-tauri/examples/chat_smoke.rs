@@ -993,7 +993,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     };
     disable_files();
     chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
-    expect(chat,"document.querySelector('.directory-picker:modal')?.innerText.includes('本机 Codex') && !document.querySelector('.quick-menu,.codex-row')");
+    expect(chat,"document.querySelector('.directory-picker:modal')?.innerText.includes('Codex · 系统配置') && !document.querySelector('.quick-menu,.codex-row')");
     expect(chat, "document.querySelector('.directory-picker .file-plugin-notice')?.innerText.includes('工作助手') && !document.querySelector('.directory-picker .file-plugin-notice button') && !document.querySelector('.directory-picker').innerText.includes('目录已授权')");
     chat.eval("document.querySelector('.directory-picker').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
     expect(chat,"!document.querySelector('.directory-picker')");
@@ -1020,7 +1020,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("Array.from(document.querySelectorAll('.directory-picker button:enabled')).find(b=>b.innerText==='不读取文件').click()").unwrap();
     expect(chat,"document.querySelector('.directory-trigger[data-state=disabled]:enabled') && !document.querySelector('.directory-picker')");
     switch_source("aria");
-    expect(chat,"document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex') && document.querySelector('.composer textarea').value==='先讨论这个问题'");
+    expect(chat,"document.querySelector('.agent-room .note')?.innerText.includes('Codex · Aria 配置') && document.querySelector('.composer textarea').value==='先讨论这个问题'");
     switch_source("local");
     expect(chat,"document.querySelector('.agent-tools:enabled') && !document.querySelector('.directory-trigger[data-state=selected],.codex-row') && document.querySelector('.composer textarea').value==='先讨论这个问题'");
     open_tools();
@@ -1029,7 +1029,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     chat.eval("Array.from(document.querySelectorAll('.resource-skill')).find(el=>el.innerText.includes('writing.polish')).click()").unwrap();
     expect(chat, "document.querySelector('.resource-skill[aria-pressed=true]')");
     chat.eval("document.querySelector('.resource-footer .primary').click()").unwrap();
-    expect(chat,"document.querySelector('.agent-room .send:enabled') && document.querySelector('.agent-picked')?.innerText.includes('writing.polish') && document.querySelector('.agent-room .note')?.innerText.includes('本机 Codex') && !document.querySelector('.codex-row')");
+    expect(chat,"document.querySelector('.agent-room .send:enabled') && document.querySelector('.agent-picked')?.innerText.includes('writing.polish') && document.querySelector('.agent-room .note')?.innerText.includes('Codex · 系统配置') && !document.querySelector('.codex-row')");
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
     expect(chat,"document.querySelector('.agent-room .answer')?.innerText.includes('日常问答完成') && document.querySelector('.agent-tools:enabled') && document.querySelectorAll('.codex-row').length===1");
     expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra')");
@@ -1068,7 +1068,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     expect(chat, "document.querySelectorAll('.extension-row').length===1 && document.querySelector('.extension-row button:enabled')");
     chat.eval("document.querySelector('.extension-row button').click()")
         .unwrap();
-    expect(chat, "document.querySelector('.codex-extensions .resource-account button:enabled') && ['aria-wk-addon:check','1.2.3','本机 Codex','确认安装'].every(t=>document.querySelector('.codex-extensions').innerText.includes(t))");
+    expect(chat, "document.querySelector('.codex-extensions .resource-account button:enabled') && ['aria-wk-addon:check','1.2.3','Codex · 系统配置','确认安装'].every(t=>document.querySelector('.codex-extensions').innerText.includes(t))");
     chat.eval("document.querySelector('.codex-extensions .resource-account button').click()")
         .unwrap();
     expect(chat, "document.querySelector('.codex-extensions [role=status]')?.innerText.includes('已安装并启用') && document.querySelector('.resource-tabs button:enabled')");
@@ -1177,7 +1177,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     expect(chat, "document.querySelector('article')?.innerText.includes('解释完成') && document.querySelector('.agent-tools:enabled') && !document.querySelector('.agent-override')");
     draft("请帮我读取测试服务中今天的报告");
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
-    expect(chat, "document.querySelector('.agent-approval[data-extension=install] .primary:enabled') && ['aria-in-chat@aria-tests','1.2.4','chat_mcp','本机 Codex','确认安装','暂不安装','读取今天的报告需要访问测试服务，目前缺少读取工具。'].every(t=>document.querySelector('.agent-approval').innerText.includes(t)) && !document.querySelector('.agent-resources')");
+    expect(chat, "document.querySelector('.agent-approval[data-extension=install] .primary:enabled') && ['aria-in-chat@aria-tests','1.2.4','chat_mcp','Codex · 系统配置','确认安装','暂不安装','读取今天的报告需要访问测试服务，目前缺少读取工具。'].every(t=>document.querySelector('.agent-approval').innerText.includes(t)) && !document.querySelector('.agent-resources')");
     chat.eval("document.querySelector('.agent-approval .primary').click()").unwrap();
     expect(chat, "document.querySelector('.agent-approval[data-extension=inspect] .primary:enabled') && document.querySelector('.agent-approval').innerText.includes('chat_mcp')");
     chat.eval("document.querySelector('.agent-approval[data-extension=inspect] .primary').click()").unwrap();
@@ -1241,7 +1241,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     };
     configure("gpt-5.4", "medium");
     switch_source("aria");
-    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex') && document.querySelector('.agent-options')?.textContent.includes('gpt-5.4 · medium')");
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('Codex · Aria 配置') && document.querySelector('.agent-options')?.textContent.includes('gpt-5.4 · medium')");
     draft("切换窗口后继续编辑");
     configure("gpt-6.3-astra", "persistent");
     chat.eval("window.dispatchEvent(new Event('focus'))").unwrap();
@@ -1249,15 +1249,15 @@ fn codex_agent(chat: &Webview, port: u16) {
     open_account();
     expect(chat, "document.querySelector('.resource-account')?.innerText.includes('未登录') && document.querySelector('.resource-account button')?.innerText.includes('登录 ChatGPT')");
     chat.eval("document.querySelector('.resource-top button:last-child').click()").unwrap();
-    expect(chat, "!document.querySelector('.agent-resources,.codex-row') && document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex')");
+    expect(chat, "!document.querySelector('.agent-resources,.codex-row') && document.querySelector('.agent-room .note')?.innerText.includes('Codex · Aria 配置')");
     let window = chat.window();
     window.set_size(LogicalSize::new(450.,520.)).unwrap();
-    expect(chat, "innerWidth===450 && document.documentElement.scrollWidth===innerWidth && document.querySelector('.agent-room .send').getBoundingClientRect().right<=innerWidth && document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex')");
+    expect(chat, "innerWidth===450 && document.documentElement.scrollWidth===innerWidth && document.querySelector('.agent-room .send').getBoundingClientRect().right<=innerWidth && document.querySelector('.agent-room .note')?.innerText.includes('Codex · Aria 配置')");
     expect(chat, "document.querySelector('.agent-room header button[aria-label=展开侧栏]')");
     chat.eval("document.querySelector('.agent-room header button[aria-label=展开侧栏]').click()").unwrap();
     switch_source("local");
     chat.eval("document.querySelector('.scrim').click()").unwrap();
-    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('本机 Codex') && !document.querySelector('.codex-row')");
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('Codex · 系统配置') && !document.querySelector('.codex-row')");
     expect(chat, "document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · ultra') && !document.querySelector('.codex-row')");
     // An encrypted direct entry must never become a second CLI model or supply the CLI with credentials.
     std::fs::write(
@@ -1286,13 +1286,13 @@ enabled = false
     chat.eval(r#"document.querySelector('[data-provider="codex:aria"] [data-model=""]').click()"#).unwrap();
     expect(chat, "document.querySelector('.apply-model:enabled')");
     chat.eval("document.querySelector('.apply-model').click()").unwrap();
-    expect(chat, "!document.querySelector('.provider-picker') && document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex') && document.querySelector('.agent-options')?.innerText.includes('ultra')");
+    expect(chat, "!document.querySelector('.provider-picker') && document.querySelector('.agent-room .note')?.innerText.includes('Codex · Aria 配置') && document.querySelector('.agent-options')?.innerText.includes('ultra')");
     open_tools();
     chat.eval("document.querySelector('.agent-folder').click()").unwrap();
     expect(chat, "document.querySelector('.agent-scope .primary:enabled')");
     chat.eval("document.querySelector('.agent-scope .primary').click()").unwrap();
     expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('可写入项目') && !document.querySelector('.agent-mode') && document.querySelector('.agent-project') && document.querySelector('.agent-room .send').getBoundingClientRect().right<=innerWidth && !document.querySelector('.agent-folder,.chat-source')");
-    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('独立 Codex')");
+    expect(chat, "document.querySelector('.agent-room .note')?.innerText.includes('Codex · Aria 配置')");
     draft("测试独立配置，读取 fixture.txt");
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
     expect(chat, "document.querySelector('.agent-approval')?.innerText.includes('cat fixture.txt') && document.querySelector('.agent-approval .primary:enabled')?.innerText.includes('允许本次')");
@@ -1341,7 +1341,7 @@ enabled = false
     expect(chat, "document.querySelector('.quick-menu')?.innerText.includes('请求档位为 disabled') && document.querySelector('.agent-options')?.textContent.includes('gpt-6.3-astra · persistent')");
     chat.eval("document.querySelector('.quick-menu').dispatchEvent(new Event('cancel',{cancelable:true}))").unwrap();
     chat.eval("document.querySelector('.directory-trigger').click()").unwrap();
-    expect(chat, "document.querySelector('.directory-picker:modal')?.innerText.includes('独立 Codex') && document.querySelector('.directory-list button:enabled')?.innerText.includes('模拟周报')");
+    expect(chat, "document.querySelector('.directory-picker:modal')?.innerText.includes('Codex · Aria 配置') && document.querySelector('.directory-list button:enabled')?.innerText.includes('模拟周报')");
     chat.eval("document.querySelector('.directory-list button').click()").unwrap();
     expect(chat, "document.querySelector('.directory-picker .apply-model:enabled')");
     chat.eval("document.querySelector('.directory-picker .apply-model').click()").unwrap();

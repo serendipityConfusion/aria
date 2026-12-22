@@ -1,3 +1,4 @@
+import { codexName } from '@aria/contracts/codex-profile'
 import { useEffect, useRef, useState } from 'react'
 import {
   Check,
@@ -155,7 +156,7 @@ export function ResourcePanel({
   const cancelling = useRef(false)
   const pendingConsent = useRef('')
   const mounted = useRef(false)
-  const profileName = profile === 'aria' ? 'Aria 独立配置' : '本机 Codex'
+  const profileName = codexName(profile)
   const [logout, setLogout] = useState(false)
   const [cancel, setCancel] = useState(false)
   const dirty = JSON.stringify(settings) !== JSON.stringify(snapshot.settings ?? empty)

@@ -11,7 +11,7 @@ import { findLocal, isLocal, localChange, localProblem, localSelection } from '.
 import type { LocalDraft } from './model-drafts'
 
 import { modelPreferences } from './chat/source'
-import { codexProfile, retiredDefaultLabel, retiredGateway, sameModel } from './model-preferences'
+import { savedModelName, codexProfile, retiredDefaultLabel, retiredGateway, sameModel } from './model-preferences'
 import { serverBinding, codexOptions, codexSettings } from './model-options'
 import { effortsFor } from '@aria/contracts/reasoning'
 export { serverBinding }
@@ -19,7 +19,7 @@ export { serverBinding }
 export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], choice: ModelChoice | null) {
   if (retiredGateway(choice)) return retiredDefaultLabel
   const profile = codexProfile(choice)
-  if (profile) return 'Codex · ' + (profile === 'local' ? '本机' : '独立') + ' · ' + (choice?.model || '跟随配置')
+  if (profile && choice) return savedModelName(choice)
   const binding = choice ? (choice.binding ?? 'unavailable') : null
   if (binding === null) return panel.profiles.some((p) => p.id === panel.effective.main) ? '跟随助手默认' : '未设置'
   if (isLocal(binding) && panel.localModels) {
@@ -29,7 +29,7 @@ export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], choice: Mo
     }
   }
   const entry = panel.profiles.find((p) => serverBinding(p) === binding)
-  return entry ? entry.name + ' · ' + entry.model : '默认模型不可用'
+  return entry ? entry.name + ' · ' + entry.model : '默认模型不可用 · ' + (choice?.model || '原模型')
 }
 
 type Selection = { preview?: ConversationModel; change?: ConversationModelChange; settings?: CodexSettings }
@@ -139,7 +139,11 @@ export function useNewChatModel(
         preview: {
           id: local ? binding : 'unavailable',
           name: '默认模型不可用',
-          model: retiredGateway(choice) ? '原 Codex 网关已停用' : local ? '本机模型不可用' : '默认模型不可用',
+          model: retiredGateway(choice)
+            ? '原 Codex 网关已停用'
+            : local
+              ? '本机模型不可用'
+              : '默认模型不可用 · ' + savedModelName(choice),
           profile: 'unavailable',
           destination: '请重新选择或清除默认模型',
           destinations: [],

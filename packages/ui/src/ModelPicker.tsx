@@ -16,18 +16,11 @@ import type {
 import { effortsFor } from '@aria/contracts/reasoning'
 import { api, message, localCore, remote, damagedWorkspace } from './api'
 import { listDrafts, checkDraft } from './model-drafts'
-import { httpWarning, localChange, localSelection, isLocal } from './local-model'
+import { localProblem, httpWarning, localChange, localSelection, isLocal } from './local-model'
 import type { Transfer } from './handoff/useHandoff'
 import { modelPreferences } from './chat/source'
-import {
-  codexProfile,
-  refKey,
-  retiredDefaultLabel,
-  retiredGateway,
-  sameModel,
-  switchAllowed,
-} from './model-preferences'
-import { directOptions, codexOptions, codexSettings, codexChoice, type Option } from './model-options'
+import { codexProfile, refKey, savedModelName, retiredGateway, sameModel, switchAllowed } from './model-preferences'
+import { serverBinding, directOptions, codexOptions, codexSettings, codexChoice, type Option } from './model-options'
 import { ProviderMenu, ModelDetails, visibleModels } from './ProviderMenu'
 import { ModelRows } from './ModelRows'
 import { useAnchoredPicker } from './useAnchoredPicker'
@@ -106,6 +99,7 @@ export function ModelPicker({
   const [panel, setPanel] = useState<ModelPanel>()
   const [directRows, setDirect] = useState<Option[]>([])
   const [catalogs, setCatalogs] = useState<Partial<Record<CodexProfile, Option[]>>>({})
+  const [localIssue, setLocalIssue] = useState('')
   const [warning, setWarning] = useState('')
   const [candidate, setCandidate] = useState<string>()
   const [keepHistory, setKeepHistory] = useState(false)
@@ -125,13 +119,14 @@ export function ModelPicker({
   const selectedDirect = directRows.find((r) => r.direct?.id === currentId)
   const selected = codex ? codexChoice(codex.profile, codex.settings) : selectedDirect
   const options = [...directRows, ...(catalogs.local ?? []), ...(catalogs.aria ?? [])]
-  const defaultRow = options.find(
+  const boundRow = options.find(
     (row) =>
       saved &&
       (saved.providerId === 'legacy'
         ? row.binding === saved.binding
         : sameModel(saved, row) && row.binding === saved.binding),
   )
+  const defaultRow = saved?.effort && !boundRow?.efforts.includes(saved.effort) ? undefined : boundRow
   const rows = visibleModels(options, prefs, source, query, hidden)
   const pending =
     candidate !== undefined
@@ -274,11 +269,22 @@ export function ModelPicker({
       return
     }
     let disposed = false
-    Promise.all([api<ModelPanel>('models'), remote ? [] : listDrafts().catch(() => [])])
+    setLocalIssue('')
+    Promise.all([api<ModelPanel>('models'), remote ? [] : listDrafts().catch(() => null)])
       .then(([data, drafts]) => {
         if (disposed) return
         if (data.profiles.some((p) => p.conversationCount === undefined)) throw Error('请重启新版服务以支持会话模型。')
-        setDirect(directOptions(data, drafts))
+        const original = drafts?.find((item) => 'local:' + item.localId === saved?.providerId)
+        setLocalIssue(
+          !drafts
+            ? '暂时无法读取本机配置，请重试。'
+            : !data.localModels
+              ? '当前工作区不支持本机直连。'
+              : original
+                ? localProblem(original.profile) || '该入口已不再提供原模型。'
+                : '未找到原本机入口，请检查提供方管理。',
+        )
+        setDirect(directOptions(data, drafts ?? []))
         setPanel(data)
       })
       .catch((e) => {
@@ -301,7 +307,7 @@ export function ModelPicker({
     return () => {
       disposed = true
     }
-  }, [open, available, profile, snapshot?.id, retired])
+  }, [open, available, profile, snapshot?.id, retired, saved?.providerId])
   useLayoutEffect(() => {
     if (effort !== undefined && codex)
       dialog.current?.querySelector('#codex-effort-hint')?.scrollIntoView({ block: 'nearest' })
@@ -358,14 +364,14 @@ export function ModelPicker({
     if (!showApply && !reason) return setOpen(false)
     void apply(row, 'double')
   }
-  async function apply(target: Option, mode: 'default' | 'double' | 'switch' = 'switch') {
-    const asDefault = mode === 'default'
+  async function apply(target: Option, mode: 'repair' | 'default' | 'double' | 'switch' = 'switch') {
+    const asDefault = mode === 'default' || mode === 'repair'
     const quick = mode === 'double' && (offerSwitch || retarget)
     if (busy || disabled || (!asDefault && reason && !quick)) return
     setBusy(true)
     setError('')
     const isPending = pending && sameModel(pending, target)
-    const preset = isPending ? pendingEffort : ''
+    const preset = mode === 'repair' ? recoveryEffort(target) : isPending ? pendingEffort : ''
     const { providerId, model, binding } = target
     const choice: ModelChoice | null =
       providerId === 'assistant'
@@ -377,6 +383,11 @@ export function ModelPicker({
       if (d?.draft && !draft) throw Error('本机模型不可用，请重新选择。')
       if (draft) await checkDraft(draft)
       if (d && choice && !binding) throw Error('服务端缺少模型绑定，请更新服务。')
+      if (mode === 'repair' && d && !draft) {
+        const latest = await api<ModelPanel>('models')
+        if (!latest.profiles.some((p) => p.id === d.id && p.model === model && serverBinding(p) === binding))
+          throw Error('服务端配置已变化，请重新打开模型选择器核对。')
+      }
       if (asDefault) control.save(choice)
       else if (startDirect) control.startDirect(choice)
       else if (quick && retarget) await control.transfer.retarget(transferChoice(target))
@@ -413,6 +424,30 @@ export function ModelPicker({
   const compact =
     pending?.direct?.id === null ? panel?.profiles.find((p) => p.id === panel.effective.compact) : undefined
   const loading = (!panel && !error) || (available && (!catalogs.local || !catalogs.aria))
+  const savedProfile = codexProfile(saved)
+  const matching = saved && !retiredGateway(saved) && options.find((row) => sameModel(row, saved))
+  const broken = !!saved && !defaultRow && !loading
+  function unavailableReason() {
+    if (retiredGateway(saved)) return '原 Codex 网关已停用。'
+    if (saved?.providerId === 'unavailable') return '无法识别已保存的默认配置。'
+    if (boundRow) return '原推理强度已不受支持，请重新选择或使用配置默认值。'
+    if (matching) return '连接配置已变更，请核对地址。'
+    if (savedProfile) {
+      if (!available) return '当前无法使用 Codex CLI。'
+      return catalogs[savedProfile]?.length ? '当前配置的模型列表中没有原模型。' : '暂时无法读取 Codex 模型列表。'
+    }
+    if (!panel) return '暂时无法核对提供方。'
+    if (saved?.providerId === 'legacy') return '旧配置的绑定已失效。'
+    return isLocal(saved?.binding) ? localIssue : '未找到原服务端模型。'
+  }
+  // Only propose the exact provider and model. A different recipient requires a manual selection.
+  function recoveryEffort(row: Option) {
+    if (pending === row && effort?.defaultOnly === defaultOnly)
+      return row.efforts.includes(pendingEffort) ? pendingEffort : ''
+    return saved?.effort && sameModel(row, saved) && row.efforts.includes(saved.effort) ? saved.effort : ''
+  }
+  const replacement = broken && (candidate ? pending : matching)
+  const repair = replacement && replacement.providerId !== 'assistant' ? replacement : undefined
   const showApply = pending && (changed || pendingEffort !== initialEffort)
   return (
     <>
@@ -531,17 +566,40 @@ export function ModelPicker({
                   </button>
                 </div>
                 {saved && (
-                  <div className="picker-preference">
-                    <p>
-                      新对话默认 ·{' '}
-                      {retiredGateway(saved)
-                        ? retiredDefaultLabel
-                        : defaultRow
+                  <div className="picker-preference" data-broken={broken || undefined}>
+                    {broken ? (
+                      <>
+                        <div className="default-problem" role="status">
+                          <strong>默认模型不可用 · {savedModelName(saved)}</strong>
+                          <span>{unavailableReason()}</span>
+                          {repair ? (
+                            <span>
+                              绑定到 {repair.providerName} · {repair.label} ·{' '}
+                              {repair.provider.baseUrl || repair.protocol.detail}
+                              {repair.efforts.length > 0 && ' · 强度 ' + (recoveryEffort(repair) || '跟随配置')}
+                            </span>
+                          ) : (
+                            options.length > 0 && <span>请选择一个可用模型重新绑定。</span>
+                          )}
+                        </div>
+                        {repair && (
+                          <button
+                            className="repair-default"
+                            disabled={busy || disabled}
+                            onClick={() => void apply(repair, 'repair')}
+                          >
+                            重新绑定
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <p>
+                        新对话默认 ·{' '}
+                        {defaultRow
                           ? [defaultRow.label, saved.effort, defaultRow.providerName].filter(Boolean).join(' · ')
-                          : loading
-                            ? '正在核对…'
-                            : '默认模型不可用'}
-                    </p>
+                          : '正在核对…'}
+                      </p>
+                    )}
                     <button
                       disabled={busy}
                       onClick={() => {
@@ -604,7 +662,12 @@ export function ModelPicker({
                     <p>{control.compatibility}</p>
                   )}
                   {warning && <p>{warning}</p>}
-                  {pending?.providerId === 'codex:local' && <p>沿用本机 Codex 配置 · {pending.protocol.detail}</p>}
+                  {pending?.providerId === 'codex:local' && (
+                    <p>沿用本机 Codex 配置 · {pending.protocol.detail}。与终端共用账号和设置。</p>
+                  )}
+                  {pending?.providerId === 'codex:aria' && (
+                    <p>使用 Aria 单独保存的 Codex 账号和设置 · {pending.protocol.detail}。</p>
+                  )}
                   {reason ? (
                     <p>{reason}</p>
                   ) : (

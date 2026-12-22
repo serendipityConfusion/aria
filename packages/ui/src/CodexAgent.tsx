@@ -1,3 +1,4 @@
+import { codexName } from '@aria/contracts/codex-profile'
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -644,9 +645,7 @@ export function CodexAgent({
   const gateway = settings?.gateway
   const source = gateway
     ? '原 Codex 网关 · ' + gateway.name
-    : (snapshot?.profile ?? profile) === 'aria'
-      ? '独立 Codex'
-      : '本机 Codex'
+    : codexName(snapshot?.profile ?? profile)
   const defaults = useModelDefaults(
     snapshot?.profile ?? profile,
     fresh && !initialSettings,

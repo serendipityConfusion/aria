@@ -1,3 +1,4 @@
+import { codexName } from '@aria/contracts/codex-profile'
 import { ReplyStream, type CodexTurnExtension } from './turn-extension.js'
 import { DeviceTools, unavailable } from './device-tools.js'
 import type { Runtime } from '@aria/assistant-core'
@@ -1071,7 +1072,7 @@ export class Session {
       kind: 'notice',
       title: '模型切换',
       startedAtMs: Date.now(),
-      text: '已切换至 ' + (profile === 'aria' ? '独立 Codex' : '本机 Codex') + ' · ' + (model || '跟随配置') + '。',
+      text: '已切换至 ' + codexName(profile) + ' · ' + (model || '跟随配置') + '。',
     })
     this.switchingRecipient = true
     try {

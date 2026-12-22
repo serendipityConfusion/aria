@@ -2011,3 +2011,32 @@ test('统一选择器在刷新后保留收藏和隐藏，按提供方搜索恢�
     expect(await (await page.request.get(origin + '/api/conversations')).json()).toEqual([])
   })
 })
+
+test('服务端默认重绑会复核接收方，配置再次变更时不保存或发送', async ({ page }) => {
+  await run(async (origin) => {
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await page.goto(origin)
+    await button('选择会话模型').click()
+    await button('设为新对话默认 aria-demo').click()
+    let routeId = 'updated'
+    await page.route('**/api/models', async (route) => {
+      const response = await route.fetch()
+      const panel = await response.json()
+      panel.profiles[0].modelRouteId = routeId
+      await route.fulfill({ response, json: panel })
+    })
+    await page.reload()
+    await button('重新绑定默认模型').click()
+    await expect(page.locator('.default-problem')).toContainText('aria-demo')
+    routeId = 'updated-again'
+    await button('重新绑定').click()
+    await expect(page.locator('.picker-notices')).toContainText('服务端配置已变化')
+    await page.keyboard.press('Escape')
+    await button('重新绑定默认模型').click()
+    await button('重新绑定').click()
+    await expect(button('选择会话模型')).toContainText('本地演示')
+    await page.reload()
+    await expect(button('选择会话模型')).toContainText('本地演示')
+    expect(await (await page.request.get(origin + '/api/conversations')).json()).toHaveLength(0)
+  })
+})

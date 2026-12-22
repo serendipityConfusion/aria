@@ -34,6 +34,7 @@ run([
   'e2e/memory.spec.ts',
   'e2e/handoff.spec.ts',
   'e2e/model-preferences.spec.ts',
+  'e2e/default-recovery.spec.ts',
   ...(smoke
     ? [
         '--grep',

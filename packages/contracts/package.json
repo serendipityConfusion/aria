@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./codex-profile": "./codex-profile.js",
     "./steps": "./steps.js",
     "./reasoning": "./reasoning.js",
     "./history": "./history.js",
