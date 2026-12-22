@@ -9,6 +9,7 @@
     "./reasoning": "./reasoning.js",
     "./history": "./history.js",
     "./workflows": "./workflows.js",
+    "./retrieval": "./retrieval.js",
     "./personal": "./personal.js",
     "./file-count": "./file-count.js",
     ".": {

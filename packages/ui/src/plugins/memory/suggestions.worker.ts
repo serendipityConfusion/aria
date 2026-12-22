@@ -1,14 +1,22 @@
 import type { PersonalItem } from '@aria/contracts'
-import { relatedPersonal } from '@aria/contracts/personal'
+import { draftSearch } from '@aria/contracts/retrieval'
 
 let items: PersonalItem[] = []
+let active: AbortController | undefined
 self.onmessage = ({ data }) => {
+  active?.abort()
+  active = new AbortController()
+  const { signal } = active
   if (data.items) {
     items = data.items
     // Build the weakly held term cache before the first keystroke.
-    relatedPersonal(items, '本地预热', { limit: 0 })
+    void draftSearch.search(items, '本地预热', { signal }).catch(() => {})
     return
   }
-  const ids = relatedPersonal(items, data.text, { exclude: data.exclude }).map((hit) => hit.item.id)
-  self.postMessage({ ids, request: data.request })
+  void draftSearch.search(items, data.text, { exclude: data.exclude, signal }).then(
+    (hits) => self.postMessage({ refs: hits.map(({ id, version }) => ({ id, version })), request: data.request }),
+    () => {
+      if (!signal.aborted) self.postMessage({ failed: true, request: data.request })
+    },
+  )
 }

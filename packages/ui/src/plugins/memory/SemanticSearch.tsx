@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import type { PersonalItem } from '@aria/contracts'
-import { hybridPersonal } from '@aria/contracts/personal'
+import { createMemorySearch, hybridModel } from '@aria/contracts/retrieval'
 import { api, message } from '../../api'
-import { ref } from './useMemoryPlugin'
 
 type Search = { engine: 'system' | 'compatible'; endpoint?: string; model?: string; apiKey?: string }
-type EmbeddingProvider = (query: string, items: PersonalItem[], config: Search) => Promise<number[]>
-const similarity: EmbeddingProvider = (query, items, config) =>
-  api('personal/similarity', { ...config, query, items: items.map(ref) })
+function manualSearch(config: Search) {
+  const model = hybridModel(config.engine, (query, items) =>
+    api<number[]>('personal/similarity', { ...config, query, items }),
+  )
+  return createMemorySearch('manual', [model])
+}
 
 export function SemanticSearch({
   query,
@@ -35,14 +37,12 @@ export function SemanticSearch({
     setError('')
     show(undefined)
     try {
-      const scores = await similarity(
-        query,
-        items,
+      const retrieval = manualSearch(
         external
           ? { engine: 'compatible', endpoint: endpoint.trim(), model: model.trim(), apiKey: key }
           : { engine: 'system' },
       )
-      show(hybridPersonal(items, query, scores, { limit: items.length }).map((hit) => hit.item))
+      show(await retrieval.search(items, query))
     } catch (e) {
       setError(message(e) + ' 已保留关键词搜索结果。')
     } finally {

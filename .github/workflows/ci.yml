@@ -26,6 +26,7 @@ jobs:
       - run: pnpm lint
       - run: node --test apps/desktop/evaluation/metrics.test.mjs
       - run: pnpm eval:memory --lexical
+      - run: node apps/desktop/evaluation/retrieval.mjs
       - run: pnpm typecheck
       - run: pnpm test
 

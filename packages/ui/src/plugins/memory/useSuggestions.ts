@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { PersonalItem } from '@aria/contracts'
-import { relatedPersonal } from '@aria/contracts/personal'
+import type { PersonalItem, PersonalRef } from '@aria/contracts'
+import { draftSearch } from '@aria/contracts/retrieval'
 
 export function useSuggestions(items: PersonalItem[], text: string, excluded: string) {
   const worker = useRef<Worker | null>(null)
@@ -18,7 +18,17 @@ export function useSuggestions(items: PersonalItem[], text: string, excluded: st
       worker.current = w
       // A WebView may reject the worker script before a draft even exists.
       w.onerror = w.onmessageerror = () => setUnavailable(true)
-      w.postMessage({ items: items.map(({ text, id, kind, done, updated }) => ({ text, id, kind, done, updated })) })
+      w.postMessage({
+        items: items.map(({ text, id, version, kind, done, updated, tags }) => ({
+          text,
+          id,
+          version,
+          kind,
+          done,
+          updated,
+          tags,
+        })),
+      })
       return () => {
         w.terminate()
         worker.current = null
@@ -34,13 +44,20 @@ export function useSuggestions(items: PersonalItem[], text: string, excluded: st
     const exclude = excluded ? excluded.split(',') : []
     const w = worker.current
     if (unavailable || !w) {
-      setResult({ items, text, excluded, hits: relatedPersonal(items, text, { exclude }).map((h) => h.item) })
-      return
+      const controller = new AbortController()
+      const update = (hits: PersonalItem[]) => {
+        if (!controller.signal.aborted) setResult({ items, text, excluded, hits })
+      }
+      void draftSearch.search(items, text, { exclude, signal: controller.signal }).then(update, () => update([]))
+      return () => controller.abort()
     }
     const request = crypto.randomUUID()
     w.onmessage = ({ data }) => {
       if (data.request !== request) return
-      const hits = (data.ids as string[]).flatMap((id) => items.find((i) => i.id === id) ?? [])
+      if (data.failed) return setUnavailable(true)
+      const hits = (data.refs as PersonalRef[]).flatMap(
+        ({ id, version }) => items.find((i) => i.id === id && i.version === version) ?? [],
+      )
       setResult({ items, text, excluded, hits })
     }
     w.postMessage({ text, exclude, request })

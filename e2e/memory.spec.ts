@@ -327,7 +327,11 @@ test('直连与 Codex 本机、独立配置共用词法建议，按助手隔离�
       await page.goto(
         'http://localhost/?assistant=' + assistant + (agent ? '&agent=' + agent.id : '&chat=' + conversationId),
       )
-      if (agent) await expect(page.locator('.composer + .note')).toContainText(agent.title)
+      if (agent) {
+        await expect(page.locator('.composer + .note')).toContainText(
+          agent.profile === 'aria' ? 'Codex · Aria 配置' : 'Codex · 系统配置',
+        )
+      }
       const send = page.getByRole('button', { name: agent ? '发送给 Codex' : '发送', exact: true })
       const submit = async () => {
         await expect(send).toBeEnabled()
