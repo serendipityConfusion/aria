@@ -28,6 +28,13 @@
   margin: 12px 0;
   overflow-wrap: anywhere;
 }
+.agent-retry {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: var(--accent);
+}
 .agent-state {
   flex: none;
 }

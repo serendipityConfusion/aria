@@ -549,3 +549,161 @@ test('待办只在确认后创建一次日历提醒，重复提交复用回执�
     await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
+
+test.skipIf(!process.env.ARIA_TEST_CODEX_BIN)(
+  '首轮网关失败后切回本机，目录随会话保留，重启不重发，手动重试使用新线程',
+  async () => {
+    const home = await realpath(await mkdtemp(join(tmpdir(), 'aria-retry-')))
+    const codexHome = join(home, 'codex')
+    await mkdir(codexHome)
+    await mkdir(join(home, 'data'))
+    const mac = new Mac()
+    const sent: { path: string; body: string }[] = []
+    const server = createServer(async (req, res) => {
+      if (!req.url?.endsWith('/responses')) return res.writeHead(404).end()
+      let body = ''
+      for await (const part of req) body += part
+      sent.push({ path: req.url, body })
+      if (req.url.startsWith('/gateway/')) return res.writeHead(503).end('sensitive-upstream')
+      const item = {
+        type: 'message',
+        id: 'msg_ok',
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: '已完成', annotations: [] }],
+      }
+      const response = { id: 'resp_ok', status: 'completed', output: [item] }
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      for (const event of [
+        { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
+        { type: 'response.output_item.added', output_index: 0, item },
+        { type: 'response.output_item.done', output_index: 0, item },
+        { type: 'response.completed', response },
+      ])
+        res.write('data: ' + JSON.stringify(event) + '\n\n')
+      res.end()
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const addr = server.address()
+    if (!addr || typeof addr === 'string') throw Error()
+    const origin = 'http://127.0.0.1:' + addr.port
+    await writeFile(
+      join(codexHome, 'config.toml'),
+      [
+        'model="gpt-5.4"',
+        'model_provider="mock"',
+        '[model_providers.mock]',
+        'name="Mock"',
+        'base_url="' + origin + '/native"',
+        'wire_api="responses"',
+        'request_max_retries=0',
+        'stream_max_retries=0',
+      ].join('\n'),
+    )
+    const key = randomBytes(32)
+    const open = () =>
+      openHost(join(home, 'data'), '../../plugins', mac.publicKey, key, {
+        binary: process.env.ARIA_TEST_CODEX_BIN!,
+        home,
+        codexHome,
+      })
+    let host = await open()
+    const req = <T = CodexSnapshot>(url: string, body: object) =>
+      host.request({ assistant: 'main', url, body, method: 'POST' }) as Promise<T>
+    try {
+      host.runtime.acceptDevice(mac)
+      const status = () => host.runtime.devices.status({ userId: 'owner', assistantId: 'main' })
+      await vi.waitFor(async () => expect((await status()).device?.online).toBe(true))
+      await req('drafts/import', {
+        profile: {
+          name: '网关',
+          format: 'openai-responses',
+          model: 'gpt-5.4',
+          baseUrl: origin + '/gateway',
+          contextWindow: 64000,
+          maxOutputTokens: 4096,
+          apiKey: 'private-fixture',
+        },
+      })
+      const { id } = await req('agent/create', { workspace: 'scratch' })
+      const gateway = (await req<import('@aria/contracts').CodexModels>('agent/models', { id })).gateways![0]!
+      const settings = { model: gateway.model, effort: '', disabled: [] }
+      const configured = await req('agent/configure', { id, revision: 0, settings: { ...settings, gateway } })
+      const granted = await req('agent/directory', {
+        id,
+        revision: configured.revision,
+        change: {
+          version: 0,
+          revision: (await status()).revision,
+          confirm: true,
+          forConversation: true,
+          enableFilePlugin: true,
+          directory: { rootId: root.id, path: '', identity },
+        },
+      })
+      const send = async (revision: number, text: string) => {
+        let s = await req('agent/send', { id, revision, messageId: randomUUID(), text, gatewayOrigin: origin })
+        while (s.status === 'running' || s.status === 'starting')
+          s = (await req('agent/poll', { id, revision: s.revision })) ?? s
+        return s
+      }
+      const failed = await send(granted.revision, '第一次输入')
+      expect(failed.status).toBe('failed')
+      expect(failed.entries.at(-1)?.text).toContain('HTTP 503')
+      expect(JSON.stringify(failed)).not.toMatch(/private-fixture|sensitive-upstream/)
+      expect(failed.canRecover).toBe(true)
+      const recover = {
+        id,
+        profile: 'local',
+        revision: failed.revision,
+        settings: { ...settings, model: '' },
+        confirm: true,
+      }
+      await expect(req('agent/recover', { ...recover, confirm: false })).rejects.toThrow()
+      await expect(req('agent/recover', { ...recover, revision: 0 })).rejects.toThrow('STALE_REVISION')
+      const original = host.runtime.codexTools('main', id, 'local:' + gateway.id)
+      const target = host.runtime.codexTools('main', id, 'local:native')
+      await expect(
+        original.moveDirectory('local:native', granted.fileScope!, async () => {
+          throw Error('SAVE_FAILED')
+        }),
+      ).rejects.toThrow('SAVE_FAILED')
+      expect(await original.fileScope()).toEqual(granted.fileScope)
+      expect(await target.fileScope()).toBeUndefined()
+      await expect(
+        req('agent/recover', { ...recover, settings: { ...settings, gateway: { ...gateway, id: 'changed' } } }),
+      ).rejects.toThrow('CODEX_GATEWAY_CHANGED')
+      await expect(req('agent/recover', { ...recover, settings: { ...settings, model: 'missing' } })).rejects.toThrow(
+        'CODEX_SETTINGS',
+      )
+      const ready = await req('agent/recover', recover)
+      expect(ready.settings?.gateway).toBeUndefined()
+      expect(ready.canResume).toBe(false)
+      expect(ready.fileScope?.directories).toEqual(granted.fileScope?.directories)
+      expect(ready.entries.find((e) => e.kind === 'user')?.text).toBe('第一次输入')
+      expect(await host.runtime.codexTools('main', id, 'local:' + gateway.id).fileScope()).toBeUndefined()
+      expect(sent.map((s) => s.path)).toEqual(['/gateway/responses'])
+      await host.close()
+      host = await open()
+      const restored = await req('agent/poll', { id })
+      expect(restored.fileScope?.directories).toEqual(granted.fileScope?.directories)
+      expect(restored.settings?.gateway).toBeUndefined()
+      expect(sent).toHaveLength(1)
+      const result = await send(restored.revision, '新的输入')
+      expect(result.status, JSON.stringify(result.entries)).toBe('completed')
+      expect(sent.map((s) => s.path)).toEqual(['/gateway/responses', '/native/responses'])
+      expect(sent[1]!.body).toContain('新的输入')
+      expect(sent[1]!.body).not.toContain('第一次输入')
+      await expect(
+        req('agent/recover', { ...recover, revision: result.revision, settings: { ...settings, gateway } }),
+      ).rejects.toThrow()
+    } finally {
+      await host.close()
+      server.closeAllConnections()
+      server.close()
+      await rm(home, { recursive: true, force: true, maxRetries: 5 })
+    }
+  },
+  45000,
+)

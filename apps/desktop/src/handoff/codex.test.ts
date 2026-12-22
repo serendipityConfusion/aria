@@ -40,6 +40,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',raw=>{
  reply({turn:{id:turnId}})
  const fire=(method,vals)=>send({method,params:{threadId,turnId,...vals}})
  fire('turn/started',{turn:{id:turnId}})
+ if(p.input[0].text==='模拟失败')return fire('turn/completed',{turn:{id:turnId,status:'failed'}})
  fire('item/completed',{item:{type:'agentMessage',id:'a',phase:'final_answer',text:'完成'}})
  fire('turn/completed',{turn:{id:turnId,status:'completed'}})
  return}
@@ -84,9 +85,12 @@ async function setup() {
     const body = { id, text, revision: (await poll(id)).revision, messageId: randomUUID(), ...extra }
     await request('agent/send', body)
     await request('agent/send', body)
-    await vi.waitFor(async () => expect((await poll(id)).status).toBe(text === 'drop' ? 'failed' : 'completed'), {
-      timeout: 8000,
-    })
+    await vi.waitFor(
+      async () => expect((await poll(id)).status).toBe(['drop', '模拟失败'].includes(text) ? 'failed' : 'completed'),
+      {
+        timeout: 8000,
+      },
+    )
   }
   const calls = async () =>
     (await readFile(join(home, 'calls'), 'utf8'))
@@ -388,6 +392,42 @@ test('首发前改选 Codex 接收方，过期确认和旧窗口发送均被拦�
     expect(turns).toHaveLength(1)
     expect(turns[0].params.additionalContext.aria_handoff.value).toBe(a.preview.text)
     await expect(f.request('handoff/preview', proposal)).rejects.toThrow('HANDOFF_LOCKED')
+  } finally {
+    await f.close()
+  }
+}, 30000)
+
+test('失败首轮切换配置后仅手动新建线程，已有答复后再次失败可以预览交接', async () => {
+  const f = await setup()
+  try {
+    const { id } = await f.request('agent/create', { workspace: 'scratch' })
+    const settings = { model: 'sample', effort: 'low', disabled: [] }
+    await f.request('agent/configure', { id, revision: 0, settings })
+    await f.send(id, '模拟失败')
+    await f.restart()
+    const failed = await f.poll(id)
+    expect(failed.canRecover).toBe(true)
+    const change = { id, revision: failed.revision, settings, profile: 'aria', confirm: true }
+    const changed = await f.request('agent/recover', change)
+    expect(changed).toMatchObject({ profile: 'aria', settings, canResume: false, runId: failed.runId })
+    await expect(f.request('agent/recover', change)).rejects.toThrow('STALE_REVISION')
+    const actions = async () =>
+      (await f.calls()).map((c) => c.method).filter((m) => ['turn/start', 'thread/start', 'thread/resume'].includes(m))
+    await f.request('agent/send', { id, text: '模拟失败', revision: failed.revision, messageId: failed.runId })
+    expect(await actions()).toEqual(['thread/start', 'turn/start'])
+    await f.send(id, '接着写')
+    expect(await actions()).toEqual(['thread/start', 'turn/start', 'thread/start', 'turn/start'])
+    await f.send(id, '模拟失败')
+    const history = await f.poll(id)
+    expect(history.canRecover).toBeFalsy()
+    await expect(
+      f.request('agent/recover', { ...change, profile: 'local', revision: history.revision }),
+    ).rejects.toThrow('HANDOFF_BLOCKED')
+    const { preview, status } = await f.start('codex', id, local)
+    expect(preview.text).toContain('接着写')
+    expect(preview.text).not.toContain('请检查本机 Codex')
+    expect(status.delivery).toBe('ready')
+    expect((await f.calls()).filter((c) => c.method === 'turn/start')).toHaveLength(3)
   } finally {
     await f.close()
   }

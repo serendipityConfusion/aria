@@ -31,7 +31,7 @@ const messages: Record<string, string> = {
   HANDOFF_EMPTY: '没有可安全交接的内容，请保留至少一段原话。',
   HANDOFF_BUDGET: '模型上下文空间不足，请减少交接内容或选择更大的窗口。',
   CODEX_GATEWAY_CHANGED: '本机模型已移除，或地址、凭据等配置已更改。请在新对话中重新选择。',
-  CODEX_GATEWAY_LOCKED: '首条消息发送后不能更换模型服务。请新建对话。',
+  CODEX_GATEWAY_LOCKED: '当前会话已绑定模型服务，请在模型选择器中切换或交接。',
   CODEX_GATEWAY_DENIED: '模型服务地址未获确认，请检查模型配置。',
   CODEX_GATEWAY_NETWORK: '无法连接模型服务或服务暂时不可用，请检查网络和地址。',
   CODEX_GATEWAY_AUTH: '模型服务拒绝访问，请检查 API Key 和模型权限。',

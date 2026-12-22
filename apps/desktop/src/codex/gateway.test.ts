@@ -295,7 +295,7 @@ test('诊断只发送一个固定请求，拒绝重定向、非流式结果和�
       [401, 'AUTH'],
       [403, 'AUTH'],
       [429, 'LIMIT'],
-      [502, 'NETWORK'],
+      [502, 'SERVER'],
     ] as const) {
       status = code
       await expect(probe()).rejects.toThrow('CODEX_GATEWAY_' + expected)
@@ -386,6 +386,58 @@ test('转发只允许当前会话和模型，丢弃 CLI 身份、缓存和计费
     expect(await send()).toBe(400)
     expect(relay.failure()).toBe('CODEX_GATEWAY_CHANGED')
     expect(requests).toHaveLength(1)
+  } finally {
+    relay.close()
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('转发区分上游状态和网络错误，诊断不暴露响应正文、凭据或地址', async () => {
+  let status = 503
+  const server = createServer((_req, res) => {
+    if (status !== 200) return res.writeHead(status).end('private upstream text')
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write('data: {}\n\n')
+    setTimeout(() => res.destroy(), 50)
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw Error()
+  const draft = saved({ baseUrl: 'http://127.0.0.1:' + addr.port + '/v1' })
+  const gateways = new Gateways(async () => [draft], randomBytes(32))
+  const [model] = await gateways.list()
+  const relay = await gateways.open(model!)
+  const send = async () => {
+    const res = await fetch(relay.config.match(/base_url="([^"]+)"/)![1] + '/responses', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + relay.token },
+      body: JSON.stringify({ model: 'demo', stream: true, input: [] }),
+    })
+    if (status === 200) await expect(res.text()).rejects.toThrow()
+    else {
+      expect(res.status).toBe(400)
+      expect(await res.text()).toBe('')
+    }
+    return relay.failure()
+  }
+  try {
+    expect(await send()).toBe('CODEX_GATEWAY_SERVER')
+    expect(relay.detail()).toBe('HTTP 503')
+    status = 401
+    expect(await send()).toBe('CODEX_GATEWAY_AUTH')
+    expect(relay.detail()).toBe('HTTP 401')
+    status = 200
+    expect(await send()).toBe('CODEX_GATEWAY_NETWORK')
+    expect(relay.detail()).toBe('UND_ERR_SOCKET')
+    status = 503
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve())
+      server.closeAllConnections()
+    })
+    expect(await send()).toBe('CODEX_GATEWAY_NETWORK')
+    expect(relay.detail()).toBe('ECONNREFUSED')
   } finally {
     relay.close()
     server.closeAllConnections()

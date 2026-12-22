@@ -8,7 +8,7 @@ import { ChildTurns } from './children.js'
 import { imageInputs } from './images.js'
 import { copyCommand, forkCommand } from './terminal.js'
 import { realpath, stat, readdir } from 'node:fs/promises'
-import type { CodexSnapshot, CodexSummary } from '@aria/contracts'
+import type { CodexSnapshot, CodexSummary, CodexProfile, CodexSettings } from '@aria/contracts'
 import { codexRequestEffort } from '@aria/contracts/reasoning'
 import { CodexRpc, type Frame, type NativeCodex } from './rpc.js'
 import type { Gateways } from './gateway.js'
@@ -49,10 +49,13 @@ const instructions = {
 }
 
 type Action = 'send' | 'review' | 'compact'
-function gatewayFailure(code: string) {
+export function gatewayFailure(code: string, detail = '') {
+  return gatewayMessage(code) + (detail ? '（' + detail + '）' : '')
+}
+function gatewayMessage(code: string) {
   switch (code) {
     case 'CODEX_GATEWAY_CHANGED':
-      return '本机模型配置已变更，请新建对话重新选择。'
+      return '本机模型配置已变更，请重新选择模型或交接对话。'
     case 'CODEX_GATEWAY_REDIRECT':
       return '模型服务要求重定向，已停止。请核对并填写最终地址。'
     case 'CODEX_GATEWAY_PATH':
@@ -65,6 +68,8 @@ function gatewayFailure(code: string) {
       return '网关请求受限，请检查额度或稍后重试。'
     case 'CODEX_GATEWAY_SIZE':
       return '请求过大，请缩短上下文或减少图片。'
+    case 'CODEX_GATEWAY_SERVER':
+      return '上游模型服务返回错误，请稍后重试或切换模型。'
     case 'CODEX_GATEWAY_NETWORK':
       return '无法连接本机配置的网关，请检查网络和服务状态。'
     default:
@@ -72,7 +77,10 @@ function gatewayFailure(code: string) {
   }
 }
 type Skills = Awaited<ReturnType<typeof skillInputs>>
-export type Saved = Omit<CodexSnapshot, 'approvals' | 'runId' | 'devicePermission' | 'calendar' | 'fileScope'> & {
+export type Saved = Omit<
+  CodexSnapshot,
+  'approvals' | 'runId' | 'canRecover' | 'devicePermission' | 'calendar' | 'fileScope'
+> & {
   handoffId?: string
   handoffPin?: string
   customTitle?: boolean
@@ -149,6 +157,7 @@ export class Session {
   private saving = Promise.resolve()
   private wake = new Set<() => void>()
   private closing = false
+  private switchingRecipient = false
   private failedSave = false
   private readonly missingApprovalState: boolean
   private pendingSaves = 0
@@ -190,14 +199,75 @@ export class Session {
   get busy() {
     return active(this.state.status)
   }
+  private get uncertainFailure() {
+    const s = this.state
+    if (s.status !== 'failed') return false
+    if (s.failureUncertain || this.missingApprovalState || s.waiting !== false || !Array.isArray(s.entries)) return true
+    // Old snapshots recorded a lost RPC acknowledgement only in the host notice.
+    if (
+      s.failureUncertain === undefined &&
+      s.entries.some(
+        (e) =>
+          e?.kind === 'notice' &&
+          /^(Codex 连接中断|Codex 任务编号不匹配|未收到任务启动回执|本机工具连接中断|扩展操作中断)/.test(e.text),
+      )
+    )
+      return true
+    return s.entries.some(
+      (e) =>
+        !e ||
+        typeof e.id !== 'string' ||
+        e.id.endsWith(':warning') ||
+        ['unknown', 'reconciling', 'pending', 'uncertain', 'inProgress'].includes(e.status ?? '') ||
+        (e.status === 'interrupted' && ['command', 'file', 'tool', 'approval'].includes(e.kind)),
+    )
+  }
+  private get canRecover() {
+    const s = this.state
+    if (
+      s.status !== 'failed' ||
+      this.uncertainFailure ||
+      s.truncated !== false ||
+      !s.lastMessageId ||
+      s.handoffId ||
+      s.deviceUsed ||
+      this.failedSave ||
+      this.closing ||
+      this.steering ||
+      this.setup ||
+      this.requests.size ||
+      this.devices?.busy ||
+      this.devices?.waiting ||
+      this.children.running.length
+    )
+      return false
+    // A normal CLI startup can record hooks even before the first model response.
+    // Never detach an existing conversation, a tool result, or a handoff summary.
+    const users = s.entries.filter((e) => e.kind === 'user' && e.status !== 'failed')
+    return (
+      users.length === 1 &&
+      users[0]?.id === s.lastMessageId &&
+      s.entries.every(
+        (e) =>
+          !e.agent &&
+          (e.kind === 'user' ||
+            e.kind === 'notice' ||
+            (e.kind === 'tool' &&
+              e.id.includes(':hook:') &&
+              ['Hook · sessionStart', 'Hook · userPromptSubmit'].includes(e.title) &&
+              ['completed', 'failed', 'succeeded', 'skipped'].includes(e.status ?? ''))),
+      )
+    )
+  }
   async handoffSource(queued = false) {
     if (this.missingApprovalState || this.state.waiting !== false) throw Error('HANDOFF_BLOCKED')
     await this.devices?.checkHandoff()
     await this.saving
     const s = this.state
     const running = s.status === 'running'
+    const manualAfterFailure = !queued && s.status === 'failed' && !this.uncertainFailure
     if (
-      (!running && s.status !== 'completed') ||
+      (!running && s.status !== 'completed' && !manualAfterFailure) ||
       this.closing ||
       this.failedSave ||
       this.steering ||
@@ -272,6 +342,8 @@ export class Session {
     return {
       ...summary(s),
       ...this.devices?.snapshot,
+      ...(this.canRecover && { canRecover: true }),
+      ...(this.uncertainFailure && { failureUncertain: true }),
       canResume: !!s.threadId,
       canSteer:
         s.status === 'running' &&
@@ -295,7 +367,9 @@ export class Session {
     }
   }
   async poll(revision: unknown) {
-    await this.devices?.refresh()
+    // A directory move commits before the in-memory recipient is replaced.
+    // A concurrent poll must not publish the old recipient with an empty scope.
+    if (!this.switchingRecipient) await this.devices?.refresh()
     if (revision === this.state.revision && !this.closing) {
       await new Promise<void>((resolve) => {
         const done = () => {
@@ -372,7 +446,17 @@ export class Session {
     clearTimeout(this.idleTimer)
     return client?.close()
   }
-  private end(status: 'failed' | 'interrupted' | 'completed', note?: string) {
+  private end(status: 'failed' | 'interrupted' | 'completed', note?: string, acknowledged = false) {
+    // Capture uncertainty before clearing the RPC, approval and child bookkeeping.
+    if (status === 'failed')
+      this.state.failureUncertain = !!(
+        (!acknowledged && (this.turn || this.startingTurn)) ||
+        this.requests.size ||
+        this.setup ||
+        this.children.running.length ||
+        this.devices?.busy ||
+        this.devices?.waiting
+      )
     clearTimeout(this.stopTimer)
     this.generation++
     void this.devices?.cancel()
@@ -695,8 +779,9 @@ export class Session {
           : status === 'completed'
             ? undefined
             : client.relay
-              ? gatewayFailure(client.relay.failure())
+              ? gatewayFailure(client.relay.failure(), client.relay.detail())
               : '任务失败。请检查本机 Codex 登录状态、模型配置和网络。',
+        status === 'failed',
       )
     } else if (projectEvent(this.state, method, p)) {
       if (this.references.length) {
@@ -798,8 +883,9 @@ export class Session {
     restricted = false,
     signal?: AbortSignal,
     fork = false,
+    native = this.native,
   ) {
-    if (!this.native) throw Error('CODEX_MISSING')
+    if (!native) throw Error('CODEX_MISSING')
     signal?.throwIfAborted()
     if ((this.busy && !signal) || this.auxiliary || this.closing) throw Error('CODEX_BUSY')
     const cwd = this.state.path
@@ -812,7 +898,7 @@ export class Session {
       throw Error('CODEX_OFFLINE')
     }
     const client: CodexRpc = new CodexRpc(
-      this.native,
+      native,
       cwd,
       ({ id }) => {
         if (id !== undefined) client.unsupported(id)
@@ -835,15 +921,18 @@ export class Session {
       this.auxiliary = undefined
     }
   }
-  async resources() {
+  async resources(native = this.native) {
     // Opening settings must not leave an older logged-in client or stale MCP config behind.
     await this.resetClient()
     const data = await this.inspect(
       (client) => catalog(client, this.state.path, this.textSkills),
       this.state.settings?.permissions === 'read-only',
+      undefined,
+      false,
+      native,
     )
-    if (this.native && (data.defaultEffort === 'ultra' || data.models.some((m) => m.efforts.includes('ultra')))) {
-      const levels = await bundledEfforts(this.native)
+    if (native && (data.defaultEffort === 'ultra' || data.models.some((m) => m.efforts.includes('ultra')))) {
+      const levels = await bundledEfforts(native)
       for (const model of data.models) {
         const level = levels.get(model.id)?.ultraEffort
         if (level) model.ultraEffort = level
@@ -910,6 +999,82 @@ export class Session {
     Object.assign(s, next)
     this.extensions.reset()
     for (const wake of this.wake) wake()
+  }
+  async recover(
+    value: unknown,
+    revision: unknown,
+    profile: CodexProfile,
+    native: NativeCodex,
+    commit: (next: Saved, files: CodexSnapshot['fileScope']) => Promise<void>,
+  ) {
+    const s = this.state
+    if (revision !== s.revision) throw Error('STALE_REVISION')
+    if (!this.canRecover) throw Error('HANDOFF_BLOCKED')
+    await this.handoffSource()
+    const data = await this.resources(native)
+    // The picker changes only the model. Keep sandbox and disabled-server choices.
+    const choice = value as Partial<CodexSettings> | null
+    const settings = validateSettings(
+      {
+        model: choice?.model,
+        effort: choice?.effort,
+        gateway: choice?.gateway,
+        disabled: [],
+        permissions: s.settings?.permissions,
+      },
+      data,
+    )
+    settings.disabled = s.settings?.disabled ?? []
+    if (this.saveTimer) await this.flush()
+    await this.saving
+    if (revision !== s.revision || !this.canRecover || this.auxiliary) throw Error('STALE_REVISION')
+    const model = settings.model || data.defaultModel
+    const effortPreset = settings.effort || settings.gateway?.effort || data.defaultEffort
+    const next: Saved = {
+      ...s,
+      entries: [...s.entries],
+      profile,
+      settings,
+      model,
+      effortPreset,
+      effectiveEffort: codexRequestEffort(effortPreset, data.models.find((m) => m.id === model)?.ultraEffort),
+      revision: s.revision + 1,
+      updated: Date.now(),
+    }
+    // Keep the Aria transcript and message ID for deduplication. The next
+    // explicit send must start a new CLI thread, never resume the old one.
+    const reset = (state: Saved) => {
+      delete state.threadId
+      delete state.deviceRecipient
+      delete state.deviceTools
+      delete state.usage
+      delete state.decisionTokens
+    }
+    reset(next)
+    put(next, {
+      id: randomUUID(),
+      kind: 'notice',
+      title: '模型切换',
+      startedAtMs: Date.now(),
+      text:
+        '已切换至 ' +
+        (settings.gateway?.name ?? (profile === 'aria' ? '独立 Codex' : '本机 Codex')) +
+        ' · ' +
+        (model || '跟随配置') +
+        '。请核对输入后手动发送。',
+    })
+    this.switchingRecipient = true
+    try {
+      await commit(next, this.devices?.snapshot.fileScope)
+      this.native = native
+      reset(s)
+      Object.assign(s, next)
+      this.extensions.reset()
+      await this.devices?.refresh()
+    } finally {
+      this.switchingRecipient = false
+      for (const wake of this.wake) wake()
+    }
   }
   async configure(value: unknown, revision: unknown) {
     const s = this.state
@@ -1054,6 +1219,12 @@ export class Session {
       ...skills.map((x) => '$' + x.name),
       ...(images.length ? [images.length + ' 张图片'] : []),
     ].join(' ')
+    // Multiple unanswered attempts are still a first turn. A successful
+    // exchange or any device activity permanently excludes this shortcut.
+    if (this.canRecover) {
+      const prior = s.entries.find((e) => e.id === s.lastMessageId && e.kind === 'user')
+      if (prior) prior.status = 'failed'
+    }
     put(s, { id: messageId, kind: 'user', title, text })
     this.begin('send', messageId, text, skills, images, extension)
   }
@@ -1083,6 +1254,7 @@ export class Session {
     this.action = action
     if (action !== 'send') this.state.mode = 'auto'
     this.state.lastMessageId = messageId
+    delete this.state.failureUncertain
     this.state.status = 'starting'
     this.changed()
     void this.run(++this.generation, text, messageId, skills, images, extension)

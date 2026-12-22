@@ -63,7 +63,7 @@ for (const loseReply of [false, true])
             threadId: 'native',
             lastMessageId: randomUUID(),
             revision: 2,
-            status: 'completed',
+            status: loseReply ? 'failed' : 'completed',
             updated: 42,
             waiting: false,
             truncated: false,
@@ -975,3 +975,89 @@ directTest('空白对话双击列表末尾的模型不会因说明区域变化�
   expect(host.calls.filter((c) => c.url === 'handoff/start')).toHaveLength(0)
   expect(requests).toHaveLength(before)
 })
+
+for (const draft of ['', '已有新草稿']) {
+  test('首轮失败双击同名本机模型，保留目录且等待手动发送 · ' + (draft || '回填原文'), async ({ page }) => {
+    const id = randomUUID()
+    const gateway = {
+      id: 'old',
+      name: 'codeProxy',
+      baseUrl: 'https://gateway.invalid/v1',
+      format: 'openai-responses',
+      model: 'mock',
+      effort: 'high',
+    }
+    let changed = false
+    const view = () => ({
+      id,
+      title: '整理报告',
+      path: '/tmp/mock',
+      scratch: true,
+      updated: 1,
+      status: 'failed',
+      waiting: false,
+      approvals: [],
+      canResume: !changed,
+      canRecover: true,
+      runId: 'first',
+      revision: changed ? 2 : 1,
+      profile: 'local',
+      model: 'mock',
+      fileScope: {
+        version: 1,
+        state: 'selected',
+        directories: [{ rootId: 'a', alias: '周报', identity: 'b', path: '' }],
+      },
+      entries: [
+        { id: 'first', kind: 'user', title: '', text: '整理报告', turnId: 't' },
+        { id: 'error', kind: 'notice', title: '', text: '网关返回 HTTP 503' },
+      ],
+      settings: changed
+        ? { model: '', effort: '', disabled: [] }
+        : { gateway, model: 'mock', effort: 'high', disabled: [] },
+    })
+    const host = await localHost(page, ({ url }) => {
+      if (url === 'agent/list') return { available: true, items: [view()] }
+      if (url === 'agent/poll') return view()
+      if (url === 'agent/models')
+        return {
+          provider: 'mock',
+          defaultModel: 'mock',
+          defaultEffort: 'high',
+          models: [{ id: 'mock', label: 'mock', efforts: ['high'], defaultEffort: 'high' }],
+          gateways: [gateway],
+        }
+      if (url === 'agent/defaults') return { model: 'mock', effortPreset: 'high', effectiveEffort: 'high' }
+      if (url === 'agent/recover') {
+        changed = true
+        return view()
+      }
+    })
+    try {
+      await page.goto('http://localhost/?agent=' + id)
+      const field = page.getByRole('textbox', { name: '发送消息' })
+      await expect(page.getByText('网关返回 HTTP 503')).toBeVisible()
+      if (draft) await field.fill(draft)
+      await page.getByRole('button', { name: '选择会话模型' }).click()
+      const row = page.locator('[data-provider="codex:local"] [data-model=""]')
+      await row.click()
+      await expect(page.getByRole('button', { name: '确认切换', exact: true })).toBeEnabled()
+      await expect(page.locator('.picker-notices')).toContainText('目录')
+      await row.dblclick()
+      await expect(page.getByRole('dialog', { name: '选择会话模型' })).toHaveCount(0)
+      await expect(field).toHaveValue(draft || '整理报告')
+      await expect(page.getByRole('button', { name: '发送给 Codex' })).toBeEnabled()
+      expect(host.calls.filter((c) => c.url === 'agent/recover').map((c) => c.body)).toMatchObject([
+        { id, revision: 1, profile: 'local', settings: { model: '' }, confirm: true },
+      ])
+      expect(host.calls.filter((c) => c.url === 'agent/send' || c.url.startsWith('handoff/'))).toEqual([])
+      if (!draft) {
+        await field.fill('')
+        await page.getByRole('button', { name: '重新编辑上次消息' }).click()
+        await expect(field).toHaveValue('整理报告')
+      }
+    } finally {
+      await host.close()
+    }
+  })
+}

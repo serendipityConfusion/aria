@@ -339,7 +339,7 @@ export function ResourcePanel({
                 ) : (
                   <>
                     <small>
-                      使用本机保存的凭据。对话、项目指令和工具结果将发送到此地址。授权目录期间或首次发送后，网关固定。
+                      使用本机保存的凭据。对话、项目指令和工具结果将发送到此地址。已有对话切换网关通常需要交接。
                     </small>
                     {gateway.format === 'openai' && (
                       <small>此入口原用 Chat Completions。请先检查同一地址是否支持 Responses。</small>
@@ -351,11 +351,12 @@ export function ResourcePanel({
                       disabled={locked}
                       onClick={() =>
                         void run('probe', async () => {
-                          await api('agent/probeGateway', {
+                          const result = await api<{ ok: boolean; diagnostic?: string }>('agent/probeGateway', {
                             id,
                             gateway: gateway.id,
                             gatewayOrigin: new URL(gateway.baseUrl).origin,
                           })
+                          if (result?.ok === false) throw Error(result.diagnostic)
                           setNotice('测试通过，网关支持 Responses 流式输出和工具调用。')
                         })
                       }

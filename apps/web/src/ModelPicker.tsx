@@ -63,7 +63,7 @@ type Props = {
     settings: CodexSettings | undefined
     title: string
     account: () => void
-    change: (settings: CodexSettings) => Promise<void>
+    change: (settings: CodexSettings, recoverProfile?: CodexProfile) => Promise<void>
     hasAttachments: boolean
   }
 }
@@ -110,8 +110,18 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     ? !!snapshot?.canResume || !!snapshot?.runId || snapshot?.fileScope?.state === 'selected'
     : !blank
   const cross = codex && pending && codex.profile !== codexProfile(pending)
+  const recoverProfile =
+    snapshot?.status === 'failed' &&
+    snapshot.canRecover &&
+    !snapshot.failureUncertain &&
+    !control.transfer.frozen &&
+    !control.transfer.incoming &&
+    changed
+      ? codexProfile(pending)
+      : undefined
   const blocked =
     pending &&
+    !recoverProfile &&
     ((cross && !blank) ||
       !pending.provider.capabilities.switchModelInSession ||
       !switchAllowed(selected ?? { providerId: 'assistant', model: '' }, pending, pinned))
@@ -131,16 +141,18 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
   )
   const needsAttention = !!(
     direct?.blocked ||
+    snapshot?.failureUncertain ||
     snapshot?.waiting ||
     snapshot?.approvals.length ||
     snapshot?.calendar ||
     snapshot?.devicePermission ||
-    (snapshot && !(awaiting ? snapshot.status === 'idle' : ['completed', 'running'].includes(snapshot.status)))
+    (snapshot &&
+      !(awaiting ? snapshot.status === 'idle' : ['completed', 'running', 'failed'].includes(snapshot.status)))
   )
   const offerSwitch = crossDirect && !active && !needsAttention && !control.transfer.frozen
   const switching = offerSwitch && keepHistory
   const retarget = awaiting && eligible && pending?.provider.engine === (codex ? 'codex' : 'direct')
-  const attached = retarget && codex?.hasAttachments && selected?.providerId !== pending?.providerId
+  const attached = (retarget || recoverProfile) && codex?.hasAttachments && selected?.providerId !== pending?.providerId
   const handoff = retarget || (canTransfer && (blocked || (crossDirect && !switching)))
   const blockedHandoff = needsAttention || !!attached || (awaiting && active)
   function selectionNotice() {
@@ -150,6 +162,8 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
         : '首条消息发送前，请选择支持交接的 API 直连模型。'
     if (handoff) {
       if (attached) return '请先移除图片和已选技能，再切换提供方。'
+      if (snapshot?.failureUncertain || snapshot?.status === 'interrupted')
+        return '任务中断或执行结果未确认。请核对原任务，暂时无法交接。'
       if (blockedHandoff) return '请先处理审批、写入或未完成的任务。'
       if (retarget) return '双击直接更换接收方，保留已选摘要和当前草稿。也可先预览再确认。'
       if (crossDirect)
@@ -161,7 +175,7 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
     if (control.transfer.departed) return '原对话只读。请选择可交接的接收方。'
     if (active) return '请先完成或停止当前任务，再切换模型。'
     if (blocked) return '当前会话已绑定，无法原地切换到这个接收方。'
-    if (cross && codex.hasAttachments) return '请先移除图片和已选技能，再切换提供方。'
+    if (attached || (cross && codex.hasAttachments)) return '请先移除图片和已选技能，再切换提供方。'
     return ''
   }
   const reason = selectionNotice()
@@ -331,8 +345,8 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
           effortsFor(d.profile.format).find((e) => e === preset),
           target,
         )
-      } else if (codex && codexProfile(target) === codex.profile)
-        await codex.change(codexSettings(target, preset, codex.settings))
+      } else if (codex && (recoverProfile || codexProfile(target) === codex.profile))
+        await codex.change(codexSettings(target, preset, codex.settings), recoverProfile)
       else if (blank) control.choose(choice)
       else throw Error('请新建对话后切换提供方。')
       if (!asDefault && changed) modelPreferences().recent(target)
@@ -560,11 +574,14 @@ export function ModelPicker({ control, direct, codex, fallback, disabled, active
                             {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
                           </div>
                         )}
+                        {recoverProfile && (
+                          <p>首轮未收到回复。切换后保留当前对话和目录授权，使用新线程。请核对输入后手动发送。</p>
+                        )}
                         {pending.gateway && (
                           <div className="picker-impact">
                             <p>
                               对话、项目指令和工具结果将发送到 {pending.gateway.baseUrl}
-                              /responses，授权目录或首次发送后网关固定。
+                              /responses。{!recoverProfile && '已有对话切换网关通常需要交接。'}
                             </p>
                             {pending.gateway.format === 'openai' && (
                               <p>入口配置为 Chat Completions，请先核对网关支持 Responses 流式输出与工具调用。</p>

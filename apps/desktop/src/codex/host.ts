@@ -21,12 +21,13 @@ import { McpAuthorization } from './oauth.js'
 import { AccountChange } from './account.js'
 import { effectiveSettings, modelChoices, modelDisplay, type TextSkills } from './resources.js'
 import { CodexRpc, type NativeCodex } from './rpc.js'
-import type { Gateways } from './gateway.js'
-import { active, identity, Session, summary, type Saved } from './session.js'
+import { GatewayError, type Gateways } from './gateway.js'
+import { active, gatewayFailure, identity, Session, summary, type Saved } from './session.js'
 
 const uuid = (s: unknown): s is string =>
   typeof s === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s)
 type Row = { id: string; metadata: Record<string, unknown>; payload: Record<string, unknown> }
+const recipient = (s: Saved) => (s.profile ?? 'local') + ':' + (s.settings?.gateway?.id ?? 'native')
 // An unlinked scratch conversation is private to the composer until its first send.
 const draft = (s: Saved) => s.scratch && !s.handoffId && !s.threadId && !s.lastMessageId && s.status === 'idle'
 type Grant = { grant: string; path: string; identity: string; expires: number }
@@ -55,8 +56,7 @@ export class CodexHost {
     private delivery?: CodexDelivery,
   ) {}
   private deviceFactory(assistant: string, state: Saved) {
-    return () =>
-      this.tools(assistant, state.id, (state.profile ?? 'local') + ':' + (state.settings?.gateway?.id ?? 'native'))
+    return () => this.tools(assistant, state.id, recipient(state))
   }
   private cli?: ReturnType<typeof compatibility>
   async init() {
@@ -520,7 +520,13 @@ export class CodexHost {
           break
         case 'agent/probeGateway':
           if (session.busy) throw Error('CODEX_BUSY')
-          return await this.gateways.probe(b.gateway, b.gatewayOrigin)
+          try {
+            return await this.gateways.probe(b.gateway, b.gatewayOrigin)
+          } catch (error) {
+            if (error instanceof GatewayError)
+              return { ok: false, diagnostic: gatewayFailure(error.message, error.detail) }
+            throw error
+          }
         case 'agent/login':
         case 'agent/logout': {
           if (!isolated || b.confirm !== true) throw Error('FORBIDDEN')
@@ -612,6 +618,33 @@ export class CodexHost {
           })
         case 'agent/servers':
           return await session.servers()
+        case 'agent/recover': {
+          if (b.confirm !== true || (b.profile !== 'aria' && b.profile !== 'local')) throw Error('INVALID_MESSAGE')
+          const target = b.profile
+          const native = await this.profile(target)
+          if (!native) throw Error('CODEX_MISSING')
+          const check = () => {
+            this.check()
+            if (
+              this.closed ||
+              this.changing.has(target) ||
+              this.oauth.has(target) ||
+              (target === 'aria' && this.account)
+            )
+              throw Error('CODEX_BUSY')
+          }
+          check()
+          await session.recover(b.settings, b.revision, target, native, async (next, files) => {
+            const save = () => {
+              check()
+              return this.save(assistant, next)
+            }
+            if (files && recipient(session.state) !== recipient(next))
+              await this.tools(assistant, next.id, recipient(session.state)).moveDirectory(recipient(next), files, save)
+            else await save()
+          })
+          break
+        }
         case 'agent/configure':
           await session.configure(b.settings, b.revision)
           break

@@ -471,10 +471,27 @@ export function CodexAgent({
       throw e
     }
   }
-  async function changeModel(settings: CodexSettings) {
+  const retryMessage =
+    snapshot?.status === 'failed' && !snapshot.failureUncertain
+      ? snapshot.entries.find((e) => e.kind === 'user' && e.id === snapshot.runId)
+      : undefined
+  async function changeModel(settings: CodexSettings, recoverProfile?: CodexProfile) {
     setBusy(true)
     try {
-      if (snapshot) apply(await configure(snapshot, settings))
+      if (snapshot && recoverProfile) {
+        const next = await api<CodexSnapshot>('agent/recover', {
+          id: snapshot.id,
+          revision: snapshot.revision,
+          settings,
+          profile: recoverProfile,
+          confirm: true,
+        })
+        if (!live.current) return
+        apply(next)
+        if (!text && retryMessage) setText(retryMessage.text)
+        setError('')
+        clearError()
+      } else if (snapshot) apply(await configure(snapshot, settings))
       else await prepareDraft(settings)
     } finally {
       setBusy(false)
@@ -796,6 +813,21 @@ export function CodexAgent({
                     {e.kind === 'user' && trace.summary(e.id)}
                   </Fragment>
                 ))}
+                {retryMessage && !readOnly && (
+                  <div className="agent-notice">
+                    <button
+                      className="agent-retry"
+                      disabled={locked || !!text}
+                      onClick={() => {
+                        setText(retryMessage.text)
+                        composer.current?.focus()
+                      }}
+                    >
+                      重新编辑上次消息
+                    </button>
+                    {retryMessage.title && <span>仅恢复文字，请重新选择附件、技能或记忆。</span>}
+                  </div>
+                )}
                 {running && (
                   <span className="agent-state" role="status">
                     <LoaderCircle className="spin" />

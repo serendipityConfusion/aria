@@ -617,6 +617,10 @@ export type CodexSnapshot = CodexSummary & {
   fileScope?: ConversationFiles
   devicePermission?: PermissionCard
   calendar?: WriteCard
+  /** The host can start a fresh Codex thread for this unanswered first request. */
+  canRecover?: boolean
+  /** The last failed turn still has an uncertain dispatch or operation. */
+  failureUncertain?: boolean
   canResume?: boolean
   canSteer?: boolean
   /** Legacy usage from versions with a separate intent request. */

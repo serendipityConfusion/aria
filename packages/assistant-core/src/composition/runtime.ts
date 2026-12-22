@@ -493,7 +493,11 @@ export async function createRuntime(
   function codexTools(assistantId: string, id: string, recipient: string) {
     if (!options.localDeviceKey || !assistants.includes(assistantId) || !id || !recipient) throw Error('FORBIDDEN')
     const principal = { ...owner, assistantId }
-    const scope = { ...principal, conversationId: 'codex:' + fingerprint([assistantId, id, recipient]) }
+    const forRecipient = (target: string) => ({
+      ...principal,
+      conversationId: 'codex:' + fingerprint([assistantId, id, target]),
+    })
+    const scope = forRecipient(recipient)
     const status = async (resultFor?: string) => {
       try {
         return await agent.deviceStatus(scope, resultFor)
@@ -511,6 +515,47 @@ export async function createRuntime(
           .map(({ id, description, inputSchema }) => ({ id, description, inputSchema })),
       ],
       fileScope: () => access.fileScope(scope),
+      // A confirmed switch after an unanswered first turn may carry only the
+      // unused directory selection. Never reuse a recipient's grants or tasks.
+      async moveDirectory(
+        target: string,
+        expected: import('@aria/contracts').ConversationFiles,
+        commit: () => Promise<void>,
+      ) {
+        if (!target || target === recipient || recipient === 'todo' || target === 'todo') throw Error('FORBIDDEN')
+        const next = forRecipient(target)
+        await agent.configure(next, true, async () => {
+          const { revision } = await access.preferences(principal)
+          const files = await access.fileScope(scope)
+          if (!files || fingerprint(files) !== fingerprint(expected) || (await access.fileScope(next)))
+            throw Error('DIRECTORY_CHANGED')
+          for (const current of [scope, next]) {
+            const { call, write, permission } = await agent.deviceStatus(current)
+            if (call || write || permission) throw Error('HANDOFF_BLOCKED')
+          }
+          if (files.state === 'selected') {
+            const [directory, ...additional] = (files.directories ?? []).map(({ rootId, path, identity }) => ({
+              rootId,
+              path,
+              identity,
+            }))
+            if (!directory) throw Error('DIRECTORY_CHANGED')
+            await access.selectDirectory(next, {
+              version: 0,
+              revision,
+              confirm: true,
+              forConversation: true,
+              directory,
+              ...(additional.length && { additional }),
+            })
+          }
+          await agent.remove(scope)
+          await commit()
+        })
+        // The recipient and scope are already committed. A disconnected
+        // device gets the current scopes again on its next policy sync.
+        await gateway.syncDirectories().catch(() => console.error('CODEX_DIRECTORY_SYNC_FAILED'))
+      },
       async select(change: import('@aria/contracts').FileScopeChange) {
         if (!change || change.model || (change.directory && change.forConversation !== true))
           throw Error('INVALID_MESSAGE')

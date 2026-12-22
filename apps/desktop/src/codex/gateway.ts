@@ -55,6 +55,39 @@ function destinations(draft: Draft, secret: Buffer): Destination[] {
   })
 }
 
+// Only allow fixed diagnostics through the relay. Fetch errors and response
+// bodies can contain URLs, credentials, or provider-specific private data.
+export class GatewayError extends Error {
+  constructor(
+    code: string,
+    readonly detail: string,
+  ) {
+    super(code)
+  }
+}
+const networkCodes = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ETIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'CERT_HAS_EXPIRED',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+])
+function networkError(error: unknown) {
+  const cause = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined) : undefined
+  const code = error instanceof Error && error.name === 'TimeoutError' ? 'ETIMEDOUT' : cause?.code
+  return new GatewayError('CODEX_GATEWAY_NETWORK', code && networkCodes.has(code) ? code : '')
+}
 async function responses(d: Destination, body: Record<string, unknown>, signal: AbortSignal) {
   const response = await fetch(d.view.baseUrl + '/responses', {
     method: 'POST',
@@ -66,22 +99,24 @@ async function responses(d: Destination, body: Record<string, unknown>, signal: 
       ...(d.key && { authorization: 'Bearer ' + d.key }),
     },
     body: JSON.stringify({ ...body, model: d.view.model, stream: true, store: false }),
-  }).catch(() => {
-    throw Error('CODEX_GATEWAY_NETWORK')
+  }).catch((error: unknown) => {
+    throw networkError(error)
   })
   if (
     !response.ok ||
     !response.body ||
     response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/event-stream'
   ) {
-    await response.body?.cancel()
-    if (response.status >= 300 && response.status < 400) throw Error('CODEX_GATEWAY_REDIRECT')
-    if (response.status === 404 || response.status === 405) throw Error('CODEX_GATEWAY_PATH')
-    if (response.status === 400 || response.status === 422) throw Error('CODEX_GATEWAY_REQUEST')
-    if (response.status === 401 || response.status === 403) throw Error('CODEX_GATEWAY_AUTH')
-    if (response.status === 429) throw Error('CODEX_GATEWAY_LIMIT')
-    if (response.status >= 500) throw Error('CODEX_GATEWAY_NETWORK')
-    throw Error('CODEX_GATEWAY_PROTOCOL')
+    await response.body?.cancel().catch(() => {})
+    const { status } = response
+    const reject = (code: string) => new GatewayError('CODEX_GATEWAY_' + code, 'HTTP ' + status)
+    if (status >= 300 && status < 400) throw reject('REDIRECT')
+    if (status === 404 || status === 405) throw reject('PATH')
+    if (status === 400 || status === 422) throw reject('REQUEST')
+    if (status === 401 || status === 403) throw reject('AUTH')
+    if (status === 429) throw reject('LIMIT')
+    if (status >= 500) throw reject('SERVER')
+    throw reject('PROTOCOL')
   }
   return response.body
 }
@@ -196,6 +231,7 @@ export class Gateways {
     const token = randomBytes(32).toString('hex')
     const provider = 'aria_' + view.id.slice(0, 24)
     let failure = ''
+    let detail = ''
     let observe: ((effort: string) => void) | undefined
     const server = createServer(async (req, res) => {
       if (
@@ -207,7 +243,7 @@ export class Gateways {
         res.writeHead(403).end()
         return
       }
-      failure = ''
+      failure = detail = ''
       const cancel = new AbortController()
       res.once('close', () => cancel.abort())
       try {
@@ -232,10 +268,21 @@ export class Gateways {
         const effort = body.reasoning?.effort
         report?.(typeof effort === 'string' && /^[a-z]{1,24}$/.test(effort) ? effort : '')
         res.writeHead(200, { 'content-type': 'text/event-stream' })
-        await pipeline(Readable.fromWeb(stream), res)
+        const upstream = Readable.fromWeb(stream)
+        // pipeline destroys the outgoing response on upstream failure, which
+        // also trips the downstream close handler. Record the cause first.
+        upstream.once('error', (error) => {
+          if (cancel.signal.aborted) return
+          const problem = networkError(error)
+          failure = problem.message
+          detail = problem.detail
+        })
+        await pipeline(upstream, res)
       } catch (e) {
-        if (!cancel.signal.aborted)
+        if (!cancel.signal.aborted && !failure) {
           failure = e instanceof Error && e.message.startsWith('CODEX_GATEWAY_') ? e.message : 'CODEX_GATEWAY_PROTOCOL'
+          detail = e instanceof GatewayError ? e.detail : ''
+        }
         if (!res.headersSent) res.writeHead(400).end()
         else res.destroy()
       }
@@ -259,7 +306,9 @@ export class Gateways {
       context,
       config,
       failure: () => failure,
+      detail: () => detail,
       observeNextEffort(fn: (effort: string) => void) {
+        failure = detail = ''
         observe = fn
       },
       close() {

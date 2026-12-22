@@ -220,6 +220,14 @@ test('进程断开不重发，重启后待处理的操作被标为中断', async
   try {
     await session.send('disconnect', randomUUID(), state.revision, [], 'execute')
     await until(() => state.status === 'failed')
+    expect(session.snapshot().canRecover).toBeFalsy()
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    const legacy = structuredClone(state)
+    delete legacy.failureUncertain
+    const previous = new Session(legacy, null, async () => {})
+    expect(previous.snapshot().canRecover).toBeFalsy()
+    await expect(previous.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    await previous.close()
     const initial = writes.find((s) => s.threadId)
     expect(initial?.status).toBe('starting')
     const restored = new Session(initial!, null, async () => {})
@@ -419,6 +427,79 @@ test('交接资料与本轮输入和记忆独立，后续回合不重复注入',
     expect(JSON.stringify([state, turns[0].input, turns[0].additionalContext.aria_mode, turns[1]])).not.toContain(
       '仅上一段历史',
     )
+  } finally {
+    await close()
+  }
+})
+
+test('已确认失败可手动交接，保留用户原话，排队请求和未决操作不能借此放行', async () => {
+  const { session, state, until, close } = await setup()
+  try {
+    await session.send('第一轮', randomUUID(), 0, [])
+    await until(() => state.status === 'completed')
+    await session.send('fail', randomUUID(), state.revision, [])
+    await until(() => state.status === 'failed')
+    const source = await session.handoffSource()
+    expect(source.running).toBe(false)
+    expect(source.entries.filter((e) => e.kind === 'user').map((e) => e.text)).toEqual(['第一轮', 'fail'])
+    expect(session.snapshot().canRecover).toBeFalsy()
+    await expect(session.handoffSource(true)).rejects.toThrow('HANDOFF_BLOCKED')
+    state.waiting = true
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+    state.waiting = false
+    for (const status of ['unknown', 'pending', 'uncertain', 'reconciling', 'inProgress', 'interrupted']) {
+      state.entries.push({ id: 'op', kind: 'file', title: '写入', text: '', status })
+      await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+      state.entries.pop()
+    }
+    state.status = 'interrupted'
+    await expect(session.handoffSource()).rejects.toThrow('HANDOFF_BLOCKED')
+  } finally {
+    await close()
+  }
+})
+
+test('旧版首轮失败允许已结束的启动钩子，已有输出、设备记录或来源摘要不能原地换绑', async () => {
+  const { session, state, close } = await setup()
+  try {
+    state.status = 'failed'
+    state.threadId = 'old'
+    state.lastMessageId = 'first'
+    state.entries = [
+      { id: 'first', kind: 'user', title: '', text: '整理报告', turnId: 't' },
+      { id: 'null:hook:1', kind: 'tool', title: 'Hook · sessionStart', status: 'completed', text: '' },
+      { id: 't:hook:2', kind: 'tool', title: 'Hook · userPromptSubmit', status: 'failed', text: '' },
+      { id: 'error', kind: 'notice', title: '', text: '无法连接本机配置的网关，请检查网络和服务状态。' },
+    ]
+    expect(session.snapshot().canRecover).toBe(true)
+    for (const kind of ['answer', 'command', 'file', 'approval', 'tool', 'user'] as const) {
+      state.entries.push({ id: 'other', kind, title: '', text: '旧结果', status: 'completed' })
+      expect(session.snapshot().canRecover).toBeFalsy()
+      state.entries.pop()
+    }
+    for (const patch of [{ deviceUsed: true }, { handoffId: 'x' }, { truncated: true }, { waiting: true }]) {
+      const blocked = new Session({ ...state, ...patch }, null, async () => {})
+      expect(blocked.snapshot().canRecover).toBeFalsy()
+      await blocked.close()
+    }
+  } finally {
+    await close()
+  }
+})
+
+test('首轮连续失败仍能换模型，成功过的对话走交接', async () => {
+  const { session, state, until, close } = await setup()
+  try {
+    for (let i = 0; i < 2; ++i) {
+      await session.send('fail', randomUUID(), state.revision, [])
+      await until(() => state.status === 'failed')
+      expect(session.snapshot().canRecover).toBe(true)
+    }
+    await session.send('成功', randomUUID(), state.revision, [])
+    await until(() => state.status === 'completed')
+    await session.send('fail', randomUUID(), state.revision, [])
+    await until(() => state.status === 'failed')
+    expect(session.snapshot().canRecover).toBeFalsy()
   } finally {
     await close()
   }
