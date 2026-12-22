@@ -39,5 +39,5 @@ run([
         '--grep',
         '无 CLI 的历史|CLI 缺失、兼容|自动记忆需明确开启|本机记忆读写|满额记忆库|空白 Mac 从会话直接添加目录|授权目录时同步启用文件检索',
       ]
-    : ['e2e/desktop-ui.spec.ts']),
+    : ['e2e/desktop-ui.spec.ts', 'e2e/host-boundary.spec.ts', 'e2e/model-transfer.spec.ts']),
 ])

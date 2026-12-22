@@ -90,11 +90,7 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=EventKit");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
-            "share_web",
-            "open_migration",
-            "import_draft",
             "assistant_request",
-            "chat_target",
             "set_window_appearance",
             "show_device",
             "show_chat",
@@ -102,12 +98,8 @@ fn main() {
             "show_workspace",
             "status",
             "revoke_model_origin",
-            "pair",
-            "cancel_pair",
-            "open_web",
             "choose",
             "unbind",
-            "disconnect",
             "model_http",
             "cancel_model_http",
         ]),

@@ -5,7 +5,7 @@ import {
   responseFailure,
   type LocalFailure,
   type LocalRequest,
-} from './local-response'
+} from '@aria/ui/local-response'
 
 type Frame = Omit<LocalModelChunk, 'ticket' | 'seq'>
 type NativeEvent =
@@ -15,11 +15,8 @@ type Core = {
   Channel: new <T>(callback: (message: T) => void) => object
 }
 const host = window as Window & {
-  __ARIA_NATIVE_MODEL__?: boolean
-  __ARIA_NATIVE_MODEL_LIST__?: boolean
   __TAURI__?: { core: Core }
 }
-export const nativeModel = host.__ARIA_NATIVE_MODEL__ === true
 
 const nativeFailures = new Set<LocalFailure>([
   'destination',
@@ -40,7 +37,6 @@ export async function nativeDirect(
 ) {
   const core = host.__TAURI__?.core
   const list = request.operation === 'list'
-  if (list && !host.__ARIA_NATIVE_MODEL_LIST__) throw Error('获取模型列表需要 Aria Mac 0.1.15 或更高版本。')
   if (!core) throw new ModelResponseError('native-network')
   if (signal.aborted) throw signal.reason
   const id = crypto.randomUUID()

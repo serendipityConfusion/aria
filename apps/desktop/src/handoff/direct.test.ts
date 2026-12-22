@@ -1,3 +1,4 @@
+import { draftFixture } from '../draft-fixture.js'
 import { test, expect, vi } from 'vitest'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -20,17 +21,20 @@ test('无 CLI 从停用网关历史交接，确认不发送、重启首发、拒
   const id = randomUUID(),
     unknown = randomUUID()
   try {
-    await request('drafts/import', {
-      profile: {
-        format: 'openai',
-        model: 'sample',
-        baseUrl: 'http://127.0.0.1:5103/v1',
-        apiKey: 'private-placeholder',
-        name: '工作',
-        contextWindow: 8192,
-        maxOutputTokens: 1024,
-      },
-    })
+    await request(
+      'drafts',
+      draftFixture({
+        profile: {
+          format: 'openai',
+          model: 'sample',
+          baseUrl: 'http://127.0.0.1:5103/v1',
+          apiKey: 'private-placeholder',
+          name: '工作',
+          contextWindow: 8192,
+          maxOutputTokens: 1024,
+        },
+      }),
+    )
     const [draft] = (await request('drafts')) as {
       localId: string
       binding: string

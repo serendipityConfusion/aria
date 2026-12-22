@@ -33,9 +33,6 @@
       </symbol>
       <symbol id="history-icon" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h6m3-4v5l3 2" /></symbol>
       <symbol id="chevron-icon" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
-      <symbol id="open-icon" viewBox="0 0 24 24">
-        <path d="M14 3h7v7M21 3 10 14M11 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
-      </symbol>
       <symbol id="shield-icon" viewBox="0 0 24 24">
         <path d="M12 2c3 2 5 3 8 3v7q0 6-8 10-8-4-8-10V5c3 0 5-1 8-3Z" />
         <path d="m9 12 2 2 4-4" />
@@ -53,9 +50,6 @@
             <svg><use href="#chevron-icon" /></svg>返回对话
           </button>
           <div class="management-identity"><img src="aria.svg" alt="" />本机管理</div>
-          <button class="management-action" id="open-web" aria-label="打开网页版" title="打开网页版" disabled>
-            <svg><use href="#open-icon" /></svg>
-          </button>
         </div>
         <nav class="management-tabs" aria-label="本机管理">
           <button data-view="overview" aria-current="page">
@@ -80,48 +74,7 @@
           </header>
           <p id="startup" role="status">正在读取本机状态…</p>
           <p id="notice" role="status" hidden></p>
-          <div id="tool-source" hidden>
-            <button class="secondary" id="open-workspace">账号与服务器</button>
-            <label>工具范围
-              <select id="tool-mode"><option value="local">本机对话</option><option value="web">共享给 Web 的工具</option></select>
-            </label>
-            <p id="sharing-help">目录、授权与活动均保存在这台 Mac。登录服务器后使用独立的远端工作区。</p>
-            <button id="sharing" class="secondary" hidden></button>
-          </div>
           <section id="overview">
-            <div id="setup" hidden>
-              <form id="pair">
-                <h2>连接个人电脑</h2>
-                <p>在网页版的「个人空间 → 设备与权限」生成配对码。仅共享本页管理的工具，不影响本机对话。</p>
-                <label
-                  >服务地址<input id="url" value="ws://127.0.0.1:3210/api/device" required spellcheck="false"
-                /></label>
-                <label>电脑名称<input id="name" value="个人 Mac" required maxlength="32" /></label>
-                <label>
-                  配对码<input
-                    id="code"
-                    inputmode="numeric"
-                    pattern="[0-9]{8}"
-                    maxlength="8"
-                    placeholder="8 位数字"
-                    autocomplete="off"
-                    required
-                  />
-                </label>
-                <button class="primary">请求配对</button>
-                <p id="pair-note" role="status"></p>
-              </form>
-              <section id="pending" hidden>
-                <h2 id="pair-status"></h2>
-                <p id="pair-help"></p>
-                <div class="panel">
-                  <strong id="pending-name"></strong>
-                  <p id="pending-url"></p>
-                  <small>本机指纹</small><code id="pair-fingerprint"></code>
-                </div>
-                <button id="cancel-pair" class="secondary">取消配对</button>
-              </section>
-            </div>
             <div id="connected" hidden>
               <div class="panel device">
                 <div class="row">
@@ -130,7 +83,7 @@
                   </div>
                   <div class="grow">
                     <h2 id="device-name"></h2>
-                    <p id="address"></p>
+                    <p>本机私有管道</p>
                   </div>
                   <button class="link" id="details">
                     连接详情<svg><use href="#chevron-icon" /></svg>
@@ -168,7 +121,7 @@
                 <h2 class="section-title">模型直连授权</h2>
                 <div class="panel">
                   <div id="model-origins"></div>
-                  <p>直连模型与 Codex 网关共用这些地址。撤销后，下次连接时会重新询问。</p>
+                  <p>撤销后，下次连接此地址时会重新询问。已保存的模型配置会保留。</p>
                 </div>
               </section>
               <div class="row section-title">
@@ -178,12 +131,16 @@
                 </button>
               </div>
               <ol id="recent" class="events"></ol>
-              <p id="version" class="device-version"></p>
             </div>
+            <details id="advanced" class="panel">
+              <summary>高级</summary>
+              <p>登录后切换到服务器上的独立工作区。本机目录、日历权限和个人记忆保留在这台 Mac。</p>
+              <button class="secondary" id="open-workspace">远端工作区</button>
+            </details>
+            <p id="version" class="device-version"></p>
           </section>
           <section id="files" hidden>
-            <p id="files-unpaired" hidden>连接个人电脑后可管理文件目录。</p>
-            <div id="files-paired" hidden>
+            <div id="file-controls" hidden>
               <div class="panel">
                 <div class="row">
                   <svg><use href="#folder-icon" /></svg>
@@ -205,10 +162,7 @@
             </div>
           </section>
           <section id="activity" hidden>
-            <p>
-              本机仅保留最近 50
-              条连接、配对和策略记录，退出或断开配对后清空。工具调用请在对话右上角的「调用链路」中查看。
-            </p>
+            <p>本机保留本次运行中最近 50 条连接和策略记录。工具调用请在对话右上角的「调用链路」中查看。</p>
             <div class="filters" role="group" aria-label="筛选活动">
               <button data-filter="all" aria-pressed="true">全部</button>
               <button data-filter="connection" aria-pressed="false">连接</button>
@@ -227,15 +181,8 @@
         </button>
       </header>
       <dl class="fields">
-        <dt>服务地址</dt>
-        <dd>
-          <code id="endpoint"></code
-          ><button data-copy="endpoint" aria-label="复制服务地址">
-            <svg><use href="#copy-icon" /></svg>
-          </button>
-        </dd>
         <dt>传输方式</dt>
-        <dd id="transport"></dd>
+        <dd>本机私有管道</dd>
         <dt>设备 ID</dt>
         <dd>
           <code id="device-id"></code
@@ -257,10 +204,7 @@
         <dt>策略同步</dt>
         <dd id="sync"></dd>
       </dl>
-      <div class="row">
-        <p id="copy-result" role="status"></p>
-        <button id="disconnect" class="danger">断开配对</button>
-      </div>
+      <p id="copy-result" role="status"></p>
     </dialog>
     <dialog id="confirm" aria-labelledby="confirm-title">
       <h2 id="confirm-title"></h2>

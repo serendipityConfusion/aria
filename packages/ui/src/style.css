@@ -1,4 +1,4 @@
-@import '../../../packages/ui/theme.css';
+@import '../theme.css';
 
 form {
   width: min(100%, 366px);
@@ -868,11 +868,6 @@ textarea::placeholder {
 button.grant:hover:not(:disabled) {
   background: var(--accent-hover);
 }
-.devices .pair-code {
-  letter-spacing: 4px;
-  font-size: 22px;
-  font-variant-numeric: tabular-nums;
-}
 .devices [role='alert'],
 .approval [role='alert'] {
   color: var(--danger);
@@ -1001,27 +996,6 @@ button.grant:hover:not(:disabled) {
     display: none;
   }
 }
-.legacy-import {
-  padding: 28px;
-  max-width: 720px;
-  height: 100dvh;
-  overflow: auto;
-  margin: auto;
-  overflow-wrap: anywhere;
-}
-.legacy-import section {
-  border-top: 1px solid var(--line);
-  padding: 18px 0;
-}
-.legacy-import p {
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.6;
-}
-.legacy-import button {
-  padding: 9px 14px;
-}
-
 .account-settings {
   margin: 20px auto;
   max-width: 560px;

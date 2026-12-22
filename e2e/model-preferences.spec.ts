@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { localHost } from './local-host.js'
 import { test, expect } from '@playwright/test'
-import { identifyEndpoint, describeProtocol } from '../apps/web/src/provider-protocol.js'
-import { modelStore, rankModels, switchAllowed } from '../apps/web/src/model-preferences.js'
+import { identifyEndpoint, describeProtocol } from '../packages/ui/src/provider-protocol.js'
+import { modelStore, rankModels, switchAllowed } from '../packages/ui/src/model-preferences.js'
 
 const scope = { assistant: 'main', host: 'mac', user: 'owner', workspace: '' }
 const memory = (values: Record<string, string> = {}) => ({
@@ -192,7 +192,9 @@ test('Mac 上 CLI 不接管新对话，网关同名项绑定失效时阻止发�
     })
     await page.route('http://localhost/**', (route) => {
       const path = new URL(route.request().url()).pathname
-      return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
+      return route.fulfill({
+        path: join('apps/desktop/frontend/dist', path === '/' ? 'index.html' : path.replace(/^\/assistant\//, '')),
+      })
     })
     await page.goto('http://localhost/')
     const picker = page.getByRole('button', { name: '选择会话模型' })
@@ -477,7 +479,10 @@ test('本机管理的账号与模型共用分类，来回切换保留表单，�
     await page.evaluate(() => window.dispatchEvent(new Event('aria-return-chat')))
     await expect(page).toHaveURL(entry)
     await expect(field).toHaveValue('保留在生活助手的草稿')
-    await button('登录服务器').click()
+    await expect(page.getByRole('button', { name: '登录服务器', exact: true })).toHaveCount(0)
+    await button('展开侧栏').click()
+    await page.locator('.sidebar-settings').click()
+    await page.locator('.workspace-link').click()
     await expect(active).toHaveText('账号与服务器')
     await page.reload()
     await expect(active).toHaveText('账号与服务器')

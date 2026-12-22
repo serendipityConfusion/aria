@@ -1,43 +1,40 @@
 use crate::{
     connection::Connection,
     folder::Folder,
-    protocol::{endpoint, hash, Call, Policy, QueryFilter},
+    protocol::{hash, Call, Policy, QueryFilter},
     store::{Config, Result, Store},
 };
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::{
-    io::ErrorKind,
-    net::{TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };
-use tungstenite::{
-    client_tls_with_config, protocol::WebSocketConfig, stream::MaybeTlsStream, Error, Message,
-    WebSocket,
-};
-type NetworkSocket = WebSocket<MaybeTlsStream<TcpStream>>;
+#[cfg(test)]
+#[path = "test_loopback.rs"]
+mod test_loopback;
+
+trait Transport {
+    // No frame is available yet. Let the caller service native prompts.
+    fn receive(&mut self) -> Result<Option<String>>;
+    fn write(&mut self, frame: Value) -> Result<()>;
+}
+
 pub struct Pipe {
     pub input: std::sync::mpsc::Receiver<String>,
     pub output: Box<dyn Fn(String) -> Result<()> + Send>,
 }
-enum Socket {
-    Network(Box<NetworkSocket>),
-    Local(Pipe),
-}
-impl Socket {
-    fn read(&mut self) -> std::result::Result<Message, Error> {
-        match self {
-            Socket::Network(ws) => ws.read(),
-            Socket::Local(pipe) => match pipe.input.recv_timeout(Duration::from_millis(400)) {
-                Ok(data) => Ok(Message::text(data)),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    Err(Error::Io(ErrorKind::TimedOut.into()))
-                }
-                Err(_) => Err(Error::ConnectionClosed),
-            },
+impl Transport for Pipe {
+    fn receive(&mut self) -> Result<Option<String>> {
+        match self.input.recv_timeout(Duration::from_millis(400)) {
+            Ok(data) => Ok(Some(data)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(_) => Err(OFFLINE),
         }
+    }
+    fn write(&mut self, frame: Value) -> Result<()> {
+        (self.output)(frame.to_string())
     }
 }
 
@@ -47,13 +44,10 @@ const INVALID: &str = "设备协议校验失败";
 pub struct Local {
     store: Store,
     config: Config,
-    code: Option<String>,
     generation: u64,
     status: &'static str,
     connection: Connection,
     key: SigningKey,
-    web_enabled: bool,
-    pub on_service_change: Option<Box<dyn Fn(url::Url) + Send>>,
 }
 pub type Shared = Arc<Mutex<Local>>;
 pub fn lock(s: &Shared) -> Result<MutexGuard<'_, Local>> {
@@ -63,38 +57,15 @@ impl Local {
     pub fn new(store: Store, seed: [u8; 32]) -> Result<Shared> {
         let config = store.load()?;
         let mut connection = Connection::default();
-        let status = if config.device.is_some() {
-            connection.connecting("正在连接");
-            "正在连接"
-        } else {
-            "未配对"
-        };
+        connection.connecting("正在连接本机助手");
         Ok(Arc::new(Mutex::new(Self {
             config,
             store,
-            code: None,
             generation: 0,
-            status,
+            status: "正在连接本机助手",
             connection,
             key: SigningKey::from_bytes(&seed),
-            web_enabled: true,
-            on_service_change: None,
         })))
-    }
-    pub fn enable_web(&mut self, enabled: bool) {
-        self.web_enabled = enabled;
-        self.generation += 1;
-        self.connection = Connection::default();
-        if !enabled {
-            self.code = None;
-        }
-        self.status = if !enabled {
-            "已暂停 Web 工具共享"
-        } else if self.config.device.is_some() {
-            "正在连接"
-        } else {
-            "未配对"
-        };
     }
     pub fn model_origins(&self) -> &std::collections::BTreeSet<String> {
         &self.config.model_origins
@@ -112,76 +83,20 @@ impl Local {
         Ok(())
     }
     pub fn local_state(&self) -> Value {
-        let mut info = self.state();
-        info["modelOrigins"] = json!(self.model_origins());
-        info["local"] = true.into();
-        info["url"] = "本机私有进程 · 无需配对".into();
-        info["paired"] = true.into();
-        info
-    }
-    pub fn state(&self) -> Value {
         let fingerprint = hash(self.key.verifying_key().as_bytes());
         json!({
-            "sharing":self.web_enabled,"version": env!("CARGO_PKG_VERSION"),
+            "local":true,"modelOrigins": self.model_origins(),"version": env!("CARGO_PKG_VERSION"),
             "status": self.status, "connection": self.connection,
-            "fingerprint": &fingerprint[..32], "url": self.config.url, "name": self.config.name,
+            "fingerprint": &fingerprint[..32], "name": self.config.name,
             "alias": self.config.folder.as_ref().map(|f| &f.alias),
             "folders": self.config.roots().map(|f| json!({"id":f.id,"alias":f.alias,"bound":self.connection.bound(&f.id)})).collect::<Vec<_>>(),
-            "paired": self.config.device.is_some(), "deviceId": self.config.device,
+            "deviceId": self.config.device,
             "revision": self.config.revision,
         })
     }
-    pub fn web_url(&self) -> Result<url::Url> {
-        // Only device tools require pairing. A pending pairing must not redirect chat.
-        if self.config.device.is_none() {
-            return url::Url::parse("http://localhost:3210/").map_err(|_| INVALID);
-        }
-        let mut url = endpoint(&self.config.url)?;
-        let scheme = if url.scheme() == "wss" {
-            "https"
-        } else {
-            // The local web server accepts the localhost hostname only.
-            url.set_host(Some("localhost")).map_err(|_| INVALID)?;
-            "http"
-        };
-        url.set_scheme(scheme).map_err(|_| INVALID)?;
-        url.set_path("/");
-        Ok(url)
-    }
-    pub fn cancel_pair(&mut self) -> Result<()> {
-        if self.config.device.is_some() {
-            return Err("配对已完成，请在连接详情中管理。");
-        }
-        self.reset()
-    }
-    pub fn pair(&mut self, url: String, name: String, code: String) -> Result<()> {
-        endpoint(&url)?;
-        if code.len() != 8
-            || !code.bytes().all(|c| c.is_ascii_digit())
-            || name.trim().is_empty()
-            || name.len() > 96
-            || name.contains(['/', ':', '\\'])
-            || name.chars().any(char::is_control)
-        {
-            return Err("请检查名称和八位配对码");
-        }
-        if self.config.device.is_some() {
-            return Err("请先断开当前配对");
-        }
-        self.replace(
-            Config {
-                url,
-                name,
-                ..Config::default()
-            },
-            "正在连接",
-        )?;
-        self.code = Some(code);
-        Ok(())
-    }
     pub fn add_folder(&mut self, folder: Folder) -> Result<()> {
         if self.config.device.is_none() {
-            return Err("请先配对");
+            return Err("本机工具尚未就绪");
         }
         if self.config.roots().any(|f| f.same_root(&folder)) {
             return Err("该目录已添加");
@@ -240,65 +155,18 @@ impl Local {
         config.additional.retain(|f| f.id != id);
         self.replace(config, "正在同步目录")
     }
-    pub fn reset(&mut self) -> Result<()> {
-        self.code = None;
-        self.replace(Config::default(), "未配对")
-    }
-    fn apply_saved_config(&mut self, config: Config) -> Result<()> {
-        let changed = self.config.device != config.device;
-        self.config = config;
-        if changed {
-            if let Some(notify) = &self.on_service_change {
-                notify(self.web_url()?);
-            }
-        }
-        Ok(())
-    }
     fn replace(&mut self, config: Config, status: &'static str) -> Result<()> {
         self.store.save(&config)?;
         self.store.pending(0)?;
-        self.apply_saved_config(config)?;
+        self.config = config;
         self.status = status;
-        if self.config.url.is_empty() {
-            self.connection = Connection::default();
-        } else {
-            self.connection.connecting(status);
-        }
+        self.connection.connecting(status);
         self.generation += 1;
         Ok(())
     }
 }
-fn send(ws: &mut Socket, v: Value) -> Result<()> {
-    match ws {
-        Socket::Network(ws) => ws
-            .send(Message::Text(v.to_string().into()))
-            .map_err(|_| OFFLINE),
-        Socket::Local(pipe) => (pipe.output)(v.to_string()),
-    }
-}
-fn connect(url: &str) -> Result<Socket> {
-    let remote = endpoint(url)?;
-    let port = remote.port_or_known_default().ok_or(INVALID)?;
-    let host = remote.host_str().ok_or(INVALID)?.trim_matches(['[', ']']);
-    let tcp = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| OFFLINE)?
-        .filter(|addr| remote.scheme() == "wss" || addr.ip().is_loopback())
-        .find_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
-        .ok_or(OFFLINE)?;
-    tcp.set_read_timeout(Some(Duration::from_secs(10)))
-        .map_err(|_| OFFLINE)?;
-    tcp.set_write_timeout(Some(Duration::from_secs(10)))
-        .map_err(|_| OFFLINE)?;
-    let timeout = tcp.try_clone().map_err(|_| OFFLINE)?;
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(262144))
-        .max_frame_size(Some(262144));
-    let (ws, _) = client_tls_with_config(url, tcp, Some(config), None).map_err(|_| OFFLINE)?;
-    timeout
-        .set_read_timeout(Some(Duration::from_millis(400)))
-        .map_err(|_| OFFLINE)?;
-    Ok(Socket::Network(Box::new(ws)))
+fn send(ws: &mut impl Transport, v: Value) -> Result<()> {
+    ws.write(v)
 }
 fn get(state: &Shared, generation: u64) -> Result<MutexGuard<'_, Local>> {
     let current = lock(state)?;
@@ -326,21 +194,17 @@ struct DirectoryPrompt {
 }
 
 #[cfg(not(test))]
-fn pick_folder(_local: bool) -> Option<std::path::PathBuf> {
+fn pick_folder() -> Option<std::path::PathBuf> {
     rfd::FileDialog::new()
-        .set_title(if _local {
-            "添加到本机目录列表。请回到会话确认读取范围"
-        } else {
-            "添加到 Aria 目录列表，目录名将同步到配对服务。请回到会话确认读取范围"
-        })
+        .set_title("添加到本机目录列表。请回到会话确认读取范围")
         .pick_folder()
 }
 #[cfg(test)]
-fn pick_folder(_local: bool) -> Option<std::path::PathBuf> {
+fn pick_folder() -> Option<std::path::PathBuf> {
     std::env::var_os("ARIA_TEST_PICK").map(Into::into)
 }
 impl DirectoryPrompt {
-    fn start(request_id: String, revision: u32, local: bool) -> Option<Self> {
+    fn start(request_id: String, revision: u32) -> Option<Self> {
         use std::sync::atomic::{AtomicBool, Ordering};
         static OPEN: AtomicBool = AtomicBool::new(false);
         if OPEN.swap(true, Ordering::AcqRel) {
@@ -348,7 +212,7 @@ impl DirectoryPrompt {
         }
         let (tx, response) = std::sync::mpsc::channel();
         thread::spawn(move || {
-            let path = std::panic::catch_unwind(|| pick_folder(local)).unwrap_or(None);
+            let path = std::panic::catch_unwind(pick_folder).unwrap_or(None);
             OPEN.store(false, Ordering::Release);
             let _ = tx.send(path);
         });
@@ -359,7 +223,13 @@ impl DirectoryPrompt {
             response,
         })
     }
-    fn poll(&self, state: &Shared, generation: u64, p: &Policy, ws: &mut Socket) -> Result<bool> {
+    fn poll(
+        &self,
+        state: &Shared,
+        generation: u64,
+        p: &Policy,
+        ws: &mut impl Transport,
+    ) -> Result<bool> {
         if p.revision != self.revision || self.started.elapsed() >= Duration::from_secs(119) {
             return Ok(true);
         }
@@ -388,10 +258,6 @@ impl DirectoryPrompt {
     }
 }
 
-fn session(state: &Shared, generation: u64, url: &str) -> Result<()> {
-    serve(state, generation, connect(url)?)
-}
-
 pub fn run_private(state: Shared, mut open: impl FnMut() -> Option<Pipe>) {
     loop {
         let generation = match lock(&state) {
@@ -402,7 +268,7 @@ pub fn run_private(state: Shared, mut open: impl FnMut() -> Option<Pipe>) {
             Err(_) => return,
         };
         let Some(pipe) = open() else { return };
-        if let Err(reason) = serve(&state, generation, Socket::Local(pipe)) {
+        if let Err(reason) = serve(&state, generation, pipe) {
             if let Ok(mut s) = get(&state, generation) {
                 s.status = reason;
                 s.connection.offline(reason);
@@ -411,8 +277,7 @@ pub fn run_private(state: Shared, mut open: impl FnMut() -> Option<Pipe>) {
         thread::sleep(Duration::from_millis(120))
     }
 }
-fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
-    let mut seen = Instant::now();
+fn serve(state: &Shared, generation: u64, mut ws: impl Transport) -> Result<()> {
     let mut policy: Option<Policy> = None;
     let mut authenticated = false;
     // Only validated probes may wait for EventKit. Keep processing pings and
@@ -422,9 +287,6 @@ fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
     let mut next_check = Instant::now();
     loop {
         drop(get(state, generation)?);
-        if matches!(ws, Socket::Network(_)) && seen.elapsed() > Duration::from_secs(35) {
-            return Err(OFFLINE);
-        }
         if let Some(prompt) = &picker {
             if prompt.poll(state, generation, policy.as_ref().ok_or(INVALID)?, &mut ws)? {
                 picker = None;
@@ -443,27 +305,8 @@ fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
             }
             next_check = Instant::now() + Duration::from_millis(300);
         }
-        let msg = match ws.read() {
-            Err(Error::Io(ref e))
-                if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) =>
-            {
-                continue
-            }
-            Err(_) => return Err(OFFLINE),
-            Ok(m) => m,
-        };
-        seen = Instant::now();
+        let Some(raw) = ws.receive()? else { continue };
         get(state, generation)?.connection.received();
-        let raw = match msg {
-            Message::Text(t) => t,
-            Message::Ping(_) => {
-                if let Socket::Network(ref mut socket) = ws {
-                    socket.flush().map_err(|_| OFFLINE)?;
-                }
-                continue;
-            }
-            _ => return Err(OFFLINE),
-        };
         let m: Value = serde_json::from_str(&raw).map_err(|_| INVALID)?;
         let kind = m["type"].as_str().ok_or(INVALID)?;
         match kind {
@@ -480,21 +323,10 @@ fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
                         .folder
                         .as_ref()
                         .map(|f| json!({"id":f.id,"alias":f.alias}));
-                    json!({"type":"hello","name":s.config.name,"code":s.code,"publicKey":hex::encode(s.key.verifying_key().as_bytes()),"signature":hex::encode(sig.to_bytes()),"root":root,"directoryVersion":"1.0.0","conversationDirectoryVersion":"1.0.0","multipleDirectoryVersion":"1.0.0","additional":s.config.additional.iter().map(|f|json!({"id":f.id,"alias":f.alias})).collect::<Vec<_>>(),"tool":"reports.read","version":"1.0.0","searchVersion":"1.0.0","filesVersion":"1.0.0","fileCountVersion":"1.0.0","fileWriteVersion":"1.0.0","fileMetadataVersion":"1.0.0","calendarVersion":"1.0.0","systemCalendar":true,"calendar":s.config.calendar.as_ref().map(|c|json!({"alias":c.alias,"id":c.id}))})
+                    json!({"type":"hello","name":s.config.name,"publicKey":hex::encode(s.key.verifying_key().as_bytes()),"signature":hex::encode(sig.to_bytes()),"root":root,"directoryVersion":"1.0.0","conversationDirectoryVersion":"1.0.0","multipleDirectoryVersion":"1.0.0","additional":s.config.additional.iter().map(|f|json!({"id":f.id,"alias":f.alias})).collect::<Vec<_>>(),"tool":"reports.read","version":"1.0.0","searchVersion":"1.0.0","filesVersion":"1.0.0","fileCountVersion":"1.0.0","fileWriteVersion":"1.0.0","fileMetadataVersion":"1.0.0","calendarVersion":"1.0.0","systemCalendar":true,"calendar":s.config.calendar.as_ref().map(|c|json!({"alias":c.alias,"id":c.id}))})
                 };
                 send(&mut ws, hello)?;
                 authenticated = true;
-            }
-            "pending" if authenticated => {
-                let mut s = get(state, generation)?;
-                s.connection.pending();
-                s.status = "请在「个人空间 → 设备与权限」中核对指纹并确认配对";
-            }
-            "revoked" | "unpaired" if authenticated => {
-                let mut s = get(state, generation)?;
-                s.reset()?;
-                s.status = "配对已失效，请在「个人空间 → 设备与权限」中生成新码";
-                return Ok(());
             }
             "policy" if authenticated => {
                 let p: Policy = serde_json::from_value(m).map_err(|_| INVALID)?;
@@ -528,8 +360,7 @@ fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
                         ..s.config.clone()
                     };
                     s.store.save(&config)?;
-                    s.apply_saved_config(config)?;
-                    s.code = None;
+                    s.config = config;
                     s.store.pending(p.revision)?
                 };
                 send(
@@ -599,11 +430,7 @@ fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
                     return Err(INVALID);
                 }
                 if picker.is_none() {
-                    picker = DirectoryPrompt::start(
-                        id.to_string(),
-                        p.revision,
-                        matches!(ws, Socket::Local(_)),
-                    );
+                    picker = DirectoryPrompt::start(id.to_string(), p.revision);
                     if picker.is_some() {
                         continue;
                     }
@@ -722,7 +549,7 @@ fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
                     }
                 };
                 result.as_object_mut().ok_or(INVALID)?.remove("scopeDigest");
-                // Recheck the pairing generation before sending the receipt.
+                // Recheck the device generation before sending the receipt.
                 drop(get(state, generation)?);
                 send(&mut ws, result)?;
             }
@@ -764,109 +591,63 @@ fn serve(state: &Shared, generation: u64, mut ws: Socket) -> Result<()> {
         }
     }
 }
-pub fn run(state: Shared) {
-    loop {
-        let (url, generation, connectable) = match lock(&state) {
-            Ok(s) => (
-                s.config.url.clone(),
-                s.generation,
-                s.web_enabled && (s.code.is_some() || s.config.device.is_some()),
-            ),
-            Err(_) => return,
-        };
-        if connectable {
-            if let Err(reason) = session(&state, generation, &url) {
-                if let Ok(mut s) = get(&state, generation) {
-                    s.status = reason;
-                    s.connection.offline(reason);
-                }
-                for _ in 0..10 {
-                    if get(&state, generation).is_err() {
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(200));
-                }
-            }
-        } else {
-            thread::sleep(Duration::from_millis(200))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn pairing_and_saved_device_do_not_imply_online() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("db");
+    fn local_status_cannot_expose_a_legacy_web_destination() {
         let key = [7; 32];
-        let local = Local::new(Store::open(&path, key).unwrap(), key).unwrap();
-        let mut s = lock(&local).unwrap();
-        assert_eq!(s.state()["connection"]["phase"], "unpaired");
-        assert_eq!(s.web_url().unwrap().as_str(), "http://localhost:3210/");
-        s.pair(
-            "ws://127.0.0.1:3210/api/device".into(),
-            "Mac".into(),
-            "12345678".into(),
-        )
-        .unwrap();
-        assert_eq!(s.state()["connection"]["phase"], "connecting");
-        assert_eq!(s.web_url().unwrap().as_str(), "http://localhost:3210/");
-        assert!(!s.state().to_string().contains("12345678"));
-        s.config.device = Some("paired-device".into());
-        s.config.revision = 42;
-        s.store.save(&s.config).unwrap();
-        drop(s);
-        let restored = Local::new(Store::open(&path, key).unwrap(), key).unwrap();
-        let mut s = lock(&restored).unwrap();
-        assert_eq!(s.state()["paired"], true);
-        assert!(s.cancel_pair().is_err());
-        assert_eq!(s.web_url().unwrap().as_str(), "http://localhost:3210/");
-        s.config.url = "wss://aria.example:8443/api/device".into();
-        assert_eq!(s.web_url().unwrap().as_str(), "https://aria.example:8443/");
-        s.config.url = "file:///tmp/other".into();
-        assert!(s.web_url().is_err());
-        assert_eq!(s.state()["connection"]["phase"], "connecting");
-        assert!(s.state()["connection"]["policy"].is_null());
-        s.reset().unwrap();
-        assert_eq!(s.state()["connection"]["phase"], "unpaired");
-        assert_eq!(s.state()["connection"]["activity"], json!([]));
+        let store = Store::open(std::path::Path::new(":memory:"), key).unwrap();
+        let legacy = "wss://old.invalid/api/device";
+        store
+            .save(&Config {
+                url: legacy.to_string(),
+                device: Some("local".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let local = Local::new(store, key).unwrap();
+        let s = lock(&local).unwrap();
+        let view = s.local_state();
+        assert_eq!(view["local"], true);
+        for field in ["paired", "sharing", "url"] {
+            assert!(view.get(field).is_none(), "{field}");
+        }
+        assert!(!view.to_string().contains(legacy));
+        assert_eq!(s.store.load().unwrap().url, legacy);
     }
 
     #[test]
-    fn only_a_confirmed_pairing_changes_the_chat_service() {
+    fn legacy_pairing_events_cannot_clear_local_grants() {
         let key = [7; 32];
         let local = Local::new(
             Store::open(std::path::Path::new(":memory:"), key).unwrap(),
             key,
         )
         .unwrap();
-        let mut s = lock(&local).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        s.on_service_change = Some(Box::new(move |url| tx.send(url).unwrap()));
-        s.pair(
-            "wss://aria.example/api/device".into(),
-            "Mac".into(),
-            "12345678".into(),
-        )
-        .unwrap();
-        assert!(rx.try_recv().is_err());
-        let paired = Config {
-            device: Some("mac".into()),
-            ..s.config.clone()
-        };
-        s.apply_saved_config(paired).unwrap();
-        assert_eq!(rx.try_recv().unwrap().as_str(), "https://aria.example/");
-        let dir = tempfile::tempdir().unwrap();
-        let f = Folder::bind(dir.path(), "资料", vec![]).unwrap();
-        let id = f.id.clone();
-        s.add_folder(f.clone()).unwrap();
-        assert!(s.add_folder(f).is_err());
-        s.remove_folder(&id).unwrap();
-        assert!(rx.try_recv().is_err());
-        s.reset().unwrap();
-        assert_eq!(rx.try_recv().unwrap().as_str(), "http://localhost:3210/");
+        let origin = "https://model.test";
+        lock(&local)
+            .unwrap()
+            .set_model_origin(origin, true)
+            .unwrap();
+        for kind in ["pending", "unpaired", "revoked"] {
+            let (tx, input) = std::sync::mpsc::channel();
+            tx.send(json!({"type": "challenge", "nonce": "a".repeat(64)}).to_string())
+                .unwrap();
+            tx.send(json!({"type": kind}).to_string()).unwrap();
+            drop(tx);
+            let pipe = Pipe {
+                input,
+                output: Box::new(|response| {
+                    let hello: Value = serde_json::from_str(&response).unwrap();
+                    assert_eq!(hello["type"], "hello");
+                    assert!(hello.get("code").is_none());
+                    Ok(())
+                }),
+            };
+            assert_eq!(serve(&local, 0, pipe), Err(INVALID));
+            assert!(lock(&local).unwrap().model_origins().contains(origin));
+        }
     }
 
     #[test]
@@ -900,7 +681,10 @@ mod tests {
         let other = s.register_choice(&second).unwrap();
         assert_ne!(id, other);
         assert_eq!(s.config.root(&other).unwrap().alias, "资料 (2)");
-        assert!(!s.state().to_string().contains(dir.path().to_str().unwrap()));
+        assert!(!s
+            .local_state()
+            .to_string()
+            .contains(dir.path().to_str().unwrap()));
         assert!(!s.connection.bound(&other));
     }
     #[test]
@@ -922,16 +706,10 @@ mod tests {
         }
         let key = rand::random();
         let local = Local::new(Store::open(&dir.path().join("db"), key).unwrap(), key).unwrap();
-        lock(&local)
-            .unwrap()
-            .pair(
-                url,
-                "Rust 测试电脑".into(),
-                std::env::var("ARIA_TEST_CODE").unwrap(),
-            )
-            .unwrap();
+        lock(&local).unwrap().config.name = "Rust 测试电脑".into();
+        let code = std::env::var("ARIA_TEST_CODE").unwrap();
         let runner = local.clone();
-        thread::spawn(move || run(runner));
+        thread::spawn(move || test_loopback::run(runner, url, code));
         let start = Instant::now();
         let mut selected = false;
         loop {

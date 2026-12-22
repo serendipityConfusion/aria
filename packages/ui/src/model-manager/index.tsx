@@ -21,6 +21,8 @@ import { Routing } from './Routing'
 import { ModelConfirm } from './ModelConfirm'
 import { ModelEditor } from './ModelEditor'
 import { LocalModels } from './LocalModels'
+import { ModelTransfer } from './ModelTransfer'
+import { exportModel } from './transfer'
 import { ModelHistory, ServerModels } from './ServerModels'
 
 export { probeError } from './shared'
@@ -65,6 +67,7 @@ export function ModelManager({
   const [editing, setEditing] = useState<LocalDraft>()
   const [efforts, setEfforts] = useState(new Map<string, ReasoningEffort>())
   const [models, setModels] = useState<string[]>([])
+  const [transfer, setTransfer] = useState<string>()
   const [pending, setPending] = useState<PendingChange>()
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -75,6 +78,7 @@ export function ModelManager({
       if (top.current && !top.current.hidden) top.current.closest('.space-scroll')?.scrollTo({ top: 0 })
     })
   const reset = () => {
+    setTransfer(undefined)
     setEditing(undefined)
     setEfforts(new Map())
     setModels([])
@@ -109,7 +113,7 @@ export function ModelManager({
     }
   }, [hidden])
   useEffect(() => {
-    if (hidden || (!draft && !pending)) return
+    if (hidden || (!draft && !pending && transfer === undefined)) return
     const escape = (event: KeyboardEvent) => {
       if (
         event.key !== 'Escape' ||
@@ -127,15 +131,7 @@ export function ModelManager({
     }
     document.addEventListener('keydown', escape)
     return () => document.removeEventListener('keydown', escape)
-  }, [hidden, !!draft, !!pending, busy])
-  useEffect(() => {
-    const refresh = () =>
-      void listDrafts()
-        .then(setDrafts)
-        .catch((e) => setError(message(e)))
-    window.addEventListener('aria-drafts-changed', refresh)
-    return () => window.removeEventListener('aria-drafts-changed', refresh)
-  }, [])
+  }, [hidden, !!draft, !!pending, transfer, busy])
   const current = panel?.profiles.find((p) => p.id === draft?.id)
   const original = editing?.profile
   const sameProxy = !!original && original.proxy === draft?.proxy
@@ -241,6 +237,7 @@ export function ModelManager({
         setStatus('本机配置已删除。')
         return
       }
+      if (localCore) throw Error('桌面端仅支持本机配置。')
       let change: ModelChange
       if (action.kind === 'publish') {
         await checkDraft(action.item)
@@ -343,7 +340,7 @@ export function ModelManager({
       if (m.reasoningEffort) saved.set(m.model, m.reasoningEffort)
     setEfforts(saved)
     setModels(local?.models?.map((m) => m.model) ?? [])
-    if (local?.profile.id && !panel?.profiles.some((p) => p.id === local.profile.id)) {
+    if (!localCore && local?.profile.id && !panel?.profiles.some((p) => p.id === local.profile.id)) {
       const { id, ...copy } = local.profile
       setDraft({ ...copy, apiKey: '', proxyAuth: copy.proxyAuth === null ? null : '' })
       setStatus('原服务端入口已删除，保存后可作为新入口发布。')
@@ -353,10 +350,14 @@ export function ModelManager({
       )
     scroll()
   }
-  function importLegacy() {
-    const bridge = (window as unknown as Window & { __TAURI__: { core: { invoke: (cmd: string) => Promise<void> } } })
-      .__TAURI__.core
-    void bridge.invoke('open_migration').catch((e) => setError(String(e)))
+  function showTransfer(item?: LocalDraft) {
+    reset()
+    try {
+      setTransfer(item ? exportModel(item.profile) : '')
+    } catch (e) {
+      setError(message(e))
+    }
+    scroll()
   }
   const feedback = (
     <>
@@ -371,6 +372,17 @@ export function ModelManager({
           {feedback}
           {busy ? <p>正在加载…</p> : <button onClick={() => void load()}>重新加载</button>}
         </>
+      ) : transfer !== undefined ? (
+        <ModelTransfer
+          text={transfer}
+          cancel={reset}
+          preview={(profile) => {
+            reset()
+            setDraft(profile)
+            setStatus('导入预览。请核对 API 根地址后再填写密钥，保存到本地将创建独立入口。')
+            scroll()
+          }}
+        />
       ) : pending ? (
         <ModelConfirm
           pending={pending}
@@ -476,10 +488,10 @@ export function ModelManager({
               add={() => edit()}
               probe={(item) => void probeLocal(item)}
               use={chooseModel}
-              publish={(item) => ask({ kind: 'publish', item })}
+              publish={localCore ? undefined : (item) => ask({ kind: 'publish', item })}
               edit={(item) => edit(undefined, item)}
               remove={(item) => ask({ kind: 'discard', item })}
-              importLegacy={importLegacy}
+              transfer={showTransfer}
             />
           )}
           {!localCore && section === 'server' && (

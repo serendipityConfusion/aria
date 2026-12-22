@@ -326,7 +326,7 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
   }
 })
 
-test('桌面主窗口可直接对话，与独立网页共享历史，支持快捷键、助手和本机管理', async ({ page, browser }) => {
+test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，支持快捷键、助手和本机管理', async ({ page, browser }) => {
   const dir = await mkdtemp(join(tmpdir(), 'aria-desktop-chat-'))
   const socket = createServer()
   socket.listen(0, '127.0.0.1')

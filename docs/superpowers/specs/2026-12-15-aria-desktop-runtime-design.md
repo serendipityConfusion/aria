@@ -70,9 +70,9 @@ flowchart TB
 | 0.1.18 的耦合点 | 目标边界 |
 | --- | --- |
 | [Mac 连接配置](../../../apps/desktop/src-tauri/src/client.rs)从配对地址推导聊天网址，[窗口](../../../apps/desktop/src-tauri/src/windows.rs)加载该站点 | 聊天资源随应用签名发布。修改仓库地址不换页面来源、不清空会话 |
-| [网页请求](../../../apps/web/src/api.ts)直接访问同源 API，进度依赖服务端事件流 | 共用 React 组件，注入不同的命令、查询和订阅实现 |
+| [网页请求](../../../packages/ui/src/api.ts)直接访问同源 API，进度依赖服务端事件流 | 共用 React 组件，注入不同的命令、查询和订阅实现 |
 | [运行时装配](../../../packages/assistant-core/src/composition/runtime.ts)创建会话、任务、模型、权限和设备网关 | 提取公共核心。只有 Web 入口装配 HTTP、SSE 和可选的旧设备网关 |
-| [本机模型](../../../apps/web/src/local-model.ts)由页面领取服务端请求，回送模型结果。密钥虽留在原站点，正文仍经过 Web | Desktop 在本机完成上下文组装、模型请求、决策解析和汇总，切换窗口无需转交请求 |
+| [本机模型](../../../packages/ui/src/local-model.ts)由页面领取服务端请求，回送模型结果。密钥虽留在原站点，正文仍经过 Web | Desktop 在本机完成上下文组装、模型请求、决策解析和汇总，切换窗口无需转交请求 |
 | [插件目录](../../../packages/assistant-core/src/modules/plugins/internal/catalog.ts)启动时读取宿主目录，工具实现绑定特定插件版本 | 本端安装和激活版本，本地建立检索索引，按工具契约判断能否执行 |
 
 ### 2.2 推荐的实现取舍

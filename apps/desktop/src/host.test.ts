@@ -84,26 +84,24 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     const draft = { localId: randomUUID(), version: randomUUID(), profile: { name: 'my model', apiKey: 'private-key' } }
     await request('drafts', { localId: draft.localId, next: draft })
     await expect(request('drafts', { localId: draft.localId, next: draft })).rejects.toThrow('STALE_REVISION')
-    const legacy = {
-      ...draft,
-      profile: {
-        ...draft.profile,
-        name: 'legacy',
-        baseUrl: 'https://models.example.com/v1',
-        model: 'a',
-        format: 'openai',
-        contextWindow: 16384,
-        maxOutputTokens: 2048,
-      },
-      models: [{ model: 'b', binding: 'old' }],
-      published: true,
-    }
-    const attempts = await Promise.allSettled([request('drafts/import', legacy), request('drafts/import', legacy)])
-    expect(attempts.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
-    await expect(request('drafts/import', legacy)).rejects.toThrow('DUPLICATE_MODEL_NAME')
-    await expect(
-      request('drafts/import', { ...legacy, profile: { ...legacy.profile, proxy: 'http://test' } }),
-    ).rejects.toThrow('INVALID_MESSAGE')
+    const duplicate = { ...draft, localId: randomUUID(), version: randomUUID() }
+    await expect(request('drafts', { localId: duplicate.localId, next: duplicate })).rejects.toThrow(
+      'DUPLICATE_MODEL_NAME',
+    )
+    for (const url of ['drafts/import', 'models', 'devices/code'])
+      await expect(
+        request(url, {
+          profile: {
+            ...draft.profile,
+            name: 'legacy',
+            baseUrl: 'https://example.invalid/v1',
+            model: 'x',
+            format: 'openai',
+            contextWindow: 8192,
+            maxOutputTokens: 1024,
+          },
+        }),
+      ).rejects.toThrow('INVALID_MESSAGE')
     const [saved] = (await request('personal', {
       action: 'save',
       entry: { kind: 'profile', text: 'local-only-personal', pinned: false },
@@ -172,13 +170,7 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     await expect(readFile(join(dir, 'workspace.enc'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await request('conversations')).toMatchObject([{ conversationId }])
     expect(await request('personal')).toEqual([saved])
-    const restored = (await request('drafts')) as (typeof legacy)[]
-    expect(restored).toHaveLength(2)
-    expect(restored).toContainEqual(draft)
-    const copy = restored.find((d) => d.profile.name === 'legacy')!
-    expect(copy).toMatchObject({ profile: legacy.profile, published: false, models: [{ model: 'b' }] })
-    expect(copy.localId).not.toEqual(legacy.localId)
-    expect(copy.models[0]!.binding).not.toEqual('old')
+    expect(await request('drafts')).toEqual([draft])
   } finally {
     web.close()
     await host.close()

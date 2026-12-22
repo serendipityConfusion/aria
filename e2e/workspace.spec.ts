@@ -35,7 +35,9 @@ test('Mac 可清除损坏的服务器登录并直接使用本机，主动登录�
     })
     await page.route('http://localhost/**', (route) => {
       const path = new URL(route.request().url()).pathname
-      return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
+      return route.fulfill({
+        path: join('apps/desktop/frontend/dist', path === '/' ? 'index.html' : path.replace(/^\/assistant\//, '')),
+      })
     })
     await page.goto('http://localhost/')
     const fields = page.locator('.account-settings input')
@@ -48,7 +50,9 @@ test('Mac 可清除损坏的服务器登录并直接使用本机，主动登录�
     await expect(fields).toHaveCount(0)
     expect(await host.request({ url: 'workspace', method: 'GET', assistant: 'main' })).toEqual({ remote: null })
     await input.fill('仅本机草稿')
-    await page.getByRole('button', { name: '登录服务器', exact: true }).click()
+    await expect(page.getByRole('button', { name: '登录服务器', exact: true })).toHaveCount(0)
+    await page.locator('.sidebar-settings').click()
+    await page.locator('.workspace-link').click()
     await expect(fields).toHaveCount(3)
     await expect(page.getByLabel('服务器网址')).toBeVisible()
     await expect(page.getByLabel('用户名')).toBeVisible()

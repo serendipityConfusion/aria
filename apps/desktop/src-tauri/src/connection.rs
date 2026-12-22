@@ -7,9 +7,7 @@ use std::collections::VecDeque;
 #[serde(rename_all = "camelCase")]
 enum Phase {
     #[default]
-    Unpaired,
     Connecting,
-    Pending,
     Online,
     Reconnecting,
 }
@@ -64,12 +62,6 @@ impl Connection {
         self.policy = None;
         self.record("connection", reason, String::new());
     }
-    pub fn pending(&mut self) {
-        if self.phase != Phase::Pending {
-            self.record("connection", "等待确认配对", String::new());
-        }
-        self.phase = Phase::Pending;
-    }
     pub fn received(&mut self) {
         self.last_received_at = Some(now());
     }
@@ -85,12 +77,9 @@ impl Connection {
         self.bound_ids.iter().any(|v| v == id)
     }
     pub fn synced(&mut self, p: &Policy) {
-        if self.phase == Phase::Pending {
-            self.record("connection", "已确认配对", String::new());
-        }
         if self.phase != Phase::Online {
             self.connected_at = Some(now());
-            self.record("connection", "已连接服务端", String::new());
+            self.record("connection", "已连接本机助手", String::new());
         }
         self.phase = Phase::Online;
         self.synced_at = Some(now());
@@ -125,12 +114,11 @@ mod tests {
             "rootId":"private-root", "fileSearch":true, "calendarRead":true, "enabled":false,
             "syncId":"secret","grants":[]}))
             .unwrap();
-        c.pending();
-        c.pending();
+        c.connecting("正在连接本机助手");
         assert_eq!(c.activity.len(), 1);
         c.received();
         c.synced(&p);
-        assert_eq!(c.activity[2].label, "已确认配对");
+        assert_eq!(c.activity[1].label, "已连接本机助手");
         assert_eq!(json!(c)["policy"]["folderBound"], true);
         assert_eq!(json!(c)["policy"]["calendarRead"], false);
         let since = c.connected_at.unwrap();
@@ -145,7 +133,7 @@ mod tests {
         assert!(!json!(c).to_string().contains("secret"));
         c.offline("离线");
         c.offline("离线");
-        assert_eq!(c.activity.len(), 6);
+        assert_eq!(c.activity.len(), 5);
         assert!(c.last_received_at.is_some() && c.connected_at.is_none() && c.policy.is_none());
         assert_eq!(json!(c)["phase"], "reconnecting");
     }

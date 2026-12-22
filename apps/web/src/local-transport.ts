@@ -2,7 +2,7 @@
 // redirects, include browser cookies, or let the server choose a destination.
 import type { ModelDraft } from '@aria/contracts'
 
-import { ModelResponseError, readModelResponse, responseFailure, type LocalRequest } from './local-response'
+import { ModelResponseError, readModelResponse, responseFailure, type LocalRequest } from '@aria/ui/local-response'
 
 self.onmessage = async (event: MessageEvent<{ profile: ModelDraft; request: LocalRequest }>) => {
   const { profile: p, request } = event.data

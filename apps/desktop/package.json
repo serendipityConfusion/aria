@@ -4,9 +4,10 @@
   "version": "0.2.28",
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "build": "tsc -p tsconfig.build.json && pnpm run build:frontend",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p frontend/tsconfig.json",
+    "test": "vitest run",
+    "build:frontend": "vite build frontend --base=/assistant/ --outDir=dist --emptyOutDir"
   },
   "dependencies": {
     "@aria/assistant-core": "workspace:*",
@@ -15,6 +16,8 @@
   "devDependencies": {
     "@types/node": "^24.4.0",
     "typescript": "~5.8.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@aria/ui": "workspace:*",
+    "vite": "^8.4.2"
   }
 }

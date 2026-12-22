@@ -1,6 +1,5 @@
 mod assistant;
 mod embedding;
-mod migration;
 mod plugin_package;
 
 use assistant::Assistant;
@@ -12,9 +11,9 @@ mod model_http;
 mod protocol;
 mod store;
 mod windows;
-use client::{lock, Local, Shared};
+use client::lock;
 use security_framework::passwords::{get_generic_password, set_generic_password};
-use store::{Result, Store};
+use store::Result;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -109,55 +108,11 @@ fn helper_seed(expected: &str) -> Result<[u8; 32]> {
     Ok(seed)
 }
 #[tauri::command]
-async fn status(
-    state: State<'_, Shared>,
-    host: State<'_, Assistant>,
-    web: Option<bool>,
-) -> Result<serde_json::Value> {
-    if web == Some(true) {
-        return Ok(lock(&state)?.state());
-    }
+async fn status(host: State<'_, Assistant>) -> Result<serde_json::Value> {
     Ok(lock(&host.local)?.local_state())
 }
 #[tauri::command]
-fn share_web(state: State<Shared>, enabled: bool) -> Result<()> {
-    lock(&state)?.enable_web(enabled);
-    Ok(())
-}
-#[tauri::command]
-fn pair(state: State<Shared>, url: String, name: String, code: String) -> Result<()> {
-    lock(&state)?.pair(url, name, code)
-}
-#[tauri::command]
-fn cancel_pair(state: State<Shared>) -> Result<()> {
-    lock(&state)?.cancel_pair()
-}
-#[tauri::command]
-async fn open_web(state: State<'_, Shared>) -> Result<()> {
-    const ERROR: &str = "无法打开默认浏览器，请检查本机设置。";
-    let url = lock(&state)?.web_url()?;
-    let launched = tauri::async_runtime::spawn_blocking(move || {
-        std::process::Command::new("/usr/bin/open")
-            .arg(url.as_str())
-            .status()
-    })
-    .await
-    .map_err(|_| ERROR)?
-    .map_err(|_| ERROR)?;
-    if launched.success() {
-        Ok(())
-    } else {
-        Err(ERROR)
-    }
-}
-#[tauri::command]
-async fn choose(
-    host: State<'_, Assistant>,
-    web: bool,
-    state: State<'_, Shared>,
-    alias: String,
-    exclude: Vec<String>,
-) -> Result<()> {
+async fn choose(host: State<'_, Assistant>, alias: String, exclude: Vec<String>) -> Result<()> {
     let path = rfd::AsyncFileDialog::new()
         .set_title("选择 Aria 可访问的文件目录")
         .pick_folder()
@@ -165,23 +120,15 @@ async fn choose(
         .ok_or("已取消选择")?;
     let binding = folder::Folder::bind(path.path(), alias.trim(), exclude)
         .map_err(|_| "请选择有效的非链接目录，检查别名和排除项")?;
-    lock(if web { &state } else { &host.local })?.add_folder(binding)
+    lock(&host.local)?.add_folder(binding)
 }
 #[tauri::command]
-fn unbind(host: State<Assistant>, web: bool, state: State<Shared>, id: String) -> Result<()> {
-    lock(if web { &state } else { &host.local })?.remove_folder(&id)
-}
-#[tauri::command]
-fn disconnect(state: State<Shared>) -> Result<()> {
-    lock(&state)?.reset()
+fn unbind(host: State<Assistant>, id: String) -> Result<()> {
+    lock(&host.local)?.remove_folder(&id)
 }
 fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         assistant::assistant_request,
-        migration::open_migration,
-        migration::import_draft,
-        share_web,
-        windows::chat_target,
         windows::set_window_appearance,
         windows::show_device,
         windows::show_chat,
@@ -191,12 +138,8 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         model_http::cancel_model_http,
         status,
         model_http::revoke_model_origin,
-        pair,
-        cancel_pair,
-        open_web,
         choose,
         unbind,
-        disconnect
     ]
 }
 fn main() {
@@ -205,13 +148,10 @@ fn main() {
         .invoke_handler(move |invoke| {
             let label = invoke.message.webview_ref().label();
             if label != "device"
-                && !(label == "legacy-import" && invoke.message.command() == "import_draft")
                 && !(label == "chat"
                     && matches!(
                         invoke.message.command(),
                         "assistant_request"
-                            | "open_migration"
-                            | "chat_target"
                             | "set_window_appearance"
                             | "show_device"
                             | "model_http"
@@ -227,9 +167,8 @@ fn main() {
             let directory = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&directory)?;
             let key = seed()?;
-            let state = Local::new(Store::open(&directory.join("device.sqlite3"), key)?, key)?;
-            app.manage(state.clone());
-            lock(&state)?.enable_web(false);
+            // The old Web device database at the application root is intentionally
+            // left unopened. Only the private assistant owns a device identity.
             let runtime = if cfg!(debug_assertions) {
                 std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             } else {
@@ -239,7 +178,12 @@ fn main() {
             let assistant = Assistant::launch(&runtime, &directory.join("assistant"), key)?;
             app.manage(model_http::ModelHttp::with_local(assistant.local.clone()));
             app.manage(assistant);
-            windows::create(app.handle(), windows::LOCAL_HOME.parse()?, false)?;
+            windows::create(
+                app.handle(),
+                windows::LOCAL_HOME.parse()?,
+                false,
+                tauri::WebviewUrl::App("assistant/index.html".into()),
+            )?;
             let show = MenuItem::with_id(app, "show", "打开对话", true, None::<&str>)?;
             let device = MenuItem::with_id(app, "device", "本机管理", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
@@ -254,7 +198,6 @@ fn main() {
                     _ => (),
                 })
                 .build(app)?;
-            std::thread::spawn(move || client::run(state));
             Ok(())
         })
         .on_window_event(|w, event| {

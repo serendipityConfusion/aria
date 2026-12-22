@@ -882,11 +882,14 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       {deviceButton}
       <button
         className="workspace-link"
-        title={remote?.origin ?? '登录服务器'}
+        title={remote?.origin ?? '高级设置 · 远端工作区'}
         onClick={() => openPage(remote ? 'workspace' : 'model-account')}
       >
         <Server />
-        <span>账号与服务器{remote && <small>{remote.username}</small>}</span>
+        <span>
+          {remote ? '账号与服务器' : '高级 · 账号与服务器'}
+          {remote && <small>{remote.username}</small>}
+        </span>
       </button>
     </QuickMenu>
   )

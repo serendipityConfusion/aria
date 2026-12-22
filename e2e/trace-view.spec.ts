@@ -6,10 +6,10 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { turnTitle } from '../apps/web/src/trace/display.js'
+import { turnTitle } from '../packages/ui/src/trace/display.js'
 import { expect, test } from '@playwright/test'
-import { chart, elapsed, filterEvents, formatDuration } from '../apps/web/src/trace/timeline.js'
-import type { TraceEvent } from '../apps/web/src/trace/types.js'
+import { chart, elapsed, filterEvents, formatDuration } from '../packages/ui/src/trace/timeline.js'
+import type { TraceEvent } from '../packages/ui/src/trace/types.js'
 
 const tool: TraceEvent = {
   id: 'one',

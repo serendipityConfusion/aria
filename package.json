@@ -26,7 +26,7 @@
     "test:e2e": "pnpm build && playwright test",
     "pretest": "pnpm --filter @aria/assistant-core build",
     "pretypecheck": "pnpm --filter @aria/assistant-core build",
-    "desktop:prepare": "pnpm --filter @aria/desktop... build && pnpm --filter @aria/web typecheck && node apps/desktop/prepare-runtime.mjs",
+    "desktop:prepare": "pnpm --filter @aria/desktop... build && pnpm --filter @aria/desktop typecheck && node apps/desktop/prepare-runtime.mjs",
     "registry:publish": "pnpm --filter @aria/registry... build && node apps/registry/dist/publish.js",
     "registry": "pnpm --filter @aria/registry... build && pnpm --filter @aria/registry start",
     "test:standalone": "pnpm build && node apps/desktop/prepare-runtime.mjs && cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored && cd ../../.. && ARIA_TEST_STANDALONE=1 node apps/desktop/test-chat.mjs",

@@ -1,3 +1,4 @@
+import { draftFixture } from '../apps/desktop/src/draft-fixture.js'
 import { expect, test, type Page } from '@playwright/test'
 import { createHmac, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -22,8 +23,8 @@ for (const scenario of ['双击', '丢失响应后重试', '已停用网关'])
       await host.request({
         assistant: 'main',
         method: 'POST',
-        url: 'drafts/import',
-        body: {
+        url: 'drafts',
+        body: draftFixture({
           profile: {
             name: '团队入口',
             model: 'mock-chat',
@@ -33,7 +34,7 @@ for (const scenario of ['双击', '丢失响应后重试', '已停用网关'])
             contextWindow: 8192,
             maxOutputTokens: 1024,
           },
-        },
+        }),
       })
       if (loseReply) {
         await host.request({
@@ -493,49 +494,39 @@ async function directProviders(page: Page, host: Awaited<ReturnType<typeof local
     await expect(page.locator('.answer').last()).toContainText('回复完成', { timeout: 12000 })
     await expect(button('选择会话模型')).toBeEnabled()
   }
-  await page.context().route('https://mock.example.test/**', async (route) => {
-    const req = route.request()
-    const headers = {
-      'Access-Control-Allow-Origin': 'http://localhost',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers':
-        'content-type, authorization, x-api-key, anthropic-version, anthropic-dangerous-direct-browser-access',
-    }
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-    const path = new URL(req.url()).pathname
-    requests.push({ path, text: req.postData()! })
-    const tool = req.postDataJSON().tools?.[0]
-    const intent = (tool?.function?.name ?? tool?.name) === 'aria_intent'
-    const name = intent ? 'aria_intent' : 'aria_finish'
-    const input = intent ? { keywords: [], relation: 'new' } : { text: '回复完成' }
-    if (path.endsWith('/messages')) {
-      return route.fulfill({
-        headers,
-        json: {
-          stop_reason: 'tool_use',
-          content: [{ type: 'tool_use', id: 'call', name, input }],
-        },
-      })
-    }
-    const fn = { name, arguments: JSON.stringify(input) }
-    if (path.endsWith('/responses')) {
-      return route.fulfill({
-        headers,
-        json: {
-          status: 'completed',
-          output: [{ type: 'function_call', call_id: 'call', ...fn }],
-        },
-      })
-    }
-    return route.fulfill({
-      headers,
-      json: {
+  // Exercise desktop IPC. The browser worker must never receive a desktop credential.
+  await page.exposeFunction(
+    'modelFixture',
+    (
+      profile: { baseUrl: string; format: string; model: string },
+      body: { tools?: { function?: { name: string }; name?: string }[] },
+    ) => {
+      const url = new URL(profile.baseUrl)
+      if (url.origin !== 'https://mock.example.test') throw Error('模型地址不符合预期')
+      const path =
+        url.pathname +
+        (profile.format === 'anthropic'
+          ? '/messages'
+          : profile.format === 'openai-responses'
+            ? '/responses'
+            : '/chat/completions')
+      requests.push({ path, text: JSON.stringify({ ...body, model: profile.model }) })
+      const tool = body.tools?.[0]
+      const intent = (tool?.function?.name ?? tool?.name) === 'aria_intent'
+      const name = intent ? 'aria_intent' : 'aria_finish'
+      const input = intent ? { keywords: [], relation: 'new' } : { text: '回复完成' }
+      if (path.endsWith('/messages'))
+        return { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'call', name, input }] }
+      const fn = { name, arguments: JSON.stringify(input) }
+      if (path.endsWith('/responses'))
+        return { status: 'completed', output: [{ type: 'function_call', call_id: 'call', ...fn }] }
+      return {
         choices: [
           { message: { tool_calls: [{ type: 'function', id: 'call', function: fn }] }, finish_reason: 'tool_calls' },
         ],
-      },
-    })
-  })
+      }
+    },
+  )
   for (const [name, path, format] of [
     ['甲', 'a', 'openai'],
     ['乙', 'b', 'openai'],
@@ -545,8 +536,8 @@ async function directProviders(page: Page, host: Awaited<ReturnType<typeof local
     await host.request({
       assistant: 'main',
       method: 'POST',
-      url: 'drafts/import',
-      body: {
+      url: 'drafts',
+      body: draftFixture({
         profile: {
           name,
           model: 'sample',
@@ -557,7 +548,7 @@ async function directProviders(page: Page, host: Awaited<ReturnType<typeof local
           maxOutputTokens: 1024,
         },
         models: [{ model: 'alternate' }],
-      },
+      }),
     })
   }
   await page.setViewportSize({ width: 360, height: 620 })
@@ -1191,8 +1182,8 @@ test('无 CLI 时空白旧网关可手动改用直连，保留草稿且不自动
     await host.request({
       assistant: 'main',
       method: 'POST',
-      url: 'drafts/import',
-      body: {
+      url: 'drafts',
+      body: draftFixture({
         profile: {
           name: '团队入口',
           model: 'mock-chat',
@@ -1202,7 +1193,7 @@ test('无 CLI 时空白旧网关可手动改用直连，保留草稿且不自动
           contextWindow: 8192,
           maxOutputTokens: 1024,
         },
-      },
+      }),
     })
     await page.goto('http://localhost/?agent=' + id)
     await page.locator('.composer textarea').fill('未发的草稿')

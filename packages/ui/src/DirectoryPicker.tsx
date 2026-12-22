@@ -166,7 +166,7 @@ export function DirectoryPicker({
       : !status.device
         ? localCore
           ? '本机工具正在启动，请稍后重试。'
-          : '请先在「设备与权限」中配对 Mac。'
+          : '请在 Mac 本机工作区选择目录。'
         : !status.available
           ? localCore
             ? '请在插件管理中启用文件工具。'
@@ -198,7 +198,7 @@ export function DirectoryPicker({
   async function reloadPolicy() {
     try {
       const next = await api<DeviceStatus>('devices')
-      if (next.device?.id !== status?.device?.id) throw Error('配对已变化，请重新打开目录选择。')
+      if (next.device?.id !== status?.device?.id) throw Error('设备已变化，请重新打开目录选择。')
       setStatus(next)
     } catch (e) {
       setStatus(undefined)
@@ -229,7 +229,7 @@ export function DirectoryPicker({
       for (let i = 0; i < 32 && key === request.current; i++) {
         const next = await api<DeviceStatus>('devices')
         if (key !== request.current) return
-        if (next.device?.id !== status.device.id) throw Error('配对已变化，请重新打开目录选择。')
+        if (next.device?.id !== status.device.id) throw Error('设备已变化，请重新打开目录选择。')
         const root = next.roots.find((r) => r.id === rootId)
         if (next.device.online && next.conversationDirectoriesSupported && root) {
           setStatus(next)
@@ -446,7 +446,7 @@ export function DirectoryPicker({
                       ? '请在本机选择目录，回到这里确认。'
                       : '目录列表保存在本机。只有为本会话确认的目录才会告知模型。'
                     : choosing
-                      ? '请在配对的 Mac 上选择或取消。选好后回到这里确认。'
+                      ? '请在已连接的 Mac 上选择或取消。选好后回到这里确认。'
                       : '目录名和浏览的子目录名会同步到服务端，绝对路径留在 Mac。添加后仍需确认才能读取。'}
                 </p>
               </>

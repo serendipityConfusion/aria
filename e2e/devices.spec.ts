@@ -119,11 +119,16 @@ async function exerciseDevices(
       await button('开启助手级授权').click()
       await expect(button('关闭助手级授权')).toBeVisible()
     }
-    await button('生成配对码').click()
-    const code = await page.getByLabel('一次性配对码').innerText()
-    expect(code).toMatch(/^\d{8}$/)
+    await expect(button('生成配对码')).toHaveCount(0)
     const binary = process.env.ARIA_TEST_DESKTOP_BINARY
     if (binary) {
+      // 模拟旧客户端，兼容测试只通过旧服务协议创建设备。
+      const { csrf: token } = await (await page.request.get(host + '/api/session')).json()
+      const legacyHeaders = { Origin: host, 'X-CSRF-Token': token }
+      const { code } = await (
+        await page.request.post(host + '/api/devices/code', { headers: legacyHeaders, data: {} })
+      ).json()
+      expect(code).toMatch(/^\d{8}$/)
       const project = join(dir, '临时项目')
       const emptyDevice = scenario === 'direct' || scenario === 'write' || scenario === 'file-switch'
       if (emptyDevice) {
@@ -146,7 +151,16 @@ async function exerciseDevices(
         },
         stdio: 'inherit',
       })
-      await button('确认配对').click()
+      const fingerprint = async () =>
+        (await (await page.request.get(host + '/api/devices')).json()).pending?.fingerprint
+      await expect.poll(fingerprint).toBeTruthy()
+      await expect(button('确认配对')).toHaveCount(0)
+      await expect(
+        await page.request.post(host + '/api/devices/change', {
+          headers: legacyHeaders,
+          data: { kind: 'confirm', fingerprint: await fingerprint() },
+        }),
+      ).toBeOK()
       if (scenario === 'write') {
         await expect(page.getByText(/在线 · 策略已同步/)).toBeVisible()
         await button('返回对话').click()
@@ -866,6 +880,16 @@ async function exerciseDevices(
     await button('关闭助手级授权').click()
     await button('确认关闭').click()
     await expect(button('开启助手级授权')).toBeVisible()
+    if (binary) {
+      await button('撤销电脑').click()
+      await expect(page.getByText(/新版桌面端无法重新配对/)).toBeVisible()
+      await button('确认撤销').click()
+      await expect(page.getByText(/此工作区没有已连接的电脑/)).toBeVisible()
+      await page.reload()
+      await expect(page.getByText(/此工作区没有已连接的电脑/)).toBeVisible()
+      await expect(button('生成配对码')).toHaveCount(0)
+      await expect(button('撤销电脑')).toHaveCount(0)
+    }
   } finally {
     if (device && device.exitCode === null) device.kill()
     if (proc.exitCode === null) {

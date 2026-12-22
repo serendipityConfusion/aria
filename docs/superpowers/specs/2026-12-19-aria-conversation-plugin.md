@@ -18,7 +18,7 @@
 | 技能包插件 | 服务端内置、资源中心签名发布、本机导入 | 声明技能、事实和工具；经检索加载后交给模型 | 不能注册回复钩子、取得密钥、访问记忆库、挂接界面 |
 | 对话插件 `ConversationPlugin` | 随宿主（Mac 客户端）编译，启动时传给 `createRuntime` | 在回复链路挂接指令与后处理、按回合绑定引用、提供上下文、处理自己的界面请求 | 不能修改审批/派发/审计代码路径；不能由技能清单声明 |
 
-对话插件目前只有一个：个人记忆 `aria-memory`（[desktop 实现](../../../apps/desktop/src/plugins/memory/index.ts)、[Web 界面](../../../apps/web/src/plugins/memory/index.ts)）。它同时走原有模型与 Codex 两条管道，是后续内置功能的参照实现。
+对话插件目前只有一个：个人记忆 `aria-memory`（[desktop 实现](../../../apps/desktop/src/plugins/memory/index.ts)、[Web 界面](../../../packages/ui/src/plugins/memory/index.ts)）。它同时走原有模型与 Codex 两条管道，是后续内置功能的参照实现。
 
 ## 2. 契约
 
@@ -83,7 +83,7 @@ Codex 不经过 Agent 的上下文组装，宿主在 [host.ts](../../../apps/des
 ### 3.3 界面与插件管理
 
 - `createRuntime` 把对话插件的 `manifest` 以 `kind: 'conversation'` 加入 `PluginPanel.plugins`（无技能、无工具）。Web 的「插件管理 → 已安装插件」复用现有开关、版本校验和审计记录，不新增接口。
-- 停用后 `PluginPanel` 中 `enabled: false`；Web 侧 `useMemoryPlugin` 按 `panel.plugins` 或启动设置 `settings.plugins` 决定是否渲染入口、书签、待办和「个人记忆」页面（[space.ts](../../../apps/web/src/space.ts) 的 `personal` 页只在 `localCore` 下可达）。
+- 停用后 `PluginPanel` 中 `enabled: false`；Web 侧 `useMemoryPlugin` 按 `panel.plugins` 或启动设置 `settings.plugins` 决定是否渲染入口、书签、待办和「个人记忆」页面（[space.ts](../../../packages/ui/src/space.ts) 的 `personal` 页只在 `localCore` 下可达）。
 - 插件自己的界面放在 `apps/web/src/plugins/<name>/`，状态放在同目录的 hook 中；宿主页面只保留挂载点和通用 `personal` 选择字段。
 - 记忆与知识库检索由 `@aria/contracts/personal` 的 `searchPersonal` / `relatedPersonal` 在界面侧完成：条目已在内存中解密，排序不发起网络或模型请求。输入框的「相关记忆」建议只做引用一次，不会自动加入 `personal` 选择。
 

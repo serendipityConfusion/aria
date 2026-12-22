@@ -9,7 +9,7 @@ import { effortFields } from '@aria/contracts/reasoning'
 import { api } from './api'
 import { listDrafts, checkDraft, modelBindings, type LocalDraft } from './model-drafts'
 import { ModelResponseError, modelName, type LocalFailure, type LocalRequest } from './local-response'
-import { nativeDirect, nativeModel } from './native-model'
+import { uiHost } from './host'
 
 export const localId = (item: LocalDraft) => 'local:' + (item.binding ?? item.version)
 export const isLocal = (id?: string | null) => !!id?.startsWith('local:')
@@ -128,44 +128,12 @@ function direct(
     if (!('reasoning' in body || 'reasoning_effort' in body || 'output_config' in body))
       request = { ...request, body: { ...body, ...effortFields(profile.format, profile.reasoningEffort) } }
   }
-  if (nativeModel) {
-    return nativeDirect(profile, request, signal, consume).catch((error: unknown) => {
+  return uiHost()
+    .direct(profile, request, signal, consume)
+    .catch((error: unknown) => {
       if (error instanceof ModelResponseError) throw Error(failures[error.failure])
       throw error
     })
-  }
-  return new Promise<void>((resolve, reject) => {
-    const worker = new Worker(new URL('./local-transport.ts', import.meta.url), { type: 'module' })
-    const stop = () => {
-      clearTimeout(timer)
-      worker.terminate()
-      signal.removeEventListener('abort', cancel)
-    }
-    const fail = (error: unknown) => {
-      stop()
-      reject(error)
-    }
-    const cancel = () => fail(new DOMException('Cancelled', 'AbortError'))
-    const timer = setTimeout(() => fail(Error(failures.timeout)), 44000)
-    if (signal.aborted) return cancel()
-    signal.addEventListener('abort', cancel, { once: true })
-    worker.onerror = () => fail(Error(failures.network))
-    let chain = Promise.resolve()
-    worker.onmessage = ({ data }: MessageEvent<Frame | { failure: LocalFailure }>) => {
-      chain = chain.then(async () => {
-        if (signal.aborted) return
-        // Only response frames cross the Aria API boundary.
-        if ('failure' in data) throw Error(failures[data.failure])
-        await consume(data)
-        if (data.done) {
-          stop()
-          resolve()
-        }
-      })
-      void chain.catch(fail)
-    }
-    worker.postMessage({ profile, request })
-  })
 }
 
 export async function fetchModels(profile: ModelDraft, signal: AbortSignal) {

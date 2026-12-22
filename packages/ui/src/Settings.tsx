@@ -25,7 +25,7 @@ import { PluginManager } from './PluginManager'
 import type { ConversationModel, SessionInfo, PluginPanel } from '@aria/contracts'
 import { api, assistant, message, localCore, remote } from './api'
 import { spaceUrl, type SpacePage } from './space'
-import '../../../packages/ui/management.css'
+import '../management.css'
 
 function DesktopManagementHeader({ back }: { back: () => void }) {
   return (

@@ -1,27 +1,31 @@
-import type { WorkspaceStatus, Workspace, SessionInfo } from '@aria/contracts'
+import type { WorkspaceRequest, SessionInfo, LocalModelChunk, ModelDraft } from '@aria/contracts'
 
-type Host = {
-  __ARIA_LOCAL_CORE__?: boolean
-  __TAURI__?: { core: { invoke: (name: string, args: unknown) => Promise<{ data: unknown; error?: string }> } }
+import type { LocalRequest } from './local-response'
+
+export type DirectModel = (
+  profile: ModelDraft,
+  request: LocalRequest,
+  signal: AbortSignal,
+  consume: (frame: Omit<LocalModelChunk, 'ticket' | 'seq'>) => Promise<void>,
+) => Promise<void>
+
+export type UiHost = {
+  direct: DirectModel
+  kind: 'desktop' | 'browser'
+  request(input: WorkspaceRequest, workspaceId: string | undefined): Promise<Response>
+  onSession?(session: SessionInfo): void
+  events?: (url: string) => EventSource
 }
-const host = window as Window & Host
-export const localCore = host.__ARIA_LOCAL_CORE__ === true
-export let remote: Workspace | null = null
-export let damagedWorkspace = false
-let initialized = false
-export async function initializeWorkspace() {
-  if (!localCore || initialized) return
-  const status = await api<WorkspaceStatus>('workspace')
-  remote = status.remote
-  damagedWorkspace = !!status.damaged
-  initialized = true
+let active: UiHost | undefined
+export function installHost(host: UiHost) {
+  if (active) throw Error('宿主已初始化')
+  active = host
+}
+export function uiHost() {
+  if (!active) throw Error('宿主未初始化')
+  return active
 }
 
-export const assistant = new URLSearchParams(location.search).get('assistant') === 'life' ? 'life' : 'main'
-export function scoped(url: string) {
-  return assistant === 'life' ? url + (url.includes('?') ? '&' : '?') + 'assistant=life' : url
-}
-let current: SessionInfo | undefined
 const messages: Record<string, string> = {
   HANDOFF_DIRECTORY: '这段对话已授权目录。请先在目录选择器中点「不读取文件」，再更换模型。',
   HANDOFF_LOCKED: '当前交接状态不允许此操作，请核对关联对话和首条消息的发送状态。',
@@ -85,7 +89,7 @@ const messages: Record<string, string> = {
   DIRECTORY_OVERLAP: '目录范围重复，请只保留父目录或选择不同的子目录。',
   DIRECTORY_CHANGED: '读取范围已在其他窗口变更。消息未发送，请核对当前目录。',
   ROOT_CHANGED: '目录已移动或替换，请重新选择。',
-  DEVICE_UPDATE_REQUIRED: '请升级配对的 Mac 客户端后重试。',
+  DEVICE_UPDATE_REQUIRED: '当前设备不支持此操作，请使用 Mac 本机工作区。',
   INVALID_INPUT: '请检查时间、时长和标题，提醒时间也必须晚于现在。',
   CALENDAR_ACCESS_DENIED: '请在 Mac 系统设置中允许 Aria 访问日历。',
   CALENDAR_UNAVAILABLE: '请检查系统默认日历是否可写。',
@@ -108,11 +112,9 @@ const messages: Record<string, string> = {
   MODEL_BUSY: '当前有任务正在运行，请在完成或停止后再切换。',
   WRITE_PENDING: '日程正在执行或等待核对，请先核实结果。',
   STALE_REVISION: '策略或任务已变化，请查看最新状态。',
-  PAIR_EXPIRED: '配对已失效，请生成新码。',
   DEVICE_OFFLINE: '电脑尚未同步策略，请等待连接后重试。',
   PERMISSIONS_DISABLED: '助手级授权已关闭，原申请已失效。',
   AUDIT_FAILED: '审计记录保存失败，已阻止本次操作。',
-  ALREADY_PAIRED: '已配对一台电脑，请先撤销原设备。',
   AUTH_FAILED: '验证未通过，请检查连接配置。',
   FORBIDDEN: '请求校验未通过，请刷新页面后重试。',
   LOCAL_CSRF_STALE: '服务已重启，请刷新页面并确认模型配置后重试。',
@@ -136,99 +138,4 @@ export class ApiError extends Error {
   constructor(readonly code: string) {
     super(messages[code] ?? '请求未完成，请稍后重试。')
   }
-}
-
-export async function api<T>(url: string, body?: unknown): Promise<T> {
-  const response = await request(url, body === undefined ? 'GET' : 'POST', body)
-  return response.status === 204 ? (undefined as T) : response.json()
-}
-
-export async function removeConversation(id: string) {
-  await request('conversations/' + encodeURIComponent(id), 'DELETE')
-}
-
-export async function sendMessage(
-  id: string,
-  body: import('@aria/contracts').StepOptions & {
-    clientMessageId: string
-    text: string
-    personal?: import('@aria/contracts').PersonalSelection
-    reasoningEffort?: import('@aria/contracts').ReasoningEffort
-  },
-  modelRouteId: string | undefined,
-  fileVersion?: number,
-) {
-  await request('conversations/' + encodeURIComponent(id) + '/messages', 'POST', body, true, modelRouteId, fileVersion)
-}
-
-async function request(
-  url: string,
-  method: 'GET' | 'POST' | 'DELETE',
-  body?: unknown,
-  allowRefresh = true,
-  modelRouteId?: string,
-  fileVersion?: number,
-): Promise<Response> {
-  if (localCore) {
-    const core = host.__TAURI__?.core
-    if (!core) throw new ApiError('LOCAL_CORE_UNAVAILABLE')
-    const result = await core
-      .invoke('assistant_request', {
-        payload: { assistant, url, method, body, modelRouteId, fileVersion, workspaceId: remote?.id },
-      })
-      .catch(() => {
-        throw new ApiError('LOCAL_CORE_UNAVAILABLE')
-      })
-    if (result.error === 'WORKSPACE_EXPIRED' && url !== 'workspace')
-      window.dispatchEvent(new Event('workspace-expired'))
-    if (result.error) throw new ApiError(result.error)
-    return result.data === null ? new Response(null, { status: 204 }) : new Response(JSON.stringify(result.data))
-  }
-  const previous = current
-  const headers = new Headers()
-  if (method !== 'GET') headers.set('X-CSRF-Token', previous?.csrf ?? '')
-  if (fileVersion) headers.set('X-Aria-Directory', String(fileVersion))
-  if (modelRouteId) headers.set('X-Aria-Model', modelRouteId)
-  if (body !== undefined) headers.set('Content-Type', 'application/json')
-  const response = await fetch('/api/' + scoped(url), {
-    method,
-    headers,
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  })
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({}))
-    // 仅在服务端明确拒绝、尚未调用业务方法时续用新令牌。网络错误不重发。
-    if (
-      allowRefresh &&
-      response.status === 403 &&
-      error.code === 'LOCAL_CSRF_STALE' &&
-      previous?.authMode === 'local'
-    ) {
-      const fresh = await api<SessionInfo>('session')
-      if (
-        fresh.authMode === 'local' &&
-        fresh.settings?.configurationId === previous.settings?.configurationId &&
-        fresh.profile === previous.profile &&
-        fresh.model === previous.model &&
-        fresh.csrf !== previous.csrf
-      ) {
-        current = fresh
-        return request(url, method, body, false, modelRouteId, fileVersion)
-      }
-    }
-    throw new ApiError(error.code ?? 'REQUEST_ERROR')
-  }
-  return response
-}
-
-export async function session() {
-  current = await api<SessionInfo>('session')
-  return current
-}
-
-export function message(error: unknown) {
-  if (error instanceof DOMException) return '操作已取消或当前设备不支持，请重试。'
-  return error instanceof Error && error.message !== 'Failed to fetch'
-    ? error.message
-    : '服务暂时无法连接，请稍后重试。'
 }

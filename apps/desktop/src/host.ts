@@ -4,7 +4,6 @@ import { directContext, directSource, directTarget } from './handoff/direct.js'
 import { recipients } from './handoff/recipient.js'
 import { Usage } from './usage.js'
 import { createRuntime, owner } from '@aria/assistant-core'
-import { effortsFor } from '@aria/contracts/reasoning'
 import { noModel } from '@aria/assistant-core/providers'
 import { Database } from '@aria/assistant-core/platform/db'
 import { createPgliteDriver } from '@aria/assistant-core/platform/pglite'
@@ -12,7 +11,7 @@ import { isId } from '@aria/assistant-core/platform/scope'
 import { runWorkspace } from '@aria/assistant-core/workspace'
 import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
 import type { WorkspaceRequest, DeviceChange, ModelDraft } from '@aria/contracts'
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { Library, ImportPreviews } from '@aria/assistant-core/distribution/client'
 import { runPluginTool } from './plugin-tools.js'
@@ -136,6 +135,11 @@ export async function openHost(
           .query<{ version: string }>('SELECT version FROM desktop_drafts WHERE id=$1 FOR UPDATE', [localId])
       ).rows[0]
       if (row?.version !== expected) throw Error('STALE_REVISION')
+      if (
+        next?.profile.name &&
+        (await drafts()).some((d: Draft) => d.localId !== localId && d.profile.name === next.profile.name)
+      )
+        throw Error('DUPLICATE_MODEL_NAME')
       if (!next) await db.sql().query('DELETE FROM desktop_drafts WHERE id=$1', [localId])
       else
         await db
@@ -239,62 +243,6 @@ export async function openHost(
         return library.change(assistantId, body as import('@aria/contracts').RegistryAction)
       case 'GET drafts':
         return drafts()
-      case 'POST drafts/import': {
-        const p = body.profile as ModelDraft
-        if (
-          !p ||
-          typeof p.name !== 'string' ||
-          !p.name.trim() ||
-          p.name.length > 64 ||
-          !['openai', 'openai-responses', 'anthropic'].includes(p.format) ||
-          (p.reasoningEffort !== undefined && !effortsFor(p.format).includes(p.reasoningEffort)) ||
-          typeof p.baseUrl !== 'string' ||
-          !URL.canParse(p.baseUrl) ||
-          p.proxy ||
-          typeof p.model !== 'string' ||
-          !p.model.trim() ||
-          !Number.isSafeInteger(p.contextWindow) ||
-          !Number.isSafeInteger(p.maxOutputTokens) ||
-          p.contextWindow <= p.maxOutputTokens ||
-          p.maxOutputTokens < 1 ||
-          (p.apiKey !== undefined && typeof p.apiKey !== 'string')
-        )
-          invalid()
-        const url = new URL(p.baseUrl)
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
-          invalid()
-        const localId = randomUUID(),
-          version = randomUUID()
-        const models = Array.isArray(body.models)
-          ? body.models.slice(0, 100).map((m) => {
-              if (!m || typeof m.model !== 'string' || !m.model.trim() || m.model.length > 160) invalid()
-              if (m.reasoningEffort !== undefined && !effortsFor(p.format).includes(m.reasoningEffort)) invalid()
-              return {
-                model: m.model,
-                binding: randomUUID(),
-                ...(m.reasoningEffort ? { reasoningEffort: m.reasoningEffort } : {}),
-              }
-            })
-          : []
-        const profile = {
-          name: p.name,
-          model: p.model,
-          ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
-          baseUrl: p.baseUrl,
-          format: p.format,
-          contextWindow: p.contextWindow,
-          maxOutputTokens: p.maxOutputTokens,
-          proxy: '',
-          apiKey: p.apiKey ?? '',
-          anthropicVersion: p.anthropicVersion ?? '2023-06-01',
-        }
-        const next = { localId, version, binding: version, profile, models, published: false, serverRevision: 0 }
-        await db.transaction(async () => {
-          if ((await drafts()).some((item) => item.profile.name === p.name)) throw Error('DUPLICATE_MODEL_NAME')
-          await save({ localId, next })
-        })
-        return
-      }
       case 'POST drafts':
         return save(body as Parameters<typeof save>[0])
       case 'POST models/test':

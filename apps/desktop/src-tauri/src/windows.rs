@@ -1,9 +1,6 @@
 // Both views share a window. Device commands stay in the bundled view.
-// Production loads the signed UI. The legacy HTTP origin is only used by the compatibility harness.
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    RwLock,
-};
+// The chat origin is fixed for the lifetime of the window.
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     webview::{DownloadEvent, NewWindowResponse},
     window::Color,
@@ -12,7 +9,6 @@ use tauri::{
 };
 use url::Url;
 
-const START: &str = "tauri://localhost/chat.html";
 const DEVICE_ACTION: &str = "/__aria_desktop__/device";
 
 #[derive(PartialEq, Debug)]
@@ -52,9 +48,6 @@ fn same_origin(a: &Url, b: &Url) -> bool {
         && b.password().is_none()
 }
 fn navigation(home: &Url, next: &Url) -> Navigation {
-    if next.as_str() == START {
-        return Navigation::Allow;
-    }
     if !same_origin(home, next) {
         return Navigation::Block;
     }
@@ -76,12 +69,8 @@ fn navigation(home: &Url, next: &Url) -> Navigation {
 }
 
 fn is_sample(home: &Url, url: &Url) -> bool {
-    home.join(if home.as_str() == LOCAL_HOME {
-        "./examples/第 50 周.md"
-    } else {
-        "/examples/第 50 周.md"
-    })
-    .is_ok_and(|sample| sample == *url)
+    home.join("./examples/第 50 周.md")
+        .is_ok_and(|sample| sample == *url)
 }
 
 fn show(app: &AppHandle, label: &str) {
@@ -109,17 +98,8 @@ fn open_device_tab(app: &AppHandle, tab: DeviceTab) {
     show(app, "device");
 }
 
-// File and calendar operations can hold the device mutex. Navigation runs on
-// the macOS UI thread, so it only reads this small, validated address.
-struct ChatHome(RwLock<Url>);
+struct ChatHome(Url);
 struct DeviceViewActive(AtomicBool);
-
-#[tauri::command]
-pub fn chat_target(app: AppHandle) -> Result<String, &'static str> {
-    let home = app.state::<ChatHome>();
-    let url = home.0.read().map_err(|_| "无法读取对话地址")?;
-    Ok(url.to_string())
-}
 
 // The bundled chat owns the shared frame, including temporary preferences
 // when the two webviews cannot share storage. Never forward arbitrary script.
@@ -166,30 +146,17 @@ pub fn show_workspace(app: AppHandle) -> Result<(), &'static str> {
 fn open_settings(app: AppHandle, event: &str) -> Result<(), &'static str> {
     let chat = app.get_webview("chat").ok_or("请先打开对话")?;
     let home = app.state::<ChatHome>();
-    let home = home.0.read().map_err(|_| "无法读取对话地址")?;
+    let home = &home.0;
     if !chat
         .url()
-        .is_ok_and(|url| url.path() == home.path() && same_origin(&home, &url))
+        .is_ok_and(|url| url.path() == home.path() && same_origin(home, &url))
     {
         return Err("请先打开 Aria 对话");
     }
-    drop(home);
     chat.eval(format!("window.dispatchEvent(new Event('{event}'))"))
         .map_err(|_| "无法打开提供方管理")?;
     show(&app, "chat");
     Ok(())
-}
-
-fn allow_model_origin(app: &AppHandle, home: &Url) -> tauri::Result<()> {
-    let origin = home.origin().ascii_serialization();
-    app.add_capability(
-        tauri::ipc::CapabilityBuilder::new(format!("model-http:{origin}"))
-            .local(false)
-            .remote(format!("{origin}/*"))
-            .webview("chat")
-            .permission("allow-model-http")
-            .permission("allow-cancel-model-http"),
-    )
 }
 
 pub fn model_home(app: &AppHandle, view: &tauri::Webview) -> Result<Url, &'static str> {
@@ -203,20 +170,17 @@ pub fn with_model_home<T>(
 ) -> Result<T, &'static str> {
     let url = view.url().map_err(|_| "destination")?;
     let state = app.state::<ChatHome>();
-    let home = state.0.read().map_err(|_| "destination")?;
-    if view.label() == "chat" && same_origin(&home, &url) && url.path() == home.path() {
-        check(&home)
+    let home = &state.0;
+    if view.label() == "chat" && same_origin(home, &url) && url.path() == home.path() {
+        check(home)
     } else {
         Err("destination")
     }
 }
 
-pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> {
+pub fn create(app: &AppHandle, home: Url, ephemeral: bool, page: WebviewUrl) -> tauri::Result<()> {
     let local = home.as_str() == LOCAL_HOME;
-    if !local {
-        allow_model_origin(app, &home)?;
-    }
-    app.manage(ChatHome(RwLock::new(home)));
+    app.manage(ChatHome(home));
     app.manage(DeviceViewActive(AtomicBool::new(false)));
     let window = WindowBuilder::new(app, "aria")
         .title("Aria")
@@ -242,22 +206,15 @@ pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> 
     window.add_child(device, at, size)?.hide()?;
 
     let handle = app.clone();
-    let page = if local {
-        "assistant/index.html"
-    } else {
-        "chat.html"
-    };
-    let chat = WebviewBuilder::new("chat", WebviewUrl::App(page.into()))
+    let chat = WebviewBuilder::new("chat", page)
         .initialization_script(if local { include_str!("local-chat.js") } else { "" })
         // Isolate the smoke test's temporary origins from the user's persistent WebKit store.
         .incognito(ephemeral)
         .auto_resize()
-        .initialization_script("Object.defineProperties(window,{__ARIA_DESKTOP__:{value:true},__ARIA_MANAGEMENT__:{value:true},__ARIA_NATIVE_MODEL__:{value:true},__ARIA_NATIVE_MODEL_LIST__:{value:true}})")
+        .initialization_script("Object.defineProperties(window,{__ARIA_DESKTOP__:{value:true},__ARIA_MANAGEMENT__:{value:true}})")
         .on_navigation(move |next| {
             let home = handle.state::<ChatHome>();
-            let Ok(url) = home.0.read() else { return false };
-            let action = navigation(&url, next);
-            drop(url);
+            let action = navigation(&home.0, next);
             match action {
                 Navigation::Allow => true,
                 Navigation::OpenDevice(tab) => {
@@ -275,7 +232,7 @@ pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> 
                 return true;
             };
             let home = webview.state::<ChatHome>();
-            if !home.0.read().is_ok_and(|home| is_sample(&home, &url)) {
+            if !is_sample(&home.0, &url) {
                 return false;
             }
             let Some(path) = rfd::FileDialog::new()
@@ -290,28 +247,6 @@ pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> 
         });
     window.add_child(chat, at, size)?;
     Ok(())
-}
-
-// Pairing, revocation or disconnect can change the origin. Always start from
-// the local page in that case, without carrying over a chat ID or draft.
-#[allow(dead_code)]
-pub fn change_service(app: &AppHandle, next: Url) {
-    let home = app.state::<ChatHome>();
-    let Ok(mut current) = home.0.write() else {
-        return;
-    };
-    if current.as_str() == LOCAL_HOME || *current == next {
-        return;
-    }
-    if allow_model_origin(app, &next).is_err() {
-        return;
-    }
-    crate::model_http::reset(app);
-    *current = next;
-    drop(current);
-    if let Some(chat) = app.get_webview("chat") {
-        let _ = chat.navigate(Url::parse(START).unwrap());
-    }
 }
 
 // Dock activation should reveal the current view without navigating away from
@@ -342,6 +277,33 @@ pub fn open_device(app: &AppHandle) {
 mod tests {
     use super::*;
     #[test]
+    fn bundled_chat_cannot_navigate_to_a_web_service_or_legacy_shell() {
+        let home = Url::parse(LOCAL_HOME).unwrap();
+        let route = |path| navigation(&home, &home.join(path).unwrap());
+        assert_eq!(route("?assistant=life&chat=abc"), Navigation::Allow);
+        assert_eq!(
+            route("/__aria_desktop__/device/files"),
+            Navigation::OpenDevice(DeviceTab::Files)
+        );
+        for path in [
+            "http://localhost:3210/",
+            "https://localhost/assistant/index.html",
+            "/chat.html",
+            "/index.html",
+            "/__aria_desktop__/device?action=choose",
+        ] {
+            assert_eq!(route(path), Navigation::Block);
+        }
+        assert!(is_sample(
+            &home,
+            &home.join("./examples/第 50 周.md").unwrap()
+        ));
+        assert!(!is_sample(
+            &home,
+            &home.join("/examples/第 50 周.md").unwrap()
+        ));
+    }
+    #[test]
     fn download_is_limited_to_the_example_on_the_current_service() {
         let home = Url::parse("http://localhost:3210/").unwrap();
         assert!(is_sample(
@@ -361,7 +323,7 @@ mod tests {
     fn chat_navigation_stays_on_current_service_and_only_opens_device_ui() {
         let home = Url::parse("http://localhost:3210/").unwrap();
         let route = |raw| navigation(&home, &Url::parse(raw).unwrap());
-        assert_eq!(route(START), Navigation::Allow);
+        assert_eq!(route("tauri://localhost/chat.html"), Navigation::Block);
         assert_eq!(
             route("http://localhost:3210/?assistant=life&chat=abc"),
             Navigation::Allow

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
-import { describeTools } from '../apps/web/src/trace/summary.js'
-import type { TraceEvent } from '../apps/web/src/trace/types.js'
+import { describeTools } from '../packages/ui/src/trace/summary.js'
+import type { TraceEvent } from '../packages/ui/src/trace/types.js'
 
 function row(title: string, state: TraceEvent['state'] = 'succeeded', status = '完成'): TraceEvent {
   return { id: title, kind: 'tool', turn: '1', title, state, status, isTool: true, issue: false, subject: '' }

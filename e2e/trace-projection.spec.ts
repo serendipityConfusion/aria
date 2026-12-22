@@ -7,7 +7,7 @@ import type {
   TimelineEvent,
   CodexSnapshot,
 } from '../packages/contracts/index.js'
-import { projectDirect, projectCodex, projectHandoff } from '../apps/web/src/trace/project.js'
+import { projectDirect, projectCodex, projectHandoff } from '../packages/ui/src/trace/project.js'
 
 const time = (ms: number) => new Date(ms).toISOString()
 const event = (seq: number, type: string, data: TimelineEvent['data'], ms = seq, stepId = 'first'): TimelineEvent => ({

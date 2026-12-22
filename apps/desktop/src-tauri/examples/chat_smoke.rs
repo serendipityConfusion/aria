@@ -17,9 +17,6 @@ mod connection;
 #[allow(dead_code)]
 #[path = "../src/folder.rs"]
 mod folder;
-#[allow(dead_code)]
-#[path = "../src/migration.rs"]
-mod migration;
 #[path = "../src/plugin_package.rs"]
 mod plugin_package;
 
@@ -67,7 +64,7 @@ fn status(app: AppHandle) -> serde_json::Value {
     if let Some(host) = app.try_state::<assistant::Assistant>() {
         return client::lock(&host.local).unwrap().local_state();
     }
-    serde_json::json!({"paired":false,"fingerprint":"00000000","status":"未配对","connection":{"phase":"unpaired"}})
+    serde_json::json!({"local":true,"fingerprint":"00000000","status":"已连接","connection":{"phase":"online","activity":[]},"folders":[],"modelOrigins":[]})
 }
 
 fn eval(window: &Webview, script: &str) -> String {
@@ -654,9 +651,8 @@ fn exercise(app: &AppHandle, home: Url) {
     device
         .eval("document.querySelector('.management-tabs [data-view=overview]').click()")
         .unwrap();
-    expect(&device, "document.querySelector('#pair')?.offsetWidth");
+    expect(&device, "document.querySelector('#connected')?.offsetWidth && !document.querySelector('#pair, #tool-mode, #open-web, #sharing, #disconnect')");
     visible(&chat, false);
-    windows::change_service(app, home.clone());
     device
         .eval("document.querySelector('.management-back').click()")
         .unwrap();
@@ -667,23 +663,12 @@ fn exercise(app: &AppHandle, home: Url) {
     visible(&chat, true);
     assert_eq!(chat.url().unwrap(), conversation);
     eprintln!("WKWebView 已验证对话、工具明细、本机管理和返回后的草稿。");
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    windows::change_service(
-        app,
-        Url::parse(&format!("http://localhost:{port}/")).unwrap(),
-    );
-    expect(&chat, "document.querySelector('#retry')?.hidden === false");
-    windows::change_service(app, home.clone());
+    chat.navigate(home.clone()).unwrap();
     expect(
         &chat,
-        "document.querySelector('.composer textarea')?.value === ''",
+        "document.querySelector('.composer textarea')?.value === '' && !location.search",
     );
     assert_eq!(chat.url().unwrap(), home);
-    eprintln!("WKWebView 已验证离线提示和切换服务时重置对话。");
     expect(&chat, "document.querySelector('.conversation-row')");
     chat.eval("document.querySelector('.conversation-row button').click()")
         .unwrap();
@@ -1437,7 +1422,9 @@ fn standalone(app: &AppHandle, port: u16) {
             let added = client::lock(&host.local).unwrap().add_folder(folder);
             match added {
                 Ok(()) => break,
-                Err("请先配对") if started.elapsed() < Duration::from_secs(10) => thread::sleep(Duration::from_millis(100)),
+                Err("本机工具尚未就绪") if started.elapsed() < Duration::from_secs(10) => {
+                    thread::sleep(Duration::from_millis(100))
+                }
                 Err(e) => panic!("temporary folder: {e}"),
             }
         }
@@ -1667,31 +1654,20 @@ fn standalone(app: &AppHandle, port: u16) {
         .unwrap();
     expect(&chat,"document.body.innerText.includes('Mac 本机直连成功') && !document.body.innerText.includes('伦敦当地时间为')");
     eprintln!("WKWebView 已验证无模型、服务器登录、远端会话、退出和本机历史恢复。");
-    let shared = app.state::<client::Shared>();
-    migration::open(app, &shared, true).unwrap();
-    let legacy = app.get_webview("legacy-import").unwrap();
-    expect(&legacy,"document.querySelector('.legacy-import') && document.body.innerText.includes('没有可导入')");
-    legacy.eval(r#"{
-      const ipc=window.__TAURI__.core
-      ipc.invoke('assistant_request',{payload:{method:'GET',url:'drafts',assistant:'main'}})
-        .then(()=>window.unexpectedAccess=true,()=>window.isolated=true)
-      window.copyMock=()=>ipc.invoke('import_draft',{item:{profile:{name:'legacy-test',baseUrl:'http://127.0.0.1:9000/v1',format:'openai',model:'mock',contextWindow:8192,maxOutputTokens:1024,apiKey:'synthetic'}}})
-         .then(()=>window.copied=true,e=>window.importError=String(e))
-      window.copyMock()
-    }"#).unwrap();
-    expect(&legacy, "window.isolated && !window.unexpectedAccess");
-    respond_to_sheet(&legacy, "取消");
-    expect(&legacy, "window.importError==='已取消导入'");
-    legacy.eval("window.copyMock()").unwrap();
-    respond_to_sheet(&legacy, "导入");
-    expect(&legacy, "window.copied");
-    chat.eval(r#"window.__TAURI__.core.invoke('assistant_request',{payload:{method:'GET',url:'drafts',assistant:'main'}}).then(r=>window.hasMock=r.data.some(m=>m.profile.name==='legacy-test' && m.profile.apiKey==='synthetic'))"#).unwrap();
-    expect(&chat, "window.hasMock");
-    app.get_webview_window("legacy-import")
-        .unwrap()
-        .close()
-        .unwrap();
-    eprintln!("WKWebView 已验证旧站点导入窗口隔离、取消及确认复制模拟模型。");
+    assert_eq!(app.windows().len(), 1);
+}
+
+// Only this isolated WebKit harness can test browser-origin model requests.
+fn allow_model_origin(app: &AppHandle, home: &Url) -> tauri::Result<()> {
+    let origin = home.origin().ascii_serialization();
+    app.add_capability(
+        tauri::ipc::CapabilityBuilder::new(format!("model-http:{origin}"))
+            .local(false)
+            .remote(format!("{origin}/*"))
+            .webview("chat")
+            .permission("allow-model-http")
+            .permission("allow-cancel-model-http"),
+    )
 }
 
 fn main() {
@@ -1725,8 +1701,6 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             assistant::assistant_request,
-            migration::import_draft,
-            windows::chat_target,
             windows::set_window_appearance,
             windows::show_device,
             windows::show_chat,
@@ -1756,14 +1730,6 @@ fn main() {
                 )?;
                 let state = model_http::ModelHttp::with_local(assistant.local.clone());
                 app.manage(assistant);
-                let key = rand::random();
-                let store = store::Store::open(&temp.path().join("old-device.db"), key)?;
-                store.save(&store::Config {
-                    device: Some("mock".into()),
-                    url: format!("ws://127.0.0.1:{port}/api/device"),
-                    ..Default::default()
-                })?;
-                app.manage(client::Local::new(store, key)?);
                 app.manage(temp);
                 state
             } else {
@@ -1777,7 +1743,13 @@ fn main() {
                 state.allow(&home, &model)?;
             }
             app.manage(state);
-            windows::create(app.handle(), home.clone(), true)?;
+            let page = if local {
+                tauri::WebviewUrl::App("assistant/index.html".into())
+            } else {
+                allow_model_origin(app.handle(), &home)?;
+                tauri::WebviewUrl::External(home.clone())
+            };
+            windows::create(app.handle(), home.clone(), true, page)?;
             let app = app.handle().clone();
             thread::spawn(move || {
                 let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

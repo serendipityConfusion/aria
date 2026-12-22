@@ -16,7 +16,7 @@ export function LocalModels({
   publish,
   edit,
   remove,
-  importLegacy,
+  transfer,
 }: {
   drafts: LocalDraft[]
   panel: ModelPanel
@@ -26,26 +26,26 @@ export function LocalModels({
   add: () => void
   probe: (item: LocalDraft) => void
   use: (id: string) => void
-  publish: (item: LocalDraft) => void
+  publish: ((item: LocalDraft) => void) | undefined
   edit: (item: LocalDraft) => void
   remove: (item: LocalDraft) => void
-  importLegacy: () => void
+  transfer: (item?: LocalDraft) => void
 }) {
   return (
     <>
       <div className="model-list-heading">
         <strong>本机配置 · {drafts.length}</strong>
-        <button disabled={busy} onClick={add}>
-          <Plus />
-          新增模型
-        </button>
+        <div>
+          <button disabled={busy} onClick={add}>
+            <Plus />
+            新增模型
+          </button>
+          <button className="transfer-action" disabled={busy} onClick={() => transfer()}>
+            导入配置
+          </button>
+        </div>
       </div>
-      <p>配置在当前客户端加密保存。网页和 Mac 各自独立，使用前无需发布。测试连接会发送一条固定短消息。</p>
-      {localCore && (
-        <button disabled={busy} onClick={importLegacy}>
-          从旧版 Mac 导入模型…
-        </button>
-      )}
+      <p>配置在当前客户端加密保存。测试连接会发送一条固定短消息。</p>
       {!panel.localModels && (
         <p role="alert">当前服务端尚不支持本机直连。请重启新版服务并刷新页面，已保存的配置仍可使用。</p>
       )}
@@ -61,7 +61,7 @@ export function LocalModels({
         const selected = localSelection(item, currentModel?.id)
         const problem = localProblem(p)
         const base = panel.profiles.find((entry) => entry.id === p.id)
-        const missing = p.id && !base
+        const missing = !localCore && p.id && !base
         const needsKey =
           p.format !== 'codex' &&
           !p.apiKey?.trim() &&
@@ -72,7 +72,7 @@ export function LocalModels({
               <strong>{p.name}</strong>
               <span>{p.format === 'codex' ? '已停用' : problem ? '仅草稿' : selected ? '当前会话' : '可直连'}</span>
               {!!item.models?.length && <span>{item.models.length + 1} 个模型</span>}
-              {item.published && base && <span>{item.models?.length ? '默认已发布' : '已发布'}</span>}
+              {!localCore && item.published && base && <span>{item.models?.length ? '默认已发布' : '已发布'}</span>}
               <p>
                 {selected?.profile.model ?? p.model} · {p.baseUrl}
                 {p.format === 'codex' && ' · Codex App Server'}
@@ -103,7 +103,7 @@ export function LocalModels({
                   </button>
                 </>
               )}
-              {!localCore && p.format !== 'codex' && (!item.published || missing) && (
+              {publish && p.format !== 'codex' && (!item.published || missing) && (
                 <button
                   className="publish-model"
                   disabled={busy || !!missing || needsKey}
@@ -111,6 +111,11 @@ export function LocalModels({
                   onClick={() => publish(item)}
                 >
                   发布
+                </button>
+              )}
+              {p.format !== 'codex' && (
+                <button disabled={busy} aria-label={'导出配置 ' + p.name} onClick={() => transfer(item)}>
+                  导出配置
                 </button>
               )}
               <button

@@ -152,10 +152,10 @@ export function ChatWelcome({
                 提供方管理
               </button>
             )}
-            {localCore && (
-              <button onClick={() => openPage(remote ? 'workspace' : 'model-account')}>
+            {remote && (
+              <button onClick={() => openPage('workspace')}>
                 <Server />
-                {remote ? '账号与服务器' : '登录服务器'}
+                账号与服务器
               </button>
             )}
           </div>

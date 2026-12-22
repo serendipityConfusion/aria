@@ -7,12 +7,7 @@
     "allow-show-workspace",
     "allow-status",
     "allow-revoke-model-origin",
-    "allow-share-web",
-    "allow-pair",
-    "allow-cancel-pair",
-    "allow-open-web",
     "allow-choose",
-    "allow-unbind",
-    "allow-disconnect"
+    "allow-unbind"
   ]
 }

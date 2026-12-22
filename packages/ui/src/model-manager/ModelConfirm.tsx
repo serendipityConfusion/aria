@@ -5,9 +5,7 @@ import { localSelection } from '../local-model'
 import { assistantName, formatLabel, label, usageText, type PendingChange } from './shared'
 
 export const impact = (
-  <p>
-    后续请求可能发送历史对话、摘要和授权的文件内容。接收方改变会清除两位助手的工具授权并解除目录绑定，Mac 配对保留。
-  </p>
+  <p>后续请求可能发送历史对话、摘要和授权的文件内容。接收方改变会清除两位助手的工具授权并解除目录绑定。</p>
 )
 
 export function confirmTarget(
@@ -48,7 +46,8 @@ export function confirmTarget(
           <p role="alert">代理未获服务端放行，请检查 ARIA_ALLOWED_PROXY_ORIGINS 或 ARIA_ALLOWED_PRIVATE_ORIGINS。</p>
         )}
         <p>
-          确认后将配置、填写的 API Key 和代理认证发送至 {location.origin} 并加密保存。本机副本保留。发布不会切换当前会话、助手或服务端默认模型。
+          确认后将配置、填写的 API Key 和代理认证发送至 {location.origin}{' '}
+          并加密保存。本机副本保留。发布不会切换当前会话、助手或服务端默认模型。
         </p>
         {old && (
           <p>

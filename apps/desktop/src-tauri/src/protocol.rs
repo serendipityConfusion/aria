@@ -2,6 +2,7 @@ use crate::folder::{Directory, FileFilter, Filter, Folder, Mode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(test)]
 use url::Url;
 
 pub fn now() -> u64 {
@@ -13,6 +14,7 @@ pub fn now() -> u64 {
 pub fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
+#[cfg(test)]
 pub fn endpoint(raw: &str) -> Result<Url, &'static str> {
     let url = Url::parse(raw).map_err(|_| "服务地址无效")?;
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));

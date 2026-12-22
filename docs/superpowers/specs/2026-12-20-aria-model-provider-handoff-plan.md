@@ -17,10 +17,10 @@
 
 ### 当前交付
 
-- **P0**　[提供方与选择契约](../../../packages/contracts/providers.d.ts) 和 [执行记录类型](../../../apps/web/src/trace/types.ts) 已接入。[直连](../../../apps/web/src/trace/project.ts) 与 [Codex](../../../apps/web/src/trace/project-codex.ts) 共用一套展示记录。旧快照保留可确认的顺序，缺少计时和单次用量时显示「未记录」。
-- **P1a**　[统一模型选择器](../../../apps/web/src/ModelPicker.tsx) 支持搜索、收藏、最近、隐藏、组内置顶、设置新对话默认和调整推理强度。[本机偏好](../../../apps/web/src/model-preferences.ts) 按用户、工作区和助手隔离。无显式偏好时跟随助手默认直连，安装 Codex CLI 只增加选项。旧绑定无法验证时保留草稿，提示重新选择。
-- **P1b**　[每轮一行工具摘要](../../../apps/web/src/trace/ToolSummary.tsx) 可展开全部步骤，再点单步查看结果。授权与确认卡保留在对话里，收起摘要也能操作。
-- **P1c**　[调用链路](../../../apps/web/src/trace/TraceView.tsx) 已取代旧会话活动面板。支持顺序与耗时视图、时间范围、类型和异常筛选、搜索、审计、上下游关联及[返回原步骤](../../../apps/web/src/trace/useTrace.tsx)。成功的内置文件读写仅从当前会话回执取文件名与字节数，按需查详情。链路不采集额外文件正文。
+- **P0**　[提供方与选择契约](../../../packages/contracts/providers.d.ts) 和 [执行记录类型](../../../packages/ui/src/trace/types.ts) 已接入。[直连](../../../packages/ui/src/trace/project.ts) 与 [Codex](../../../packages/ui/src/trace/project-codex.ts) 共用一套展示记录。旧快照保留可确认的顺序，缺少计时和单次用量时显示「未记录」。
+- **P1a**　[统一模型选择器](../../../packages/ui/src/ModelPicker.tsx) 支持搜索、收藏、最近、隐藏、组内置顶、设置新对话默认和调整推理强度。[本机偏好](../../../packages/ui/src/model-preferences.ts) 按用户、工作区和助手隔离。无显式偏好时跟随助手默认直连，安装 Codex CLI 只增加选项。旧绑定无法验证时保留草稿，提示重新选择。
+- **P1b**　[每轮一行工具摘要](../../../packages/ui/src/trace/ToolSummary.tsx) 可展开全部步骤，再点单步查看结果。授权与确认卡保留在对话里，收起摘要也能操作。
+- **P1c**　[调用链路](../../../packages/ui/src/trace/TraceView.tsx) 已取代旧会话活动面板。支持顺序与耗时视图、时间范围、类型和异常筛选、搜索、审计、上下游关联及[返回原步骤](../../../packages/ui/src/trace/useTrace.tsx)。成功的内置文件读写仅从当前会话回执取文件名与字节数，按需查详情。链路不采集额外文件正文。
 
 **本期边界**　Aria Agent 沿用现有 `direct` 执行路径和 assistant-core。普通 API 直连支持 OpenAI 兼容、Responses 和 Anthropic。Codex Agent 使用 `codex` 引擎，历史直连格式 `codex` 单独兼容，详见 §5.1。普通直连跨提供方默认交接，原地切换需另行确认。同一提供方内更换模型保留会话与历史模型。同机同助手下，已保存的 Codex 历史可预览、删减并交接到普通直连。支持直连交给 Codex 以及 Codex 更换配置。Gemini 原生协议列入 P2。
 
@@ -32,12 +32,12 @@
 
 | 来源 | 代码 | 对话存储 | 模型来源 |
 | --- | --- | --- | --- |
-| 原有模型（`direct`） | `packages/assistant-core` 的 `agent` + `models` 模块；[Chat.tsx](../../../apps/web/src/chat/Chat.tsx) | `conversations` / `conversation_messages`（排除 `codex:` 前缀） | assistant-core `models`：环境变量、服务端保存的 profile、本机加密草稿；由 [ModelPicker.tsx](../../../apps/web/src/ModelPicker.tsx) 选择 |
+| 原有模型（`direct`） | `packages/assistant-core` 的 `agent` + `models` 模块；[Chat.tsx](../../../packages/ui/src/chat/Chat.tsx) | `conversations` / `conversation_messages`（排除 `codex:` 前缀） | assistant-core `models`：环境变量、服务端保存的 profile、本机加密草稿；由 [ModelPicker.tsx](../../../packages/ui/src/ModelPicker.tsx) 选择 |
 | 本机 Codex / 独立 Codex | [apps/desktop/src/codex](../../../apps/desktop/src/codex)（`CodexHost` / `Session` / `Rpc`） | `desktop_codex` 表（Codex 线程，绑定 profile） | Codex CLI 报告的 `data.models`，或 Aria 本机草稿经 旧版专用转发器 以 Responses 暴露（「本机模型 · 通过 Codex 使用 Responses」） |
 
-- 来源保存在 `aria.chat.source.<assistant>`（[source.ts](../../../apps/web/src/chat/source.ts)）；检测到 Codex 时新对话默认 `local`（[Chat.tsx:77](../../../apps/web/src/chat/Chat.tsx)）。
-- 改来源只在「设置 → 高级 → 新对话配置」的下拉里（[Chat.tsx:768](../../../apps/web/src/chat/Chat.tsx)）。
-- Codex 在可恢复、有 runId 或已选择目录时视为已绑定。此时不能切入、切出或更换网关；未绑定网关时仍可按能力更换同一配置下的原生模型。见 [CodexResources.tsx](../../../apps/web/src/CodexResources.tsx) 和 [session.ts](../../../apps/desktop/src/codex/session.ts)。
+- 来源保存在 `aria.chat.source.<assistant>`（[source.ts](../../../packages/ui/src/chat/source.ts)）；检测到 Codex 时新对话默认 `local`（[Chat.tsx:77](../../../packages/ui/src/chat/Chat.tsx)）。
+- 改来源只在「设置 → 高级 → 新对话配置」的下拉里（[Chat.tsx:768](../../../packages/ui/src/chat/Chat.tsx)）。
+- Codex 在可恢复、有 runId 或已选择目录时视为已绑定。此时不能切入、切出或更换网关；未绑定网关时仍可按能力更换同一配置下的原生模型。见 [CodexResources.tsx](../../../packages/ui/src/CodexResources.tsx) 和 [session.ts](../../../apps/desktop/src/codex/session.ts)。
 - 两套对话分别存储，基线版本没有跨引擎交接记录或上下文传递流程。
 
 ### 2.2 接口格式（ModelFormat）
@@ -53,7 +53,7 @@
 | **Gemini** | ❌ | ❌ | ❌ | **拟新增** |
 
 - 服务端 `modelModes = ['openai', 'openai-responses', 'anthropic']`（[config.ts:12](../../../packages/assistant-core/src/modules/models/internal/config.ts)）；提供方实现见 [provider.ts](../../../packages/assistant-core/src/modules/models/internal/provider.ts)（`openAIProvider` / `responsesProvider` / `anthropicProvider`）与 [stream.ts](../../../packages/assistant-core/src/modules/models/internal/stream.ts)。
-- 桌面原生 `model_http.rs` 的 `Format` 枚举与 `model_url` 决定 `/chat/completions`、`/responses`、`/messages` 后缀；[local-response.ts](../../../apps/web/src/local-response.ts) 按格式清洗/解析响应；[local-model.ts](../../../apps/web/src/local-model.ts) 做地址与预算校验。
+- 桌面原生 `model_http.rs` 的 `Format` 枚举与 `model_url` 决定 `/chat/completions`、`/responses`、`/messages` 后缀；[local-response.ts](../../../packages/ui/src/local-response.ts) 按格式清洗/解析响应；[local-model.ts](../../../packages/ui/src/local-model.ts) 做地址与预算校验。
 - 推理强度按格式映射：[reasoning.js](../../../packages/contracts/reasoning.js) 的 `effortsFor` / `effortFields`。
 - 旧网关的 Responses 转发已退出，详见 §5.1。
 
@@ -63,17 +63,17 @@
 
 | # | 入口 | 位置 | 作用 | 问题 |
 | --- | --- | --- | --- | --- |
-| 1 | 会话模型对话框 | [ModelPicker.tsx](../../../apps/web/src/ModelPicker.tsx)（470 行） | 直连对话：搜索；「当前对话 / 新对话默认模型」模式切换；左侧 全部模型 / 每个本机草稿 / 服务端 导航；内嵌 `ModelCatalog`；合并「跟随助手默认 + 本机草稿每个绑定模型 + 服务端 profile」；影响说明；确认切换 | 模式切换与「新对话配置」重复；嵌着模型目录；无收藏/隐藏/最近 |
-| 2 | Codex「模型与账号」 | [CodexResources.tsx](../../../apps/web/src/CodexResources.tsx) | Codex 模型下拉（含「本机模型 · 通过 Codex 使用 Responses」分组）+ 推理强度 + 账号 + 网关测试 | 与 1 是两套 UI；网关固定后不可换 |
-| 3 | 新对话配置（来源） | [Chat.tsx:768](../../../apps/web/src/chat/Chat.tsx) | 本机 Codex（推荐）/ 独立 Codex / 原有模型 | 与「新对话默认模型」是两处独立设置，互不知晓 |
-| 4 | 模型管理页 | [model-manager/](../../../apps/web/src/model-manager)（index 482 行 + editor 276 行） | 本机模型 / 服务端模型两个 tab；`ModelEditor`（接口格式、地址、密钥、上下文/输出预算、effort、代理、Anthropic 版本）；`ModelCatalog`；发布到服务端；`Routing`（服务端默认 / 助手默认 × 对话 / 压缩）；`ModelHistory` | 连接管理与日常选模型混在一页 |
+| 1 | 会话模型对话框 | [ModelPicker.tsx](../../../packages/ui/src/ModelPicker.tsx)（470 行） | 直连对话：搜索；「当前对话 / 新对话默认模型」模式切换；左侧 全部模型 / 每个本机草稿 / 服务端 导航；内嵌 `ModelCatalog`；合并「跟随助手默认 + 本机草稿每个绑定模型 + 服务端 profile」；影响说明；确认切换 | 模式切换与「新对话配置」重复；嵌着模型目录；无收藏/隐藏/最近 |
+| 2 | Codex「模型与账号」 | [CodexResources.tsx](../../../packages/ui/src/CodexResources.tsx) | Codex 模型下拉（含「本机模型 · 通过 Codex 使用 Responses」分组）+ 推理强度 + 账号 + 网关测试 | 与 1 是两套 UI；网关固定后不可换 |
+| 3 | 新对话配置（来源） | [Chat.tsx:768](../../../packages/ui/src/chat/Chat.tsx) | 本机 Codex（推荐）/ 独立 Codex / 原有模型 | 与「新对话默认模型」是两处独立设置，互不知晓 |
+| 4 | 模型管理页 | [model-manager/](../../../packages/ui/src/model-manager)（index 482 行 + editor 276 行） | 本机模型 / 服务端模型两个 tab；`ModelEditor`（接口格式、地址、密钥、上下文/输出预算、effort、代理、Anthropic 版本）；`ModelCatalog`；发布到服务端；`Routing`（服务端默认 / 助手默认 × 对话 / 压缩）；`ModelHistory` | 连接管理与日常选模型混在一页 |
 | — | 默认层级 | `new-chat-model.ts`、`settings.ts`、`config.ts` | env（`ARIA_DEFAULT_MODEL`）→ 服务端默认 → 助手配置 → 新对话默认（localStorage `aria.new-chat-model.{mac\|web}.<assistant>`）→ 会话模型；Codex 另有 CLI 默认 → `agent/defaults` → 会话 settings | 5 层继承，用户难以理解「为什么是这个模型」 |
-| — | 模型目录 | [ModelCatalog.tsx](../../../apps/web/src/ModelCatalog.tsx) | 拉取 `/models`（最多 4096），本机草稿最多保存 100 个绑定模型（`drafts/import`）；均平铺 | 列表噪音大 |
+| — | 模型目录 | [ModelCatalog.tsx](../../../packages/ui/src/ModelCatalog.tsx) | 拉取 `/models`（最多 4096），本机草稿最多保存 100 个绑定模型（`drafts/import`）；均平铺 | 列表噪音大 |
 
 **其它现状约束**：
 
-- 直连对话换模型已支持会话内切换（`POST conversations/:id/model`，`ConversationModelChange { id, confirm: true, revision, modelRouteId, local? }`，[Chat.tsx:558](../../../apps/web/src/chat/Chat.tsx)）；更换接收方有确认与 `STALE_REVISION` 语义，并会影响目录/日历授权与自动恢复。
-- 本机草稿加密存 IndexedDB（[model-drafts.ts](../../../apps/web/src/model-drafts.ts)）；服务端 profile 的凭据用 `ARIA_DATA_DIR/model-profiles.key` 加密。
+- 直连对话换模型已支持会话内切换（`POST conversations/:id/model`，`ConversationModelChange { id, confirm: true, revision, modelRouteId, local? }`，[Chat.tsx:558](../../../packages/ui/src/chat/Chat.tsx)）；更换接收方有确认与 `STALE_REVISION` 语义，并会影响目录/日历授权与自动恢复。
+- 本机草稿加密存 IndexedDB（[model-drafts.ts](../../../packages/ui/src/model-drafts.ts)）；服务端 profile 的凭据用 `ARIA_DATA_DIR/model-profiles.key` 加密。
 - 桌面 host 是命令白名单（[host.ts](../../../apps/desktop/src/host.ts)），`agent/*` 走 `CodexHost`，其余走 `runtime`；Codex 会话使用 `codex:` 前缀的 scope。
 - Codex 协议验证版本 `0.179.0`（[protocol.ts](../../../apps/desktop/src/codex/protocol.ts)），样本在 `apps/desktop/src/codex/fixtures/`。
 
@@ -89,9 +89,9 @@
 
 | 路径 | 已有数据和入口 | 需要补齐 |
 | --- | --- | --- |
-| 直连 | [ChatMessages.tsx](../../../apps/web/src/chat/ChatMessages.tsx) 与 [Progress.tsx](../../../apps/web/src/Progress.tsx) 渲染消息、提示和错误；旧 `ConversationActivity.tsx`（现见 [RecordDetail.tsx](../../../apps/web/src/trace/RecordDetail.tsx)） 关联任务、步骤、模型请求、工具、审批和审计；[ToolDetails.tsx](../../../apps/web/src/ToolDetails.tsx) 按需取明细 | 主对话缺少按轮次聚合的过程。事件、审计、明细可能乱序，不能分别计数 |
-| Codex | [CodexAgent.tsx](../../../apps/web/src/CodexAgent.tsx) 用 `inChat` 筛选主对话；旧 `CodexActivity.tsx`（现见 [TraceView.tsx](../../../apps/web/src/trace/TraceView.tsx)） 展示命令、文件、工具和异常；[events.ts](../../../apps/desktop/src/codex/events.ts) 按条目 ID 更新流式输出 | 现有 `CodexEntry` 缺少统一的逐项计时、模型请求关联和父子 ID。会话累计用量不能拆成各次请求用量 |
-| 公共入口 | 旧 `ActivityPanel.tsx`（现见 [useTrace.tsx](../../../apps/web/src/trace/useTrace.tsx)） 在宽屏为侧栏，窄屏为对话框 | 迁移到同一会话下的独立 Tab，保留授权、审计、拒绝、异常、断线和加载失败处理 |
+| 直连 | [ChatMessages.tsx](../../../packages/ui/src/chat/ChatMessages.tsx) 与 [Progress.tsx](../../../packages/ui/src/Progress.tsx) 渲染消息、提示和错误；旧 `ConversationActivity.tsx`（现见 [RecordDetail.tsx](../../../packages/ui/src/trace/RecordDetail.tsx)） 关联任务、步骤、模型请求、工具、审批和审计；[ToolDetails.tsx](../../../packages/ui/src/ToolDetails.tsx) 按需取明细 | 主对话缺少按轮次聚合的过程。事件、审计、明细可能乱序，不能分别计数 |
+| Codex | [CodexAgent.tsx](../../../packages/ui/src/CodexAgent.tsx) 用 `inChat` 筛选主对话；旧 `CodexActivity.tsx`（现见 [TraceView.tsx](../../../packages/ui/src/trace/TraceView.tsx)） 展示命令、文件、工具和异常；[events.ts](../../../apps/desktop/src/codex/events.ts) 按条目 ID 更新流式输出 | 现有 `CodexEntry` 缺少统一的逐项计时、模型请求关联和父子 ID。会话累计用量不能拆成各次请求用量 |
+| 公共入口 | 旧 `ActivityPanel.tsx`（现见 [useTrace.tsx](../../../packages/ui/src/trace/useTrace.tsx)） 在宽屏为侧栏，窄屏为对话框 | 迁移到同一会话下的独立 Tab，保留授权、审计、拒绝、异常、断线和加载失败处理 |
 
 ## 3. 参考实现与取舍
 
@@ -216,7 +216,7 @@ type ModelPrefs = {
 
 - 新增 `gemini`（Google Gemini API）：
   - assistant-core：[provider.ts](../../../packages/assistant-core/src/modules/models/internal/provider.ts) 增加 `geminiProvider`（`generateContent` / `streamGenerateContent?alt=sse`，工具 `functionDeclarations`，`usageMetadata`）；[stream.ts](../../../packages/assistant-core/src/modules/models/internal/stream.ts) 解析对应 SSE；[config.ts](../../../packages/assistant-core/src/modules/models/internal/config.ts) `modelModes` 增加 `gemini`，环境变量前缀 `ARIA_GEMINI_*`。
-  - 桌面原生直连：`model_http.rs` 增加 `Format::Gemini` 与 URL 规则；[local-response.ts](../../../apps/web/src/local-response.ts) 清洗/解析；[local-model.ts](../../../apps/web/src/local-model.ts) 校验与默认地址；[reasoning.js](../../../packages/contracts/reasoning.js) effort 映射；ModelEditor「接口格式」增加选项。
+  - 桌面原生直连：`model_http.rs` 增加 `Format::Gemini` 与 URL 规则；[local-response.ts](../../../packages/ui/src/local-response.ts) 清洗/解析；[local-model.ts](../../../packages/ui/src/local-model.ts) 校验与默认地址；[reasoning.js](../../../packages/contracts/reasoning.js) effort 映射；ModelEditor「接口格式」增加选项。
   - 模型列表：适配 Gemini `/v1beta/models` 的 `fetchModels` 返回。
 - 说明：多数第三方接口（DeepSeek、通义、Kimi、OpenRouter、Ollama、LM Studio 等）走 OpenAI 兼容即可，不需要新格式；对需要 `api-version` 查询参数的 Azure 部署，由专用适配处理，不直接放宽所有地址的校验。
 - Codex 使用 CLI 的原生提供方。Chat Completions 和 Anthropic Messages 可通过普通直连使用。
@@ -302,7 +302,7 @@ Aria  已完成 5 步 · 搜索 1 次，读取 3 次，写入 1 次       展开
 1. **收起**：整行可点击，保留状态、关键对象与展开箭头。窄屏优先保留状态和操作对象，省略次要统计。状态用文字和图标共同表达。
 2. **展开本轮**：按执行顺序列出全部工具步骤，每行显示图标、动作、对象、结果或状态。末尾提供「查看本轮链路」。模型请求、授权、重试和审计不另算工具步骤。
 3. **展开单步**：按需展示可读结果与「查看此调用的链路」。允许同时打开多步。流式更新和确认完成时保留展开状态与滚动位置，不自动抢焦点。
-4. **需要用户处理**：复用 [Devices.tsx](../../../apps/web/src/Devices.tsx)、[CalendarCard.tsx](../../../apps/web/src/CalendarCard.tsx) 与 Codex 现有审批。确认卡始终在折叠区外，沿用目标、范围、预览、有效期、拒绝和修改入口。链路页只提供「返回对话处理」，每个请求只有一处可执行按钮。
+4. **需要用户处理**：复用 [Devices.tsx](../../../packages/ui/src/Devices.tsx)、[CalendarCard.tsx](../../../packages/ui/src/CalendarCard.tsx) 与 Codex 现有审批。确认卡始终在折叠区外，沿用目标、范围、预览、有效期、拒绝和修改入口。链路页只提供「返回对话处理」，每个请求只有一处可执行按钮。
 
 | 状态 | 摘要示例 | 处理方式 |
 | --- | --- | --- |
@@ -405,7 +405,7 @@ P1 优先显示现有请求用量、压缩记录、退出码和已保留的差�
 已用临时宿主和独立桌面测试模拟缺少 CLI，未卸载本机 CLI。
 
 - [x] 扩展 [模型偏好测试](../../../e2e/model-preferences.spec.ts) 和 [桌面宿主测试](../../../apps/desktop/src/host.test.ts)。用无 CLI、兼容版本、较早版本、未知版本四组样本，验证未设偏好时跟随助手默认直连。无模型配置时引导选择，已明确选择但失效时保留草稿并阻止发送。安装和卸载 CLI 均不改写已保存偏好。
-- [x] 核对 [新对话解析](../../../apps/web/src/new-chat-model.ts)、[模型选择器](../../../apps/web/src/ModelPicker.tsx) 和 [直连对话](../../../apps/web/src/chat/Chat.tsx)。将兼容警告放到相关选项、已选默认和 Codex 历史里。普通直连空白页不显示 CLI 版本警告，不因模型列表读取慢或失败而禁用发送。允许本机检测 CLI 和列出历史，禁止因此启动线程、登录或打开浏览器。
+- [x] 核对 [新对话解析](../../../packages/ui/src/new-chat-model.ts)、[模型选择器](../../../packages/ui/src/ModelPicker.tsx) 和 [直连对话](../../../packages/ui/src/chat/Chat.tsx)。将兼容警告放到相关选项、已选默认和 Codex 历史里。普通直连空白页不显示 CLI 版本警告，不因模型列表读取慢或失败而禁用发送。允许本机检测 CLI 和列出历史，禁止因此启动线程、登录或打开浏览器。
 - [x] 使用 `openHost` 的 `native = null` 和本机假上游，验证普通直连聊天、工具确认、记忆、历史、重启。独立桌面测试会自动发现本机 CLI，需在无 CLI 的测试环境执行，或仅在测试宿主的启动帧中注入 `codex: null`，断言 `agent/list.available` 为假。运行 `pnpm build && pnpm exec playwright test e2e/model-preferences.spec.ts e2e/memory.spec.ts --reporter=line` 及 `pnpm test:standalone`。明确区分模拟无 CLI 与实际无 CLI 环境，禁止为了回归卸载用户软件。
 
 #### C2 · 分开检查读取历史与启动新回合的能力
@@ -417,7 +417,7 @@ P1 优先显示现有请求用量、压缩记录、退出码和已保留的差�
 
 #### C3 · 逐步淡出旧的直连格式
 
-从 [模型偏好测试](../../../e2e/model-preferences.spec.ts) 开始，先对三种组合写断言。只将下面条件为真的配置标为「旧版直连 · 已停用」。[协议显示](../../../apps/web/src/provider-protocol.ts)和[模型选项](../../../apps/web/src/model-options.ts)都要区分执行引擎与请求格式。
+从 [模型偏好测试](../../../e2e/model-preferences.spec.ts) 开始，先对三种组合写断言。只将下面条件为真的配置标为「旧版直连 · 已停用」。[协议显示](../../../packages/ui/src/provider-protocol.ts)和[模型选项](../../../packages/ui/src/model-options.ts)都要区分执行引擎与请求格式。
 
 ```ts
 const isLegacyDirect = (p: Pick<ProviderDescriptor, 'engine' | 'format'>) =>
@@ -435,14 +435,14 @@ expect(isLegacyDirect({ engine: 'codex', format: 'codex' })).toBe(false)
 
 ### 6.1 配置与历史会话
 
-- [source.ts](../../../apps/web/src/chat/source.ts) 与 [new-chat-model.ts](../../../apps/web/src/new-chat-model.ts) 的旧键 `aria.chat.source.<assistant>`、`aria.new-chat-model.<mac|web>.<assistant>` 一次性迁移到带版本的选择绑定。显式来源优先，旧直连绑定不能覆盖已选的 Codex 配置。无显式选择时采用 §4.2 建议默认。
+- [source.ts](../../../packages/ui/src/chat/source.ts) 与 [new-chat-model.ts](../../../packages/ui/src/new-chat-model.ts) 的旧键 `aria.chat.source.<assistant>`、`aria.new-chat-model.<mac|web>.<assistant>` 一次性迁移到带版本的选择绑定。显式来源优先，旧直连绑定不能覆盖已选的 Codex 配置。无显式选择时采用 §4.2 建议默认。
 - 保留服务端 `modelRouteId`、本机草稿绑定和网关身份校验。旧值无法读取、连接已更换或模型不可用时提示重新选择或清除默认，不能当成「未设置」。新记录写入成功前保留旧值，重复迁移结果一致。
 - `ModelPrefs` 按当前用户、工作区和助手隔离。远端工作区不继承本机接收方绑定。现有 IndexedDB 草稿、服务端凭据、Codex profile 和已绑定线程不重写。隐藏或删除收藏不改变历史会话使用的模型。
 
 ### 6.2 从会话活动侧栏迁到调用链路（已迁移）
 
 1. 使用同一组投影与回放样本校验两种引擎。保留原有「任务 / 步骤 / 模型 / 工具 / 授权」及 Codex 的文件、进度、异常记录，含没有 `tool.call` 的拒绝审计。
-2. 在 [Chat.tsx](../../../apps/web/src/chat/Chat.tsx) 和 [CodexAgent.tsx](../../../apps/web/src/CodexAgent.tsx) 接入同一组 Tab。两个视图共享当前会话订阅，切换 Tab 不重复拉流、提交、审批或播放历史操作。
+2. 在 [Chat.tsx](../../../packages/ui/src/chat/Chat.tsx) 和 [CodexAgent.tsx](../../../packages/ui/src/CodexAgent.tsx) 接入同一组 Tab。两个视图共享当前会话订阅，切换 Tab 不重复拉流、提交、审批或播放历史操作。
 3. 已移除 `ActivityTrigger`、旧抽屉和窄屏弹窗入口。复用其中的明细、权限与错误处理。最终只留一个链路入口和对话内的定位链接。
 4. 切换会话、助手或账号时清理旧的选中状态和异步响应。旧快照截断时标出「仅保留最近记录」，仍可查看已有片段；断线时显示延迟提示，重连后按 ID 合并。
 

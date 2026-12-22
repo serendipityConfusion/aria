@@ -63,7 +63,7 @@ fn derive(key: [u8; 32], purpose: &[u8]) -> [u8; 32] {
         .into()
 }
 pub(crate) fn codex_binary() -> Option<PathBuf> {
-    // Use a local CLI installation. Neither a paired server nor a model profile can select a program.
+    // Use a local CLI installation. Neither a remote workspace nor a model profile can select a program.
     let home = std::env::var_os("HOME").map(PathBuf::from);
     [
         home.map(|p| p.join(".local/bin/codex")),
@@ -377,7 +377,7 @@ mod tests {
         }
         panic!(
             "private device did not sync: {}",
-            lock(&host.local).unwrap().state()
+            lock(&host.local).unwrap().local_state()
         )
     }
     #[test]

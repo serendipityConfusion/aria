@@ -168,7 +168,9 @@ export function ModelEditor({
             onChange={(e) => patch({ apiKey: e.target.value })}
           />
         </label>
-        {(current || localKey) && <p>更换接口格式、根地址或代理后须重新输入 API Key。</p>}
+        {(current || localKey) && (
+          <p>更换接口格式或根地址后须重新输入 API Key。{!localCore && '更换代理也需重新输入。'}</p>
+        )}
         <ModelCatalog
           efforts={efforts}
           setEffort={(model, effort) => {
@@ -268,7 +270,7 @@ export function ModelEditor({
             按当前地址配置 Responses
           </button>
         )}
-        {canTryResponses && <p>可使用此入口保存的密钥向当前同源地址发送一条固定测试消息。测试不会保存或发布修改。</p>}
+        {canTryResponses && <p>可使用此入口保存的密钥向当前同源地址发送一条固定测试消息。测试不会保存修改。</p>}
         {feedback}
         <div className="model-actions">
           {canTryResponses && (

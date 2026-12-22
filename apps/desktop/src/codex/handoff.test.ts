@@ -1,3 +1,4 @@
+import { draftFixture } from '../draft-fixture.js'
 import { test, expect, vi } from 'vitest'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -197,17 +198,20 @@ enabled = false
       ])
       const id = await transfer({ providerId: 'codex:aria', model: '' }, 'aria', '独立接手')
       for (const name of ['one', 'two']) {
-        await request('drafts/import', {
-          profile: {
-            format: 'openai-responses',
-            model: 'gpt-5.4',
-            name,
-            baseUrl: origin + '/' + name,
-            contextWindow: 64000,
-            maxOutputTokens: 2048,
-            apiKey: 'test-only',
-          },
-        })
+        await request(
+          'drafts',
+          draftFixture({
+            profile: {
+              format: 'openai-responses',
+              model: 'gpt-5.4',
+              name,
+              baseUrl: origin + '/' + name,
+              contextWindow: 64000,
+              maxOutputTokens: 2048,
+              apiKey: 'test-only',
+            },
+          }),
+        )
       }
       expect(await request<CodexResources>('agent/resources', { id })).not.toHaveProperty('gateways')
       await transfer({ providerId: 'codex:local', model: '' }, 'local', '切回本机')

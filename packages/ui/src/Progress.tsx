@@ -118,7 +118,7 @@ function failureTitle(events: TimelineEvent[]) {
   const setup =
     blockedReport && reason === 'PERMISSION_DENIED'
       ? (setupMessage(blockedReport.data.reason) ??
-        (calendar ? '请检查日历工具和访问权限' : '文件未读取，请检查电脑配对和目录绑定'))
+        (calendar ? '请检查日历工具和访问权限' : '文件未读取，请检查设备连接和目录绑定'))
       : undefined
   const toolErrors: Record<string, string> = {
     TIMEOUT: '工具读取超时',

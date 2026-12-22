@@ -74,18 +74,7 @@ cpSync('dist', join(out, 'dist'), {
 })
 for (const plugin of ['calendar', 'files', 'clock', 'reports', 'writing'])
   cpSync('../../plugins/' + plugin, join(out, 'plugins', plugin), { recursive: true })
-execFileSync(
-  'pnpm',
-  [
-    '--filter',
-    '@aria/web',
-    'exec',
-    'vite',
-    'build',
-    '--base=/assistant/',
-    '--outDir=../desktop/ui/assistant',
-    '--emptyOutDir',
-  ],
-  { stdio: 'inherit' },
-)
+// Only stage the desktop entry. Browser builds have their own HTTP transport.
+rmSync('ui/assistant', { recursive: true, force: true })
+cpSync('frontend/dist', 'ui/assistant', { recursive: true })
 console.log('Aria desktop ready · ' + node + ' · ' + copied.size + ' packages')

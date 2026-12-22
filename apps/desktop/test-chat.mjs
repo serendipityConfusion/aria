@@ -45,9 +45,20 @@ const chosenModels = []
 const efforts = []
 const responses = process.env.ARIA_TEST_MODEL_FORMAT === 'openai-responses'
 const gateway = createHttpServer(async (req, res) => {
-  // Simulate a private gateway without CORS or browser preflight support.
+  // Only the Web fixture uses a CORS worker. Standalone must go through native HTTP.
+  const browser = !process.env.ARIA_TEST_STANDALONE && req.headers.origin === 'http://localhost:' + port
+  if (browser) {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin)
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+  }
   if (
-    req.headers.origin ||
+    (!browser && req.headers.origin) ||
     req.headers.cookie ||
     req.headers.referer ||
     req.headers.authorization !== 'Bearer wk-native-key'

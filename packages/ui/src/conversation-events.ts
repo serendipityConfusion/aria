@@ -1,5 +1,6 @@
+import { uiHost } from './host'
 import type { TimelineEvent, LocalModelNotice, AnswerPreview } from '@aria/contracts'
-import { api, localCore, scoped } from './api'
+import { api, scoped } from './api'
 
 type Batch = { page: TimelineEvent[]; notices: LocalModelNotice[]; preview: AnswerPreview | null; mark: string }
 type Stream = {
@@ -11,7 +12,8 @@ type Stream = {
 }
 
 export function conversationEvents(url: string, after: number): Stream {
-  if (!localCore) return new EventSource('/api/' + scoped(url + '/events?after=' + after)) as Stream
+  const { events } = uiHost()
+  if (events) return events(scoped(url + '/events?after=' + after)) as Stream
   let closed = false,
     mark = ''
   const listeners = new Map<string, (e: MessageEvent) => void>()

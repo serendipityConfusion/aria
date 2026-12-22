@@ -1,0 +1,102 @@
+import { expect, test } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import { exportModel, importModel } from '../packages/ui/src/model-manager/transfer.js'
+import { localHost } from './local-host.js'
+
+const config = {
+  name: '测试模型',
+  format: 'openai-responses' as const,
+  model: 'sample',
+  baseUrl: 'https://example.invalid/coding/v1',
+  contextWindow: 8192,
+  maxOutputTokens: 1024,
+}
+
+test('配置传输只含六个字段，拒绝旧格式、凭据、无效地址和预算', () => {
+  for (const format of ['openai', 'openai-responses', 'anthropic'] as const) {
+    const profile = {
+      ...config,
+      format,
+      apiKey: 'secret123',
+      proxy: 'https://proxy.invalid',
+      proxyAuth: 'auth',
+      id: randomUUID(),
+    }
+    const text = exportModel(profile)
+    expect(JSON.parse(text)).toEqual({ ...config, format })
+    expect(importModel(text)).toEqual({ ...config, format, apiKey: '', proxy: '' })
+    expect(() => exportModel({ ...profile, baseUrl: config.baseUrl + '/secret123' })).toThrow()
+  }
+  for (const extra of [
+    { format: 'codex' },
+    { format: 'toString' },
+    { apiKey: 'secret' },
+    { id: randomUUID() },
+    { proxyAuth: 'hidden' },
+    { model: 1 },
+    { name: '' },
+    { baseUrl: 'https://user:pass@example.invalid/v1' },
+    { baseUrl: 'https://example.invalid/v1?key=secret' },
+    { baseUrl: 'https://example.invalid/#token' },
+    { baseUrl: 'file:///tmp/model' },
+    { baseUrl: 'invalid' },
+    { contextWindow: 1024 },
+    { maxOutputTokens: 0 },
+    { maxOutputTokens: 1.5 },
+  ])
+    expect(() => importModel(JSON.stringify({ ...config, ...extra }))).toThrow()
+  for (const text of ['null', '[]', '{}', 'not json']) expect(() => importModel(text)).toThrow()
+})
+
+test('桌面模型配置手动预览、取消、确认和导出，保留原绑定且不发布', async ({ page }) => {
+  const host = await localHost(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const writes = () => host.calls.filter((c) => c.url === 'drafts' && c.method === 'POST')
+  const preview = async (text: string) => {
+    await button('导入配置').click()
+    await page.getByLabel('粘贴模型配置').fill(text)
+    await button('预览配置').click()
+  }
+  try {
+    await page.goto('http://localhost/?page=models')
+    await preview(JSON.stringify({ ...config, apiKey: 'never-accept' }))
+    await expect(page.locator('.model-manager [role=alert]')).toContainText('配置')
+    await button('取消导入').click()
+    await preview(JSON.stringify(config))
+    await expect(page.getByLabel('API 根地址')).toHaveValue(config.baseUrl)
+    await expect(page.getByLabel('API Key', { exact: true })).toHaveValue('')
+    await button('取消编辑').click()
+    expect(writes()).toEqual([])
+    await preview(JSON.stringify(config))
+    await page.getByLabel('API Key', { exact: true }).fill('must-stay-local')
+    await button('保存到本地').click()
+    await expect(page.locator('.local-draft')).toHaveCount(1)
+    await expect(page.locator('.publish-model')).toHaveCount(0)
+    await button('导出配置 测试模型').click()
+    const value = await page.getByLabel('无密钥模型配置').inputValue()
+    expect(JSON.parse(value)).toEqual(config)
+    await button('关闭导出').click()
+    await preview(value)
+    await button('保存到本地').click()
+    await expect(page.locator('.model-manager [role=alert]')).toContainText('同名')
+    expect(writes()).toHaveLength(1)
+    await page.getByLabel('入口名称').fill('新入口')
+    await button('保存到本地').click()
+    await expect(page.locator('.local-draft')).toHaveCount(2)
+    const [first, second] = writes().map(
+      (c) => (c.body as { next: { localId: string; binding: string; profile: unknown } }).next,
+    )
+    expect(second?.localId).not.toBe(first?.localId)
+    expect(second?.binding).not.toBe(first?.binding)
+    expect(second?.profile).toMatchObject({ ...config, name: '新入口', apiKey: '', proxy: '' })
+    expect(JSON.stringify(second)).not.toContain('must-stay-local')
+    expect(host.calls.filter((c) => c.method === 'POST' && /^(models|agent\/send|conversations)/.test(c.url))).toEqual(
+      [],
+    )
+    await host.restart()
+    await page.reload()
+    await expect(page.locator('.local-draft')).toHaveCount(2)
+  } finally {
+    await host.close()
+  }
+})

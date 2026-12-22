@@ -28,12 +28,33 @@ export async function localHost(
   await page.addInitScript(() => {
     Object.assign(window, {
       __ARIA_LOCAL_CORE__: true,
-      __TAURI__: { core: { invoke: Reflect.get(window, 'invokeLocal') } },
+      __TAURI__: {
+        core: {
+          Channel: class {
+            constructor(readonly send: (frame: unknown) => void) {}
+          },
+          async invoke(
+            command: string,
+            args: { output: { send(frame: unknown): void }; profile: unknown; body: unknown },
+          ) {
+            if (command !== 'model_http') return Reflect.get(window, 'invokeLocal')(command, args)
+            const model = Reflect.get(window, 'modelFixture')
+            if (!model) throw Error('未设置原生模型测试响应')
+            const reply = await model(args.profile, args.body)
+            const bytes = new TextEncoder().encode(JSON.stringify(reply))
+            args.output.send({ kind: 'response', status: 200, stream: false })
+            args.output.send({ kind: 'data', bytes: btoa(String.fromCharCode(...bytes)) })
+            args.output.send({ kind: 'end' })
+          },
+        },
+      },
     })
   })
   await page.route('http://localhost/**', (route) => {
     const path = new URL(route.request().url()).pathname
-    return route.fulfill({ path: join('apps/web/dist', path === '/' ? 'index.html' : path) })
+    return route.fulfill({
+      path: join('apps/desktop/frontend/dist', path === '/' ? 'index.html' : path.replace(/^\/assistant\//, '')),
+    })
   })
   return {
     calls,

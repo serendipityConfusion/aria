@@ -1,1 +1,1 @@
-../../web/public/appearance.js
+../../../packages/ui/public/appearance.js

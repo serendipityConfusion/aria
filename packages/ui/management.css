@@ -31,10 +31,6 @@
   width: 24px;
   height: 24px;
 }
-.management-action {
-  justify-self: end;
-  color: var(--text);
-}
 .management-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -65,34 +61,4 @@
   .management-tabs svg {
     display: none;
   }
-}
-#tool-source {
-  margin: 4px 0 22px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-}
-#tool-source label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 14px;
-  gap: 10px;
-}
-#tool-mode {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--soft);
-  font: inherit;
-  color: inherit;
-  padding: 6px;
-}
-#sharing-help {
-  font-size: 13px;
-  line-height: 1.6;
-  margin: 9px 0 2px;
-}
-#sharing {
-  margin-top: 8px;
 }

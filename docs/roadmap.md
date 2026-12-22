@@ -8,6 +8,8 @@
 
 ## 近期执行计划 · 2026-12-22
 
+**已实现**　[Desktop 与 Web 解耦](superpowers/plans/2026-12-22-aria-desktop-web-decoupling.md)。双端共享界面、独立构建。Mac 移除 Web 配对、共享和旧站点导入，保留高级设置中的远端工作区。浏览器保留服务端模型管理和旧设备撤销。
+
 **已实现**　[退出 Codex 专用网关](superpowers/plans/2026-12-22-aria-codex-gateway-retirement.md)。旧网关只作交接来源，旧版 App Server 直连可另建普通 API 入口。保留三种直连协议、自定义地址与 CLI 原生配置。
 
 两项核心交付仍为 [同机对话交接](superpowers/plans/2026-12-21-aria-handoff.md)（会话专项 P3）和 [个人记忆召回](superpowers/plans/2026-12-21-aria-memory-recall.md)（产品 P1 #8）。四条同机交接路径均已分方向验证。无 CLI 可在普通直连提供方之间交接，也可从 Codex 历史交给普通直连。语义建议未达到输入框接入条件。兼容任务 C1–C3 见 [会话专项 §5.1](superpowers/specs/2026-12-20-aria-model-provider-handoff-plan.md#51-codex-兼容策略)。
@@ -31,7 +33,7 @@
 | 状态 | # | 动作 | 交付与验收 | 预估 |
 | --- | --- | --- | --- | --- |
 | [x] | 1 | Codex 版本兼容提示 | 启动时读取 `codex --version`，未验证版本仅提示兼容风险。只要安装了 CLI 就可以尝试新回合。由 `apps/desktop/src/codex/` 校验实际协议、沙箱与审批能力 | 2–4 人天 |
-| [x] | 2 | 记忆容量与性能 | 存储上限从 300 条 / 1.5 MB（[personal.ts](../apps/desktop/src/plugins/memory/personal.ts)、[Personal.tsx](../apps/web/src/plugins/memory/Personal.tsx)）提高到例如 2000 条 / 10 MB；先实测解密、加载、检索在新上限下的耗时再定数字。区分：单次附带 8 条 / 6000 字是随消息预算（[personal.js](../packages/contracts/personal.js)），不要一并放大。验收：满额下检索仍流畅，UI 配额显示正确 | 3–5 人天 |
+| [x] | 2 | 记忆容量与性能 | 存储上限从 300 条 / 1.5 MB（[personal.ts](../apps/desktop/src/plugins/memory/personal.ts)、[Personal.tsx](../packages/ui/src/plugins/memory/Personal.tsx)）提高到例如 2000 条 / 10 MB；先实测解密、加载、检索在新上限下的耗时再定数字。区分：单次附带 8 条 / 6000 字是随消息预算（[personal.js](../packages/contracts/personal.js)），不要一并放大。验收：满额下检索仍流畅，UI 配额显示正确 | 3–5 人天 |
 | [x] | 3 | 显式导入 | 用户主动选择 `.md` / `.txt` 文件或文件夹 → 本机解析 → 预览、编辑、勾选 → 保存；不做任何自动扫描，内容不出本机。验收：导入 50 条有预览与配额校验 | 4–6 人天 |
 | [x] | 4 | 管理与去重 | 标签、合并重复（可用 `relatedPersonal` 给相似提示）、批量删除、来源始终可回看 | 3–4 人天 |
 | [x] | 5 | 记忆使用透明 | 回复中可查看“本条引用了哪些记忆”，一键移除或不再用于本对话 | 2–3 人天 |
@@ -82,7 +84,7 @@
 
 | 状态 | 事项 | 说明 |
 | --- | --- | --- |
-| [x] | 首启引导与推荐路径 | 统一选择器已上线。未设置偏好时跟随助手默认直连，检测到 Codex 仅增加选项，显式默认值优先。空白对话按本机可用能力显示「读文件」「建日程」「记住偏好」示例，点击填入输入框，读文件示例在未授权目录时直接打开目录选择。入口：[ChatWelcome.tsx](../apps/web/src/chat/ChatWelcome.tsx)、[CodexAgent.tsx](../apps/web/src/CodexAgent.tsx)、[Chat.tsx](../apps/web/src/chat/Chat.tsx)。后续引导类打磨一律排在核心功能之后 |
+| [x] | 首启引导与推荐路径 | 统一选择器已上线。未设置偏好时跟随助手默认直连，检测到 Codex 仅增加选项，显式默认值优先。空白对话按本机可用能力显示「读文件」「建日程」「记住偏好」示例，点击填入输入框，读文件示例在未授权目录时直接打开目录选择。入口：[ChatWelcome.tsx](../packages/ui/src/chat/ChatWelcome.tsx)、[CodexAgent.tsx](../packages/ui/src/CodexAgent.tsx)、[Chat.tsx](../packages/ui/src/chat/Chat.tsx)。后续引导类打磨一律排在核心功能之后 |
 | [x] | 产品定位一页纸 | [product.md](product.md)；README 顶部说明是什么、三个场景、和原版 Codex 的区别 |
 | [ ] | 截图与展示材料 | 在打包的 Aria.app 中截取三个欢迎示例与对应的授权、确认卡片，放入 `docs/images/` 后插入 product.md |
 | [ ] | 更多引导与空状态文案 | 非核心，核心功能稳定后再说 |

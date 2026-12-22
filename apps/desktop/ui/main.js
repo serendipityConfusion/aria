@@ -2,7 +2,6 @@ const $ = (id) => document.getElementById(id)
 const invoke = window.__TAURI__.core.invoke
 const views = [...document.querySelectorAll('.management-tabs [data-view]')]
 const filters = [...document.querySelectorAll('[data-filter]')]
-let web = false
 let state
 let busy = false
 let filter = 'all'
@@ -183,119 +182,43 @@ function renderModelOrigins(origins) {
   )
 }
 function render(next) {
-  renderModelOrigins(next.local ? (next.modelOrigins ?? []) : [])
-  if (next.local || next.sharing !== undefined) {
-    $('tool-source').hidden = false
-    $('sharing').hidden = !web
-    $('disconnect').hidden = !web
-    $('open-web').hidden = !web
-    $('setup').hidden = !web || !next.sharing
-    text('sharing', next.sharing ? '暂停共享' : '本次运行启用 Web 工具共享')
-    text(
-      'sharing-help',
-      web
-        ? 'Web 工具共享使用单独的配对和目录。每次启动默认暂停，与远端工作区登录相互独立。'
-        : '目录、授权与活动均保存在这台 Mac。登录服务器后使用独立的远端工作区。',
-    )
-  }
-  const first = !state
-  const changed = state?.paired !== next.paired
+  renderModelOrigins(next.modelOrigins ?? [])
   state = next
-  const { paired, connection: c } = state
+  const c = state.connection
   const fingerprint = state.fingerprint.match(/.{4}/g)?.join(' ') ?? ''
   $('startup').hidden = true
-  $('setup').hidden = paired || next.sharing === false
-  $('connected').hidden = !paired
-  $('files-paired').hidden = !paired
-  $('files-unpaired').hidden = paired
-  $('status').hidden = !paired
-  $('open-web').disabled = busy || !paired
-  if (!first && changed) {
-    $('info').close()
-    $('confirm').close()
-    $('code').value = ''
-  }
-  if (!paired) {
-    $('notice').hidden = true
-    if (first && state.url) {
-      $('url').value = state.url
-      $('name').value = state.name
-    }
-    const waiting = c.phase !== 'unpaired'
-    $('pair').hidden = waiting
-    $('pending').hidden = !waiting
-    text('pair-note', !waiting && state.status !== '未配对' ? state.status : '')
-    text('pair-status', c.phase === 'pending' ? '等待确认配对' : c.phase === 'reconnecting' ? '正在重连' : '正在连接')
-    text(
-      'pair-help',
-      c.phase === 'reconnecting'
-        ? state.status + '。请检查服务地址和网络。'
-        : '在对话窗口或网页核对下方指纹，确认一致后点击「确认配对」。',
-    )
-    text('pending-name', state.name)
-    text('pending-url', state.url)
-    text('pair-fingerprint', fingerprint)
-    if (changed) {
-      historyKey = ''
-      $('folder').reset()
-      filter = 'all'
-      for (const button of filters) button.setAttribute('aria-pressed', String(button.dataset.filter === 'all'))
-    }
-    renderActivity(c.activity ?? [])
-    return
-  }
-  const online = state.sharing !== false && c.phase === 'online'
+  $('connected').hidden = false
+  $('file-controls').hidden = false
+  $('status').hidden = false
+  const online = c.phase === 'online'
   const policy = online ? c.policy : null
-  text(
-    'status',
-    state.sharing === false
-      ? '已暂停'
-      : online
-        ? '在线 · 策略已同步'
-        : c.phase === 'reconnecting'
-          ? '正在重连'
-          : '同步中',
-  )
+  text('status', online ? '在线 · 策略已同步' : c.phase === 'reconnecting' ? '正在重连' : '同步中')
   $('status').classList.toggle('offline', !online)
   $('notice').hidden = online
-  text(
-    'notice',
-    state.sharing === false
-      ? '已保留 Web 配对，启动时默认暂停工具共享。'
-      : c.phase === 'reconnecting'
-        ? state.status + '。本机选择将保留，恢复后自动同步。'
-        : state.status,
-  )
-  text('device-name', state.name)
-  text('address', state.url)
-  $('address').title = state.url
+  text('notice', c.phase === 'reconnecting' ? state.status + '。本机选择将保留，恢复后自动同步。' : state.status)
+  text('device-name', state.name || '本机 Mac')
   text('version', 'Aria v' + state.version)
   text('uptime', elapsed(c.connectedAt))
   text('received', date(c.lastReceivedAt))
   $('received').title = date(c.lastReceivedAt, true)
   text('revision', policy ? 'v' + state.revision : '—')
   text('permissions', policy ? (policy.enabled ? '已开启' : '已关闭') : '—')
-  text('endpoint', state.url)
-  text(
-    'transport',
-    state.local ? '本机私有管道' : new URL(state.url).protocol === 'wss:' ? 'WSS · TLS 加密' : 'WS · 本机回环',
-  )
-  text('device-id', state.deviceId)
+  text('device-id', state.deviceId || '—')
   text('fingerprint', fingerprint)
   text('since', date(c.connectedAt, true))
   text('last-message', date(c.lastReceivedAt, true))
   text('sync', date(c.syncedAt, true))
-  folderStatus(state.folders ?? (state.alias ? [{ alias: state.alias, bound: policy?.folderBound }] : []), policy)
+  folderStatus(state.folders ?? [], policy)
   renderActivity(c.activity ?? [])
 }
 async function refresh() {
   const id = ++refreshId
   try {
-    const next = await invoke('status', { web })
+    const next = await invoke('status')
     if (id === refreshId) render(next)
   } catch (e) {
     if (id !== refreshId) return
-    if (state?.paired)
+    if (state)
       render({
         ...state,
         status: '无法读取本机状态',
@@ -308,10 +231,10 @@ async function run(cmd, data) {
   if (busy) return
   busy = true
   text('error', '')
-  const actions = document.querySelectorAll('form button, #cancel-pair, #open-web, #tool-mode, #sharing, .danger')
+  const actions = document.querySelectorAll('form button, .danger')
   for (const button of actions) button.disabled = true
   try {
-    const result = await invoke(cmd, ['choose', 'unbind'].includes(cmd) ? { ...data, web } : data)
+    const result = await invoke(cmd, data)
     await refresh()
     return { result }
   } catch (e) {
@@ -319,14 +242,7 @@ async function run(cmd, data) {
   } finally {
     busy = false
     for (const button of actions) button.disabled = false
-    $('open-web').disabled = !state?.paired
   }
-}
-$('pair').onsubmit = (e) => {
-  e.preventDefault()
-  const code = $('code').value
-  $('code').value = ''
-  void run('pair', { url: $('url').value.trim(), name: $('name').value.trim(), code })
 }
 $('open-workspace').onclick = () => run('show_workspace')
 for (const button of document.querySelectorAll('.open-models')) button.onclick = () => run('show_models')
@@ -337,8 +253,6 @@ window.addEventListener('keydown', (event) => {
     void run('show_chat')
   }
 })
-$('open-web').onclick = () => run('open_web')
-$('cancel-pair').onclick = () => run('cancel_pair')
 $('folder').onsubmit = (e) => {
   e.preventDefault()
   void run('choose', {
@@ -381,36 +295,6 @@ function confirmChange(title, description, cmd, data) {
   }
 }
 $('cancel').onclick = () => $('confirm').close()
-$('disconnect').onclick = () =>
-  confirmChange(
-    '断开配对',
-    '将清除 Web 配对和共享给 Web 的目录选择，不影响本机对话和目录。服务端设备记录需在「个人空间 → 设备与权限」中撤销。',
-    'disconnect',
-  )
-
-$('tool-mode').onchange = () => {
-  web = $('tool-mode').value === 'web'
-  state = undefined
-  for (const name of ['connected', 'setup', 'notice', 'status', 'files-paired', 'files-unpaired', 'sharing'])
-    $(name).hidden = true
-  $('startup').hidden = false
-  text('startup', '正在读取状态…')
-  historyKey = ''
-  renderActivity([])
-  $('folder').reset()
-  $('info').close()
-  $('confirm').close()
-  folderKey = ''
-  text('error', '')
-  void refresh()
-}
-$('sharing').onclick = () => {
-  if (state?.sharing) void run('share_web', { enabled: false })
-  else
-    confirmChange('启用 Web 工具共享', '已配对的 Web 可在原授权范围内调用工具。启用至本次退出为止。', 'share_web', {
-      enabled: true,
-    })
-}
 async function poll() {
   await refresh()
   setTimeout(poll, 1000)

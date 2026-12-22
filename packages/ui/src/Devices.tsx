@@ -12,7 +12,7 @@ import type {
   TimelineEvent,
 } from '@aria/contracts'
 import { api, assistant, message } from './api'
-import { desktop, DeviceWindow } from './Desktop'
+import { DeviceWindow } from './Desktop'
 
 const events: Record<string, string> = {
   'settings.changed': '权限或绑定配置已更新',
@@ -193,10 +193,8 @@ export function FileRecovery({
       CALENDAR_CHANGED: '默认日历已改变，这次没有写入。请重新提交日程并确认。',
       DEVICE_OFFLINE: localCore
         ? '本机工具离线，请重开 Aria 后重试。'
-        : '请在配对的 Mac 上打开 Aria，等设备上线后重试。',
-      DEVICE_NOT_PAIRED: localCore
-        ? '本机工具尚未就绪，请稍后重试。'
-        : '请先配对运行 Aria 的 Mac。首次使用日历时，macOS 会请求访问权限。',
+        : '旧设备已离线。新版 Aria 仅在 Mac 本机工作区提供日历。',
+      DEVICE_NOT_PAIRED: localCore ? '本机工具尚未就绪，请稍后重试。' : '请在 Mac 本机工作区使用日历。',
     }
     const hint = help[code] ?? setupMessage(code)
     if (!hint) return null
@@ -277,7 +275,7 @@ export function FileRecovery({
                 ? '请将 reports.search 和 reports.read 加入 ARIA_TOOL_BINDINGS，重启后确认目录绑定。'
                 : event.data.reason === 'DEVICE_TOOL_UNBOUND'
                   ? '请在服务端配置中将 reports.read 加入 ARIA_TOOL_BINDINGS，重启后检查目录绑定。'
-                  : '在「个人电脑」中核对配对状态、目录和数据去向，确认绑定后回到这里重试。'}
+                  : '在「个人电脑」中核对设备状态、目录和数据去向，确认绑定后回到这里重试。'}
         </p>
       )}
       <button onClick={openDevices}>打开个人电脑设置</button>
@@ -286,7 +284,6 @@ export function FileRecovery({
 }
 export function Devices() {
   const [state, setState] = useState<DeviceStatus>()
-  const [pairing, setPairing] = useState<{ code: string; expiresAt: number }>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState<DeviceChange>()
@@ -296,7 +293,6 @@ export function Devices() {
     const info = await api<DeviceStatus>('devices')
     if (i !== version.current) return
     setState(info)
-    setPairing((p) => (info.device || info.pending || !p || p.expiresAt < Date.now() ? undefined : p))
   }
   useEffect(() => {
     const poll = () => refresh().catch((e) => setError(message(e)))
@@ -307,12 +303,11 @@ export function Devices() {
       version.current++
     }
   }, [])
-  async function change(action?: DeviceChange) {
+  async function change(action: DeviceChange) {
     setBusy(true)
     setError('')
     try {
-      if (action) await api('devices/change', action)
-      else setPairing(await api<{ code: string; expiresAt: number }>('devices/code', {}))
+      await api('devices/change', action)
       setConfirm(undefined)
       await refresh()
     } catch (e) {
@@ -322,7 +317,7 @@ export function Devices() {
     }
   }
   if (!state) return <section>{error || '正在读取权限与设备…'}</section>
-  const { device, pending, enabled, bound, revision } = state
+  const { device, enabled, bound, revision } = state
   const roots = state.roots ?? (device?.root ? [{ ...device.root, bound }] : [])
   const history = state.history.filter((item) => Object.hasOwn(events, item.event))
   return (
@@ -335,48 +330,7 @@ export function Devices() {
       {!device && localCore ? (
         <p>正在启动本机工具…</p>
       ) : !device ? (
-        pending ? (
-          <div className="device-box">
-            <strong>{pending.name} 正在请求配对</strong>
-            <p>确认下方指纹与电脑端一致。</p>
-            <code>{fingerprint(pending.fingerprint)}</code>
-            <div>
-              <button
-                className="grant"
-                disabled={busy}
-                onClick={() => change({ kind: 'confirm', fingerprint: pending.fingerprint })}
-              >
-                确认配对
-              </button>
-              <button disabled={busy} onClick={() => change()}>
-                作废并重新生成
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <p>
-              {desktop
-                ? '生成配对码，在「本机管理」中输入，再回到这里确认配对。'
-                : '在 Mac 上打开 Aria 桌面端，输入配对码。'}
-              配对后可在会话中添加目录。
-            </p>
-            {pairing && (
-              <div className="device-box">
-                <strong className="pair-code" aria-label="一次性配对码">
-                  {pairing.code}
-                </strong>
-                <p>有效至 {new Date(pairing.expiresAt).toLocaleTimeString()} · 仅限一次</p>
-                <p>
-                  本机服务地址 <code>ws://127.0.0.1:{location.port}/api/device</code>
-                </p>
-              </div>
-            )}
-            <button disabled={busy} onClick={() => change()}>
-              {pairing ? '重新生成配对码' : '生成配对码'}
-            </button>
-          </>
-        )
+        <p>此工作区没有已连接的电脑。请在 Mac 本机工作区使用文件和日历工具。</p>
       ) : (
         <>
           <strong>{device.name}</strong> · {device.online ? '在线 · 策略已同步' : '离线或等待同步'}
@@ -485,7 +439,7 @@ export function Devices() {
         <div className="device-box" role="alert">
           <p>
             {confirm.kind === 'revoke'
-              ? '撤销后将断开电脑并停止使用本机工具。重新连接需配对。'
+              ? '撤销后将断开电脑并停止使用本机工具。新版桌面端无法重新配对。'
               : '关闭后工作、生活助手都可使用已启用的工具和已授权的本机资源。创建日程仍须逐次确认。旧申请和授权会失效，重新开启需要重新申请。'}
           </p>
           <button disabled={busy} onClick={() => change(confirm)}>
@@ -508,7 +462,7 @@ export function Devices() {
         ))}
       {error && <p role="alert">{error}</p>}
       <details>
-        <summary>配置与配对记录 · 策略 {revision}</summary>
+        <summary>配置与设备记录 · 策略 {revision}</summary>
         {history.length === 0 && <p>暂无记录</p>}
         {history.map((item, i) => (
           <p key={i}>

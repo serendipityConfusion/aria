@@ -1,3 +1,4 @@
+import { draftFixture } from '../draft-fixture.js'
 import { expect, test, vi } from 'vitest'
 import { mkdtemp, mkdir, writeFile, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -321,8 +322,7 @@ test('禁止新增网关和使用旧授权首发，删除空目标后来源仍�
       contextWindow: 8192,
       maxOutputTokens: 1024,
     }
-    await f.request('drafts/import', { profile })
-    await expect(f.request('drafts/import', { profile: { ...profile, format: 'codex' } })).rejects.toThrow()
+    await f.request('drafts', draftFixture({ profile }))
     const localId = randomUUID()
     await expect(
       f.request('drafts', {
@@ -473,17 +473,20 @@ test('失败首轮切换配置后仅手动新建线程，已有答复后再次�
 test('旧网关待首发可在无 CLI 时改交直连，失败回滚，保留原摘要且无自动发送', async () => {
   const f = await setup()
   try {
-    await f.request('drafts/import', {
-      profile: {
-        format: 'openai-responses',
-        name: '直连',
-        baseUrl: 'https://direct.invalid/v1',
-        model: 'sample',
-        apiKey: 'fixture',
-        contextWindow: 8192,
-        maxOutputTokens: 1024,
-      },
-    })
+    await f.request(
+      'drafts',
+      draftFixture({
+        profile: {
+          format: 'openai-responses',
+          name: '直连',
+          baseUrl: 'https://direct.invalid/v1',
+          model: 'sample',
+          apiKey: 'fixture',
+          contextWindow: 8192,
+          maxOutputTokens: 1024,
+        },
+      }),
+    )
     const [draft] = await f.request<{ localId: string; binding: string }[]>('drafts')
     const a = await f.start('direct', f.source, local)
     await f.retire(a.id)

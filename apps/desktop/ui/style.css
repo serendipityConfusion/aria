@@ -45,41 +45,11 @@ code {
 button:disabled {
   opacity: 0.55;
 }
-#setup {
-  width: min(100%, 480px);
-  margin: 0;
-  padding: 24px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 16px;
-}
-#setup h2 + p {
-  margin: 6px 0 18px;
-}
-#setup .primary {
-  width: 100%;
-  min-height: 40px;
-}
-#pair-note:not(:empty) {
-  margin-top: 14px;
-  color: var(--accent);
-}
-#pending small,
-#pending code {
-  display: block;
-}
-#pending small {
-  margin: 18px 0 3px;
-}
-#pending button {
-  margin-top: 20px;
-}
 label {
   display: block;
   font-weight: 500;
   margin-bottom: 17px;
 }
-select,
 input {
   display: block;
   font: inherit;
@@ -92,10 +62,6 @@ input {
   border: 1px solid var(--edge);
   background: var(--surface);
   border-radius: 11px;
-}
-select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
 }
 .primary,
 .secondary {
@@ -368,10 +334,6 @@ dialog header {
 dialog h2 {
   font-size: 19px;
 }
-dialog .row,
-.actions {
-  justify-content: space-between;
-}
 .fields {
   border-block: 1px solid var(--line);
   display: grid;
@@ -521,4 +483,20 @@ dialog .row,
 }
 #model-origins button {
   margin: 0;
+}
+
+#advanced {
+  margin-top: 22px;
+  padding: 14px 16px;
+}
+#advanced summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+#advanced summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+#open-workspace {
+  margin-top: 12px;
 }

@@ -175,7 +175,7 @@ async fn approve(
             if accepted != rfd::MessageDialogResult::Custom(action.into()) {
                 return Err("native-denied");
             }
-            // The paired server may have changed while the confirmation was open.
+            // The active view may have changed while the confirmation was open.
             super::windows::with_model_home(app, view, |current| {
                 if current != home {
                     return Err("destination");
@@ -317,21 +317,6 @@ pub fn cancel_model_http(
     Ok(())
 }
 
-pub fn reset(app: &AppHandle) {
-    use tauri::Manager;
-    let Some(state) = app.try_state::<ModelHttp>() else {
-        return;
-    };
-    if let Ok(mut grants) = state.approved.lock() {
-        grants.clear();
-    }
-    if let Ok(mut active) = state.active.lock() {
-        for cancel in active.values_mut() {
-            cancel.take();
-        }
-    };
-}
-
 fn network(error: reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "timeout"
@@ -466,7 +451,6 @@ mod tests {
             local.lock().unwrap().local_state()["modelOrigins"],
             json!(["http://localhost:8000", "http://localhost:8001"])
         );
-        assert!(local.lock().unwrap().state().get("modelOrigins").is_none());
         local
             .lock()
             .unwrap()
