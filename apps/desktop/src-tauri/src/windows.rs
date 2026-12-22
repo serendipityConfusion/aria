@@ -6,7 +6,9 @@ use std::sync::{
 };
 use tauri::{
     webview::{DownloadEvent, NewWindowResponse},
-    AppHandle, LogicalPosition, Manager, WebviewBuilder, WebviewUrl, WindowBuilder,
+    window::Color,
+    AppHandle, LogicalPosition, Manager, Theme, TitleBarStyle, WebviewBuilder, WebviewUrl, Window,
+    WindowBuilder,
 };
 use url::Url;
 
@@ -119,6 +121,28 @@ pub fn chat_target(app: AppHandle) -> Result<String, &'static str> {
     Ok(url.to_string())
 }
 
+// The bundled chat owns the shared frame, including temporary preferences
+// when the two webviews cannot share storage. Never forward arbitrary script.
+#[tauri::command]
+pub fn set_window_appearance(window: Window, canvas: Color, theme: &str) -> tauri::Result<()> {
+    let theme = match theme {
+        "teal" | "violet" | "night" => theme,
+        _ => "glacier",
+    };
+    window.set_theme(Some(if theme == "night" {
+        Theme::Dark
+    } else {
+        Theme::Light
+    }))?;
+    window.set_background_color(Some(canvas))?;
+    if let Some(device) = window.get_webview("device") {
+        device.eval(format!(
+            "document.documentElement.dataset.theme = '{theme}'"
+        ))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn show_device(app: AppHandle) {
     open_device(&app)
@@ -196,6 +220,9 @@ pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> 
     app.manage(DeviceViewActive(AtomicBool::new(false)));
     let window = WindowBuilder::new(app, "aria")
         .title("Aria")
+        // Keep native dragging and traffic lights above the webviews.
+        .title_bar_style(TitleBarStyle::Transparent)
+        .background_color(Color(0xfb, 0xfc, 0xff, 255))
         .center()
         .inner_size(1080., 760.)
         .min_inner_size(450., 520.)
@@ -203,6 +230,7 @@ pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> 
     let size = window.inner_size()?;
     let at = LogicalPosition::new(0., 0.);
     let device = WebviewBuilder::new("device", WebviewUrl::App("index.html".into()))
+        .incognito(ephemeral)
         .auto_resize()
         .on_navigation(|url| {
             matches!(
@@ -220,7 +248,7 @@ pub fn create(app: &AppHandle, home: Url, ephemeral: bool) -> tauri::Result<()> 
         "chat.html"
     };
     let chat = WebviewBuilder::new("chat", WebviewUrl::App(page.into()))
-        .initialization_script(if local{"Object.defineProperty(window,'__ARIA_LOCAL_CORE__',{value:true})"}else{""})
+        .initialization_script(if local { include_str!("local-chat.js") } else { "" })
         // Isolate the smoke test's temporary origins from the user's persistent WebKit store.
         .incognito(ephemeral)
         .auto_resize()

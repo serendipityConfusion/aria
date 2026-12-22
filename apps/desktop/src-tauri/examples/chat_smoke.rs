@@ -866,6 +866,80 @@ fn check_saved_reply(chat: &Webview, text: &str) {
     expect(chat, &format!("!document.querySelector('.space') && document.querySelector('.answer')?.innerText.includes('{text}')"));
 }
 
+fn check_window_frame(view: &Webview) {
+    use objc2::{msg_send, runtime::AnyObject};
+    let window = view.window();
+    assert_eq!(view.position().unwrap(), tauri::PhysicalPosition::new(0, 0));
+    assert_eq!(view.size().unwrap(), window.inner_size().unwrap());
+    let (tx, rx) = mpsc::channel();
+    view.with_webview(move |native| unsafe {
+        let webview = &*native.inner().cast::<AnyObject>();
+        let window: *const AnyObject = msg_send![webview, window];
+        let transparent: bool = msg_send![window, titlebarAppearsTransparent];
+        let color: *const AnyObject = msg_send![window, backgroundColor];
+        let srgb: *const AnyObject = msg_send![objc2::class!(NSColorSpace), sRGBColorSpace];
+        let rgb: *const AnyObject = msg_send![color, colorUsingColorSpace: srgb];
+        let components: [f64; 3] = [
+            msg_send![rgb, redComponent],
+            msg_send![rgb, greenComponent],
+            msg_send![rgb, blueComponent],
+        ];
+        let _ = tx.send((transparent, components.map(|c| (c * 255.).round() as u8)));
+    })
+    .unwrap();
+    let (transparent, [r, g, b]) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(
+        transparent,
+        "macOS title bar masks the Aria background ({r}, {g}, {b})"
+    );
+    let scheme = if window.theme().unwrap() == tauri::Theme::Dark {
+        "dark"
+    } else {
+        "light"
+    };
+    assert_eq!(
+        eval(view, "getComputedStyle(document.documentElement).colorScheme"),
+        format!(r#""{scheme}""#),
+    );
+    assert_eq!(
+        eval(view, "getComputedStyle(document.documentElement).backgroundColor"),
+        format!(r#""rgb({r}, {g}, {b})""#),
+    );
+}
+
+fn check_window_appearance(app: &AppHandle, chat: &Webview) {
+    check_window_frame(chat);
+    for theme in ["teal", "violet", "night"] {
+        set_appearance(chat, theme, false);
+        check_window_frame(chat);
+    }
+    let device = app.get_webview("device").unwrap();
+    windows::open_device(app);
+    visible(&device, true);
+    expect(&device, "document.querySelector('.management-tabs') && document.documentElement.dataset.theme === 'night'");
+    check_window_frame(&device);
+    windows::open_chat(app);
+    visible(chat, true);
+
+    // The temporary selection must update the frame, then yield to the saved
+    // night palette on reload. Reload also restores the original storage API.
+    chat.eval(r#"{
+        const save = Storage.prototype.setItem
+        Storage.prototype.setItem = function (key, value) {
+            if (key === 'aria.theme') throw new DOMException('Unavailable', 'QuotaExceededError')
+            return save.call(this, key, value)
+        }
+    }"#).unwrap();
+    set_appearance(chat, "teal", false);
+    check_window_frame(chat);
+    chat.eval("location.reload()").unwrap();
+    expect(chat, "document.documentElement.dataset.theme === 'night' && document.querySelector('.composer textarea')");
+    check_window_frame(chat);
+    set_appearance(chat, "glacier", false);
+    check_window_frame(chat);
+    eprintln!("WKWebView 已验证原生标题栏和窗口底色跟随四种主题、临时配色、刷新与本机管理切换。");
+}
+
 fn set_appearance(chat: &Webview, theme: &str, simple: bool) {
     open_quick_menu(chat, ".appearance-trigger");
     chat.eval(format!(r#"
@@ -1404,6 +1478,7 @@ fn standalone(app: &AppHandle, port: u16) {
         }
         return codex_agent(&chat, port);
     }
+    check_window_appearance(app, &chat);
     expect(&chat, "document.querySelector('.welcome')?.innerText.includes('本机无需登录') && !document.querySelector('input[name=username],input[name=origin],input[type=password]')");
     expect(&chat,"document.querySelector('.model-trigger')?.innerText.includes('选择模型') && !document.body.innerText.includes('演示') && !document.body.innerText.includes('Web 推理')");
     chat.eval(r#"{
@@ -1468,6 +1543,7 @@ fn standalone(app: &AppHandle, port: u16) {
         &chat,
         "innerWidth === 450 && document.documentElement.scrollWidth === innerWidth",
     );
+    check_window_frame(&chat);
     chat.eval("document.querySelector('.local-install button:last-child').click()")
         .unwrap();
     expect(&chat, "document.querySelector('.local-install .primary:enabled') && document.querySelector('.local-install')?.innerText.includes('工时估价')");
@@ -1655,6 +1731,7 @@ fn main() {
             assistant::assistant_request,
             migration::import_draft,
             windows::chat_target,
+            windows::set_window_appearance,
             windows::show_device,
             windows::show_chat,
             windows::show_models,

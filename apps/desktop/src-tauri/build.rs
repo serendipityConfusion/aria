@@ -95,6 +95,7 @@ fn main() {
             "import_draft",
             "assistant_request",
             "chat_target",
+            "set_window_appearance",
             "show_device",
             "show_chat",
             "show_models",

@@ -182,6 +182,7 @@ fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         migration::import_draft,
         share_web,
         windows::chat_target,
+        windows::set_window_appearance,
         windows::show_device,
         windows::show_chat,
         windows::show_models,
@@ -211,6 +212,7 @@ fn main() {
                         "assistant_request"
                             | "open_migration"
                             | "chat_target"
+                            | "set_window_appearance"
                             | "show_device"
                             | "model_http"
                             | "cancel_model_http"

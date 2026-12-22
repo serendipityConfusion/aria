@@ -3,6 +3,7 @@
   "webviews": ["chat"],
   "permissions": [
     "allow-chat-target",
+    "allow-set-window-appearance",
     "allow-show-device",
     "allow-assistant-request",
     "allow-open-migration",
