@@ -6,12 +6,14 @@ import type {
   ConversationModelChange,
   FileScopeChange,
   PluginPanel,
+  ProjectMode,
   ReasoningEffort,
   Workspace,
 } from '@aria/contracts'
 import { automaticStepLimit } from '@aria/contracts/steps'
 import { HandoffBanner } from '../handoff/HandoffBanner'
 import { isLocal, unavailableLocalModel } from '../local-model'
+import { ProjectModePicker } from './ProjectModePicker'
 import { StepLimit } from './StepLimit'
 import { DirectoryPicker, FilePluginNotice } from '../DirectoryPicker'
 import { ModelPicker, type PickerControl } from '../ModelPicker'
@@ -24,6 +26,8 @@ type DirectoryPlugins = ComponentProps<typeof DirectoryPicker>['plugins']
 
 export function ChatComposer({
   handoff,
+  projectMode,
+  changeMode,
   stepLimit,
   saveStepLimit,
   error,
@@ -75,6 +79,8 @@ export function ChatComposer({
   needsModel,
 }: {
   handoff: import('react').ReactNode
+  projectMode: ProjectMode
+  changeMode: (mode: ProjectMode) => void
   stepLimit: number | undefined
   saveStepLimit: (value: number | undefined) => void
   error: string
@@ -154,6 +160,7 @@ export function ChatComposer({
     }
     return destinations.length ? '对话或摘要将发送至 ' + destinations.join('、') + '。' : '本地演示不会调用外部模型。'
   }
+  const savedMode = snapshot?.task?.projectMode ?? 'auto'
   const paused = budget?.continueId
   const automatic = automaticStepLimit(snapshot?.fileScope?.state === 'selected')
   return (
@@ -186,10 +193,16 @@ export function ChatComposer({
       )}
       {!frozen && !paused && (canRetry || ((waiting || deviceWaiting) && !card && !write)) && (
         <div className="retry-actions">
-          {canRetry && (
-            <button disabled={sending} onClick={() => void send('/retry')}>
-              {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
+          {canRetry && projectMode !== savedMode ? (
+            <button disabled={sending} onClick={() => changeMode(savedMode)}>
+              恢复原模式以重试
             </button>
+          ) : (
+            canRetry && (
+              <button disabled={sending} onClick={() => void send('/retry')}>
+                {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
+              </button>
+            )
           )}
           <button disabled={sending || loading || locked} onClick={() => void send('/stop')}>
             结束任务
@@ -311,6 +324,25 @@ export function ChatComposer({
               stop={(canRetry || paused) && !write && !card ? () => send('/stop') : undefined}
               select={selectDirectory}
               manage={openDevices}
+            />
+          )}
+          {!page && localCore && !remote && (
+            <ProjectModePicker
+              key={'mode-' + id}
+              value={projectMode}
+              change={changeMode}
+              disabled={
+                frozen ||
+                sending ||
+                loading ||
+                running ||
+                deviceWaiting ||
+                !!paused ||
+                !!choices ||
+                !!write ||
+                !!card ||
+                (!!id && !snapshot)
+              }
             />
           )}
           {!page && (

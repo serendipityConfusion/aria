@@ -2,7 +2,18 @@
 
 [路线图](../roadmap.md) · [测试命令](../development/testing.md) · [交付证据](../delivery.md)
 
-工程回归验证具体行为。产品评测记录一次用户请求能否在权限范围和资源预算内达到目标。以下任务集是下一轮评测设计，尚无统一的端到端通过率。
+工程回归验证具体行为。产品评测记录一次用户请求能否在权限范围和资源预算内达到目标。已建立直连宿主与工具选择的模拟基线。完整产品场景仍在补充，尚无统一的端到端通过率。
+
+## 单 Agent 与工具 T0 基线
+
+在仓库根目录运行 `pnpm eval:tasks`。CI 同样执行该命令。需要逐题对照时，传入一个尚不存在的报告路径，例如 `pnpm eval:tasks /tmp/aria-t0.json`。脚本先测试计分规则，再构建核心包。无需配置模型密钥。
+
+[固定题集和模拟服务](../../packages/assistant-core/evaluation/tasks.mjs)通过本机回环地址接收真实协议请求。每种协议使用独立的内存数据库和临时插件副本，每题新建会话。12 道开发题和 3 道独立复核题均为公开合成数据。每次运行检查题目是否缺失或重复。[判定规则](../../packages/assistant-core/evaluation/baseline.mjs)独立声明预期技能、动作、回执和停止状态。任何不一致都会令命令失败。
+
+- **检索与执行**　分别记录原始问题在目录中的候选排序、歧义标志和宿主最终技能。显式选技能和直接路由可以绕过搜索。对照模型适配器接收的工具 ID 与 HTTP 请求中的函数名，并核对工具结果和调用编号。
+- **边界与恢复**　插件停用后不应选中。未授权目录和日历请求应停在权限检查。步数用完后重启续接只能执行一次时钟工具。等待补充时更改临时插件版本，续接应返回 `SKILL_UNAVAILABLE`。
+- **比较报告**　按 `format` 和 `id` 对齐两次运行。先看 `failures`，再查 `requests`、`attempts`、`results` 和 `waits`。`breakdown` 按题集和意图分组，记录匹配数、必要工具覆盖数和非预期工具暴露数。`toolBytes` 包含控制函数，按请求中的工具列表重新序列化计量。耗时包含宿主步骤，续接题包含重启。计时不作为通过条件。
+- **解释结果**　2026-12-23 在 macOS、Node 24 上，Chat Completions、Responses 和 Anthropic Messages 各有 15/15 题符合基线，每种协议收到 33 个请求。模拟服务按脚本返回动作，复合题只选中时钟技能，第二个意图未完成。此结果仅用于检测宿主行为变化，无法衡量真实模型理解、费用或项目写入安全。Token 和费用记为未知。
 
 ## 单 Agent 首批场景
 
@@ -30,7 +41,7 @@
 
 | 验证 | 可复现入口 | 能证明什么 |
 | --- | --- | --- |
-| 项目规则 | [核心用例](../../packages/assistant-core/src/platform/project.test.ts) · [原生用例](../../apps/desktop/src-tauri/src/project.rs) | 唯一匹配、目录范围、命令分类、沙箱和停止 |
+| 项目规则 | [规则用例](../../packages/assistant-core/src/platform/project.test.ts) · [授权与续接](../../packages/assistant-core/src/composition/project-constraints.test.ts) · [原生用例](../../apps/desktop/src-tauri/src/project.rs) | 唯一匹配、目录范围、命令分类、沙箱和停止 |
 | 项目完整流程 | [独立宿主](../../apps/desktop/src-tauri/src/assistant.rs) · [界面测试](../../e2e/project.spec.ts) | 模拟模型驱动真实临时项目，以及界面冲突处理。不能推断真实模型成功率 |
 | 交接与调用链路 | [交接](../../e2e/handoff.spec.ts) · [链路](../../e2e/trace-view.spec.ts) | 预览、接手与事件展示 |
 | 记忆 | [合成题、计分与留出集](../../apps/desktop/evaluation/README.md) | 分开评估输入框、手动检索和实验候选。发送后检索另计 |

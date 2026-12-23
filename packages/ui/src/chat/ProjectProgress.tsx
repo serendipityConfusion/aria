@@ -1,7 +1,68 @@
 import { useState } from 'react'
-import type { FileWritePreview, ProjectStatus } from '@aria/contracts'
+import type { FileWritePreview, ProjectCommand, ProjectStatus } from '@aria/contracts'
 import { api } from '../api'
 import { WritePreview } from '../Devices'
+
+const kinds = { test: '测试', build: '构建', check: '检查' }
+const outcome = {
+  succeeded: '成功',
+  failed: '失败',
+  cancelled: '已取消',
+  stopped: '已停止',
+  unknown: '结果未知',
+  pending: '等待回执',
+}
+function timestamp(ms: number) {
+  return new Date(ms).toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+}
+function Receipt({ id, item, busy, stale }: { id: string; item: ProjectCommand; busy: boolean; stale: boolean }) {
+  const [expanded, setExpanded] = useState(false)
+  const [output, setOutput] = useState<string>()
+  const [failed, setFailed] = useState(false)
+  async function toggle() {
+    setExpanded(!expanded)
+    if (expanded || output !== undefined) return
+    setFailed(false)
+    try {
+      const receipt = await api<{ output: string }>(`conversations/${id}/commands/${item.id}/receipt`, {})
+      setOutput(receipt.output)
+    } catch {
+      setFailed(true)
+    }
+  }
+  return (
+    <section className="project-receipt">
+      <div>
+        <code>{item.command}</code>
+        <span data-state={item.state}>{item.result ?? (busy ? '等待确认或执行中' : '未收到结果')}</span>
+      </div>
+      <div className="project-meta">
+        {item.completedAt && (
+          <time dateTime={new Date(item.completedAt).toISOString()}>{timestamp(item.completedAt)}</time>
+        )}
+        {stale && <span>变更前</span>}
+        {item.id && item.result && (
+          <button aria-expanded={expanded} onClick={() => void toggle()}>
+            {expanded ? '收起回执' : '查看回执'}
+          </button>
+        )}
+      </div>
+      {expanded &&
+        (failed ? (
+          <p role="alert">无法读取回执，请检查当前任务和目录授权。</p>
+        ) : (
+          <pre>{output ?? '正在读取回执…'}</pre>
+        ))}
+    </section>
+  )
+}
 
 export function ProjectProgress({ id, status, busy }: { id: string; status: ProjectStatus; busy: boolean }) {
   const [removed, setRemoved] = useState<string[]>([])
@@ -10,6 +71,16 @@ export function ProjectProgress({ id, status, busy }: { id: string; status: Proj
   const [error, setError] = useState('')
   const changes = status.changes.filter((c) => !removed.includes(c.id))
   const plan = status.plan
+  const undone = status.changes.some((c) => removed.includes(c.id))
+  const check = status.lastCheck
+  const pendingCheck = undone || status.needsCheck || check?.stale
+  const commands = [...status.commands]
+  for (const item of [check, status.failedCheck]) {
+    if (item && !commands.some((c) => c.id === item.id)) commands.push(item)
+  }
+  const failure =
+    !pendingCheck && status.failedCheck && status.failedCheck.id !== check?.id ? status.failedCheck : undefined
+  const state = check?.state === 'pending' && !busy ? 'unknown' : check?.state
   async function act(change: string, op: 'preview' | 'undo') {
     setError('')
     setPending(true)
@@ -30,9 +101,32 @@ export function ProjectProgress({ id, status, busy }: { id: string; status: Proj
       setPending(false)
     }
   }
-  if (!plan && !changes.length && !status.commands.length) return null
+  if (!plan && !changes.length && !commands.length && !pendingCheck) return null
   return (
     <section className="project-progress" aria-label="项目执行">
+      {(pendingCheck || check || changes.length > 0) && (
+        <header className="project-verdict" role="status">
+          <strong data-state={pendingCheck ? 'pending' : failure ? 'failed' : state}>
+            {pendingCheck
+              ? '待验证'
+              : failure
+                ? '仍有验证未通过'
+                : check?.check && state
+                  ? kinds[check.check] + '命令' + outcome[state]
+                  : '尚未验证'}
+          </strong>
+          {pendingCheck ? (
+            <span>文件已变更，请重新验证</span>
+          ) : (
+            check?.completedAt && <span>最近验证 · {timestamp(check.completedAt)}</span>
+          )}
+        </header>
+      )}
+      {failure && (
+        <p>
+          尚未重测成功的命令：<code>{failure.command}</code>
+        </p>
+      )}
       {plan && (
         <>
           <strong>
@@ -48,11 +142,8 @@ export function ProjectProgress({ id, status, busy }: { id: string; status: Proj
           </ol>
         </>
       )}
-      {status.commands.map(({ command, result }, i) => (
-        <div key={i}>
-          <code>{command}</code>
-          <span>{result ?? (busy ? '等待确认或执行中' : '未收到结果')}</span>
-        </div>
+      {commands.map((item, i) => (
+        <Receipt key={item.id ?? i} item={item} id={id} busy={busy} stale={undone || item.stale} />
       ))}
       {!!changes.length && (
         <details open={preview !== undefined || undefined}>
@@ -72,7 +163,16 @@ export function ProjectProgress({ id, status, busy }: { id: string; status: Proj
                   </button>
                 )}
               </div>
-              {preview?.id === change && <WritePreview preview={preview.value} />}
+              {preview?.id === change && (
+                <>
+                  {changes.findIndex((c) => c.name === name) !== i ? (
+                    <p>请先撤销此文件较新的修改。</p>
+                  ) : (
+                    busy && <p>任务结束后可撤销。</p>
+                  )}
+                  <WritePreview preview={preview.value} />
+                </>
+              )}
             </section>
           ))}
         </details>

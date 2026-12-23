@@ -2,6 +2,18 @@
 
 截至 2026-12-23，基线 `1cabb53`。本页记录开发阶段的功能边界与验证证据。使用方法见[文档导航](README.md)，待验证项见[路线图](roadmap.md)。
 
+## 项目与交接专项验收
+
+2026-12-23，在 macOS arm64、Node 24 和 Codex CLI 0.180.0 上使用临时数据验证。复跑见[项目执行联调](development/testing.md#项目执行联调)与[跨引擎交接](development/testing.md#跨引擎交接与目录继承)。
+
+| 验收层 | 本轮结果 | 证据与边界 |
+| --- | --- | --- |
+| 宿主与 CLI | 17/17 | [交接](../apps/desktop/src/codex/handoff.test.ts)、[直连](../apps/desktop/src/handoff/direct.test.ts)、[线程切换](../apps/desktop/src/handoff/codex.test.ts)和[设备工具](../apps/desktop/src/codex/device-tools.test.ts)。包含真实 CLI 与模拟 CLI，用本机模拟上游验证目录继承、首发接收方、断线和重启不重发 |
+| 桌面前端 | 27/27 | [交接](../e2e/handoff.spec.ts) 23 项、[项目](../e2e/project.spec.ts) 4 项。在 Chrome 中验证模式随消息发送、完成后恢复自动和重试前恢复原模式。模拟命令回执未知，360 像素宽度下刷新不重发，结束任务后保留草稿 |
+| 原生项目执行 | 3/3 | [目录与离线沙箱](../apps/desktop/src-tauri/src/project.rs) 2 项、[独立宿主](../apps/desktop/src-tauri/src/assistant.rs) 1 项。在临时工程实际执行测试、修复、重测和撤销 |
+
+上述结果覆盖分层联调。未验证真实付费模型的任务完成率、完整 CLI 协议兼容性或打包应用中从交接到撤销的连续操作。CLI 版本矩阵仍按完整协议回归结果维护。
+
 ## 模型与会话
 
 - **默认模型**　显式偏好优先，否则跟随助手默认直连。安装 CLI 只增加选项。默认入口失效时显示原因，用户核对接收方后重新绑定，保留输入框草稿。历史会话不会自动改投。

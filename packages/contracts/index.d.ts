@@ -77,11 +77,25 @@ export type ConversationFiles = {
   path?: string
 }
 export type FileReceipt = { callId: string; name: string; bytes: number }
-export type StepOptions = { stepLimit?: number; continueId?: string }
+export type ProjectMode = 'auto' | 'explain' | 'plan' | 'verify' | 'modify'
+export type StepOptions = { projectMode?: ProjectMode; stepLimit?: number; continueId?: string }
 export type StepBudget = { used: number; limit: number; continueId?: string }
+export type ProjectCommand = {
+  id: string
+  command: string
+  result?: string
+  completedAt?: number
+  exitCode?: number
+  state: 'pending' | 'succeeded' | 'failed' | 'cancelled' | 'stopped' | 'unknown'
+  check?: 'test' | 'build' | 'check'
+  stale: boolean
+}
 export type ProjectStatus = {
+  needsCheck: boolean
+  lastCheck?: ProjectCommand
+  failedCheck?: ProjectCommand
   plan?: { steps: string[]; completed: number }
-  commands: { command: string; result?: string }[]
+  commands: ProjectCommand[]
   changes: { id: string; name: string }[]
 }
 export type ChatSnapshot = {
@@ -95,6 +109,7 @@ export type ChatSnapshot = {
   events: readonly TimelineEvent[]
   lastEventSeq: number
   task: null | {
+    projectMode?: ProjectMode
     taskId: string
     stepId?: string
     retryAvailable: boolean

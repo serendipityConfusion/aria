@@ -1,6 +1,11 @@
-import { requestsFileWrite, requestsProjectRun } from './file-write-request.js'
+import {
+  conflictingProjectActions,
+  requestsFileWrite,
+  projectConstraints,
+  projectRequest,
+} from './file-write-request.js'
 import { expect, test } from 'vitest'
-import { patchText, projectContext, projectDirectory } from './project.js'
+import { projectStatus, commandPause, unknownCommand, patchText, projectContext, projectDirectory } from './project.js'
 
 test('patch preserves literal replacements, rejects ambiguous and unread text', () => {
   expect(patchText('A\r\nB\r\n', 'B', '$&')).toBe('A\r\n$&\r\n')
@@ -38,7 +43,134 @@ test('development verbs respect read-only and separate verification restrictions
   expect(requestsFileWrite('只分析，不要修复项目问题')).toBe(false)
   expect(requestsFileWrite('如何修复报错')).toBe(false)
   for (const command of ['请运行 make test', 'pnpm -r test', 'mvn compile', './gradlew test', 'cargo test --locked'])
-    expect(requestsProjectRun(command)).toBe(true)
-  expect(requestsProjectRun('帮我写一份周报')).toBe(false)
-  expect(requestsProjectRun('修复代码，不要运行测试', true)).toBe(false)
+    expect(projectConstraints(command).run).toBe(true)
+  expect(projectConstraints('帮我写一份周报').run).toBe(false)
+  expect(projectConstraints('修复代码，不要运行测试').run).toBe(false)
+})
+
+test.each([
+  '解释一下 make test 为什么失败',
+  '只分析修改文件 app.ts 后的报错，涉及 pnpm test',
+  '请列出修复测试失败的方案，等我确认',
+  '先给我计划：修改 app.ts，然后运行 make test',
+  '只规划，不要动代码。运行 make test 并修复失败',
+  '不要执行 make test，也别修改文件',
+  'Explain how to edit app.ts and run npm test',
+  'Plan only: fix the bug and run make test',
+  'What does make test do?',
+  '不要修改代码，也不要运行命令',
+])('analysis or planning cannot grant writes or commands: %s', (text) => {
+  expect(requestsFileWrite(text)).toBe(false)
+  expect(projectConstraints(text).run).toBe(false)
+})
+
+test.each([
+  '只测试，报告修复代码后的结果',
+  '只运行 make test，失败时给出修改文件的建议',
+  '仅编译，不要改动项目',
+  '运行测试，不修复测试失败',
+  'Run tests only, do not edit app.ts',
+])('verification does not authorize repair: %s', (text) => {
+  expect(requestsFileWrite(text)).toBe(false)
+  expect(projectConstraints(text).run).toBe(true)
+})
+
+test('continuation respects a narrower instruction and never inherits another task or model output', () => {
+  const messages = [
+    { role: 'user', seq: 1, content: '修复测试失败' },
+    { role: 'user', seq: 2, content: '只运行 make test' },
+    { role: 'assistant', seq: 3, content: '修改文件' },
+    { role: 'user', seq: 4, content: '继续' },
+  ]
+  expect(projectRequest('继续', messages, 1, 5)).toBe('只运行 make test')
+  expect(projectRequest('继续', messages, 4, 5)).toBe('')
+  expect(projectRequest('继续', messages, 1, 2)).toBe('修复测试失败')
+})
+
+test.each([
+  ['解释 make test', 'explain', false, false],
+  ['只规划如何修复测试失败', 'plan', false, false],
+  ['不要修改代码，只运行 make test', 'verify', false, true],
+  ['只测试，不要运行任何命令', 'explain', false, false],
+  ['修复项目代码问题并运行测试', 'modify', true, true],
+  ['修改 app.ts，但不要运行测试', 'modify', true, false],
+  ['写入前先确认，修改文件 说明.md：新正文', 'modify', true, false],
+])('separates task intent from authority: %s', (text, mode, write, run) => {
+  expect(projectConstraints(text)).toEqual({ mode, write, run })
+})
+
+test.each([
+  ['只运行测试，失败后直接修复项目代码', true],
+  ['不要运行命令，但要运行 make test', true],
+  ['只分析，直接修改文件', true],
+  ['只测试，不要修复失败', false],
+  ['修改 app.ts，但不要运行测试', false],
+  ['只解释 make test，给出修改建议', false],
+  ['运行测试，失败后修改代码', false],
+  ['写入前先确认，修改文件 说明.md：新正文', false],
+])('conflicting directives: %s', (text, expected) => expect(conflictingProjectActions(text)).toBe(expected))
+
+test('only a verified exit code permits more project commands', () => {
+  const pause = (result?: string) =>
+    commandPause([{ id: 'one', task: 't', body: { kind: 'shell', command: 'make test', ...(result && { result }) } }])
+  expect(pause()).toBe(unknownCommand)
+  expect(pause('命令未执行或已被拒绝，请停止重试')).toBe(unknownCommand)
+  expect(pause('已取消，命令未执行')).toBe('已取消，命令未执行')
+  expect(pause('已停止，命令取消、超时或输出过多\n退出码 0')).toContain('已停止')
+  expect(pause('退出码 1\nFAIL')).toBeUndefined()
+})
+
+const edit = {
+  id: 'edit',
+  task: 't',
+  body: { kind: 'write', name: 'src.ts', preview: { mode: 'create', before: null, after: 'private' } },
+} as const
+function shell(command: string, result = '退出码 0') {
+  return { id: command, task: 't', body: { kind: 'shell' as const, command, result, completedAt: 123 } }
+}
+test('current verification follows sequence, not tool text or an older passing run', () => {
+  const pass = shell('make test')
+  const failed = shell('pnpm test', '退出码 1\n退出码 0\nprivate')
+  const report = projectStatus([failed, edit, pass], 't')
+  expect(report.lastCheck).toMatchObject({ state: 'failed', exitCode: 1, completedAt: 123, check: 'test' })
+  expect(report.commands[1]?.stale).toBe(true)
+  expect(JSON.stringify(report)).not.toContain('private')
+  expect(projectStatus([edit, pass], 't').needsCheck).toBe(true)
+  expect(projectStatus([pass, edit], 't').needsCheck).toBe(false)
+  expect(projectStatus([pass, edit], 'other').lastCheck).toBeUndefined()
+})
+test('non-verification commands cannot clear pending changes or hide a failure', () => {
+  const misc = [
+    'ls',
+    'echo test',
+    'make test && true',
+    'cargo test --no-run',
+    'pytest --collect-only',
+    'mvn package -DskipTests',
+  ].map((c) => shell(c))
+  expect(projectStatus([...misc, edit], 't').needsCheck).toBe(true)
+  const report = projectStatus([...misc, shell('make test', '退出码 2'), edit], 't')
+  expect(report.commands).toHaveLength(5)
+  expect(report.lastCheck?.state).toBe('failed')
+  expect(projectStatus([shell('make build'), edit], 't').lastCheck?.check).toBe('build')
+})
+
+test('a successful build cannot hide a failing test, rerunning the same check clears it', () => {
+  const failed = shell('pnpm test', '退出码 2')
+  const built = shell('pnpm build')
+  expect(projectStatus([built, failed, edit], 't').failedCheck?.command).toBe('pnpm test')
+  expect(projectStatus([shell('pnpm test'), built, failed, edit], 't').failedCheck).toBeUndefined()
+  expect(projectStatus([edit, built, failed], 't').failedCheck).toBeUndefined()
+})
+
+test('explicit mode caps user intent without granting additional project actions', () => {
+  const request = '修复项目测试失败并运行 make test'
+  for (const mode of ['plan', 'explain'] as const)
+    expect(projectConstraints(request, mode)).toEqual({ mode, write: false, run: false })
+  expect(projectConstraints(request, 'verify')).toEqual({ mode: 'verify', write: false, run: true })
+  expect(projectConstraints('修复项目代码', 'verify').run).toBe(false)
+  expect(projectConstraints('不要运行测试，修复项目代码', 'modify')).toMatchObject({ write: true, run: false })
+  expect(projectConstraints('只解释 make test', 'modify')).toMatchObject({ write: false, run: false })
+  expect(projectConstraints('继续', 'modify')).toMatchObject({ write: false, run: false })
+  expect(projectConstraints(request, 'auto')).toEqual(projectConstraints(request))
 })

@@ -41,9 +41,11 @@ export const agentMigrations: Migration[] = [
     id: 'agent/009_step_budget',
     statements: ['ALTER TABLE agent_queue ADD COLUMN step_limit int, ADD COLUMN step_pause jsonb'],
   },
+  { id: 'agent/010_project_mode', statements: ['ALTER TABLE agent_queue ADD COLUMN project_mode text'] },
 ]
 
 export type State = {
+  project_mode: import('@aria/contracts').ProjectMode | null
   device_call: { callId: string; tool: string; turn: string; stepId: string; closed?: boolean } | null
   reasoning_effort: import('@aria/contracts').ReasoningEffort | null
   // 未指定 mode 表示手动选择。自动选读只持久化编号，路径仍在 Tools 的加密回执内。
@@ -105,7 +107,7 @@ export class Queue {
   async save(scope: Scope, s: State) {
     await this.sql().query(
       `UPDATE agent_queue SET task_id=$2,pending_seq=$3,through_seq=$4,
-      compact=$5,forced_skill=$6,epoch=$7,step_id=$8,steps=$9,recipient=$10,retry_seq=$11,permission=$12,offline=$13,search_call=$14,reasoning_effort=$15,device_call=$16,step_limit=$17,step_pause=$18 WHERE conversation_id=$1`,
+      compact=$5,forced_skill=$6,epoch=$7,step_id=$8,steps=$9,recipient=$10,retry_seq=$11,permission=$12,offline=$13,search_call=$14,reasoning_effort=$15,device_call=$16,step_limit=$17,step_pause=$18,project_mode=$19 WHERE conversation_id=$1`,
       [
         scope.conversationId,
         s.task_id,
@@ -125,6 +127,7 @@ export class Queue {
         s.device_call ? JSON.stringify(s.device_call) : null,
         s.step_limit,
         s.step_pause ? JSON.stringify(s.step_pause) : null,
+        s.project_mode,
       ],
     )
   }

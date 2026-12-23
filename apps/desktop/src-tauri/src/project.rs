@@ -167,7 +167,7 @@ pub(crate) fn run_project(local: &Shared, request: &Value, cancel: &AtomicBool) 
             ))
             .show();
         if answer != rfd::MessageDialogResult::Custom("运行一次".into()) {
-            return Err(DENIED);
+            return Ok("已取消，命令未执行".into());
         }
     }
     let folder = get()?;

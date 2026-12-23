@@ -1,0 +1,183 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { expect, test, vi } from 'vitest'
+import { Gateway } from '../modules/devices/internal/gateway.js'
+import { demoProvider, type Provider } from '../modules/models/internal/provider.js'
+import { testDatabase } from '../platform/testing.js'
+import { createRuntime, owner } from './runtime.js'
+
+test('authorized projects enforce the current user boundary through restart, retry and stop', async () => {
+  const db = await testDatabase()
+  const receiptKey = randomBytes(32)
+  const bridge = vi.fn(async () => '退出码 1\nFAIL')
+  const writable = vi.spyOn(Gateway.prototype, 'supportsFileWrite').mockReturnValue(true)
+  const offers: string[][] = []
+  let propose = ''
+  const provider: Provider = {
+    ...demoProvider,
+    async request(purpose, ...rest) {
+      if (purpose === 'intent') return { kind: 'intent', keywords: [], relation: 'continue' }
+      offers.push((rest[3] ?? []).map((t) => t.id))
+      if (!propose) return { kind: 'ask', text: '下一步？' }
+      const toolId = propose
+      propose = ''
+      return {
+        kind: 'call',
+        toolId,
+        providerCallId: randomUUID(),
+        params:
+          toolId === 'project.shell'
+            ? { command: 'make test' }
+            : { relativePath: 'example.ts', mode: 'create', content: 'test' },
+      }
+    },
+  }
+  let summary: string | undefined
+  const boot = async () => {
+    const runtime = await createRuntime(db, provider, '../../plugins', ['files'], {
+      receiptKey,
+      handoff: {
+        async bind() {},
+        async context() {
+          return summary
+        },
+        async clear() {
+          summary = undefined
+        },
+      },
+      localDeviceKey: 'a'.repeat(64),
+      projectBridge: bridge,
+      bindings: ['files.search', 'files.read'],
+    })
+    await runtime.start()
+    return runtime
+  }
+  let runtime = await boot()
+  try {
+    const scope = { ...owner, conversationId: await runtime.commands.create(owner) }
+    await db
+      .sql()
+      .query("UPDATE access_policies SET device_id='mac',name='Mac',root=$1,bound=true", [
+        JSON.stringify({ id: 'root', alias: '项目' }),
+      ])
+    await db.sql().query(
+      `INSERT INTO access_directories(conversation_id,user_id,assistant_id,version,device_id,root_id,directory)
+      VALUES($1,$2,$3,1,'mac','root',$4)`,
+      [scope.conversationId, scope.userId, scope.assistantId, JSON.stringify({ identity: 'id', path: '' })],
+    )
+    const send = async (text: string, tool = '') => {
+      propose = tool
+      await runtime.commands.submit(scope, randomUUID(), text, undefined, 1)
+      await runtime.idle()
+      return runtime.queries.snapshot(scope)
+    }
+    const mutations = () =>
+      offers
+        .at(-1)
+        ?.filter((id) => ['files.write', 'files.patch', 'project.shell'].includes(id))
+        .sort()
+    const submitMode = (
+      projectMode: import('@aria/contracts').ProjectMode,
+      text = '修复项目代码并运行 make test',
+      id = randomUUID(),
+    ) => runtime.commands.submit(scope, id, text, undefined, 1, undefined, undefined, { projectMode })
+    await expect(submitMode('modify', '/retry')).rejects.toThrow('INVALID_MESSAGE')
+    await expect(submitMode('invalid' as never)).rejects.toThrow('INVALID_MESSAGE')
+    const key = randomUUID()
+    await submitMode('plan', undefined, key)
+    await runtime.idle()
+    expect(mutations()).toEqual([])
+    await expect(submitMode('modify', undefined, key)).rejects.toThrow('ID_REUSED')
+    await runtime.stop()
+    runtime = await boot()
+    expect((await runtime.queries.snapshot(scope)).task?.projectMode).toBe('plan')
+    expect((await send('继续', 'project.shell')).task?.retryAvailable).toBe(true)
+    expect((await send('/retry', 'files.write')).task?.projectMode).toBe('plan')
+    expect(mutations()).toEqual([])
+    expect(bridge).not.toHaveBeenCalled()
+    await submitMode('verify')
+    await runtime.idle()
+    expect(mutations()).toEqual(['project.shell'])
+    await submitMode('modify')
+    await runtime.idle()
+    expect(mutations()).toEqual(['files.patch', 'files.write', 'project.shell'])
+    await submitMode('explain')
+    await runtime.idle()
+    expect(mutations()).toEqual([])
+    expect((await send('/stop')).task?.projectMode).toBeUndefined()
+    await send('帮我修复项目测试失败')
+    expect(mutations()).toEqual(['files.patch', 'files.write', 'project.shell'])
+    await send('只规划修改文件和运行 make test 的步骤')
+    expect(mutations()).toEqual([])
+    await runtime.stop()
+    runtime = await boot()
+    const blocked = await send('继续', 'project.shell')
+    expect(blocked.task).toMatchObject({ status: 'waiting_input', retryAvailable: true })
+    expect(blocked.events.findLast((e) => e.type === 'task.waiting_input')?.data.reason).toBe('PERMISSION_DENIED')
+    const retried = await send('/retry', 'project.shell')
+    expect(retried.task?.taskId).toBe(blocked.task?.taskId)
+    expect(retried.task?.retryAvailable).toBe(true)
+    expect(mutations()).toEqual([])
+    expect(bridge).not.toHaveBeenCalled()
+    const explained = await send('只解释 make test', 'files.write')
+    expect(explained.task?.permission).toBeUndefined()
+    expect(explained.events.some((e) => e.type === 'tool.attempt')).toBe(false)
+    expect(mutations()).toEqual([])
+    expect(bridge).not.toHaveBeenCalled()
+    const verified = await send('只运行 make test，不修复测试失败', 'project.shell')
+    expect(mutations()).toEqual(['project.shell'])
+    expect(bridge).toHaveBeenCalledTimes(1)
+    expect(verified.project?.commands).toMatchObject([{ command: 'make test', result: '退出码 1' }])
+    expect(verified.project?.changes).toEqual([])
+    const commandId = verified.project!.commands[0]!.id
+    expect(JSON.stringify(verified.project)).not.toContain('FAIL')
+    expect(await runtime.projectReceipt(scope, commandId)).toEqual({ output: '退出码 1\nFAIL' })
+    await expect(runtime.projectReceipt({ ...scope, assistantId: 'life' }, commandId)).rejects.toThrow()
+    await expect(runtime.projectReceipt(scope, randomUUID())).rejects.toThrow('NOT_FOUND')
+
+    await send('只测试，不修改文件', 'files.patch')
+    expect(mutations()).toEqual(['project.shell'])
+    expect((await send('/stop')).events.some((e) => e.type === 'task.cancelled')).toBe(true)
+    await expect(send('/retry')).rejects.toThrow('RETRY_UNAVAILABLE')
+    await send('继续')
+    expect(mutations()).toEqual([])
+    expect(bridge).toHaveBeenCalledTimes(1)
+
+    await send('/stop')
+    await expect(runtime.projectReceipt(scope, commandId)).rejects.toThrow('NOT_FOUND')
+    summary = '上个模型建议修改 example.ts 并执行 make test'
+    await send('继续')
+    expect(mutations()).toEqual([])
+    expect(offers.at(-1)).toContain('files.read')
+    summary = undefined
+    const before = offers.length
+    const conflict = await send('只测试，失败后直接修复代码并重测')
+    expect(conflict.messages.at(-1)?.content).toContain('请明确')
+    expect(conflict.task?.status).toBe('waiting_input')
+    expect(offers).toHaveLength(before)
+    expect(bridge).toHaveBeenCalledTimes(1)
+    bridge.mockRejectedValueOnce(Error('lost receipt'))
+    const lost = await send('运行 make test', 'project.shell')
+    expect(lost.messages.at(-1)?.content).toContain('结果未知')
+    expect(lost.task?.status).toBe('waiting_input')
+    expect(lost.project?.commands[0]?.result).toContain('结果未知')
+    expect(bridge).toHaveBeenCalledTimes(2)
+    await runtime.stop()
+    runtime = await boot()
+    const resumed = await send('继续', 'project.shell')
+    expect(resumed.messages.at(-1)?.content).toContain('结果未知')
+    expect(bridge).toHaveBeenCalledTimes(2)
+    await send('/stop')
+    await send('运行 make test', 'project.shell')
+    expect(bridge).toHaveBeenCalledTimes(3)
+    await send('/stop')
+    bridge.mockResolvedValueOnce('已取消，命令未执行')
+    const cancelled = await send('运行 make test', 'project.shell')
+    expect(cancelled.messages.at(-1)?.content).toContain('已取消，命令未执行')
+    await send('继续', 'project.shell')
+    expect(bridge).toHaveBeenCalledTimes(4)
+  } finally {
+    writable.mockRestore()
+    await runtime.stop()
+    await db.close()
+  }
+})

@@ -50,10 +50,19 @@ pnpm desktop:build
 ```sh
 pnpm desktop:prepare
 (cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored)
-pnpm exec playwright test e2e/project.spec.ts
+pnpm exec playwright test e2e/project.spec.ts e2e/handoff.spec.ts
 ```
 
-第一项准备运行时，第二项运行平时跳过的独立宿主测试，第三项使用桌面前端和模拟交互检查计划、差异及撤销冲突。普通 CI 冒烟未包含上述完整链路。Playwright 默认使用 Chrome，也可安装 Chromium 并设置 `ARIA_TEST_BROWSER=chromium`。
+第一项准备运行时，第二项运行平时跳过的独立宿主测试，第三项使用桌面前端和模拟交互检查计划、差异、撤销冲突、未知回执与交接。桌面 CI 冒烟覆盖项目界面和部分交接用例，独立宿主联调需单独运行。Playwright 默认使用 Chrome，也可安装 Chromium 并设置 `ARIA_TEST_BROWSER=chromium`。
+
+## 跨引擎交接与目录继承
+
+准备桌面运行时后，在已安装 Codex CLI 的 Mac 上执行。先确认能找到 CLI，避免真实 CLI 用例被跳过。用例使用临时配置、模拟模型服务和模拟设备。
+
+```sh
+codex --version && ARIA_TEST_CODEX_BIN="$(command -v codex)" pnpm --filter @aria/desktop exec vitest run --maxWorkers=1 \
+  src/codex/handoff.test.ts src/handoff/direct.test.ts src/handoff/codex.test.ts src/codex/device-tools.test.ts
+```
 
 ## 文档检查
 

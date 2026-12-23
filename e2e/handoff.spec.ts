@@ -1318,3 +1318,21 @@ directTest('决策模型回复无工具调用时，链路显示具体解析原�
   await expect(detail).toContainText('模型未按要求返回工具调用')
   await expect(page.locator('body')).not.toContainText('不应展示的模型原文')
 })
+
+directTest('项目任务模式随消息发送，取消选择保留草稿，完成后恢复自动', async ({ page, direct }) => {
+  const { field, host, send, button } = direct
+  const picker = page.getByRole('dialog', { name: '项目任务模式' })
+  await field.fill('修复项目测试失败')
+  await button('项目任务模式，自动').click()
+  await expect(picker.getByRole('button', { pressed: true })).toContainText('自动')
+  await page.keyboard.press('Escape')
+  await expect(field).toHaveValue('修复项目测试失败')
+  await button('项目任务模式，自动').click()
+  await picker.getByRole('button', { name: /^规划/ }).click()
+  await expect(button('项目任务模式，规划')).toBeVisible()
+  expect(await page.locator('.composer .controls').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await send('修复项目测试失败')
+  expect(host.calls.findLast((c) => c.url.endsWith('/messages'))?.body).toMatchObject({ projectMode: 'plan' })
+  expect(direct.requests.at(-1)?.text).toContain('本轮只提供方案')
+  await expect(button('项目任务模式，自动')).toBeEnabled()
+})

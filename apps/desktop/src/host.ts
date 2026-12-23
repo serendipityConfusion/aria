@@ -285,6 +285,7 @@ export async function openHost(
       if (mutation) await handoff.check({ ...principal, conversationId }, path === 'model')
       if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
         const scope = { ...principal, conversationId }
+        if (path === 'commands' && isId(arg) && op === 'receipt') return runtime.projectReceipt(scope, arg)
         if (path === 'changes' && isId(arg) && (op === 'preview' || op === 'undo'))
           return runtime.projectChange(scope, arg, op === 'undo')
         if (path === 'local' && isId(arg)) {

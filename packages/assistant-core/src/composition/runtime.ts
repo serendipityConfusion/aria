@@ -660,6 +660,7 @@ export async function createRuntime(
   let expiry: NodeJS.Timeout | undefined
   return {
     projectChange: agent.projectChange.bind(agent),
+    projectReceipt: agent.projectReceipt.bind(agent),
     devices,
     codexTools,
     actions,

@@ -11,7 +11,7 @@ import {
   Server,
   Settings as SettingsIcon,
 } from 'lucide-react'
-import type { ReasoningEffort } from '@aria/contracts'
+import type { ProjectMode, ReasoningEffort } from '@aria/contracts'
 import { countExtension } from '@aria/contracts/file-count'
 import { CodexAgent, useAgentHistory } from '../CodexAgent'
 import { localCore, remote } from '../api'
@@ -90,6 +90,12 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
   const current = loaded?.id === id ? loaded : undefined
   const snapshot = current?.snapshot
+  const [modeDraft, setModeDraft] = useState<{ id: string; mode: ProjectMode }>()
+  const activeMode =
+    snapshot?.task && !['completed', 'cancelled', 'failed'].includes(snapshot.task.status)
+      ? snapshot.task.projectMode
+      : undefined
+  const projectMode = modeDraft?.id === id ? modeDraft.mode : (activeMode ?? 'auto')
   const currentItem = items.find((i) => i.conversationId === id)
   const [agentLinks, setAgentLinks] = useState<HandoffStatus[]>()
   const engine = agentId ? 'codex' : 'direct'
@@ -268,7 +274,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }, [refreshList, refreshPlugins])
   const select = useCallback(
     (next: string, push = true, keepSelection = false) => {
-      if (!keepSelection) resetPersonal()
+      if (!keepSelection) {
+        resetPersonal()
+        setModeDraft(undefined)
+      }
       if (push) {
         history.pushState(null, '', scoped(next ? '?chat=' + encodeURIComponent(next) : location.pathname))
         setPage(null)
@@ -618,6 +627,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       if (!id && !fromUrl() && !currentPage()) {
         setTemporary(effort, conversationId)
         history.pushState(null, '', scoped('?chat=' + encodeURIComponent(conversationId)))
+        setModeDraft({ id: conversationId, mode: projectMode })
         setId(conversationId)
       } else if (id && fromUrl() === id) refreshModel((v) => v + 1)
       void refreshList()
@@ -686,6 +696,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       return
     const content = value.trim()
     if (!content || sending) return
+    if (content === '/retry' && projectMode !== (activeMode ?? 'auto')) {
+      setError('重试会沿用原任务模式。请恢复原模式后重试，或发送新消息使用所选模式。')
+      return
+    }
     const continueId = content === '/continue' ? snapshot?.task?.stepBudget?.continueId : undefined
     if (content === '/continue' && !continueId) {
       setError('当前没有因达到步数上限而暂停的任务。')
@@ -730,6 +744,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         }
         conversation = created.conversationId
         setTemporary(effort, conversation)
+        setModeDraft({ id: conversation, mode: projectMode })
         select(conversation, true, true)
       }
       if (local) {
@@ -746,6 +761,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       const references = regular(content) ? personal.references : {}
       const command = /^\/(?:new|stop|compact|retry|continue|choose|skill)(?:\s|$)/.test(content)
       const steps = {
+        ...(!command && onMac && (projectMode !== 'auto' || activeMode) ? { projectMode } : {}),
         ...(continueId ? { continueId } : {}),
         ...(stepLimit !== undefined && (!command || continueId) ? { stepLimit } : {}),
       }
@@ -767,6 +783,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         sendRoute,
         snapshot?.fileScope?.version,
       )
+      if (!command || content === '/stop' || content === '/new')
+        setModeDraft((draft) => (draft?.id === conversation ? undefined : draft))
       if (awaitingHandoff && !command) setTemporary(effort)
       if (turn || content === '/stop' || content === '/new') previous?.stop()
       if (content === '/stop' || content === '/new') localTurns.current.delete(conversation)
@@ -1109,6 +1127,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                     />
                   )
                 }
+                projectMode={projectMode}
+                changeMode={(mode) => setModeDraft({ id, mode })}
                 stepLimit={stepLimit}
                 saveStepLimit={(value) => {
                   setStepLimit(value)

@@ -1,6 +1,8 @@
 import {
   type ProjectLog,
   projectDirectory,
+  commandPause,
+  unknownCommand,
   projectContext,
   planTool,
   shellTool,
@@ -9,9 +11,11 @@ import {
 } from '../../../platform/project.js'
 import {
   asksWritePreview,
-  requestsFileWrite,
+  conflictingProjectActions,
+  isProjectContinuation,
   development,
-  requestsProjectRun,
+  projectConstraints,
+  projectRequest,
 } from '../../../platform/file-write-request.js'
 import { historyChange } from '@aria/contracts/history'
 import type { ReasoningEffort, StepOptions } from '@aria/contracts'
@@ -49,6 +53,7 @@ function scriptSchema(schema: Readonly<Record<string, unknown>>, paths: unknown[
   }
 }
 type Frame = {
+  projectMode: State['project_mode']
   projectNote?: string
   replyHook?: ReplyHook
   reasoningEffort?: ReasoningEffort
@@ -337,6 +342,14 @@ export class Agent implements AgentCommands, AgentQueries {
   list(owner: Principal) {
     return this.conversations.list(owner)
   }
+  async projectReceipt(scope: Scope, id: string) {
+    return this.db.transaction(async () => {
+      const state = await this.queue.lock(scope)
+      const files = await this.access.fileScope(scope)
+      if (!state.task_id || !files || !this.project || !projectDirectory(files)) throw Error('PERMISSION_DENIED')
+      return this.project.receipt(scope.conversationId, files.version, state.task_id, id)
+    })
+  }
   async projectChange(scope: Scope, id: string, undo: boolean) {
     return this.db.transaction(async () => {
       const s = await this.queue.lock(scope)
@@ -389,6 +402,7 @@ export class Agent implements AgentCommands, AgentQueries {
         task: task
           ? {
               taskId: task.taskId,
+              ...(state.project_mode ? { projectMode: state.project_mode } : {}),
               ...(state.step_id ? { stepId: state.step_id } : {}),
               retryAvailable: !!state.retry_seq,
               ...(stepBudget ? { stepBudget } : {}),
@@ -616,7 +630,7 @@ export class Agent implements AgentCommands, AgentQueries {
     fileVersion = 0,
     reasoningEffort?: ReasoningEffort,
     selection?: unknown,
-    { stepLimit, continueId }: StepOptions = {},
+    { stepLimit, continueId, projectMode }: StepOptions = {},
   ): Promise<Submission> {
     if (!isId(id) || typeof text !== 'string' || !text.trim() || text.length > 32000 || text.includes('\0'))
       throw new Error('INVALID_MESSAGE')
@@ -624,6 +638,8 @@ export class Agent implements AgentCommands, AgentQueries {
       text.trim(),
     )?.[1]
     if (
+      (projectMode !== undefined &&
+        (command || !['auto', 'explain', 'plan', 'verify', 'modify'].includes(projectMode))) ||
       (stepLimit !== undefined && (!validStepLimit(stepLimit) || (command && command !== 'continue'))) ||
       (command === 'continue' ? !isId(continueId) || reasoningEffort !== undefined : continueId !== undefined)
     )
@@ -639,7 +655,9 @@ export class Agent implements AgentCommands, AgentQueries {
           ? text
           : [text, reasoningEffort]
     const digest = fingerprint(
-      stepLimit === undefined && continueId === undefined ? payload : { payload, stepLimit, continueId },
+      stepLimit === undefined && continueId === undefined && projectMode === undefined
+        ? payload
+        : { payload, stepLimit, continueId, projectMode },
     )
     let interrupt = false
     let superseded: string | null = null
@@ -787,6 +805,7 @@ export class Agent implements AgentCommands, AgentQueries {
           if (cancelled) await this.notices(scope, cancelled)
           state.retry_seq = null
           state.step_pause = null
+          state.project_mode = null
           if (task) {
             task = await this.transition(task, { kind: 'cancel' })
             await this.event(scope, 'task.cancelled', {}, task.taskId)
@@ -809,6 +828,7 @@ export class Agent implements AgentCommands, AgentQueries {
         await this.event(scope, 'command.executed', { command: name, ...(skillId ? { skillId } : {}) }, task?.taskId)
       } else {
         state.step_pause = null
+        state.project_mode = projectMode ?? (task ? state.project_mode : null)
         // 运行期间的补充仍属同一轮，不能重置已用步数或改变本段上限。
         if (!state.steps) state.step_limit = stepLimit ?? null
         const m = await this.conversations.append({ scope, clientMessageId: id, role: 'user', content: text })
@@ -1172,6 +1192,7 @@ export class Agent implements AgentCommands, AgentQueries {
       await this.event(scope, 'step.started', { phase: search ? 'file_selection' : 'intent' }, task.taskId, stepId)
       return {
         kind: 'dialog' as const,
+        projectMode: s.project_mode,
         search,
         scope,
         token,
@@ -1434,8 +1455,9 @@ export class Agent implements AgentCommands, AgentQueries {
     const scoped = selection?.state === 'selected'
     const explicit = f.forced?.startsWith('cx_')
     const direct = results.length || explicit ? undefined : this.tools.directSkill(query, scoped)
+    const continuing = scoped && isProjectContinuation(query) && f.task.originMessageSeq < f.seq
     const intent =
-      results.length || direct || explicit
+      results.length || direct || explicit || continuing
         ? { relation: 'continue', keywords: [] }
         : await this.withBudget(f, async (skip) =>
             this.models.interpret(await this.input(f, 'intent', undefined, [], skip)),
@@ -1527,10 +1549,16 @@ export class Agent implements AgentCommands, AgentQueries {
           t.egress.kind !== 'none' ||
           t.implementation?.kind === 'https',
       )
-    const writeRequest = /^(?:继续|接着做|继续执行|continue)[。.!！]?$/iu.test(query.trim()) ? f.task.goal : query
-    const writeRequested = requestsFileWrite(writeRequest)
+    const writeRequest = projectRequest(query, history.messages, f.task.originMessageSeq, f.seq)
+    const { write: writeRequested, run, mode } = projectConstraints(writeRequest, f.projectMode ?? undefined)
+    if (sessionFiles && conflictingProjectActions(writeRequest)) {
+      return this.finish(f, {
+        kind: 'ask',
+        text: '这条请求包含相互冲突的操作要求。请明确本轮只提供说明或方案、只运行测试，还是允许修改文件。尚未执行新的项目操作。',
+      })
+    }
     const fileTools = sessionFiles
-      ? (await this.tools.sessionFiles(scope, query)).filter(
+      ? (await this.tools.sessionFiles(scope, writeRequest)).filter(
           (t) => t.id !== 'files.write' || writeRequested || results.some((r) => r.toolId === 'files.write'),
         )
       : []
@@ -1582,23 +1610,21 @@ export class Agent implements AgentCommands, AgentQueries {
     const recipient = this.models.profile(scope).recipient
     const extra: ModelTool[] = []
     const canWrite = writeRequested && fileTools.some((t) => t.id === 'files.write')
-    if (
-      project &&
-      directory &&
-      selection &&
-      !f.forced &&
-      fileTools.some((t) => t.id === 'files.read') &&
-      (canWrite || requestsProjectRun(writeRequest))
-    ) {
+    if (project && directory && selection && fileTools.some((t) => t.id === 'files.read') && (canWrite || run)) {
       const log = await project.list(scope.conversationId, selection.version, ctx.taskId, recipient)
-      const run = requestsProjectRun(writeRequest, canWrite && development(writeRequest))
-      if (run || development(writeRequest)) extra.push(planTool)
-      if (canWrite) extra.push(patchTool)
-      if (
-        run &&
-        !log.some(({ body }) => body.kind === 'shell' && (!body.result || body.result.startsWith('命令未执行')))
-      )
-        extra.push(shellTool)
+      const pause = commandPause(log)
+      if (pause) {
+        const reason = pause === unknownCommand ? pause + '，无法确认上次命令是否执行或完成' : pause
+        return this.finish(f, {
+          kind: 'ask',
+          text: reason + '。已暂停后续修改和命令。请先核对结果，需要重新运行时请结束当前任务，再明确发起新的请求。',
+        })
+      }
+      if (!f.forced) {
+        if (run || development(writeRequest)) extra.push(planTool)
+        if (canWrite) extra.push(patchTool)
+        if (run) extra.push(shellTool)
+      }
       const budget = this.models.profile(scope)
       if (log.length)
         f.projectNote = projectContext(
@@ -1610,6 +1636,16 @@ export class Agent implements AgentCommands, AgentQueries {
           (f.projectNote ?? '') +
           '\n较早的工具结果已压缩，需要时可重新读取。' +
           JSON.stringify(results.slice(-48, -20).map((r) => [r.toolId, String(r.params.relativePath ?? '').slice(-80)]))
+    }
+    const explicitMode = f.projectMode && f.projectMode !== 'auto'
+    if (explicitMode || (directory && sessionFiles && (mode === 'plan' || mode === 'verify'))) {
+      const boundary = {
+        explain: '本轮只解释或分析，按需读取授权资料，不修改文件或运行命令。',
+        plan: '本轮只提供方案，不修改文件或运行命令。',
+        verify: '本轮只做用户要求的验证，报告结果，不修改源项目或自动修复。',
+        modify: run ? '按用户要求修改授权文件并核对验证结果。' : '仅按用户要求修改授权文件，不运行命令。',
+      }[mode]
+      f.projectNote = [boundary, f.projectNote].filter(Boolean).join('\n')
     }
     const freshResults = project
       ? (extra.length ? results.slice(-20) : results).filter(
@@ -1783,6 +1819,11 @@ export class Agent implements AgentCommands, AgentQueries {
       return proposal
     })
     if (decision.kind === 'call') {
+      // Historical tool pairs may still be required for replay. They never grant another write.
+      if ((decision.toolId === 'files.write' || decision.toolId === 'files.patch') && !canWrite)
+        throw Error('PERMISSION_DENIED')
+      if (decision.toolId === 'project.shell' && !extra.some((t) => t.id === 'project.shell'))
+        throw Error('PERMISSION_DENIED')
       if (project && selection && directory && extra.some((t) => t.id === decision.toolId)) {
         if (decision.parallel?.length) throw Error('INVALID_RESPONSE')
         const { steps, completed, command, relativePath, oldText, newText } = decision.params
@@ -1845,7 +1886,7 @@ export class Agent implements AgentCommands, AgentQueries {
             return
           const result = await project
             .bridge({ kind: 'shell', command, directory }, f.signal)
-            .catch(() => '命令未执行或已被拒绝，请停止重试')
+            .catch(() => unknownCommand)
           return void (await this.checkpoint(f, async (s) => {
             await project.complete(id, { kind: 'shell', command, result })
             await done(s)

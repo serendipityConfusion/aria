@@ -907,6 +907,16 @@ mod tests {
                 "{step} {final_state}"
             );
             assert_eq!(final_state["project"]["commands"][0]["result"], "退出码 0");
+            let check = &final_state["project"]["lastCheck"];
+            assert_eq!(check["exitCode"], 0);
+            assert_eq!(check["state"], "succeeded");
+            assert!(check["completedAt"].is_number());
+            let failed = &final_state["project"]["commands"][1];
+            assert_eq!(failed["exitCode"], 2);
+            assert_eq!(failed["stale"], true);
+            let receipt = format!("{project}/commands/{}/receipt", failed["id"].as_str().unwrap());
+            assert!(call(&host, &receipt, json!({})).await["output"]
+                .as_str().unwrap().starts_with("退出码 2"));
             let changes = final_state["project"]["changes"].as_array().unwrap();
             assert_eq!(changes.len(), 2, "{final_state}");
             for (change, word) in changes.iter().zip(["红茶", "绿茶"]) {
@@ -914,6 +924,9 @@ mod tests {
                 let preview = call(&host, &format!("{url}/preview"), json!({})).await;
                 assert!(preview["after"].as_str().unwrap().starts_with(word));
                 call(&host, &format!("{url}/undo"), json!({})).await;
+                let undone = call(&host, &project, Value::Null).await;
+                assert_eq!(undone["project"]["needsCheck"], true);
+                assert_eq!(undone["project"]["lastCheck"]["stale"], true);
             }
             assert!(std::fs::read_to_string(
                 dir.path()
@@ -927,6 +940,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(500)).await;
             let reopened = Assistant::launch_with_cli(&runtime, &data, key, None).unwrap();
             online(&reopened, 2).await;
+            let restored = call(&reopened, &project, Value::Null).await;
+            assert_eq!(restored["project"]["needsCheck"], true);
             assert_eq!(
                 lock(&reopened.local).unwrap().local_state()["modelOrigins"],
                 json!(["https://model.test"])

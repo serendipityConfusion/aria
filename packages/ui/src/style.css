@@ -1264,14 +1264,24 @@ button.grant:hover:not(:disabled) {
 }
 .project-progress ol {padding-left: 1.6em; color: var(--muted)}
 .project-progress [aria-current], .project-progress button {color: var(--accent)}
-.project-progress > div, .project-progress details > section > div {
+.project-verdict, .project-receipt > div, .project-progress details > section > div {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 6px;
   padding-block: 5px;
 }
-.project-progress > div span {color:var(--muted)}
+.project-verdict, .project-meta {align-items:center; color:var(--muted); font-size:12px}
+.project-verdict strong {font-size:14px}
+.project-progress [data-state="succeeded"] {color:var(--success)}
+.project-progress [data-state="failed"] {color:var(--danger)}
+.project-progress :is([data-state="unknown"],[data-state="pending"],[data-state="stopped"]) {color:var(--warning)}
+.project-receipt {border-top:1px solid var(--line); padding-block:5px}
+.project-receipt code {white-space:pre-wrap; overflow-wrap:anywhere; min-width:0}
+.project-receipt pre {max-height:16rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:10px; border:1px solid var(--line); border-radius:8px; font-size:12px}
+.project-receipt .project-meta {padding-block:0}
+.project-receipt .project-meta button {margin-left:auto}
+.project-progress button:disabled {opacity:.55; cursor:not-allowed}
 .project-progress summary {cursor:pointer;padding-block:6px}
 .project-progress button {padding: 4px; background: transparent; text-align:left; overflow-wrap:anywhere}
 .project-progress button:hover {text-decoration:underline}
