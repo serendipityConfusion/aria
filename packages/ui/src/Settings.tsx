@@ -207,7 +207,7 @@ export function Settings({
               {localCore && (
                 <nav className="model-tabs" aria-label="模型设置分类">
                   <button aria-current={!account ? 'page' : undefined} onClick={() => navigate('models')}>
-                    <Laptop /> 本机模型
+                    <Laptop /> 本机直连
                   </button>
                   <button aria-current={account ? 'page' : undefined} onClick={() => navigate('model-account')}>
                     <Server /> 账号与服务器

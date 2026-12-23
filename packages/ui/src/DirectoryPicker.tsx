@@ -9,7 +9,7 @@ import type {
   PluginPanel,
   RootInfo,
 } from '@aria/contracts'
-import { api, ApiError, assistant, localCore, message } from './api'
+import { api, ApiError, assistant, localCore, message, remote } from './api'
 import { useAnchoredPicker } from './useAnchoredPicker'
 
 export type FilePlugins = {
@@ -137,7 +137,7 @@ export function DirectoryPicker({
         ? '不读文件'
         : current?.state === 'revoked'
           ? '目录失效'
-          : current?.path?.split('/').at(-1) || current?.root?.alias || (codexDestination ? '授权目录' : '读取目录')
+          : current?.path?.split('/').at(-1) || current?.root?.alias || '授权目录'
   const summary = saved.length
     ? saved.map(display).join('、')
     : current?.root
@@ -330,7 +330,7 @@ export function DirectoryPicker({
         <span>
           {!current && !codexDestination ? (
             <>
-              <span className="directory-verb">读取</span>目录
+              <span className="directory-verb">授权</span>目录
             </>
           ) : (
             label
@@ -504,13 +504,22 @@ export function DirectoryPicker({
                   {codexDestination ? (
                     <>
                       授权仅限当前对话。{codexDestination}{' '}
-                      可按需获取相对路径、文件属性和正文。写入前会展示预览并请你确认。移除授权不会清除已有对话内容，也不影响已关联项目的权限。
+                      可按需获取相对路径、文件属性和正文，并按你的要求直接写入文本文件。移除授权不会清除已有对话内容，也不影响已关联项目的权限。
                     </>
                   ) : location || (changed && selected.length) ? (
-                    '确认后，即使未读文件，本会话的模型也会收到所选目录名和相对子路径。绝对路径留在 Mac。可在授权范围内浏览、检索、统计和选读，写入须逐次预览确认。文件路径、属性、内容和对话可能发给后续选用的模型及压缩模型。'
+                    '确认后，即使未读文件，本会话的模型也会收到所选目录名和相对子路径。绝对路径留在 Mac。可浏览、检索、统计和选读。授权包含新建、追加和替换文本文件，按你的要求直接写入。文件路径、属性、内容和对话可能发给后续选用的模型及压缩模型。'
                   ) : (
-                    '切换模型后沿用授权，所选目录名和相对子路径会随对话发给模型。更改或关闭读取不会清除已有对话内容。'
+                    <>
+                      {selected.length > 0 &&
+                        '授权目录内可直接新建、追加或替换文本文件。如需预览，请说“写入前先确认”。'}
+                      切换模型后沿用授权，所选目录名和相对子路径会随对话发给模型。更改或关闭读取不会清除已有对话内容。
+                    </>
                   )}
+                  {localCore &&
+                    !remote &&
+                    !codexDestination &&
+                    (location || selected.length > 0) &&
+                    ' 仅授权一个目录时，常用编译和测试脚本可在离线副本中自动运行，输出会发送给当前模型。请只授权可信项目。'}
                 </p>
               </div>
             )}

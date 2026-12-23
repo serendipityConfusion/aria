@@ -16,7 +16,7 @@ export function DeviceWindow({ compact = false, onModels }: { compact?: boolean;
       className={compact ? 'device-shortcut' : 'device-window'}
       type="button"
       onClick={desktop ? () => openDevicePage() : onModels}
-      title={desktop ? '管理这台 Mac 的连接、文件目录和模型' : '管理本机模型、服务端模型和默认设置'}
+      title={desktop ? '管理这台 Mac 的连接、文件目录和模型' : '管理本机直连、服务端模型和默认设置'}
     >
       <Laptop />
       {compact ? '打开本机管理' : '本机管理'}

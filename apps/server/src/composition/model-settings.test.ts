@@ -594,3 +594,37 @@ test('本机会话只持久化随机标识与预算，重启可恢复，禁止�
       .rows,
   ).toEqual([])
 })
+
+test('旧版本机模型请求按调用时间恢复绑定，切换后的配置不会覆盖历史', async () => {
+  const scope = { ...owner, conversationId: randomUUID() }
+  const first = 'local:' + randomUUID()
+  const second = 'local:' + randomUUID()
+  const sql = db.sql()
+  for (const [index, id] of [first, second, null].entries()) {
+    await sql.query(
+      `INSERT INTO audit_security(user_id,assistant_id,revision,event,reference,time)
+       VALUES($1,$2,1,'model.conversation',$3,$4)`,
+      [
+        scope.userId,
+        scope.assistantId,
+        JSON.stringify({ conversationId: scope.conversationId, id }),
+        new Date(10000 + index * 10000).toISOString(),
+      ],
+    )
+  }
+  for (const [index, time] of [5000, 15000, 25000, 35000, 45000].entries()) {
+    await sql.query(
+      `INSERT INTO model_requests(id,user_id,assistant_id,conversation_id,profile_id,model,manifest,attempt,status,destination,started_at)
+       VALUES($1,$2,$3,$4,'openai','本机模型',$5::jsonb,1,'succeeded','本机直连',$6)`,
+      [
+        randomUUID(),
+        scope.userId,
+        scope.assistantId,
+        scope.conversationId,
+        JSON.stringify(index === 4 ? { localBinding: first } : {}),
+        new Date(time).toISOString(),
+      ],
+    )
+  }
+  expect((await runtime.log.search(scope)).map((row) => row.localBinding)).toEqual([null, first, second, null, first])
+})

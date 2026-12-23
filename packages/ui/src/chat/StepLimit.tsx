@@ -31,7 +31,7 @@ export function StepLimit({
         }}
       >
         <Gauge />
-        <span>{value === undefined ? '自动 ' + automatic : value} 步</span>
+        <span>{value === undefined ? '自动步数' : value + ' 步'}</span>
       </button>
       <dialog ref={dialog} aria-label="步数上限" className="step-dialog">
         <form

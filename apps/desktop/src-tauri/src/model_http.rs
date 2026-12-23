@@ -113,8 +113,15 @@ enum Operation {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Event {
-    Response { status: u16, stream: bool },
-    Data { bytes: String },
+    Response {
+        status: u16,
+        stream: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        issue: Option<&'static str>,
+    },
+    Data {
+        bytes: String,
+    },
     End,
 }
 
@@ -320,9 +327,65 @@ pub fn cancel_model_http(
 fn network(error: reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "timeout"
+    } else if error.is_body() || error.is_decode() {
+        "native-response"
     } else {
         "native-network"
     }
+}
+
+// Never relay error text: providers can echo credentials or submitted content.
+fn request_issue(bytes: &[u8]) -> Option<&'static str> {
+    let body: Value = serde_json::from_slice(bytes).ok()?;
+    let error = body.get("error").unwrap_or(&body);
+    let text = ["code", "param", "message"]
+        .iter()
+        .filter_map(|key| error.get(*key)?.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    let contains = |terms: &[&str]| terms.iter().any(|term| text.contains(term));
+    if contains(&[
+        "context_length",
+        "context length",
+        "context window",
+        "too many messages",
+        "prompt is too long",
+        "input too long",
+        "maximum number of messages",
+    ]) {
+        Some("MODEL_INPUT_LIMIT")
+    } else if contains(&[
+        "tool_call",
+        "tool message",
+        "tool choice",
+        "tool_choice",
+        "role 'tool'",
+        "reasoning_content",
+    ]) {
+        Some("MODEL_TOOL_HISTORY")
+    } else if contains(&[
+        "reasoning_effort",
+        "max_tokens",
+        "max_completion_tokens",
+        "unsupported parameter",
+        "invalid model",
+    ]) {
+        Some("MODEL_PARAMETER")
+    } else {
+        None
+    }
+}
+
+async fn rejection(response: &mut reqwest::Response) -> Option<&'static str> {
+    let mut bytes = Vec::new();
+    while let Some(part) = response.chunk().await.ok()? {
+        if bytes.len() + part.len() > 16384 {
+            return None;
+        }
+        bytes.extend_from_slice(&part);
+    }
+    request_issue(&bytes)
 }
 
 async fn send(
@@ -340,8 +403,17 @@ async fn send(
     if status.is_redirection() {
         return Err("native-redirect");
     }
-    let report = |event| output.send(event).map_err(|_| "native-network");
+    let report = |event| output.send(event).map_err(|_| "native-channel");
+    let issue = if status.as_u16() == 400 {
+        tokio::time::timeout(Duration::from_secs(2), rejection(&mut response))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     report(Event::Response {
+        issue,
         status: status.as_u16(),
         stream,
     })?;
@@ -374,6 +446,27 @@ mod tests {
     use super::*;
     use crate::{client::Local, store::Store, windows::LOCAL_HOME};
     use serde_json::json;
+
+    #[test]
+    fn only_known_rejection_categories_cross_the_bridge() {
+        assert_eq!(
+            request_issue(br#"{"error":{"code":"context_length_exceeded"}}"#),
+            Some("MODEL_INPUT_LIMIT")
+        );
+        assert_eq!(
+            request_issue(br#"{"error":{"message":"missing tool_call_id for private input"}}"#),
+            Some("MODEL_TOOL_HISTORY")
+        );
+        assert_eq!(
+            request_issue(br#"{"error":{"param":"reasoning_effort"}}"#),
+            Some("MODEL_PARAMETER")
+        );
+        assert_eq!(
+            request_issue(br#"{"error":{"message":"private input"}}"#),
+            None
+        );
+        assert_eq!(request_issue(b"not JSON"), None);
+    }
 
     #[test]
     fn local_consent_survives_restart_and_is_scoped_to_the_exact_origin() {

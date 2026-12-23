@@ -32,6 +32,7 @@ export async function openHost(
   publicKey: string,
   seed: Buffer,
   native: NativeCodex | null = null,
+  projectBridge?: import('@aria/assistant-core/platform/project').ProjectBridge,
 ) {
   if (!/^[a-f0-9]{64}$/.test(publicKey) || seed.length !== 32) throw Error('INVALID_HOST')
   const derive = (purpose: string) => createHmac('sha256', seed).update(purpose).digest()
@@ -64,6 +65,7 @@ export async function openHost(
     runPluginTool,
     receiptKey: derive('receipts'),
     localDeviceKey: publicKey,
+    ...(projectBridge && { projectBridge }),
   })
   await db
     .sql()
@@ -283,6 +285,8 @@ export async function openHost(
       if (mutation) await handoff.check({ ...principal, conversationId }, path === 'model')
       if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
         const scope = { ...principal, conversationId }
+        if (path === 'changes' && isId(arg) && (op === 'preview' || op === 'undo'))
+          return runtime.projectChange(scope, arg, op === 'undo')
         if (path === 'local' && isId(arg)) {
           if (op === 'claim' && typeof body.routeId === 'string') {
             const draftVersion = await handoff.claimVersion(scope)

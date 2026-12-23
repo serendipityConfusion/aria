@@ -17,7 +17,12 @@ export type ToolContext = Readonly<{
   skillId: string
   version: string
 }>
-export type ProposedRead = ToolContext & { toolId: string; params: Record<string, unknown>; providerCallId: string }
+export type ProposedRead = ToolContext & {
+  slot?: number
+  toolId: string
+  params: Record<string, unknown>
+  providerCallId: string
+}
 export type ToolNotice = {
   type: 'tool.denied' | 'tool.call' | 'tool.attempt' | 'tool.retry' | 'tool.result'
   data: Record<string, unknown>
@@ -39,8 +44,9 @@ export type Receipt = {
   retryAfterMs?: number
   phase?: 'dispatch' | 'execution'
 }
-export type NextRead = ToolUpdate & { offline?: boolean; ticket?: Ticket; wait?: number }
+export type NextRead = ToolUpdate & { offline?: boolean; tickets?: Ticket[]; wait?: number }
 export type PriorRead = {
+  batchId?: string
   sessionFile?: boolean
   fileExcerpt?: boolean
   selected?: { line?: number }
@@ -65,6 +71,7 @@ export interface ToolExecution {
     card: import('@aria/contracts').PermissionCard,
     choice: import('@aria/contracts').PermissionChoice,
     revision: number,
+    inherited?: boolean,
   ): Promise<ToolUpdate>
   resumeDevice(scope: Scope, taskId: string, revision: number): Promise<void>
   redact(scope: Scope, taskId: string): Promise<void>
@@ -110,7 +117,12 @@ export interface ToolExecution {
   ): Promise<ToolUpdate>
   next(scope: Scope, epoch: number, stop?: boolean): Promise<NextRead | null>
   execute(scope: Scope, ticket: Ticket, signal: AbortSignal, onAccepted: () => Promise<void>): Promise<Receipt>
-  record(scope: Scope, ticket: Ticket, outcome: Receipt, epoch: number, query?: string): Promise<ToolUpdate | null>
+  recordBatch(
+    scope: Scope,
+    results: { ticket: Ticket; outcome: Receipt }[],
+    epoch: number,
+    query?: string,
+  ): Promise<ToolUpdate | null>
   results(ctx: ToolContext): Promise<PriorRead[]>
 }
 

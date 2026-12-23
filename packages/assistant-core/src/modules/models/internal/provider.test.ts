@@ -14,8 +14,8 @@ function fixture(calls: string[], finish = 'tool_calls') {
           finish_reason: finish,
           message: {
             role: 'assistant',
-            tool_calls: calls.map((name) => ({
-              id: 'c',
+            tool_calls: calls.map((name, i) => ({
+              id: 'c' + i,
               type: 'function',
               function: { name, arguments: JSON.stringify({ text: '你好！' }) },
             })),
@@ -34,12 +34,20 @@ test('通用问答仅下发两个保留动作，禁止并行调用', async () =>
   expect(bodies[0].tools.map((t: any) => t.function.name)).toEqual(['aria_ask', 'aria_finish'])
 })
 test('拒绝未知工具、多动作、截断和纯文本决策', async () => {
-  for (const calls of [[], ['write'], ['aria_finish', 'aria_ask']]) {
-    await expect(fixture(calls).provider.request('decision', messages, 512, signal)).rejects.toThrow('INVALID_RESPONSE')
+  for (const [calls, issue, finish] of [
+    [[], 'missing'],
+    [['write'], 'action'],
+    [['aria_finish', 'aria_ask'], 'multiple'],
+    [['aria_finish'], 'truncated', 'length'],
+    [[], 'filtered', 'content_filter'],
+  ] as const) {
+    await expect(fixture([...calls], finish).provider.request('decision', messages, 512, signal)).rejects.toMatchObject(
+      {
+        message: 'INVALID_RESPONSE',
+        issue,
+      },
+    )
   }
-  await expect(fixture(['aria_finish'], 'length').provider.request('decision', messages, 512, signal)).rejects.toThrow(
-    'INVALID_RESPONSE',
-  )
 })
 
 import * as adapters from './provider.js'
@@ -213,4 +221,43 @@ test('按协议传递推理强度，默认不改请求', async () => {
     expect(reasoning).toEqual(factory === responsesProvider ? { effort: 'high' } : undefined)
     expect(output_config).toEqual(factory === anthropicProvider ? { effort: 'high' } : undefined)
   }
+})
+
+test('OpenAI 兼容服务忽略禁用并行时，保留多个只读文件调用，拒绝混合写入和回答', async () => {
+  const available = ['files.list', 'files.read', 'files.write'].map((id) => ({ ...tools[0]!, id }))
+  const decide = (names: string[]) => fixture(names).provider.request('decision', messages, 512, signal, available)
+  await expect(decide(['tool_1', 'tool_2'])).resolves.toMatchObject({
+    kind: 'call',
+    toolId: 'files.list',
+    parallel: [{ toolId: 'files.read', providerCallId: 'c1' }],
+  })
+  for (const names of [
+    ['tool_3', 'tool_1'],
+    ['tool_1', 'tool_3'],
+    ['tool_2', 'aria_finish'],
+    ['tool_1', 'tool_9'],
+  ])
+    await expect(decide(names)).rejects.toMatchObject({ issue: 'multiple' })
+})
+
+test('77 份并发文件回执折叠后仍保留全部来源和内容，普通决策仍可使用工具', async () => {
+  const { provider, bodies } = fixture(['aria_finish'])
+  const tools = [{ id: 'files.read', version: '1', description: '读取', inputSchema: {} }]
+  const results = Array.from({ length: 77 }, (_, i) => ({
+    role: 'tool' as const,
+    toolId: 'files.read',
+    batchId: String(Math.floor(i / 3)),
+    providerCallId: 'call_' + i,
+    params: { relativePath: i + '.md' },
+    content: JSON.stringify({ text: '正文' + i, excerpt: true }),
+  }))
+  await provider.request('decision', [...messages, ...results], 512, signal, tools)
+  const body = bodies[0]
+  expect(body.messages).toHaveLength(3)
+  expect(body.messages[1].tool_calls[0].id).toBe(body.messages[2].tool_call_id)
+  expect(body.messages[2].role).toBe('tool')
+  expect(JSON.parse(body.messages[2].content).results).toEqual(
+    results.map((r) => ({ id: r.providerCallId, tool: r.toolId, params: r.params, result: JSON.parse(r.content) })),
+  )
+  expect(body.parallel_tool_calls).toBe(true)
 })

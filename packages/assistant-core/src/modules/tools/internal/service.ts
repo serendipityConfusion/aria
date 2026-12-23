@@ -1,3 +1,4 @@
+import { requestsFileWrite } from '../../../platform/file-write-request.js'
 import { protect, unprotect } from '../../../platform/sealed.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { Scope } from '../../../platform/scope.js'
@@ -84,6 +85,7 @@ export class ToolService implements ToolExecution {
     private audit: AuditWriter,
     private reads: ReadLedger,
     private route: (scope: Scope) => { profileId: string; recipient: string },
+    private project?: import('../../../platform/project.js').ProjectLog,
   ) {}
   private async scriptInputs(input: Dispatch): Promise<Record<string, string>> {
     const paths = input.params.files
@@ -226,9 +228,7 @@ export class ToolService implements ToolExecution {
       scoped &&
       this.device.supportsFileWrite() &&
       !/^(?:grep|find|count)\s/iu.test(query.trim()) &&
-      /(?:写入|另存为|保存到|保存为|输出到|追加到|新建文件|修改文件|追加文件|(?:并|再|然后|接着)(?:将|把)?.{0,40}(?:写到|写进|保存|追加|修改|更新|新建)|\b(?:write to|save as|append to)\b)/iu.test(
-        query,
-      )
+      requestsFileWrite(query)
     )
       return
     const filter = fileSearch(query)
@@ -377,11 +377,13 @@ export class ToolService implements ToolExecution {
     if (!args) return this.register(input, true)
     const { relativePath, mode, content } = args
     const previous = await this.checkedResults(input)
-    if (previous.some((r) => r.toolId === 'files.write' && r.params.relativePath === relativePath))
-      return this.register(input, true)
-    const read = previous.findLast(
-      (r) => r.sessionFile && r.toolId === 'files.read' && r.params.relativePath === relativePath,
+    const lastWrite = previous.findLastIndex(
+      (r) => r.toolId === 'files.write' && r.params.relativePath === relativePath,
     )
+    if (lastWrite >= 0 && (!this.project || mode === 'create')) return this.register(input, true)
+    const read = previous
+      .slice(lastWrite + 1)
+      .findLast((r) => r.sessionFile && r.toolId === 'files.read' && r.params.relativePath === relativePath)
     if (mode !== 'create' && !read) return this.register(input, true)
     const before: string | null = mode === 'create' ? null : JSON.parse(read!.content).text
     const after = mode === 'append' ? before + content : content
@@ -398,11 +400,16 @@ export class ToolService implements ToolExecution {
       ...protect(this.receiptKey, 'write:' + input.stepId, JSON.stringify({ mode, before, after })),
       expiresAt: Date.now() + 300000,
     }
+    const selection = await this.access.fileScope(input.scope)
     return this.register({
       ...input,
       params,
       writePlan,
-      sessionFile: { id: input.toolId, args: { relativePath, mode } },
+      sessionFile: {
+        id: input.toolId,
+        ...(selection && { scopeVersion: selection.version }),
+        args: { relativePath, mode },
+      },
     })
   }
   private preview(call: ReadCall) {
@@ -441,9 +448,13 @@ export class ToolService implements ToolExecution {
     const checked = invalid
       ? ({ code: 'INVALID_INPUT', policyRevision: 0 } as const)
       : await this.guard({ ...input, callId })
+    // Additional proposals without independent approval are not dispatched.
+    // The model can propose them again after the first receipt.
+    if (input.slot && checked.code !== 'OK') return { taskId: input.taskId, stepId: input.stepId, notices: [] }
     const valid = checked.code === 'OK' || checked.code === 'PERMISSION_REQUIRED'
     const { scope, taskId, revision, stepId, seq, epoch, skillId, version } = input
     const spec: ReadSpec = {
+      ...(input.slot !== undefined && { slot: input.slot }),
       ...(!valid && fileDisplay(input.toolId) ? { toolVersion: '1.0.0' } : {}),
       ...(valid && input.writePlan ? { writePlan: input.writePlan } : {}),
       ...(valid && input.sessionFile ? { sessionFile: input.sessionFile } : {}),
@@ -604,7 +615,7 @@ export class ToolService implements ToolExecution {
       expectedPolicy === undefined ? undefined : line ? { line } : {},
     )
   }
-  async review(scope: Scope, card: PermissionCard, choice: PermissionChoice, revision: number) {
+  async review(scope: Scope, card: PermissionCard, choice: PermissionChoice, revision: number, inherited = false) {
     const call = await this.reads.pending(scope)
     if (
       !call ||
@@ -623,24 +634,25 @@ export class ToolService implements ToolExecution {
       if (check.code !== 'PERMISSION_REQUIRED' || check.policyRevision !== card.policyRevision)
         throw Error('STALE_REVISION')
     }
-    const policyRevision = await this.access.review(scope, card, call, choice)
+    const policyRevision = await this.access.review(scope, card, call, choice, inherited)
     if (choice === 'deny') return this.finish(call, { code: 'PERMISSION_DENIED' }, true)
     await this.reads.advance(call, revision, policyRevision)
     await this.auditEvent({ ...call, policyRevision }, 'tool.allowed', 'OK')
     return { ...update(call), approvedRevision: policyRevision }
   }
   async resumeDevice(scope: Scope, taskId: string, revision: number) {
-    const call = await this.reads.pending(scope)
-    if (
-      !call ||
-      call.taskId !== taskId ||
-      call.state !== 'ready' ||
-      !deviceTool(call.toolId) ||
-      call.revision + 2 !== revision
-    )
-      throw Error('STALE_REVISION')
-    // 只更新等待与继续引起的任务修订。原策略、接收方、尝试和参数由 next 重新核对。
-    await this.reads.advance(call, revision, call.policyRevision)
+    const calls = await this.reads.pendingAll(scope)
+    if (!calls.length) throw Error('STALE_REVISION')
+    for (const call of calls) {
+      if (
+        call.taskId !== taskId ||
+        call.state !== 'ready' ||
+        !deviceTool(call.toolId) ||
+        call.revision + 2 !== revision
+      )
+        throw Error('STALE_REVISION')
+      await this.reads.advance(call, revision, call.policyRevision)
+    }
   }
   redact(scope: Scope, taskId: string) {
     return this.reads.redact(scope, taskId)
@@ -648,14 +660,42 @@ export class ToolService implements ToolExecution {
   acknowledge(ticket: Ticket) {
     if (ticket.device) this.device.acknowledge(ticket.callId, ticket.attempt)
   }
+  private async closePending(scope: Scope, result: ToolUpdate, code: string) {
+    for (const call of await this.reads.pendingAll(scope)) {
+      const closed = await this.finish(call, { code }, code === 'AUDIT_FAILED')
+      result.notices.push(...closed.notices)
+    }
+    return result
+  }
   async blockOnAuditFailure(scope: Scope) {
     const call = await this.reads.pending(scope)
     if (!call) return null
-    return this.finish(call, { code: 'AUDIT_FAILED' }, true)
+    return this.closePending(scope, await this.finish(call, { code: 'AUDIT_FAILED' }, true), 'AUDIT_FAILED')
   }
   async next(scope: Scope, epoch: number, stop = false): Promise<NextRead | null> {
-    const call = await this.reads.pending(scope)
-    if (!call) return null
+    const calls = await this.reads.pendingAll(scope)
+    const first = calls[0]
+    if (!first) return null
+    if (calls.length === 1) return this.nextOne(first, epoch, stop)
+    const batch: NextRead = update(first)
+    // Claim at most four independent reads. Recover old running attempts
+    // before dispatching another wave, including after a process restart.
+    for (const call of calls.slice(0, 4)) {
+      const part = await this.nextOne(call, epoch, stop)
+      batch.notices.push(...part.notices)
+      if (part.final) return this.closePending(scope, { ...batch, final: part.final }, 'CANCELLED')
+      if (part.tickets) (batch.tickets ??= []).push(...part.tickets)
+      if (part.wait) batch.wait = Math.min(batch.wait ?? part.wait, part.wait)
+      if (part.offline) batch.offline = true
+    }
+    if (batch.tickets) {
+      delete batch.wait
+      delete batch.offline
+    }
+    return batch
+  }
+  private async nextOne(call: ReadCall, epoch: number, stop: boolean): Promise<NextRead> {
+    const { scope } = call
     // A claimed write may have reached disk even if the user stops or the process restarts.
     if (call.toolId === 'files.write' && call.state === 'running') return this.finish(call, { code: 'WRITE_UNCERTAIN' })
     if (stop || call.epoch !== epoch) return this.finish(call, { code: 'CANCELLED' })
@@ -674,17 +714,19 @@ export class ToolService implements ToolExecution {
     await this.auditEvent(claimed, 'tool.dispatched', 'OK')
     return {
       ...update(claimed, notice(claimed, 'tool.attempt')),
-      ticket: {
-        device: deviceTool(claimed.toolId),
-        ...(searchTool(claimed.toolId) ? { searchSeq: claimed.seq } : {}),
-        callId: claimed.callId,
-        attempt: claimed.attempt,
-        dispatchedAt: Date.now(),
-      },
+      tickets: [
+        {
+          device: deviceTool(claimed.toolId),
+          ...(searchTool(claimed.toolId) ? { searchSeq: claimed.seq } : {}),
+          callId: claimed.callId,
+          attempt: claimed.attempt,
+          dispatchedAt: Date.now(),
+        },
+      ],
     }
   }
   private async active(scope: Scope, ticket: Ticket) {
-    const call = await this.reads.pending(scope)
+    const call = await this.reads.pending(scope, ticket.callId)
     return call?.state === 'running' && call.callId === ticket.callId && call.attempt === ticket.attempt ? call : null
   }
   async execute(scope: Scope, ticket: Ticket, signal: AbortSignal, onAccepted: () => Promise<void>): Promise<Receipt> {
@@ -736,10 +778,44 @@ export class ToolService implements ToolExecution {
     }
     return execute(check.handler, call.params, call.policy, signal, ticket.dispatchedAt, check.files)
   }
-  async record(scope: Scope, ticket: Ticket, outcome: Receipt, epoch: number, query?: string) {
+  async recordBatch(scope: Scope, results: { ticket: Ticket; outcome: Receipt }[], epoch: number, query?: string) {
+    let batch: ToolUpdate | undefined
+    for (const { ticket, outcome } of results) {
+      const part = await this.record(scope, ticket, outcome, epoch, query)
+      if (!part) {
+        if (batch) throw Error('STALE_ATTEMPT')
+        return null
+      }
+      if (!batch) batch = part
+      else {
+        batch.notices.push(...part.notices)
+        if (part.final && (!batch.final || batch.final === 'OK')) batch.final = part.final
+      }
+    }
+    if (!batch) return null
+    if (batch.final && batch.final !== 'OK') return this.closePending(scope, batch, 'CANCELLED')
+    if (await this.reads.pending(scope)) delete batch.final
+    return batch
+  }
+  private async record(scope: Scope, ticket: Ticket, outcome: Receipt, epoch: number, query?: string) {
     const call = await this.active(scope, ticket)
     if (!call) return null
-    if (call.toolId === 'files.write') return this.finish(call, outcome, outcome.code === 'PERMISSION_DENIED')
+    if (call.toolId === 'files.write') {
+      if (this.project && outcome.code === 'OK' && call.sessionFile && call.writePlan) {
+        const files = await this.access.fileScope(scope)
+        if (
+          files?.state === 'selected' &&
+          files.directories?.length === 1 &&
+          files.version === call.sessionFile.scopeVersion
+        )
+          await this.project.add(scope.conversationId, files.version, call.taskId, call.recipient, {
+            kind: 'write',
+            name: String(call.params.relativePath),
+            preview: this.preview(call),
+          })
+      }
+      return this.finish(call, outcome, outcome.code === 'PERMISSION_DENIED')
+    }
     if (epoch !== call.epoch && outcome.code !== 'OK') return this.finish(call, { code: 'CANCELLED' })
     if (deviceTool(call.toolId) && outcome.code === 'OK') {
       if (epoch !== call.epoch) return this.finish(call, { code: 'CANCELLED' })
@@ -1097,6 +1173,7 @@ export class ToolService implements ToolExecution {
         ...(r.selected ? { selected: r.selected } : {}),
         callId: r.callId,
         attempt: r.attempt,
+        ...(r.slot !== undefined && { batchId: r.stepId }),
         providerCallId: r.providerCallId,
         ...(r.sessionFile ? { sessionFile: true, fileExcerpt: r.toolId === 'files.read' } : {}),
         toolId: r.sessionFile?.id ?? r.toolId,

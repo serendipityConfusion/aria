@@ -32,6 +32,8 @@ security-framework = "3"
 objc2 = { version = "0.6", features = ["exception"] }
 chacha20poly1305 = "0.10"
 
+tempfile = "3"
+
 [dev-dependencies]
 # Only the old-server loopback test speaks WebSocket.
 tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
@@ -40,7 +42,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-tempfile = "3"
 tokio = { version = "1", features = ["rt", "net"] }
 
 [features]

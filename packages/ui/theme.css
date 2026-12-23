@@ -18,15 +18,15 @@
 :root,
 .theme-sample {
   color-scheme: light;
-  --canvas: #fbfcff;
+  --canvas: #fcfcfd;
   --surface: #fff;
-  --sidebar: #f1f5fb;
-  --soft: #f1f4f9;
-  --hover: #e6ecf5;
+  --sidebar: #f5f6f8;
+  --soft: #f3f4f6;
+  --hover: #e9ecf1;
   --ink: #17253c;
   --text: #394963;
-  --muted: #5e6f87;
-  --subtle: #72829a;
+  --muted: #56657b;
+  --subtle: #66748a;
   --line: #e0e6ef;
   --edge: #cdd7e6;
   --switch: #8494ab;

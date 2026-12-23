@@ -8,11 +8,13 @@ import { Gateway, deviceMigrations } from '../modules/devices/internal/gateway.j
 import type { DeviceManagement } from '../modules/devices/contract/index.js'
 import type { Database } from '../platform/db.js'
 import { systemClock, randomIds } from '../platform/clock.js'
+import { ProjectLog, type ProjectBridge } from '../platform/project.js'
 import { migrate } from '../platform/migrate.js'
 import { accessMigrations, localPolicy } from '../modules/access/internal/policy.js'
 import { auditMigrations, Audit } from '../modules/audit/internal/audit.js'
 import type { AuditReader } from '../modules/audit/contract/index.js'
 import { readMigrations, Reads } from '../modules/tasks/internal/reads.js'
+import { asksWritePreview, requestsFileWrite } from '../platform/file-write-request.js'
 import { fileCapabilities } from '../modules/tools/internal/session-files.js'
 import { ToolService } from '../modules/tools/internal/service.js'
 import { builtinRegistry } from '../modules/tools/internal/builtins.js'
@@ -37,6 +39,13 @@ import { loadCatalog } from '../modules/plugins/internal/catalog.js'
 import { TaskService } from '../modules/tasks/internal/task-manager.js'
 import { tasksMigrations } from '../modules/tasks/internal/schema.js'
 
+// Host-only. Never accept a directory source from a renderer or model request.
+export type HandoffDirectory = {
+  conversationId: string
+  recipient?: string
+  files: import('@aria/contracts').ConversationFiles
+}
+
 export const owner = { userId: 'owner', assistantId: 'main' } as const
 
 export async function createRuntime(
@@ -52,6 +61,7 @@ export async function createRuntime(
       assistant: string,
       version?: string,
     ) => import('../modules/plugins/internal/manifest.js').InstalledPlugin[]
+    projectBridge?: ProjectBridge
     localDeviceKey?: string
     runPluginTool?: import('../modules/tools/contract/index.js').PluginRunner
     compactProvider?: Provider
@@ -96,6 +106,11 @@ export async function createRuntime(
     ...settingsMigrations,
     ...agentMigrations,
   ])
+  const project =
+    options.localDeviceKey && options.projectBridge && options.receiptKey
+      ? new ProjectLog(db, options.receiptKey, options.projectBridge)
+      : undefined
+  await project?.init()
   const conversations = new ConversationService(db, systemClock)
   const tasks = new TaskService(db, systemClock, randomIds)
   const models = new Models(db, provider)
@@ -299,7 +314,8 @@ export async function createRuntime(
             swap,
           ),
         )
-      } else await agent.configure(scope, !id || scope.conversationId.startsWith('codex:'), bind)
+      } else
+        await agent.configure(scope, !id || scope.conversationId.startsWith('codex:'), bind, undefined, 'directory')
       if (enabledFiles) await gateway.resync()
       else await gateway.syncDirectories()
       return scope.conversationId
@@ -363,6 +379,7 @@ export async function createRuntime(
     { append: recorder.append.bind(recorder) },
     reads,
     profile,
+    project,
   )
   const contextFor = (assistantId: string | Scope) =>
     new ContextService(
@@ -412,6 +429,7 @@ export async function createRuntime(
     { recordDeletion: recorder.recordDeletion.bind(recorder) },
     conversationPlugin,
     options.handoff,
+    project,
   )
   const actions: UserActions = { act: agent.act.bind(agent) }
   const commands: AgentCommands = {
@@ -435,6 +453,37 @@ export async function createRuntime(
     subscribePreview: agent.subscribePreview,
   }
   const probe: ModelProbe = { test: (target, id) => routes.resolve(id)[target].models.probe() }
+  function codexId(assistant: string, id: string, recipient: string) {
+    return 'codex:' + fingerprint([assistant, id, recipient])
+  }
+  async function copyDirectory(next: Scope, source: HandoffDirectory) {
+    const { assistantId } = next
+    const { conversationId, recipient, files } = source
+    const prior = {
+      ...owner,
+      assistantId,
+      conversationId: recipient ? codexId(assistantId, conversationId, recipient) : conversationId,
+    }
+    const { revision } = await access.preferences(next)
+    const current = await access.fileScope(prior)
+    if (!current || fingerprint(current) !== fingerprint(files) || (await access.fileScope(next)))
+      throw Error('DIRECTORY_CHANGED')
+    // Copy only the selected relative paths and identities. Never fall back
+    // to assistant-wide roots when a conversation disabled or lost access.
+    const [directory, ...additional] = (current.state === 'selected' ? (current.directories ?? []) : []).map(
+      ({ rootId, path, identity }) => ({ rootId, path, identity }),
+    )
+    if (current.state === 'selected' && !directory) throw Error('DIRECTORY_CHANGED')
+    await access.selectDirectory(next, {
+      version: 0,
+      revision,
+      confirm: true,
+      directory: directory ?? null,
+      ...(directory && { forConversation: true }),
+      ...(additional.length && { additional }),
+    })
+  }
+  const syncDirectory = () => gateway.syncDirectories().catch(() => console.error('HANDOFF_DIRECTORY_SYNC_FAILED'))
   function selectModel(
     principal: Principal,
     action: import('@aria/contracts').ConversationModelChange,
@@ -442,6 +491,7 @@ export async function createRuntime(
     create: boolean,
     commit?: (route: string) => Promise<void>,
     history?: { title?: string; archived?: boolean },
+    directory?: HandoffDirectory,
   ) {
     const scope = { ...principal, conversationId }
     return routes.select(
@@ -453,6 +503,7 @@ export async function createRuntime(
           create,
           async () => {
             const changed = await write()
+            if (create && directory) await copyDirectory(scope, directory)
             if (create && history?.title) await conversations.organize(scope, { title: history.title })
             if (create && history?.archived) await conversations.organize(scope, { archived: true })
             if (changed && !create) {
@@ -490,7 +541,20 @@ export async function createRuntime(
     claim: routes.clients.claim.bind(routes.clients),
     deliver: routes.clients.deliver.bind(routes.clients),
   }
-  const log: ModelRequestLog = { search: models.search.bind(models) }
+  const log: ModelRequestLog = {
+    async search(scope) {
+      const rows = await models.search(scope)
+      const legacy = rows.filter((r) => !r.localBinding && r.model === '本机模型' && r.destination === '本机直连')
+      if (legacy.length) {
+        const routes = await recorder.conversationRoutes(scope)
+        for (const row of legacy) {
+          const started = new Date(row.startedAt).getTime()
+          row.localBinding = routes.findLast((route) => route.at <= started)?.binding ?? null
+        }
+      }
+      return rows
+    },
+  }
   // Only the private desktop host creates this capability, after resolving the saved
   // assistant, session and recipient. Neither the model nor workspace RPC supplies a scope.
   function codexTools(assistantId: string, id: string, recipient: string) {
@@ -498,7 +562,7 @@ export async function createRuntime(
     const principal = { ...owner, assistantId }
     const forRecipient = (target: string) => ({
       ...principal,
-      conversationId: 'codex:' + fingerprint([assistantId, id, target]),
+      conversationId: codexId(assistantId, id, target),
     })
     const scope = forRecipient(recipient)
     const status = async (resultFor?: string) => {
@@ -518,6 +582,13 @@ export async function createRuntime(
           .map(({ id, description, inputSchema }) => ({ id, description, inputSchema })),
       ],
       fileScope: () => access.fileScope(scope),
+      async inheritDirectory(source: HandoffDirectory, commit: () => Promise<void>) {
+        await agent.configure(scope, true, async () => {
+          await copyDirectory(scope, source)
+          await commit()
+        })
+        await syncDirectory()
+      },
       // A confirmed switch after an unanswered first turn may carry only the
       // unused directory selection. Never reuse a recipient's grants or tasks.
       async moveDirectory(
@@ -528,29 +599,10 @@ export async function createRuntime(
         if (!target || target === recipient || recipient === 'todo' || target === 'todo') throw Error('FORBIDDEN')
         const next = forRecipient(target)
         await agent.configure(next, true, async () => {
-          const { revision } = await access.preferences(principal)
-          const files = await access.fileScope(scope)
-          if (!files || fingerprint(files) !== fingerprint(expected) || (await access.fileScope(next)))
-            throw Error('DIRECTORY_CHANGED')
+          await copyDirectory(next, { conversationId: id, recipient, files: expected })
           for (const current of [scope, next]) {
             const { call, write, permission } = await agent.deviceStatus(current)
             if (call || write || permission) throw Error('HANDOFF_BLOCKED')
-          }
-          if (files.state === 'selected') {
-            const [directory, ...additional] = (files.directories ?? []).map(({ rootId, path, identity }) => ({
-              rootId,
-              path,
-              identity,
-            }))
-            if (!directory) throw Error('DIRECTORY_CHANGED')
-            await access.selectDirectory(next, {
-              version: 0,
-              revision,
-              confirm: true,
-              forConversation: true,
-              directory,
-              ...(additional.length && { additional }),
-            })
           }
           await agent.remove(scope)
           await commit()
@@ -569,7 +621,22 @@ export async function createRuntime(
         if ((await access.check({ scope, operation: 'model_input', profileId: 'codex' })).decision !== 'allow')
           throw Error('MODEL_PROTECTED')
       },
-      start: (tool: string, args: Record<string, unknown>, turn: string) => agent.startDevice(scope, tool, args, turn),
+      start: async (tool: string, args: Record<string, unknown>, turn: string, userRequest = '') => {
+        if (
+          tool === 'files.write' &&
+          (!requestsFileWrite(userRequest) ||
+            !fileCapabilities(true, true, userRequest, true).some((t) => t.id === tool))
+        )
+          throw Error('PERMISSION_DENIED')
+        return agent.startDevice(
+          scope,
+          tool,
+          args,
+          turn,
+          undefined,
+          tool === 'files.write' && !asksWritePreview(userRequest),
+        )
+      },
       // Only the local todo editor can request an alarm. It is intentionally
       // outside the model-visible calendar.create input schema.
       scheduleTodo: (args: Record<string, unknown>, turn: string, reminder?: number) => {
@@ -592,6 +659,7 @@ export async function createRuntime(
   }
   let expiry: NodeJS.Timeout | undefined
   return {
+    projectChange: agent.projectChange.bind(agent),
     devices,
     codexTools,
     actions,
@@ -605,13 +673,16 @@ export async function createRuntime(
     },
     modelSettings,
     // Reserved IDs are private to the host, never accepted by workspace commands.
-    createHandoffTarget(
+    async createHandoffTarget(
       scope: Scope,
       action: import('@aria/contracts').ConversationModelChange,
       history?: { title?: string; archived?: boolean },
       commit?: (route: string) => Promise<void>,
+      directory?: HandoffDirectory,
     ) {
-      return selectModel(scope, action, scope.conversationId, true, commit, history)
+      const result = await selectModel(scope, action, scope.conversationId, true, commit, history, directory)
+      if (directory) await syncDirectory()
+      return result
     },
     reselectHandoffTarget(
       scope: Scope,

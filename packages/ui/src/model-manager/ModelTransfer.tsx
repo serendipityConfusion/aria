@@ -38,7 +38,7 @@ export function ModelTransfer({
       <strong>{exporting ? '导出配置' : '导入配置'}</strong>
       <p>
         {exporting
-          ? '仅包含入口名称、默认模型、协议、API 根地址和预算。请确认地址和名称可以分享。'
+          ? '仅包含提供方名称、默认模型、协议、API 根地址和预算。请确认地址和名称可以分享。'
           : '请粘贴无密钥配置。预览后可修改名称、核对地址并填写密钥。保存前不会创建入口。'}
       </p>
       <textarea

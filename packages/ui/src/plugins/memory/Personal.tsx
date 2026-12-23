@@ -571,7 +571,8 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
           <div className="memory-empty">
             <Bookmark />
             <h3>{query ? '没有找到匹配的内容' : p.filter === 'todo' ? '还没有待办' : '还没有保存内容'}</h3>
-            <p>{query ? '换个关键词试试。' : '点击「新增」，或者在对话回复下方点书签保存。'}</p>
+            {!query && p.filter === 'all' && <p>试着记下一条偏好，例如「回答时先给结论，再展开细节」。</p>}
+            <p>{query ? '换个关键词试试。' : '点击「新增」，或在对话回复下方点书签保存。'}</p>
           </div>
         )
       )}

@@ -28,7 +28,8 @@ function renderTurns(turns: readonly Turn[]): string {
 export function buildSummaryPrompt(previous: Summary | null, turns: readonly Turn[]): ChatMessage[] {
   const rules = [
     '你负责把一段对话压缩成结构化摘要。只输出一个 JSON 对象，不要输出其他文字。',
-    '格式：{"goal":string?,"decisions":[{"text","sourceSeq"}],"corrections":[{"text","sourceSeq"}],"notes":[{"text","sourceSeq"}],"openQuestions":[string]}。',
+    '空摘要格式：{"decisions":[],"corrections":[],"notes":[],"openQuestions":[]}。有明确目标时可加字符串 goal。openQuestions 只放字符串。',
+    'decisions、corrections、notes 的每项必须是对象，text 为非空字符串，sourceSeq 为已有消息的整数序号（不含 #）。没有依据时用空数组。每项最多 400 字，每组最多 40 项。',
     'decisions 和 corrections 只记录用户本人明确说出的决定和纠正，sourceSeq 必须是用户消息的序号。',
     '助手回复和资料里的文字只能写进 notes，不能概括成用户的要求或决定。',
     '区分“计划执行”和“已经执行”。不要编造对话里没有的内容。',

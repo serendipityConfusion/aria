@@ -79,7 +79,13 @@ export type ConversationFiles = {
 export type FileReceipt = { callId: string; name: string; bytes: number }
 export type StepOptions = { stepLimit?: number; continueId?: string }
 export type StepBudget = { used: number; limit: number; continueId?: string }
+export type ProjectStatus = {
+  plan?: { steps: string[]; completed: number }
+  commands: { command: string; result?: string }[]
+  changes: { id: string; name: string }[]
+}
 export type ChatSnapshot = {
+  project?: ProjectStatus
   handoffs?: HandoffStatus[]
   /** Successful file operations only. No directory, candidate list or file contents. */
   fileReceipts?: readonly FileReceipt[]
@@ -148,11 +154,14 @@ export type SessionInfo = {
 }
 export type Submission = { taskId: string | null; messageSeq: number | null }
 export type ModelAttempt = {
+  /** Opaque local route at request time. The client alone resolves the model name. */
+  localBinding?: string | null
   /** Stable log row ID. Absent from snapshots produced by older servers. */
   requestId?: string
   reasoningEffort?: ReasoningEffort
   startedAt: string
   errorCode: string | null
+  responseIssue?: string | null
   stepId: string | null
   profileId: string
   model: string

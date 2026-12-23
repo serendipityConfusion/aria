@@ -12,13 +12,17 @@ use tungstenite::{
 };
 
 struct Loopback {
+    timeout: TcpStream,
     ws: WebSocket<MaybeTlsStream<TcpStream>>,
     code: Option<String>,
     seen: Instant,
 }
 
 impl Transport for Loopback {
-    fn receive(&mut self) -> Result<Option<String>> {
+    fn receive(&mut self, timeout: Duration) -> Result<Option<String>> {
+        self.timeout
+            .set_read_timeout(Some(timeout))
+            .map_err(|_| OFFLINE)?;
         if self.seen.elapsed() > Duration::from_secs(35) {
             return Err(OFFLINE);
         }
@@ -78,10 +82,8 @@ fn connect(url: &str, code: Option<String>) -> Result<Loopback> {
         .max_message_size(Some(262144))
         .max_frame_size(Some(262144));
     let (ws, _) = client_tls_with_config(url, tcp, Some(config), None).map_err(|_| OFFLINE)?;
-    timeout
-        .set_read_timeout(Some(Duration::from_millis(400)))
-        .map_err(|_| OFFLINE)?;
     Ok(Loopback {
+        timeout,
         ws,
         code,
         seen: Instant::now(),

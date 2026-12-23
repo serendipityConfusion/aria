@@ -1,4 +1,5 @@
 import { localCore, remote } from './api'
+import { parallelReads } from './trace/parallel'
 import { display } from './trace/display'
 import { withoutAutomaticSkips } from './compaction'
 import { setupMessage } from './Devices'
@@ -54,6 +55,15 @@ export const reasons: Record<string, string> = {
   TIMEOUT: '模型请求超时',
   RATE_LIMITED: '模型入口繁忙',
   UNAVAILABLE: '模型入口暂时不可用',
+  INVALID_SUMMARY: '摘要格式或引用的消息编号不符合要求',
+  SUMMARY_TOO_LONG: '生成的摘要超过长度限制',
+  TURN_TOO_LONG: '单轮消息过长，无法放入摘要模型的上下文',
+  ACCESS_CHANGED: '压缩期间访问权限发生变化',
+  MODEL_INPUT_LIMIT: '模型服务提示输入过长或消息过多（HTTP 400）',
+  MODEL_TOOL_HISTORY: '模型服务拒绝了工具调用或推理历史格式（HTTP 400）',
+  MODEL_PARAMETER: '模型服务拒绝了模型名称或请求参数（HTTP 400），请核对模型、推理强度和输出上限。',
+  MODEL_BAD_REQUEST: '模型服务拒绝了请求（HTTP 400），请检查模型参数或缩短上下文。',
+  REPEATED_TOOL_CALL: '模型重复请求工具，已暂停以避免重复执行。请补充要求或重试当前步骤。',
   INVALID_RESPONSE: '无法解析模型回复',
   BUDGET_EXCEEDED: '上下文过长，请缩短输入或手动压缩',
   SKILL_UNAVAILABLE: '技能已停用或有更新',
@@ -175,6 +185,7 @@ export function stepInfo(events: TimelineEvent[]) {
   const read = Number(last.data.read ?? 0)
   const selected = first.data.phase === 'selection'
   const resultStep = choice?.data.relation === 'result'
+  const parallel = parallelReads(events)
   const title = ranking
     ? selectionTitle(last, read)
     : last.type === 'device.waiting'
@@ -224,7 +235,8 @@ export function stepInfo(events: TimelineEvent[]) {
                           ? '已加载 · ' + choice.data.skill
                           : '识别意图'
   return {
-    title,
+    title: parallel && !failed && last.type !== 'device.waiting' ? parallel.title : title,
+    parallel,
     first,
     last,
     done,
@@ -245,6 +257,7 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
   const [expanded, toggle] = useState(true)
   const {
     title,
+    parallel,
     first,
     last,
     done,
@@ -321,7 +334,12 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
               <ModelSummary request={r} />
             </li>
           ))}
-          {tool && <li>调用编号 {String(tool.data.callId)}</li>}
+          {parallel?.rows.map((row, index) => (
+            <li key={row.seq} title={row.id}>
+              {index + 1}. {row.name} · {row.status}
+            </li>
+          ))}
+          {tool && !parallel && <li>调用编号 {String(tool.data.callId)}</li>}
           {events.map((e) =>
             e.type === 'write.reconciled' && e.data.manual ? (
               <li key={e.seq}>用户已人工核对并结案</li>
@@ -333,7 +351,8 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
               <li key={e.seq}>已申请授权</li>
             ) : e.type === 'permission.decided' ? (
               <li key={e.seq}>用户选择 · {choices[String(e.data.choice)]}</li>
-            ) : e.type === 'tool.attempt' ? (
+            ) : parallel && (e.type === 'tool.attempt' || e.type === 'device.accepted') ? null : e.type ===
+              'tool.attempt' ? (
               <li key={e.seq}>
                 {String(e.data.toolId)} ·{' '}
                 {e.data.target === 'device' ? '个人电脑' : localCore && !remote ? '本机运行端' : '服务端'} · 第{' '}
@@ -354,12 +373,12 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
               </li>
             ) : null,
           )}
-          {!!result?.data.summary && (
+          {!parallel && !!result?.data.summary && (
             <li>
               {operation}结果 · {String(result.data.summary)}
             </li>
           )}
-          {result && (
+          {!parallel && result && (
             <li>
               {result.data.status === 'succeeded'
                 ? '结果已校验'

@@ -49,18 +49,43 @@ async function main() {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })[Symbol.asyncIterator]()
   const start = JSON.parse((await lines.next()).value!)
   if (start.type !== 'start') throw Error('INVALID_HOST')
+  let serial = 0
+  const pending = new Map<number, (result?: string) => void>()
   const host = await openHost(
     process.argv[2]!,
     fileURLToPath(new URL('../plugins', import.meta.url)),
     start.publicKey,
     Buffer.from(start.key, 'hex'),
     start.codex,
+    (request, signal) =>
+      new Promise((resolve, reject) => {
+        if (signal?.aborted) return reject(Error('CANCELLED'))
+        const id = ++serial
+        const abort = () => {
+          write({ type: 'project.cancel', id })
+          pending.get(id)?.()
+        }
+        const timeout = setTimeout(abort, 180000)
+        signal?.addEventListener('abort', abort, { once: true })
+        pending.set(id, (result) => {
+          clearTimeout(timeout)
+          signal?.removeEventListener('abort', abort)
+          pending.delete(id)
+          if (typeof result === 'string') resolve(result)
+          else reject(Error('FILE_CHANGED'))
+        })
+        write({ type: 'project', id, request })
+      }),
   )
   let device: LocalWire | undefined
   write({ type: 'ready' })
   for await (const line of lines) {
     const frame = JSON.parse(line)
     if (frame.type === 'stop') break
+    if (frame.type === 'project.result') {
+      pending.get(frame.id)?.(frame.result)
+      continue
+    }
     if (frame.type === 'device.open') {
       device?.close()
       device = new LocalWire(frame.generation)

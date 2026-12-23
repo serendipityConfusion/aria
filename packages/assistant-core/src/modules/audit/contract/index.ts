@@ -77,6 +77,7 @@ export type SecurityEvent =
   | 'permission.replayed'
   | 'permission.cancelled'
   | 'permission.denied'
+  | 'permission.directory'
   | 'permission.once'
   | 'permission.task'
   | 'permission.always'

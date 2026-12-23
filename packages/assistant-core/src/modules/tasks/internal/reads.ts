@@ -19,6 +19,15 @@ export const readMigrations: Migration[] = [
  started_at timestamptz NOT NULL, ended_at timestamptz,code text, phase text,PRIMARY KEY(call_id,attempt))`,
     ],
   },
+  {
+    id: 'tasks/004_parallel_reads',
+    statements: [
+      'ALTER TABLE task_reads ADD COLUMN slot smallint NOT NULL DEFAULT 0 CHECK (slot BETWEEN 0 AND 127)',
+      'ALTER TABLE task_reads DROP CONSTRAINT task_reads_step_id_key, ADD UNIQUE(step_id,slot)',
+      'DROP INDEX pending_read',
+      "CREATE UNIQUE INDEX pending_read ON task_reads(conversation_id,slot) WHERE state<>'done'",
+    ],
+  },
 ]
 export class Reads implements ReadLedger {
   constructor(
@@ -37,8 +46,8 @@ export class Reads implements ReadLedger {
     if (input.localTool === 'codex' || input.localTool === 'https' || input.toolId === 'files.write')
       policy.maxRetries = 0
     await this.sql().query(
-      `INSERT INTO task_reads(call_id,task_id,conversation_id,step_id,message_seq,spec,policy,state,due)
- VALUES($1,$2,$3,$4,$5,$6,$7,'ready',$8)`,
+      `INSERT INTO task_reads(call_id,task_id,conversation_id,step_id,message_seq,spec,policy,state,due,slot)
+ VALUES($1,$2,$3,$4,$5,$6,$7,'ready',$8,$9)`,
       [
         input.callId,
         input.taskId,
@@ -48,12 +57,16 @@ export class Reads implements ReadLedger {
         JSON.stringify(input),
         JSON.stringify(policy),
         this.clock.now(),
+        input.slot ?? 0,
       ],
     )
     return { ...input, attempt: 0, state: 'ready', policy, due: 0 }
   }
-  async pending(scope: Scope) {
-    const row = (
+  async pending(scope: Scope, callId?: string) {
+    return (await this.pendingAll(scope, callId))[0] ?? null
+  }
+  async pendingAll(scope: Scope, callId?: string) {
+    const rows = (
       await this.sql().query<{
         spec: ReadSpec
         policy: ReadCall['policy']
@@ -62,12 +75,18 @@ export class Reads implements ReadLedger {
         due: Date
       }>(
         `SELECT spec,policy,state,attempt,due FROM task_reads WHERE conversation_id=$1 AND state<>'done'
- AND spec->'scope'->>'userId'=$2 AND spec->'scope'->>'assistantId'=$3 FOR UPDATE`,
-        [scope.conversationId, scope.userId, scope.assistantId],
+ AND spec->'scope'->>'userId'=$2 AND spec->'scope'->>'assistantId'=$3
+ AND ($4::text IS NULL OR call_id=$4) ORDER BY seq FOR UPDATE`,
+        [scope.conversationId, scope.userId, scope.assistantId, callId ?? null],
       )
-    ).rows[0]
-    if (!row) return null
-    return { ...row.spec, state: row.state, attempt: row.attempt, policy: row.policy, due: new Date(row.due).getTime() }
+    ).rows
+    return rows.map((row) => ({
+      ...row.spec,
+      state: row.state,
+      attempt: row.attempt,
+      policy: row.policy,
+      due: new Date(row.due).getTime(),
+    }))
   }
   async advance(call: ReadCall, revision: number, policyRevision: number) {
     const result = await this.sql().query(

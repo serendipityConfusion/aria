@@ -8,8 +8,15 @@ export function modelName(value: unknown) {
   return name.length <= 160 ? name : ''
 }
 
+function parseGatewayJSON(raw: string) {
+  const value = JSON.parse(raw)
+  if (String(value?.Code) === '10001' && typeof value.Message === 'string' && /api[ _-]?key/i.test(value.Message))
+    throw new ModelResponseError('gateway-auth')
+  return value
+}
+
 function cleanList(raw: string) {
-  const result = JSON.parse(raw)
+  const result = parseGatewayJSON(raw)
   if (!Array.isArray(result?.data) || result.error) throw new ModelResponseError('model-list')
   const ids = new Set<string>()
   for (const item of result.data) {
@@ -22,6 +29,7 @@ function cleanList(raw: string) {
 }
 
 export type LocalFailure =
+  | 'gateway-auth'
   | 'model-list'
   | 'provider'
   | 'format'
@@ -33,6 +41,8 @@ export type LocalFailure =
   | 'size'
   | 'destination'
   | 'native-network'
+  | 'native-channel'
+  | 'native-response'
   | 'native-redirect'
   | 'native-busy'
   | 'native-denied'
@@ -45,7 +55,7 @@ const anthropicFormatError = new Error('anthropic-format')
 // Preserve only response fields that the provider parsers consume.
 function clean(raw: string, format: ModelFormat) {
   if (raw.trimStart().startsWith('<')) throw webPageError
-  const value = JSON.parse(raw)
+  const value = parseGatewayJSON(raw)
   if (!value || typeof value !== 'object') throw new SyntaxError()
   if (value.error || value.type === 'error') throw providerError
   if (format === 'codex') throw new SyntaxError()

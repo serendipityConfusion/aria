@@ -264,12 +264,13 @@
   font-size: 15px;
 }
 .model-item .use-model {
-  background: var(--negative);
-  color: var(--danger);
+  background: var(--tint);
+  color: var(--accent);
   font-weight: 550;
 }
 .model-item .use-model:hover:enabled {
-  background: var(--negative);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .model-manager .model-advanced {
   margin: 14px 0 8px;
@@ -422,4 +423,64 @@
   font-size: inherit;
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.local-model-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.model-empty .local-model-actions button:first-child {
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 10px 16px;
+}
+.model-empty .local-model-actions svg {
+  color: inherit;
+  width: 16px;
+  height: 16px;
+}
+
+.default-model-input {
+  position: relative;
+}
+.model-manager .default-model-input input {
+  padding-right: 40px;
+}
+.default-model-input > button {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 36px;
+  height: 35px;
+  color: var(--muted);
+}
+.default-model-options {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline: 0;
+  z-index: 3;
+  max-height: min(228px, 32vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px var(--shadow);
+  background: var(--surface);
+  padding: 4px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.default-model-options > * {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 7px;
+}
+.default-model-options [role='option'] {
+  cursor: pointer;
+}
+.default-model-options [role='option']:hover,
+.default-model-options [aria-selected='true'] {
+  color: var(--accent);
+  background: var(--tint);
 }

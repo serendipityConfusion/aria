@@ -1,5 +1,6 @@
 import type {
   ConversationModel,
+  ModelAttempt,
   LocalModelChunk,
   LocalModelNotice,
   ModelDraft,
@@ -12,6 +13,7 @@ import { ModelResponseError, modelName, type LocalFailure, type LocalRequest } f
 import { uiHost } from './host'
 
 export const localId = (item: LocalDraft) => 'local:' + (item.binding ?? item.version)
+export const unavailableLocalModel = '此模型只在保存它的客户端可用，或已被编辑或删除。请重新选择。'
 export const isLocal = (id?: string | null) => !!id?.startsWith('local:')
 const loopback = (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 export function httpWarning(baseUrl: string) {
@@ -72,6 +74,26 @@ export async function findLocal(id: string) {
     if (selected) return selected
   }
 }
+// Resolve only the immutable binding captured at request time. Never infer history from the active picker.
+export async function displayAttempts(calls: ModelAttempt[], names: Map<string, string>) {
+  const missing = calls.filter((r) => isLocal(r.localBinding) && !names.has(r.localBinding!))
+  if (missing.length) {
+    const drafts = await listDrafts().catch(() => null)
+    if (!drafts) return calls
+    const wanted = new Set(missing.map((r) => r.localBinding!))
+    for (const id of wanted) names.set(id, '')
+    for (const item of drafts) {
+      for (const choice of modelBindings(item)) {
+        const id = 'local:' + choice.binding
+        if (wanted.has(id)) names.set(id, choice.model)
+      }
+    }
+  }
+  return calls.map((r) => {
+    const name = r.localBinding && names.get(r.localBinding)
+    return name ? { ...r, model: name } : r
+  })
+}
 export async function displayModel(model: ConversationModel) {
   if (!isLocal(model.id)) return model
   const item = await findLocal(model.id!).catch(() => undefined)
@@ -92,6 +114,7 @@ export async function displayModel(model: ConversationModel) {
 }
 type Frame = Omit<LocalModelChunk, 'ticket' | 'seq'>
 const failures: Record<LocalFailure, string> = {
+  'gateway-auth': '模型网关拒绝鉴权（业务码 10001），请检查 API Key 和入口的鉴权方式。',
   'model-list': '服务商未返回可用的模型列表。',
   network:
     '本机无法连接模型，请检查网络、服务地址和跨域许可（CORS）。使用 Bearer 密钥时，请让网关明确允许 Authorization 请求头。',
@@ -104,16 +127,19 @@ const failures: Record<LocalFailure, string> = {
   timeout: '本机模型请求超时，请检查服务响应速度或稍后重试。',
   size: '模型请求或响应过大，请缩短上下文或降低最大输出后重试。',
   destination: '请检查本机模型服务的 API 根地址和配置。',
+  'native-channel': 'Mac 与 Aria 窗口之间的响应传输中断，请重新打开窗口后重试。',
+  'native-response': '已连接模型服务，但读取响应时连接中断，请稍后重试。',
   'native-network': 'Mac 无法连接模型服务，请检查网络、服务地址和 HTTPS 证书。',
   'native-redirect': '模型服务返回了重定向，请直接填写目标 API 根地址。',
   'native-busy': '本机模型正在处理其他请求，请稍后重试。',
   'native-denied': '未允许这台 Mac 连接该模型服务。',
 }
 function connectionError(status: number) {
+  if (status === 400) return '模型服务拒绝了请求（HTTP 400），可能与请求格式、模型参数或上下文限制有关。'
   if (status === 503) return '模型服务暂时不可用（HTTP 503），请稍后重试。'
-  if (status === 401 || status === 403) return '模型服务拒绝访问，请检查 API Key 和模型权限。'
-  if (status === 404) return '未找到模型或接口，请核对模型名称和 API 根地址（含版本路径）。'
-  if (status === 429) return '模型请求受限，请检查使用额度或稍后重试。'
+  if (status === 401 || status === 403) return '模型服务拒绝访问（HTTP ' + status + '），请检查 API Key 和模型权限。'
+  if (status === 404) return '未找到模型或接口（HTTP 404），请核对模型名称和 API 根地址（含版本路径）。'
+  if (status === 429) return '模型请求受限（HTTP 429），请检查使用额度或稍后重试。'
   return '本机模型连接失败 · HTTP ' + status
 }
 function direct(
@@ -228,7 +254,8 @@ export function localListener(url: string, routeId: string, compact: boolean, on
         const problem = localProblem(item.profile)
         if (problem) throw Error(problem)
         await direct(item.profile, { operation: 'chat', body: job.body }, controller.signal, async (frame) => {
-          if (frame.status !== 200) onError(connectionError(frame.status))
+          // A rejected decision may recover in the same step. Show the final step error only.
+          if (frame.status !== 200 && (frame.status !== 400 || compact)) onError(connectionError(frame.status))
           await post(frame)
         })
       } catch (error) {

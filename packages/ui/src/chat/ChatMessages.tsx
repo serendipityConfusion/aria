@@ -1,3 +1,4 @@
+import { ProjectProgress } from './ProjectProgress'
 import type { RefObject, ReactNode } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { ChatSnapshot } from '@aria/contracts'
@@ -96,6 +97,14 @@ export function ChatMessages({
               )
             }}
           />
+          {snapshot.project && (
+            <ProjectProgress
+              key={id}
+              id={id}
+              status={snapshot.project}
+              busy={running || waiting || deviceWaiting || !!card || !!write || sending}
+            />
+          )}
           {draft && <Answer text={draft} streaming />}
           {!draft && !card && !write && (running || deviceWaiting) && (
             <span className="agent-state" role="status">
@@ -112,6 +121,7 @@ export function ChatMessages({
           {choices && <FilePicker key={choices.callId} choices={choices} send={send} sending={sending} />}
           {waiting && canRetry && hasSettings && !choices && (
             <FileRecovery
+              directorySelected={snapshot.fileScope?.state === 'selected'}
               openDirectory={openDirectory}
               send={send}
               sending={sending}

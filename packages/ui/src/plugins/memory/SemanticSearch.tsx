@@ -64,7 +64,7 @@ export function SemanticSearch({
             setError('')
           }}
         />
-        本次使用混合检索
+        同时查找意思相近的内容
       </label>
       {enabled && (
         <>

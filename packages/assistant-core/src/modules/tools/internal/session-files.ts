@@ -19,7 +19,7 @@ function define(id: string, description: string, properties: Record<string, obje
 }
 const write = define(
   'files.write',
-  '在已选目录中提交一次 UTF-8 文本写入预览，需用户确认。create 仅新建，replace 提交完整新正文，append 只传新增内容。后两种须先在本轮 files.read 同一路径。父目录必须存在，最终文件最多 64 KiB。',
+  '在会话已授权目录中直接写入 UTF-8 文本。仅按用户明确的写入要求操作。create 仅新建，replace 提交完整新正文，append 只传新增内容。后两种须先在本轮 files.read 同一路径。父目录必须存在，最终文件最多 64 KiB。',
   {
     relativePath,
     mode: { type: 'string', enum: ['create', 'replace', 'append'] },

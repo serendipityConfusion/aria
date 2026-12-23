@@ -105,7 +105,7 @@ const messages: Record<string, string> = {
     '地址未获服务端放行。公网模型请检查 ARIA_ALLOWED_MODEL_ORIGINS，内网或回环地址请检查 ARIA_ALLOWED_PRIVATE_ORIGINS，自定义代理请检查 ARIA_ALLOWED_PROXY_ORIGINS。',
   INVALID_PROXY_AUTH: '代理认证需要用户名和密码。',
   MODEL_KEY_REQUIRED: '请为此地址输入 API Key，已有凭据只能在原入口使用。',
-  DUPLICATE_MODEL_NAME: '入口名称已存在，请换一个名称。',
+  DUPLICATE_MODEL_NAME: '提供方名称已存在，请换一个名称。',
   MODEL_IN_USE: '此模型仍在使用，请先选择替代模型。',
   MODEL_PROTECTED: '这段对话包含受保护的本机数据，请新建对话使用其他模型。',
   MODEL_UNAVAILABLE: '此会话的模型已不可用，请重新选择模型。',

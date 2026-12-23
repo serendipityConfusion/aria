@@ -8,10 +8,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CodexSnapshot, CodexResources, HandoffPreview, HandoffStatus, ModelChoice } from '@aria/contracts'
 import { openHost } from '../host.js'
+import { Mac, root, identity } from './mac-fixture.js'
 import { owner } from '@aria/assistant-core'
 
 test.skipIf(!process.env.ARIA_TEST_CODEX_BIN)(
-  '真实 CLI 交接到本机和独立配置，首轮才向指定上游发送，旧资料和授权不沿链转发',
+  '真实 CLI 交接到本机和独立配置，首轮才向指定上游发送，沿用读取范围且不转发旧资料',
   async () => {
     const home = await realpath(await mkdtemp(join(tmpdir(), 'aria-handoff-native-')))
     const data = join(home, 'data'),
@@ -66,9 +67,10 @@ stream_max_retries = 0
 enabled = false
 `,
       )
+    const mac = new Mac()
     const seed = randomBytes(32)
     const open = () =>
-      openHost(data, '../../plugins', '1'.repeat(64), seed, {
+      openHost(data, '../../plugins', mac.publicKey, seed, {
         binary: process.env.ARIA_TEST_CODEX_BIN!,
         home,
         codexHome,
@@ -102,7 +104,12 @@ enabled = false
       }
       const target = await request('agent/poll', { id, revision: -1 })
       expect(target.canResume).toBe(false)
-      expect(target.fileScope).toBeUndefined()
+      expect(target.fileScope).toMatchObject({
+        state: 'selected',
+        directories: [{ rootId: root.id, path: '', identity }],
+      })
+      expect(JSON.stringify(preview)).not.toContain(identity)
+      expect(mac.requests).toHaveLength(0)
       expect(target.approvals).toEqual([])
       expect(paths.has(target.path)).toBe(false)
       paths.add(target.path)
@@ -180,6 +187,19 @@ enabled = false
         { timeout: 10000 },
       )
       unsubscribe()
+      host.runtime.acceptDevice(mac)
+      await vi.waitFor(async () => expect((await host.runtime.devices.status(owner)).device?.online).toBe(true))
+      await host.runtime.devices.selectDirectory(
+        owner,
+        {
+          revision: (await host.runtime.devices.status(owner)).revision,
+          version: 0,
+          forConversation: true,
+          confirm: true,
+          directory: { rootId: root.id, path: '', identity },
+        },
+        conversationId,
+      )
       from = { engine: 'direct', conversationId }
       await expect(
         host.request({
@@ -215,6 +235,22 @@ enabled = false
       }
       expect(await request<CodexResources>('agent/resources', { id })).not.toHaveProperty('gateways')
       await transfer({ providerId: 'codex:local', model: '' }, 'local', '切回本机')
+      const [draft] = (await host.request({ assistant: 'main', method: 'GET', url: 'drafts' })) as {
+        localId: string
+        binding: string
+      }[]
+      const to = { providerId: 'local:' + draft!.localId, binding: 'local:' + draft!.binding, model: 'gpt-5.4' }
+      const proposal = { from, to, strategy: 'summary', inline: true }
+      const preview = await request<HandoffPreview>('handoff/preview', proposal)
+      const result = await request<HandoffStatus>('handoff/start', {
+        ...proposal,
+        revision: preview.revision,
+        actionId: randomUUID(),
+        confirm: true,
+      })
+      const direct = await host.runtime.queries.snapshot({ ...owner, conversationId: result.to!.conversationId })
+      expect(direct.fileScope).toEqual((await host.runtime.queries.snapshot(scope)).fileScope)
+      expect(mac.requests).toHaveLength(0)
       expect(browser).toBe(0)
     } finally {
       await host.close()

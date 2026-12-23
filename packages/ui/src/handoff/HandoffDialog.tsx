@@ -75,7 +75,8 @@ export function HandoffDialog({ transfer, source }: { transfer: ReturnType<typeo
         {error && <p role="alert">{error}</p>}
       </div>
       <p>
-        {proposal.retarget ? '保留已选摘要。' : '目录需重新授权。'}现在不会发送，下条消息附带摘要，首轮暂停自动记忆。
+        {proposal.retarget ? '保留已选摘要。' : '自动沿用当前目录授权，后续读取的文件内容可能发送给接收方。'}
+        现在不会发送，下条消息附带摘要，首轮暂停自动记忆。
       </p>
       <footer>
         <button disabled={submitting} onClick={transfer.close}>

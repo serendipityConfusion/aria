@@ -35,11 +35,14 @@
   flex: 1;
   border: 1px solid var(--line);
   background: var(--surface);
-  padding: 9px 13px;
+  padding: 0 12px;
+  height: 42px;
   border-radius: 12px;
   color: var(--muted);
 }
-.memory-tools input {
+.memory-page .memory-tools input {
+  padding: 0;
+  height: 100%;
   outline: none;
   min-width: 0;
   border: 0;

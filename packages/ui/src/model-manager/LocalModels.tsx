@@ -31,29 +31,36 @@ export function LocalModels({
   remove: (item: LocalDraft) => void
   transfer: (item?: LocalDraft) => void
 }) {
+  const actions = (
+    <div className="local-model-actions">
+      <button disabled={busy} onClick={add}>
+        <Plus />
+        新增模型
+      </button>
+      <button className="transfer-action" disabled={busy} onClick={() => transfer()}>
+        导入配置
+      </button>
+    </div>
+  )
   return (
     <>
-      <div className="model-list-heading">
-        <strong>本机配置 · {drafts.length}</strong>
-        <div>
-          <button disabled={busy} onClick={add}>
-            <Plus />
-            新增模型
-          </button>
-          <button className="transfer-action" disabled={busy} onClick={() => transfer()}>
-            导入配置
-          </button>
+      {!!drafts.length && (
+        <div className="model-list-heading">
+          <strong>本机配置 · {drafts.length}</strong>
+          {actions}
         </div>
-      </div>
-      <p>配置在当前客户端加密保存。测试连接会发送一条固定短消息。</p>
+      )}
+      {!!drafts.length && <p>配置在当前客户端加密保存。测试连接会发送一条固定短消息。</p>}
       {!panel.localModels && (
         <p role="alert">当前服务端尚不支持本机直连。请重启新版服务并刷新页面，已保存的配置仍可使用。</p>
       )}
       {!drafts.length && (
         <div className="model-empty">
           <Laptop />
-          <strong>还没有本机模型</strong>
-          <p>新增 OpenAI 兼容、OpenAI Responses 或 Anthropic 入口，保存后即可选择。</p>
+          <strong>连接第一个模型</strong>
+          <p>支持 OpenAI、Anthropic 和兼容服务。配置在本机加密保存。</p>
+          {actions}
+          <p>保存后可测试连接，测试会发送一条固定短消息。</p>
         </div>
       )}
       {drafts.map((item) => {
@@ -74,7 +81,10 @@ export function LocalModels({
               {!!item.models?.length && <span>{item.models.length + 1} 个模型</span>}
               {!localCore && item.published && base && <span>{item.models?.length ? '默认已发布' : '已发布'}</span>}
               <p>
-                {selected?.profile.model ?? p.model} · {p.baseUrl}
+                默认模型 · {p.model}
+                {selected && selected.profile.model !== p.model && <>　当前会话 · {selected.profile.model}</>}
+                {' · '}
+                {p.baseUrl}
                 {p.format === 'codex' && ' · Codex App Server'}
               </p>
               {item.source && (

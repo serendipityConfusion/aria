@@ -1,5 +1,5 @@
-import { randomBytes, randomUUID, generateKeyPairSync, sign, createHash } from 'node:crypto'
-import { EventEmitter, once } from 'node:events'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { mkdtemp, realpath, rm, writeFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,78 +8,10 @@ import { test, expect, vi } from 'vitest'
 import type { CodexSnapshot } from '@aria/contracts'
 import { openHost } from '../host.js'
 
-const root = { id: 'a'.repeat(32), alias: '周报' }
-const identity = 'd'.repeat(64)
-class Mac extends EventEmitter {
-  keys = generateKeyPairSync('ed25519')
-  publicKey = this.keys.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex')
-  requests: any[] = []
-  readyState = 1
-  terminate() {
-    this.readyState = 3
-    this.emit('close')
-  }
-  close() {
-    this.terminate()
-  }
-  ping() {
-    this.emit('pong')
-  }
-  pause() {}
-  resume() {}
-  send(data: string) {
-    const m = JSON.parse(data)
-    const reply = (obj: object) => queueMicrotask(() => this.emit('message', Buffer.from(JSON.stringify(obj)), false))
-    const ref = {
-      callId: m.callId,
-      attempt: m.attempt,
-      requestId: m.requestId,
-      revision: m.revision,
-      deviceId: m.deviceId,
-    }
-    const v = '1.0.0'
-    if (m.type === 'challenge')
-      reply({
-        type: 'hello',
-        name: '模拟 Mac',
-        tool: 'reports.read',
-        version: v,
-        root,
-        additional: [],
-        directoryVersion: v,
-        conversationDirectoryVersion: v,
-        fileWriteVersion: v,
-        filesVersion: v,
-        fileMetadataVersion: v,
-        calendarVersion: v,
-        systemCalendar: true,
-        publicKey: this.publicKey,
-        signature: sign(null, Buffer.from('aria-v1|' + m.nonce), this.keys.privateKey).toString('hex'),
-      })
-    if (m.type === 'policy') reply({ type: 'synced', syncId: m.syncId, revision: m.revision })
-    if (m.type === 'directories')
-      reply({ ...ref, type: 'directories', code: 'OK', page: { names: [], identity, more: false } })
-    if (['read', 'write', 'calendar'].includes(m.type)) this.requests.push(m)
-    if (m.type === 'read') reply({ ...ref, type: 'result', code: 'OK', text: '私有正文-2739' })
-    if (m.type === 'write')
-      reply({
-        ...ref,
-        type: 'result',
-        code: 'OK',
-        bytes: Buffer.byteLength(m.write.text),
-        digest: createHash('sha256').update(m.write.text).digest('hex'),
-      })
-    if (m.type === 'calendar')
-      reply({
-        ...ref,
-        type: 'calendarResult',
-        ...(m.mode === 'probe' ? { code: 'FREE', start: m.params.start } : { code: 'OK', receiptId: 'aria-check-791' }),
-      })
-  }
-}
+import { Mac, root, identity } from './mac-fixture.js'
 
 test.skipIf(!process.env.ARIA_TEST_CODEX_BIN).each(['local', 'aria'] as const)(
-  '真实 CLI %s 同轮读文件、确认写入、预检和确认日程，无二次路由或接收方泄露',
+  '真实 CLI %s 同轮读文件、继承目录写入、预检和确认日程，无二次路由或接收方泄露',
   async (profile) => {
     const home = await realpath(await mkdtemp(join(tmpdir(), 'aria-device-cli-')))
     const codexHome = join(home, 'codex'),
@@ -196,34 +128,8 @@ enabled=false`,
           s = (await req('poll', { id: session, revision: s.revision })) ?? s
         return s
       }
-      const write = await wait()
-      await expect(
-        req('send', { id, revision: write.revision, messageId: randomUUID(), text: '重复发送' }),
-      ).rejects.toThrow('STALE_REVISION')
-      await expect(
-        req('permission', {
-          id,
-          action: {
-            actionId: randomUUID(),
-            requestId: write.devicePermission?.requestId,
-            revision: write.devicePermission?.revision,
-            choice: 'once',
-            writeDigest: '0'.repeat(64),
-          },
-        }),
-      ).rejects.toThrow('INVALID_MESSAGE')
-      expect(write.devicePermission?.writePreview).toEqual({
-        mode: 'append',
-        before: '私有正文-2739',
-        after: '私有正文-2739补充',
-      })
-      expect(mac.requests.map((x) => x.type)).toEqual(['read'])
-      const { requestId, revision, writeDigest } = write.devicePermission!
-      await req('permission', {
-        id,
-        action: { actionId: randomUUID(), requestId, revision, choice: 'once', writeDigest },
-      })
       const card = await wait()
+      expect(card.devicePermission).toBeUndefined()
       expect(card.calendar?.phase).toBe('prepared')
       expect(mac.requests.map((x) => x.mode ?? x.type)).toEqual(['read', 'write', 'probe'])
       expect(requests).toHaveLength(3)
@@ -247,7 +153,7 @@ enabled=false`,
       })
       expect(requests).toHaveLength(4)
       expect(JSON.stringify(requests[0].input)).toContain('周报仅列风险-637')
-      expect(JSON.stringify(write.entries)).not.toContain('周报仅列风险-637')
+      expect(JSON.stringify(card.entries)).not.toContain('周报仅列风险-637')
       expect(requests[0].tools.map((t: any) => t.name)).toEqual(
         expect.arrayContaining(['aria_files_read', 'aria_calendar_create', 'aria_extensions']),
       )

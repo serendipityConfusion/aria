@@ -786,6 +786,7 @@ export function CodexAgent({
                   <Welcome project={!scratch}>
                     <PendingItems personal={personal} open={openPersonal} />
                     <ScenarioPrompts
+                      draft={text}
                       fill={(value) => {
                         setText(value)
                         composer.current?.focus()

@@ -80,7 +80,7 @@ test('桌面模型配置手动预览、取消、确认和导出，保留原绑�
     await button('保存到本地').click()
     await expect(page.locator('.model-manager [role=alert]')).toContainText('同名')
     expect(writes()).toHaveLength(1)
-    await page.getByLabel('入口名称').fill('新入口')
+    await page.getByLabel('提供方名称').fill('新入口')
     await button('保存到本地').click()
     await expect(page.locator('.local-draft')).toHaveCount(2)
     const [first, second] = writes().map(

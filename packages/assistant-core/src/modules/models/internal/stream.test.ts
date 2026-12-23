@@ -126,3 +126,61 @@ test('网关未提供用量时保留未知状态，忽略流模式的 JSON 网�
   expect(await fromJson.request('decision', msgs, 500, signal, tools, () => {})).toEqual(expected)
   expect(await fromSse.request('decision', msgs, 500, signal, tools, () => {})).toEqual(expected)
 })
+
+test('流式决策区分并行调用、截断和未调用工具，不记录模型原文', async () => {
+  for (const [delta, finish_reason, issue] of [
+    [{ tool_calls: [{ index: 0 }, { index: 1 }] }, null, 'multiple'],
+    [{ content: 'private' }, 'length', 'truncated'],
+    [{ content: 'private' }, 'stop', 'missing'],
+  ] as const) {
+    const data = JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })
+    const provider = openAIProvider(
+      'test',
+      'fake',
+      async () =>
+        new Response('data: ' + data + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } }),
+    )
+    await expect(provider.request('decision', msgs, 500, signal, tools, () => {})).rejects.toMatchObject({
+      message: 'INVALID_RESPONSE',
+      issue,
+    })
+  }
+})
+
+test('DeepSeek 交错输出多个文件调用时按索引拼接，保留用量，混合写入和截断仍拒绝', async () => {
+  const available = ['files.read', 'files.list', 'files.write'].map((id) => ({ ...tools[0]!, id }))
+  const run = (second: string, reason = 'tool_calls') => {
+    const chunks = [
+      [{ index: 0, id: 'read_1', type: 'function', function: { name: 'tool_1', arguments: '{"relativePath":"' } }],
+      [{ index: 1, id: 'other', type: 'function', function: { name: second, arguments: '{"path":"' } }],
+      [
+        { index: 0, function: { arguments: 'README.md"}' } },
+        { index: 1, function: { arguments: 'src"}' } },
+      ],
+    ]
+    const events = [
+      ...chunks.map((tool_calls) => ({ choices: [{ index: 0, delta: { tool_calls } }] })),
+      { choices: [{ index: 0, delta: {}, finish_reason: reason }] },
+      { choices: [], usage: { prompt_tokens: 100, completion_tokens: 40 } },
+    ]
+    const data = events.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join('') + 'data: [DONE]\n\n'
+    const provider = openAIProvider(
+      'test',
+      'deepseek-flash',
+      async () => new Response(data, { headers: { 'content-type': 'text/event-stream' } }),
+    )
+    return provider.request('decision', msgs, 512, signal, available, () => {
+      throw Error('unexpected preview')
+    })
+  }
+  await expect(run('tool_2')).resolves.toEqual({
+    kind: 'call',
+    providerCallId: 'read_1',
+    parallel: [{ toolId: 'files.list', providerCallId: 'other', params: { path: 'src' } }],
+    toolId: 'files.read',
+    params: { relativePath: 'README.md' },
+    usage: { prompt_tokens: 100, completion_tokens: 40 },
+  })
+  await expect(run('tool_3')).rejects.toMatchObject({ issue: 'multiple' })
+  await expect(run('tool_2', 'length')).rejects.toMatchObject({ issue: 'truncated' })
+})

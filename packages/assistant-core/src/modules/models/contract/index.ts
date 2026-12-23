@@ -8,6 +8,7 @@ export const SUMMARY_MODEL = Symbol('models.summary')
 export type ModelTool = Readonly<{ id: string; version: string; description: string; inputSchema: object }>
 export type ToolPair = Readonly<{
   role: 'tool'
+  batchId?: string
   toolId: string
   providerCallId: string
   params: Record<string, unknown>
@@ -62,6 +63,7 @@ export const MODEL_PORT = Symbol('models.port')
 export const MODEL_REQUEST_LOG = Symbol('models.request-log')
 
 export type ModelInput = SummarizeInput & {
+  answerOnly?: boolean
   reasoningEffort?: import('@aria/contracts').ReasoningEffort
   onPreview?: (text: string) => void
   tools: readonly ModelTool[]
@@ -70,7 +72,8 @@ export type ModelInput = SummarizeInput & {
   signal: AbortSignal
 }
 export type Intent = { kind: 'intent'; keywords: string[]; relation: 'new' | 'continue' | 'cancel' }
-export type Proposal = { kind: 'call'; toolId: string; providerCallId: string; params: Record<string, unknown> }
+export type ToolProposal = { toolId: string; providerCallId: string; params: Record<string, unknown> }
+export type Proposal = ToolProposal & { kind: 'call'; parallel?: ToolProposal[] }
 export type Decision = { kind: 'ask' | 'finish'; text: string } | Proposal
 export type FileSelectionInput = Pick<ModelInput, 'reasoningEffort' | 'ref' | 'signal' | 'taskId' | 'stepId'> & {
   query: string

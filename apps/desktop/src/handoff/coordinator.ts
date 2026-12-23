@@ -1,3 +1,4 @@
+import type { HandoffDirectory } from '@aria/assistant-core'
 import type {
   CodexEntry,
   ConversationModelChange,
@@ -18,6 +19,7 @@ import type { CodexHost } from '../codex/host.js'
 import type { Recipient } from './recipient.js'
 
 type Source = {
+  directory?: HandoffDirectory
   title?: string
   archived?: boolean
   entries: CodexEntry[]
@@ -43,6 +45,7 @@ type Ports = {
     change: ConversationModelChange,
     history?: Pick<Source, 'title' | 'archived'>,
     commit?: (route: string) => Promise<void>,
+    directory?: HandoffDirectory,
   ): Promise<unknown>
   reselect?(
     assistant: string,
@@ -53,7 +56,7 @@ type Ports = {
   inspect(
     assistant: string,
     id: string,
-  ): Promise<{ id: string | null; modelRouteId: string; directorySelected?: boolean } | null>
+  ): Promise<{ id: string | null; modelRouteId: string; directoryVersion?: number } | null>
 }
 const uuid = (v: unknown): v is string =>
   typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v)
@@ -220,16 +223,14 @@ export class Coordinator {
         : await this.ports.resolve(assistant, p.to)
     if (!fitsSummary(r.text, dest.limit)) throw Error('HANDOFF_BUDGET')
     let route = r.route
+    let directoryVersion: number | undefined
     if ('change' in dest && !replacingGateway) {
       const actual = await this.ports.inspect(assistant, conversationId)
       if (!actual || actual.id !== r.pin) throw Error('STALE_REVISION')
-      if (actual.directorySelected) {
-        const old = await this.ports.resolve(assistant, currentChoice(r)).catch(() => null)
-        if (actual.id !== dest.change.id || old?.stamp !== r.recipient) throw Error('HANDOFF_DIRECTORY')
-      }
+      directoryVersion = actual.directoryVersion
       route = actual.modelRouteId
     }
-    const stamp = fingerprint([assistant, p.from, p.retarget, p.to, r.version, r.text, route, dest])
+    const stamp = fingerprint([assistant, p.from, p.retarget, p.to, r.version, r.text, route, dest, directoryVersion])
     const { contextChars, truncated } = r.status
     return {
       dest,
@@ -373,8 +374,9 @@ export class Coordinator {
           dest,
           r.status.contextChars,
           history,
+          source.directory,
         )
-      else await this.ports.create(r.assistant, r.target, dest.change, history)
+      else await this.ports.create(r.assistant, r.target, dest.change, history, undefined, source.directory)
     } catch {
       /* reconcile below */
     }

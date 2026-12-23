@@ -136,3 +136,23 @@ test('Responses 本机直连接收流式回复', async () => {
     broker.close()
   }
 })
+
+test.each(['MODEL_TOOL_HISTORY', 'MODEL_INPUT_LIMIT', 'MODEL_PARAMETER', 'private server error'])(
+  '本机 400 仅转发已知原因 · %s',
+  async (data) => {
+    const { broker, notices, output } = relay()
+    await vi.waitFor(() => expect(notices).toHaveLength(1))
+    const { requestId } = notices[0]!
+    const { ticket } = broker.claim(scope, requestId, route)!
+    const send = () =>
+      broker.deliver(scope, requestId, { seq: 0, data, ticket, stream: false, status: 400, done: true })
+    if (data.startsWith('MODEL_')) {
+      send()
+      await expect(output).rejects.toMatchObject({ status: 400, code: data })
+    } else {
+      expect(send).toThrow('INVALID_MESSAGE')
+      await expect(output).rejects.toThrow()
+    }
+    broker.close()
+  },
+)

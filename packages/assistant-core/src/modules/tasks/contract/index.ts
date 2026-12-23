@@ -101,6 +101,7 @@ export interface TaskManager {
 
 export type ReadPolicy = { dispatchTimeoutMs: number; executionTimeoutMs: number; maxRetries: number }
 export type ReadSpec = Readonly<{
+  slot?: number
   toolVersion?: string
   localTool?: 'script' | 'codex' | 'https'
   parameterCount?: number
@@ -149,7 +150,8 @@ export interface ReadLedger {
   redact(scope: Scope, taskId: string): Promise<void>
   detail(scope: Scope, callId: string): Promise<ReadDetail | null>
   register(input: ReadSpec): Promise<ReadCall>
-  pending(scope: Scope): Promise<ReadCall | null>
+  pending(scope: Scope, callId?: string): Promise<ReadCall | null>
+  pendingAll(scope: Scope): Promise<ReadCall[]>
   advance(call: ReadCall, revision: number, policyRevision: number): Promise<void>
   claim(call: ReadCall): Promise<ReadCall>
   settle(call: ReadCall, outcome: ReadOutcome): Promise<{ delay: number | null }>

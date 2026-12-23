@@ -210,8 +210,8 @@ export function ModelPicker({
         return '任务中断或执行结果未确认。请核对原任务，暂时无法交接。'
       if (blockedHandoff) return '请先处理审批、写入或未完成的任务。'
       if (retarget) return '双击直接更换接收方，保留已选摘要和当前草稿。也可先预览再确认。'
-      if (crossDirect) return '提供方将变更。双击原地切换会保留历史和目录授权。交接只附带已确认的摘要，在当前对话继续。'
-      return '在当前对话继续。仅交接确认的摘要，目录需重新授权。'
+      if (offerSwitch) return '交接会沿用目录授权，仅附带确认的摘要。要保留完整历史，请选「原地切换」。'
+      return '在当前对话继续。沿用目录授权，仅附带确认的摘要。'
     }
     if (retired && recoverProfile && snapshot?.fileScope?.state === 'selected')
       return '请先在对话中解除目录授权，再选择 Codex 模型。'
@@ -448,6 +448,22 @@ export function ModelPicker({
   }
   const replacement = broken && (candidate ? pending : matching)
   const repair = replacement && replacement.providerId !== 'assistant' ? replacement : undefined
+  const empty =
+    localCore &&
+    !remote &&
+    !loading &&
+    !error &&
+    !warning &&
+    !saved &&
+    !options.length &&
+    !defaults &&
+    !returnToChat &&
+    !codex &&
+    !control.compatibility &&
+    !reason
+  useLayoutEffect(() => {
+    if (open && empty) dialog.current?.querySelector<HTMLButtonElement>('.picker-empty .primary')?.focus()
+  }, [dialog, open, empty])
   const showApply = pending && (changed || pendingEffort !== initialEffort)
   return (
     <>
@@ -469,6 +485,13 @@ export function ModelPicker({
       ) : returnToChat ? null : (
         <button
           ref={trigger}
+          data-unconfigured={
+            (!codex &&
+              !offline &&
+              current?.profile !== 'demo' &&
+              (!current?.model || current.profile === 'unavailable')) ||
+            undefined
+          }
           className={'model-trigger ' + (codex ? 'agent-options' : 'status ') + (offline ? 'offline' : '')}
           aria-label="选择会话模型"
           title={
@@ -534,277 +557,301 @@ export function ModelPicker({
               if (!busy) setOpen(false)
             }}
           >
-            <div className="picker-body">
-              <ProviderMenu options={options} source={source} change={filterBy} busy={busy} />
-              <section className="model-browser">
-                <div className="picker-heading">
-                  <Search />
-                  <input
-                    ref={search}
-                    readOnly={busy}
-                    aria-label="搜索模型"
-                    placeholder="搜索模型、提供方或协议…"
-                    autoComplete="off"
-                    value={query}
-                    onChange={(e) => {
-                      setQuery(e.target.value)
-                      pick(undefined)
-                      setRequestedId(undefined)
-                      setEffort(undefined)
-                    }}
-                  />
-                  <button
-                    disabled={busy}
-                    onClick={() => showHidden(!hidden)}
-                    aria-label={hidden ? '收起隐藏' : '显示隐藏'}
-                    title={hidden ? '收起隐藏' : '显示隐藏'}
-                  >
-                    {hidden ? <Eye /> : <EyeOff />}
-                  </button>
-                  <button aria-label="关闭模型选择" disabled={busy} onClick={() => setOpen(false)}>
-                    <X />
-                  </button>
-                </div>
-                {saved && (
-                  <div className="picker-preference" data-broken={broken || undefined}>
-                    {broken ? (
-                      <>
-                        <div className="default-problem" role="status">
-                          <strong>默认模型不可用 · {savedModelName(saved)}</strong>
-                          <span>{unavailableReason()}</span>
-                          {repair ? (
-                            <span>
-                              绑定到 {repair.providerName} · {repair.label} ·{' '}
-                              {repair.provider.baseUrl || repair.protocol.detail}
-                              {repair.efforts.length > 0 && ' · 强度 ' + (recoveryEffort(repair) || '跟随配置')}
-                            </span>
-                          ) : (
-                            options.length > 0 && <span>请选择一个可用模型重新绑定。</span>
-                          )}
-                        </div>
-                        {repair && (
-                          <button
-                            className="repair-default"
-                            disabled={busy || disabled}
-                            onClick={() => void apply(repair, 'repair')}
-                          >
-                            重新绑定
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <p>
-                        新对话默认 ·{' '}
-                        {defaultRow
-                          ? [defaultRow.label, saved.effort, defaultRow.providerName].filter(Boolean).join(' · ')
-                          : '正在核对…'}
-                      </p>
-                    )}
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        try {
-                          control.save(null)
-                          setOpen(false)
-                        } catch (e) {
-                          setError(message(e))
-                        }
-                      }}
-                    >
-                      清除默认模型
-                    </button>
-                  </div>
-                )}
-                <div ref={list} className="picker-list" role="group" aria-label="可用模型">
-                  <ModelRows
-                    rows={rows}
-                    source={source}
-                    pending={pending}
-                    defaultRow={defaultRow}
-                    busy={busy}
-                    prefs={prefs}
-                    edit={edit}
-                    choose={choose}
-                    activate={activate}
-                    saveDefault={(row) => void apply(row, 'default')}
-                  />
-                  {loading ? (
-                    <p role="status">正在获取可用模型…</p>
-                  ) : (
-                    !rows.length && (
-                      <p>
-                        {query
-                          ? '没有匹配的模型'
-                          : source === 'favorites'
-                            ? '暂无可见收藏，点击模型旁的星标即可收藏。'
-                            : source === 'recent'
-                              ? '暂无最近使用的模型'
-                              : options.length
-                                ? '模型已隐藏，请选择「显示隐藏」。'
-                                : '尚无可用模型，请添加提供方。'}
-                      </p>
-                    )
-                  )}
-                </div>
-              </section>
-              <div className="model-info">
-                <ModelDetails
-                  key={pending?.source}
-                  row={pending}
-                  value={pendingEffort}
-                  change={(value) => setEffort({ value, defaultOnly })}
-                  disabled={busy}
-                  scope={scope}
-                />
-                <div className="picker-notices" key={pending && refKey(pending)}>
-                  {error && <p role="alert">{error}</p>}
-                  {control.compatibility && (!available || pending?.provider.engine === 'codex' || !pending) && (
-                    <p>{control.compatibility}</p>
-                  )}
-                  {warning && <p>{warning}</p>}
-                  {pending?.providerId === 'codex:local' && (
-                    <p>沿用本机 Codex 配置 · {pending.protocol.detail}。与终端共用账号和设置。</p>
-                  )}
-                  {pending?.providerId === 'codex:aria' && (
-                    <p>使用 Aria 单独保存的 Codex 账号和设置 · {pending.protocol.detail}。</p>
-                  )}
-                  {reason ? (
-                    <p>{reason}</p>
-                  ) : (
-                    pending && (
-                      <div className="picker-review">
-                        {changed && main && (
-                          <div className="picker-impact">
-                            {switching && (
-                              <p>
-                                <strong>原地切换会保留历史和会话目录授权。</strong>新提供方可能收到已读取的文件内容。
-                              </p>
-                            )}
-                            <p>
-                              后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
-                              {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
-                            </p>
-                            {main.baseUrl !== 'local' && (
-                              <p>
-                                {main.baseUrl}
-                                {main.proxy ? ' · 代理 ' + main.proxy : ''}
-                              </p>
-                            )}
-                            {compact && compact !== main && (
-                              <p>
-                                压缩入口 · {compact.baseUrl}
-                                {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
-                              </p>
-                            )}
-                            {pending.direct?.draft ? (
-                              <p>
-                                {localCore ? '对话和任务保存在本机。' : 'Aria 服务端仍负责对话和任务处理。'}
-                                密钥只发给模型服务。已授权目录的读取结果可能发给该模型，日历不可用。
-                              </p>
-                            ) : (
-                              !!pending.direct?.id &&
-                              !remote && <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
-                            )}
-                            {httpWarning(main.baseUrl) && <p className="http-warning">{httpWarning(main.baseUrl)}</p>}
-                          </div>
-                        )}
-                        {startDirect && <p>原对话没有消息。新建直连对话并保留草稿，项目和目录授权不会转移。</p>}
-                        {recoverProfile && (
-                          <p>
-                            {retired
-                              ? '改用所选 Codex 配置，在独立工作目录继续。原项目和目录授权不会转移。'
-                              : '切换后保留当前对话和目录授权，可编辑原消息重试。'}
-                          </p>
-                        )}
-                      </div>
-                    )
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="picker-actions">
-              {defaults || returnToChat ? (
-                <button disabled={busy} onClick={() => setOpen(false)}>
-                  取消
+            {empty ? (
+              <div className="picker-empty">
+                <button aria-label="关闭模型选择" onClick={() => setOpen(false)}>
+                  <X />
                 </button>
-              ) : (
+                <strong>还没有连接模型</strong>
+                <p>添加本机模型，或登录自托管服务器。</p>
                 <button
-                  disabled={busy}
+                  className="primary"
                   onClick={() => {
                     setOpen(false)
                     control.manage()
                   }}
                 >
-                  <SlidersHorizontal />
-                  {remote ? '账号与服务器' : '提供方管理'}
+                  连接模型
                 </button>
-              )}
-              {codex && available && !retired && (
-                <button
-                  className="provider-account"
-                  disabled={busy || active}
-                  onClick={() => {
-                    setOpen(false)
-                    returnToChat?.()
-                    codex.account()
-                  }}
-                >
-                  账号
-                </button>
-              )}
-              {offerSwitch && (
-                <button
-                  disabled={busy || disabled}
-                  onClick={() => {
-                    setKeepHistory(!switching)
-                    setError('')
-                  }}
-                >
-                  {switching ? '改为交接' : '原地切换'}
-                </button>
-              )}
-              {handoff && pending ? (
-                <button
-                  className="apply-model"
-                  disabled={busy || disabled || blockedHandoff}
-                  onClick={() => preview(pending)}
-                >
-                  {retarget ? '更换接收方' : '交接对话'}
-                </button>
-              ) : pending && (defaults || defaultOnly) ? (
-                <button
-                  className="apply-model"
-                  disabled={
-                    busy ||
-                    disabled ||
-                    (pending.providerId === 'assistant'
-                      ? !saved
-                      : pending === defaultRow && initialEffort === pendingEffort)
-                  }
-                  onClick={() => void apply(pending, 'default')}
-                >
-                  {pending.providerId === 'assistant' ? '跟随助手默认' : '设为新对话默认'}
-                </button>
-              ) : pending && showApply && !reason ? (
-                <button
-                  className="apply-model"
-                  disabled={busy || disabled || (!!main && !routeId)}
-                  onClick={() => void apply(pending)}
-                >
-                  {busy
-                    ? '正在切换…'
-                    : startDirect
-                      ? '新建直连对话'
-                      : blank
-                        ? '选用模型'
-                        : switching
-                          ? '确认原地切换'
-                          : '确认切换'}
-                </button>
-              ) : (
-                <span>{busy ? '正在处理…' : defaults ? '请选择默认模型' : '仅当前对话生效'}</span>
-              )}
-            </div>
+              </div>
+            ) : (
+              <>
+                <div className="picker-body">
+                  <ProviderMenu options={options} source={source} change={filterBy} busy={busy} />
+                  <section className="model-browser">
+                    <div className="picker-heading">
+                      <Search />
+                      <input
+                        ref={search}
+                        readOnly={busy}
+                        aria-label="搜索模型"
+                        placeholder="搜索模型、提供方或协议…"
+                        autoComplete="off"
+                        value={query}
+                        onChange={(e) => {
+                          setQuery(e.target.value)
+                          pick(undefined)
+                          setRequestedId(undefined)
+                          setEffort(undefined)
+                        }}
+                      />
+                      <button
+                        disabled={busy}
+                        onClick={() => showHidden(!hidden)}
+                        aria-label={hidden ? '收起隐藏' : '显示隐藏'}
+                        title={hidden ? '收起隐藏' : '显示隐藏'}
+                      >
+                        {hidden ? <Eye /> : <EyeOff />}
+                      </button>
+                      <button aria-label="关闭模型选择" disabled={busy} onClick={() => setOpen(false)}>
+                        <X />
+                      </button>
+                    </div>
+                    {saved && (
+                      <div className="picker-preference" data-broken={broken || undefined}>
+                        {broken ? (
+                          <>
+                            <div className="default-problem" role="status">
+                              <strong>默认模型不可用 · {savedModelName(saved)}</strong>
+                              <span>{unavailableReason()}</span>
+                              {repair ? (
+                                <span>
+                                  绑定到 {repair.providerName} · {repair.label} ·{' '}
+                                  {repair.provider.baseUrl || repair.protocol.detail}
+                                  {repair.efforts.length > 0 && ' · 强度 ' + (recoveryEffort(repair) || '跟随配置')}
+                                </span>
+                              ) : (
+                                options.length > 0 && <span>请选择一个可用模型重新绑定。</span>
+                              )}
+                            </div>
+                            {repair && (
+                              <button
+                                className="repair-default"
+                                disabled={busy || disabled}
+                                onClick={() => void apply(repair, 'repair')}
+                              >
+                                重新绑定
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <p>
+                            新对话默认 ·{' '}
+                            {defaultRow
+                              ? [defaultRow.label, saved.effort, defaultRow.providerName].filter(Boolean).join(' · ')
+                              : '正在核对…'}
+                          </p>
+                        )}
+                        <button
+                          disabled={busy}
+                          onClick={() => {
+                            try {
+                              control.save(null)
+                              setOpen(false)
+                            } catch (e) {
+                              setError(message(e))
+                            }
+                          }}
+                        >
+                          清除默认模型
+                        </button>
+                      </div>
+                    )}
+                    <div ref={list} className="picker-list" role="group" aria-label="可用模型">
+                      <ModelRows
+                        rows={rows}
+                        source={source}
+                        pending={pending}
+                        defaultRow={defaultRow}
+                        busy={busy}
+                        prefs={prefs}
+                        edit={edit}
+                        choose={choose}
+                        activate={activate}
+                        saveDefault={(row) => void apply(row, 'default')}
+                      />
+                      {loading ? (
+                        <p role="status">正在获取可用模型…</p>
+                      ) : (
+                        !rows.length && (
+                          <p>
+                            {query
+                              ? '没有匹配的模型'
+                              : source === 'favorites'
+                                ? '暂无可见收藏，点击模型旁的星标即可收藏。'
+                                : source === 'recent'
+                                  ? '暂无最近使用的模型'
+                                  : options.length
+                                    ? '模型已隐藏，请选择「显示隐藏」。'
+                                    : '尚无可用模型，请添加提供方。'}
+                          </p>
+                        )
+                      )}
+                    </div>
+                  </section>
+                  <div className="model-info">
+                    <ModelDetails
+                      key={pending?.source}
+                      row={pending}
+                      value={pendingEffort}
+                      change={(value) => setEffort({ value, defaultOnly })}
+                      disabled={busy}
+                      scope={scope}
+                    />
+                    <div className="picker-notices" key={pending && refKey(pending)}>
+                      {error && <p role="alert">{error}</p>}
+                      {control.compatibility && (!available || pending?.provider.engine === 'codex' || !pending) && (
+                        <p>{control.compatibility}</p>
+                      )}
+                      {warning && <p>{warning}</p>}
+                      {pending?.providerId === 'codex:local' && (
+                        <p>沿用本机 Codex 配置 · {pending.protocol.detail}。与终端共用账号和设置。</p>
+                      )}
+                      {pending?.providerId === 'codex:aria' && (
+                        <p>使用 Aria 单独保存的 Codex 账号和设置 · {pending.protocol.detail}。</p>
+                      )}
+                      {reason ? (
+                        <p>{reason}</p>
+                      ) : (
+                        pending && (
+                          <div className="picker-review">
+                            {changed && main && (
+                              <div className="picker-impact">
+                                {switching && (
+                                  <p>
+                                    <strong>原地切换会保留历史和会话目录授权。</strong>
+                                    新提供方可能收到已读取的文件内容。
+                                  </p>
+                                )}
+                                <p>
+                                  后续对话和上下文压缩将使用 <strong>{pending.model || main.model}</strong>
+                                  {compact && compact !== main ? ' 和 ' + compact.model : ''}，可能包含已有消息和摘要。
+                                </p>
+                                {main.baseUrl !== 'local' && (
+                                  <p>
+                                    {main.baseUrl}
+                                    {main.proxy ? ' · 代理 ' + main.proxy : ''}
+                                  </p>
+                                )}
+                                {compact && compact !== main && (
+                                  <p>
+                                    压缩入口 · {compact.baseUrl}
+                                    {compact.proxy ? ' · 代理 ' + compact.proxy : ''}
+                                  </p>
+                                )}
+                                {pending.direct?.draft ? (
+                                  <p>
+                                    {localCore ? '对话和任务保存在本机。' : 'Aria 服务端仍负责对话和任务处理。'}
+                                    密钥只发给模型服务。已授权目录的读取结果可能发给该模型，日历不可用。
+                                  </p>
+                                ) : (
+                                  !!pending.direct?.id &&
+                                  !remote && <p>接收方与助手默认配置不同时，文件按会话目录授权，日历不可用。</p>
+                                )}
+                                {httpWarning(main.baseUrl) && (
+                                  <p className="http-warning">{httpWarning(main.baseUrl)}</p>
+                                )}
+                              </div>
+                            )}
+                            {startDirect && <p>原对话没有消息。新建直连对话并保留草稿，项目和目录授权不会转移。</p>}
+                            {recoverProfile && (
+                              <p>
+                                {retired
+                                  ? '改用所选 Codex 配置，在独立工作目录继续。原项目和目录授权不会转移。'
+                                  : '切换后保留当前对话和目录授权，可编辑原消息重试。'}
+                              </p>
+                            )}
+                          </div>
+                        )
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="picker-actions">
+                  {defaults || returnToChat ? (
+                    <button disabled={busy} onClick={() => setOpen(false)}>
+                      取消
+                    </button>
+                  ) : (
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        setOpen(false)
+                        control.manage()
+                      }}
+                    >
+                      <SlidersHorizontal />
+                      {remote ? '账号与服务器' : '提供方管理'}
+                    </button>
+                  )}
+                  {codex && available && !retired && (
+                    <button
+                      className="provider-account"
+                      disabled={busy || active}
+                      onClick={() => {
+                        setOpen(false)
+                        returnToChat?.()
+                        codex.account()
+                      }}
+                    >
+                      账号
+                    </button>
+                  )}
+                  {offerSwitch && (
+                    <button
+                      disabled={busy || disabled}
+                      onClick={() => {
+                        setKeepHistory(!switching)
+                        setError('')
+                      }}
+                    >
+                      {switching ? '改为交接' : '原地切换'}
+                    </button>
+                  )}
+                  {handoff && pending ? (
+                    <button
+                      className="apply-model"
+                      disabled={busy || disabled || blockedHandoff}
+                      onClick={() => preview(pending)}
+                    >
+                      {retarget ? '更换接收方' : '交接对话'}
+                    </button>
+                  ) : pending && (defaults || defaultOnly) ? (
+                    <button
+                      className="apply-model"
+                      disabled={
+                        busy ||
+                        disabled ||
+                        (pending.providerId === 'assistant'
+                          ? !saved
+                          : pending === defaultRow && initialEffort === pendingEffort)
+                      }
+                      onClick={() => void apply(pending, 'default')}
+                    >
+                      {pending.providerId === 'assistant' ? '跟随助手默认' : '设为新对话默认'}
+                    </button>
+                  ) : pending && showApply && !reason ? (
+                    <button
+                      className="apply-model"
+                      disabled={busy || disabled || (!!main && !routeId)}
+                      onClick={() => void apply(pending)}
+                    >
+                      {busy
+                        ? '正在切换…'
+                        : startDirect
+                          ? '新建直连对话'
+                          : blank
+                            ? '选用模型'
+                            : switching
+                              ? '确认原地切换'
+                              : '确认切换'}
+                    </button>
+                  ) : (
+                    <span>{busy ? '正在处理…' : defaults ? '请选择默认模型' : '仅当前对话生效'}</span>
+                  )}
+                </div>
+              </>
+            )}
           </dialog>,
           document.body,
         )}

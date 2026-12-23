@@ -9,7 +9,9 @@ import {
 
 type Frame = Omit<LocalModelChunk, 'ticket' | 'seq'>
 type NativeEvent =
-  { kind: 'response'; status: number; stream: boolean } | { kind: 'data'; bytes: string } | { kind: 'end' }
+  | { kind: 'response'; status: number; stream: boolean; issue?: string }
+  | { kind: 'data'; bytes: string }
+  | { kind: 'end' }
 type Core = {
   invoke<T>(cmd: string, args: Record<string, unknown>): Promise<T>
   Channel: new <T>(callback: (message: T) => void) => object
@@ -21,6 +23,8 @@ const host = window as Window & {
 const nativeFailures = new Set<LocalFailure>([
   'destination',
   'native-network',
+  'native-channel',
+  'native-response',
   'native-redirect',
   'native-busy',
   'native-denied',
@@ -37,7 +41,7 @@ export async function nativeDirect(
 ) {
   const core = host.__TAURI__?.core
   const list = request.operation === 'list'
-  if (!core) throw new ModelResponseError('native-network')
+  if (!core) throw new ModelResponseError('native-channel')
   if (signal.aborted) throw signal.reason
   const id = crypto.randomUUID()
   const cancel = () => void core.invoke('cancel_model_http', { id }).catch(() => undefined)
@@ -55,6 +59,7 @@ export async function nativeDirect(
   })
   let channelError: unknown
   let status = 0
+  let issue = ''
   let result: Promise<void> | undefined
   const fail = (error: unknown) => {
     if (!ended) {
@@ -72,6 +77,12 @@ export async function nativeDirect(
     if (ended) return
     if (event.kind === 'response') {
       status = event.status
+      if (
+        status === 400 &&
+        event.issue &&
+        ['MODEL_INPUT_LIMIT', 'MODEL_TOOL_HISTORY', 'MODEL_PARAMETER'].includes(event.issue)
+      )
+        issue = event.issue
       receiving = status >= 200 && status < 300
       if (receiving) {
         result = readModelResponse(
@@ -107,7 +118,7 @@ export async function nativeDirect(
       output,
     })
     // The command reply can arrive before the channel's final callback.
-    const deadline = setTimeout(() => fail(new ModelResponseError('native-network')), 2500)
+    const deadline = setTimeout(() => fail(new ModelResponseError('native-channel')), 2500)
     try {
       await channelEnded
     } finally {
@@ -116,8 +127,7 @@ export async function nativeDirect(
     if (signal.aborted) throw signal.reason
     if (channelError) throw channelError
     if (result) await result
-    else if (status) await consume({ status, data: '', done: true, stream: false })
-    else throw new ModelResponseError('native-network')
+    else if (!status) throw new ModelResponseError('native-channel')
   } catch (error) {
     fail(error)
     if (signal.aborted) throw signal.reason
@@ -134,9 +144,11 @@ export async function nativeDirect(
         ? (error as LocalFailure)
         : error instanceof SyntaxError
           ? responseFailure(error)
-          : 'native-network',
+          : 'native-channel',
     )
   } finally {
     signal.removeEventListener('abort', abort)
   }
+  // A rejected HTTP response is not a transport failure. Preserve the caller's status-specific error.
+  if (!result) await consume({ status, data: issue, done: true, stream: false })
 }

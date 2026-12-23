@@ -58,7 +58,7 @@ export function ModelCatalog(props: Props) {
       if (controller.signal.aborted) return
       const merged = [...new Set([...names, ...incoming])]
       const added = merged.length - names.length
-      if (merged.length > 4097) throw Error('此入口的可选模型过多，请先移除不需要的模型。')
+      if (merged.length > 4097) throw Error('此提供方的模型过多，请先移除不需要的模型。')
       const target = fromProvider ? selected : name
       if (added) await update(merged.filter((n) => n !== primary))
       if (controller.signal.aborted) return
@@ -78,7 +78,7 @@ export function ModelCatalog(props: Props) {
   return (
     <div className="model-catalog">
       <div className="catalog-heading">
-        <strong title={profile.baseUrl}>可选模型 · {names.length}</strong>
+        <strong title={profile.baseUrl}>可用模型列表 · {names.length}</strong>
         <button type="button" disabled={busy} onClick={() => void add(true)}>
           <RefreshCw />
           {loading === 'list' ? '正在获取…' : '获取模型'}
@@ -99,7 +99,7 @@ export function ModelCatalog(props: Props) {
       </div>
       {models.length > 0 && (
         <select
-          aria-label="管理可选模型"
+          aria-label="管理可用模型"
           disabled={busy}
           value={selected}
           onChange={(e) => {
@@ -115,7 +115,7 @@ export function ModelCatalog(props: Props) {
           {names.map((name) => (
             <option key={name} value={name}>
               {name}
-              {name === primary ? '（入口默认）' : ''}
+              {name === primary ? '（默认）' : ''}
             </option>
           ))}
         </select>
@@ -144,7 +144,7 @@ export function ModelCatalog(props: Props) {
               setNotice('')
             }}
           >
-            设为入口默认
+            设为默认模型
           </button>
           <button
             type="button"
@@ -183,7 +183,7 @@ export function ModelCatalog(props: Props) {
         </div>
       )}
       {error ? <p role="alert">{error}</p> : notice && <p role="status">{notice}</p>}
-      <p>共用此入口的地址和密钥。发布时只包含默认模型。</p>
+      <p>共用此提供方的地址和密钥。发布时只包含默认模型。</p>
     </div>
   )
 }

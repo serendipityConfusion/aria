@@ -3,8 +3,16 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type OpenAI from 'openai'
 
 type Preview = (text: string) => void
-function invalid(): never {
-  throw Error('INVALID_RESPONSE')
+// Only fixed categories may enter the trace. Never log response text or arguments.
+export class InvalidResponse extends Error {
+  constructor(
+    readonly issue: 'stream' | 'truncated' | 'multiple' | 'missing' | 'arguments' | 'action' | 'format' | 'filtered',
+  ) {
+    super('INVALID_RESPONSE')
+  }
+}
+function invalid(issue: InvalidResponse['issue'] = 'stream'): never {
+  throw new InvalidResponse(issue)
 }
 
 // Only the first string in {"text":"…"} of a reserved answer action is public.
@@ -58,6 +66,8 @@ export async function readDecision(
 ) {
   if (!response.body) invalid()
   const args = new Arguments(preview)
+  const extra = new Map<number, { name: string; id: string; args: string }>()
+  let total = 0
   let name = '',
     id = '',
     block: number | undefined,
@@ -90,6 +100,21 @@ export async function readDecision(
       const choice = chunk.choices[0]
       if (finished || chunk.choices.length !== 1 || !choice || choice.index !== 0) invalid()
       for (const call of choice.delta?.tool_calls ?? []) {
+        // Providers may interleave the arguments of several independent calls.
+        const part = call.function?.arguments ?? ''
+        if (typeof part !== 'string' || (total += part.length) > 256 * 1024) invalid()
+        if (call.index > 0) {
+          if (!Number.isSafeInteger(call.index) || call.index >= 128 || (call.type && call.type !== 'function'))
+            invalid('multiple')
+          const item = extra.get(call.index) ?? { name: '', id: '', args: '' }
+          if (call.id && item.id && item.id !== call.id) invalid()
+          if (call.function?.name && item.name && item.name !== call.function.name) invalid()
+          item.id ||= call.id ?? ''
+          item.name ||= call.function?.name ?? ''
+          item.args += part
+          extra.set(call.index, item)
+          continue
+        }
         if (call.index !== 0 || (call.type && call.type !== 'function')) invalid()
         if (call.id) {
           if (id && id !== call.id) invalid()
@@ -102,14 +127,17 @@ export async function readDecision(
         if (call.function?.arguments) args.add(call.function.arguments, name)
       }
       if (choice.finish_reason) {
-        if (choice.finish_reason !== 'tool_calls') invalid()
+        if (choice.finish_reason === 'length') invalid('truncated')
+        if (choice.finish_reason === 'content_filter') invalid('filtered')
+        if (choice.finish_reason !== 'tool_calls') invalid('missing')
         finished = true
       }
     } else {
       const chunk = value as Anthropic.RawMessageStreamEvent
       if (chunk.type === 'message_start') input = chunk.message.usage?.input_tokens
       if (chunk.type === 'content_block_start' && chunk.content_block.type === 'tool_use') {
-        if (block !== undefined || finished) invalid()
+        if (block !== undefined) invalid('multiple')
+        if (finished) invalid()
         block = chunk.index
         id = chunk.content_block.id
         name = chunk.content_block.name
@@ -133,6 +161,11 @@ export async function readDecision(
     }
   }
   signal.throwIfAborted()
+  const parallel = Array.from({ length: extra.size }, (_, i) => {
+    const item = extra.get(i + 1)
+    if (!item || !item.name || !name) invalid('multiple')
+    return item
+  })
   if (!finished || !name || (format === 'anthropic' && !stopped)) invalid()
   const usage =
     input !== undefined &&
@@ -143,7 +176,7 @@ export async function readDecision(
     output >= 0
       ? { prompt_tokens: input, completion_tokens: output }
       : undefined
-  return { name, id, args: args.raw, usage }
+  return { name, id, args: args.raw, usage, parallel }
 }
 
 export async function readResponses(

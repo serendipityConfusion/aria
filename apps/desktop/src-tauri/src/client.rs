@@ -17,7 +17,7 @@ mod test_loopback;
 
 trait Transport {
     // No frame is available yet. Let the caller service native prompts.
-    fn receive(&mut self) -> Result<Option<String>>;
+    fn receive(&mut self, timeout: Duration) -> Result<Option<String>>;
     fn write(&mut self, frame: Value) -> Result<()>;
 }
 
@@ -26,8 +26,8 @@ pub struct Pipe {
     pub output: Box<dyn Fn(String) -> Result<()> + Send>,
 }
 impl Transport for Pipe {
-    fn receive(&mut self) -> Result<Option<String>> {
-        match self.input.recv_timeout(Duration::from_millis(400)) {
+    fn receive(&mut self, timeout: Duration) -> Result<Option<String>> {
+        match self.input.recv_timeout(timeout) {
             Ok(data) => Ok(Some(data)),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
             Err(_) => Err(OFFLINE),
@@ -54,6 +54,14 @@ pub fn lock(s: &Shared) -> Result<MutexGuard<'_, Local>> {
     s.lock().map_err(|_| "客户端状态不可用")
 }
 impl Local {
+    pub(crate) fn project_folder(&self, target: &Value) -> Result<Folder> {
+        let id = target["rootId"].as_str().ok_or("ROOT_CHANGED")?;
+        let scope = crate::folder::Directory {
+            path: target["path"].as_str().ok_or("ROOT_CHANGED")?.into(),
+            identity: target["identity"].as_str().ok_or("ROOT_CHANGED")?.into(),
+        };
+        Ok(self.config.root(id)?.scoped(Some(scope)))
+    }
     pub fn new(store: Store, seed: [u8; 32]) -> Result<Shared> {
         let config = store.load()?;
         let mut connection = Connection::default();
@@ -277,6 +285,72 @@ pub fn run_private(state: Shared, mut open: impl FnMut() -> Option<Pipe>) {
         thread::sleep(Duration::from_millis(120))
     }
 }
+fn file_result(call: &Call, folders: Vec<Folder>) -> Result<Value> {
+    let mut out = call.reference("result");
+    let data = match (&call.filter, call.tool.as_str()) {
+        (Some(QueryFilter::Reports(filter)), "reports.search") => {
+            Folder::search_in(&folders, filter).map(|v| json!(v))
+        }
+        (Some(QueryFilter::Files(filter)), "files.search") => {
+            Folder::find_in(&folders, filter).map(|v| json!(v))
+        }
+        (None, "files.write") => Folder::write_in(
+            &folders,
+            &call.relative_path,
+            call.write.as_ref().ok_or(INVALID)?,
+        ),
+        (None, "files.read" | "reports.read") => {
+            Folder::read_in(&folders, &call.relative_path, call.tool == "reports.read")
+                .map(|text| json!({"text":text}))
+        }
+        _ => Err(INVALID),
+    };
+    match data {
+        Ok(fields) => {
+            out["code"] = json!("OK");
+            for (name, value) in fields.as_object().ok_or(INVALID)? {
+                out[name] = value.clone();
+            }
+        }
+        Err(code) => out["code"] = json!(code),
+    }
+    if let Some(scope) = call.scope_digest() {
+        out["scopeDigest"] = if call.additional.is_empty() {
+            json!(scope)
+        } else {
+            let mut keys = call.extra_digests();
+            keys.push(scope);
+            json!(keys)
+        };
+    }
+
+    Ok(out)
+}
+
+fn send_receipt(
+    state: &Shared,
+    generation: u64,
+    ws: &mut impl Transport,
+    mut result: Value,
+) -> Result<()> {
+    result.as_object_mut().ok_or(INVALID)?.remove("scopeDigest");
+    drop(get(state, generation)?);
+    send(ws, result)
+}
+
+type FileRead = thread::JoinHandle<Result<(Call, Value)>>;
+
+fn finish_read(
+    state: &Shared,
+    generation: u64,
+    ws: &mut impl Transport,
+    read: FileRead,
+) -> Result<()> {
+    let (call, result) = read.join().map_err(|_| OFFLINE)??;
+    get(state, generation)?.store.complete(&call, &result)?;
+    send_receipt(state, generation, ws, result)
+}
+
 fn serve(state: &Shared, generation: u64, mut ws: impl Transport) -> Result<()> {
     let mut policy: Option<Policy> = None;
     let mut authenticated = false;
@@ -285,6 +359,7 @@ fn serve(state: &Shared, generation: u64, mut ws: impl Transport) -> Result<()> 
     let mut picker: Option<DirectoryPrompt> = None;
     let mut prompts = Vec::<Value>::new();
     let mut next_check = Instant::now();
+    let mut reads: Vec<FileRead> = Vec::new();
     loop {
         drop(get(state, generation)?);
         if let Some(prompt) = &picker {
@@ -305,10 +380,25 @@ fn serve(state: &Shared, generation: u64, mut ws: impl Transport) -> Result<()> 
             }
             next_check = Instant::now() + Duration::from_millis(300);
         }
-        let Some(raw) = ws.receive()? else { continue };
+        while let Some(i) = reads.iter().position(|read| read.is_finished()) {
+            finish_read(state, generation, &mut ws, reads.swap_remove(i))?;
+        }
+        if reads.len() >= 4 {
+            finish_read(state, generation, &mut ws, reads.remove(0))?;
+        }
+        let timeout = Duration::from_millis(if reads.is_empty() { 400 } else { 10 });
+        let Some(raw) = ws.receive(timeout)? else {
+            continue;
+        };
         get(state, generation)?.connection.received();
         let m: Value = serde_json::from_str(&raw).map_err(|_| INVALID)?;
         let kind = m["type"].as_str().ok_or(INVALID)?;
+        // Preserve wire order across policy updates, acknowledgements and writes.
+        if kind != "read" {
+            for read in reads.drain(..) {
+                finish_read(state, generation, &mut ws, read)?;
+            }
+        }
         match kind {
             "challenge" if !authenticated => {
                 let nonce = m["nonce"]
@@ -480,78 +570,50 @@ fn serve(state: &Shared, generation: u64, mut ws: impl Transport) -> Result<()> 
                     s.store.begin(&call)?
                 };
                 send(&mut ws, call.reference("accepted"))?;
-                let mut result = {
-                    let s = get(state, generation)?;
-                    if !fresh {
-                        s.store
-                            .receipt(&call.call_id, call.attempt)
-                            .unwrap_or_else(|_| {
-                                let mut out = call.reference("result");
-                                out["code"] = json!("INTERRUPTED");
-                                out
+                if !fresh {
+                    let mut result = get(state, generation)?
+                        .store
+                        .receipt(&call.call_id, call.attempt)
+                        .unwrap_or_else(|_| {
+                            let mut out = call.reference("result");
+                            out["code"] = json!("INTERRUPTED");
+                            out
+                        });
+                    result.as_object_mut().ok_or(INVALID)?.remove("scopeDigest");
+                    send(&mut ws, result)?;
+                    continue;
+                }
+                let s = get(state, generation)?;
+                let folder = s.config.root(&call.root_id)?;
+                if !call.allowed(p, folder) {
+                    return Err(CHANGED);
+                }
+                let mut folders = vec![folder.scoped(call.directory.clone())];
+                for d in &call.additional {
+                    folders.push(s.config.root(&d.root_id)?.scoped(Some(
+                        crate::folder::Directory {
+                            path: d.path.clone(),
+                            identity: d.identity.clone(),
+                        },
+                    )));
+                }
+                if call.write.is_some() {
+                    // A write still holds the configuration lock through receipt persistence.
+                    let result = file_result(&call, folders)?;
+                    s.store.complete(&call, &result)?;
+                    drop(s);
+                    send_receipt(state, generation, &mut ws, result)?;
+                } else {
+                    drop(s);
+                    reads.push(
+                        thread::Builder::new()
+                            .spawn(move || {
+                                let result = file_result(&call, folders)?;
+                                Ok((call, result))
                             })
-                    } else {
-                        let folder = s.config.root(&call.root_id)?;
-                        let mut out = call.reference("result");
-                        let data = if !call.allowed(p, folder) {
-                            Err("EXPIRED")
-                        } else {
-                            let mut folders = vec![folder.scoped(call.directory.clone())];
-                            for d in &call.additional {
-                                folders.push(s.config.root(&d.root_id)?.scoped(Some(
-                                    crate::folder::Directory {
-                                        path: d.path.clone(),
-                                        identity: d.identity.clone(),
-                                    },
-                                )));
-                            }
-                            match (&call.filter, call.tool.as_str()) {
-                                (Some(QueryFilter::Reports(filter)), "reports.search") => {
-                                    Folder::search_in(&folders, filter).map(|v| json!(v))
-                                }
-                                (Some(QueryFilter::Files(filter)), "files.search") => {
-                                    Folder::find_in(&folders, filter).map(|v| json!(v))
-                                }
-                                (None, "files.write") => Folder::write_in(
-                                    &folders,
-                                    &call.relative_path,
-                                    call.write.as_ref().ok_or(INVALID)?,
-                                ),
-                                (None, "files.read" | "reports.read") => Folder::read_in(
-                                    &folders,
-                                    &call.relative_path,
-                                    call.tool == "reports.read",
-                                )
-                                .map(|text| json!({"text":text})),
-                                _ => Err(INVALID),
-                            }
-                        };
-                        match data {
-                            Ok(fields) => {
-                                out["code"] = json!("OK");
-                                for (name, value) in fields.as_object().ok_or(INVALID)? {
-                                    out[name] = value.clone();
-                                }
-                            }
-                            Err(code) => out["code"] = json!(code),
-                        }
-                        if let Some(scope) = call.scope_digest() {
-                            out["scopeDigest"] = if call.additional.is_empty() {
-                                json!(scope)
-                            } else {
-                                let mut keys = call.extra_digests();
-                                keys.push(scope);
-                                json!(keys)
-                            };
-                        }
-                        s.store.complete(&call, &out)?;
-                        out
-                    }
-                };
-                result.as_object_mut().ok_or(INVALID)?.remove("scopeDigest");
-                // Recheck the device generation before sending the receipt.
-                drop(get(state, generation)?);
-                send(&mut ws, result)?;
+                            .map_err(|_| OFFLINE)?,
+                    );
+                }
             }
             "ack" | "discard" | "resume" => {
                 let p = policy.as_ref().ok_or(INVALID)?;

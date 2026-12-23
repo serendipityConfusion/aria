@@ -1,3 +1,4 @@
+import type { HandoffDirectory } from '@aria/assistant-core'
 import { currentChoice } from '../handoff/store.js'
 import { type CodexDelivery, resolveCodex, type CodexRecipient } from '../handoff/codex.js'
 import { historyChange } from '@aria/contracts/history'
@@ -233,6 +234,7 @@ export class CodexHost {
     dest: CodexRecipient,
     chars: number,
     history?: { title?: string; archived?: boolean },
+    directory?: HandoffDirectory,
   ) {
     this.check()
     if (!this.native || this.closed) throw Error('CODEX_MISSING')
@@ -260,7 +262,9 @@ export class CodexHost {
         : [{ id: 'handoff:' + handoffId, kind: 'notice', title: '', text: '交接自来源会话 · 摘要 ' + chars + ' 字' }],
     }
     try {
-      await this.save(assistant, s, true)
+      const save = () => this.save(assistant, s, true)
+      if (directory) await this.deviceFactory(assistant, s)().inheritDirectory(directory, save)
+      else await save()
     } catch (error) {
       // Never remove a scratch directory when the outcome of a commit is unknown.
       if ((await this.inspectHandoff(assistant, id, handoffId)) === null) await this.release(s)
@@ -290,7 +294,13 @@ export class CodexHost {
     if (session.state.handoffId !== handoffId || session.state.handoffPin !== pin) throw Error('STALE_REVISION')
     this.pending.add(session)
     try {
-      await session.retargetHandoff(dest, native, (next) => this.save(assistant, next, false, () => commit(dest.stamp)))
+      await session.retargetHandoff(dest, native, async (next) => {
+        const save = () => this.save(assistant, next, false, () => commit(dest.stamp))
+        const files = session.devices?.snapshot.fileScope
+        if (files && recipient(session.state) !== recipient(next))
+          await this.deviceFactory(assistant, session.state)().moveDirectory(recipient(next), files, save)
+        else await save()
+      })
     } finally {
       this.pending.delete(session)
     }
@@ -354,8 +364,11 @@ export class CodexHost {
       draft(session.state)
     )
       throw Error('HANDOFF_BLOCKED')
+    const source = await session.handoffSource(queued)
+    const files = session.devices?.snapshot.fileScope
     return {
-      ...(await session.handoffSource(queued)),
+      ...source,
+      ...(files && { directory: { conversationId: id, recipient: recipient(session.state), files } }),
       title: session.state.title,
       archived: !!session.state.archived,
       profile,

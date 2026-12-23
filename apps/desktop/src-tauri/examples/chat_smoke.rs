@@ -292,7 +292,7 @@ fn check_local_model(chat: &Webview) {
         chat.eval(r#"{ const effort=document.querySelector('[aria-label="Model reasoning effort"]'); effort.value='low'; effort.dispatchEvent(new Event('change',{bubbles:true})) }"#).unwrap();
     }
     chat.eval("document.querySelector('.catalog-heading button').click()").unwrap();
-    expect(chat, r#"document.querySelector('[aria-label="管理可选模型"] option[value="aria-test-model"]')"#);
+    expect(chat, r#"document.querySelector('[aria-label="管理可用模型"] option[value="aria-test-model"]')"#);
     chat.eval("document.querySelector('.model-editor .model-save:enabled')?.click()")
         .unwrap();
     expect(
@@ -1581,7 +1581,7 @@ fn standalone(app: &AppHandle, port: u16) {
         &chat,
         "document.querySelector('.model-tabs button:enabled')",
     );
-    expect(&chat, "document.querySelector('.model-tabs [aria-current]')?.innerText.includes('本机模型') && document.querySelector('.new-chat-setting:enabled')");
+    expect(&chat, "document.querySelector('.model-tabs [aria-current]')?.innerText.includes('本机直连') && document.querySelector('.new-chat-setting:enabled')");
     chat.eval("window.managementTabs = document.querySelector('.management-tabs'); document.querySelector('.model-tabs button:last-child').click()")
         .unwrap();
     let account_tab = "location.search.includes('page=models&tab=workspace') && document.querySelector('.management-tabs [aria-current]')?.innerText.includes('提供方管理') && document.querySelector('.model-tabs [aria-current]')?.innerText.includes('账号与服务器') && document.querySelector('.account-settings')";
@@ -1595,7 +1595,7 @@ fn standalone(app: &AppHandle, port: u16) {
     expect(&chat, "location.search.includes('page=models') && document.querySelector('.provider-picker[open]')");
     chat.eval("document.querySelector('.picker-actions button').click()")
         .unwrap();
-    expect(&chat, "!document.querySelector('.provider-picker') && document.querySelector('.model-tabs [aria-current]')?.innerText.includes('本机模型') && document.querySelector('.composer textarea')?.value==='未选模型'");
+    expect(&chat, "!document.querySelector('.provider-picker') && document.querySelector('.model-tabs [aria-current]')?.innerText.includes('本机直连') && document.querySelector('.composer textarea')?.value==='未选模型'");
     eprintln!("WKWebView 已验证账号与模型共用管理栏，取消选择后保留原页与草稿。");
     create_local_draft(&chat);
     expect(&chat, "!document.querySelector('.publish-model')");

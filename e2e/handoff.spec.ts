@@ -513,6 +513,8 @@ async function directProviders(page: Page, host: Awaited<ReturnType<typeof local
       requests.push({ path, text: JSON.stringify({ ...body, model: profile.model }) })
       const tool = body.tools?.[0]
       const intent = (tool?.function?.name ?? tool?.name) === 'aria_intent'
+      if (!intent && JSON.stringify(body).includes('模拟错误决策'))
+        return { choices: [{ finish_reason: 'stop', message: { content: '不应展示的模型原文' } }] }
       const name = intent ? 'aria_intent' : 'aria_finish'
       const input = intent ? { keywords: [], relation: 'new' } : { text: '回复完成' }
       if (path.endsWith('/messages'))
@@ -597,6 +599,7 @@ directTest('直连跨提供方默认交接，同一提供方可换模型，明�
   await button('交接对话').click()
   const dialog = page.locator('.dock').getByRole('dialog', { name: '交接预览' })
   await expect(dialog).toContainText('整理旅行计划')
+  await expect(dialog).toContainText('自动沿用当前目录授权')
   await expect(dialog.locator('pre')).toBeHidden()
   await expect(dialog).toContainText('来源 · Aria 直连 · 甲')
   await expect(dialog).toContainText('接收方 · sample · https://mock.example.test/… · 乙')
@@ -1206,4 +1209,112 @@ test('无 CLI 时空白旧网关可手动改用直连，保留草稿且不自动
   } finally {
     await host.close()
   }
+})
+
+directTest('本机调用链路按请求显示当时的模型，切换后刷新不改写旧记录', async ({ page, direct }) => {
+  await direct.open('甲', 'alternate')
+  await direct.button('确认切换').click()
+  await direct.send('再整理一次', 'alternate')
+  await page.setViewportSize({ width: 1100, height: 760 })
+  // Simulate upgrading an old conversation with no per-request binding before the model switch.
+  const url = page.url()
+  await page.goto('about:blank')
+  await direct.host.restart(async (dir) => {
+    const platform = '../packages/assistant-core/dist/platform/'
+    const { createPgliteDriver } = await import(platform + 'pglite.js')
+    const db = await createPgliteDriver(join(dir, 'postgres'))
+    try {
+      const updated = await db.base.query(
+        `UPDATE model_requests SET manifest=manifest-'localBinding'
+         WHERE manifest->>'localBinding'=(SELECT manifest->>'localBinding' FROM model_requests ORDER BY seq LIMIT 1)`,
+      )
+      expect(updated.affectedRows).toBeGreaterThan(0)
+    } finally {
+      await db.close()
+    }
+  })
+  await page.goto(url)
+  await page.getByRole('tab', { name: '调用链路' }).click()
+  const rows = page.locator('.trace-row').filter({ hasText: '决策' })
+  const title = page.getByRole('region', { name: '事件详情' }).getByRole('heading')
+  await rows.filter({ hasText: 'alternate' }).first().click()
+  await expect(title).toHaveText('决策模型 · alternate')
+  await page.getByRole('button', { name: /定位 模型 · 决策模型 · sample/ }).click()
+  await expect(title).toHaveText('决策模型 · sample')
+  const detail = page.getByRole('region', { name: '事件详情' })
+  await expect(detail.locator('dd').filter({ hasText: /^sample$/ })).toBeVisible()
+  await detail.screenshot({ path: test.info().outputPath('model-detail.png') })
+  await expect(rows.filter({ hasText: 'sample' }).first()).toBeVisible()
+  const id = new URL(page.url()).searchParams.get('chat')
+  const attempts = await direct.host.request({
+    assistant: 'main',
+    method: 'GET',
+    url: 'conversations/' + id + '/requests',
+  })
+  expect(JSON.stringify(attempts)).not.toMatch(/sample|alternate|mock\.example|test-fixture-key/)
+})
+
+test('Mac 测试连接保留 HTTP 失败和网关鉴权错误，不回显服务响应', async ({ page }) => {
+  const host = await localHost(page)
+  try {
+    await host.request({
+      assistant: 'main',
+      method: 'POST',
+      url: 'drafts',
+      body: draftFixture({
+        profile: {
+          name: '测试入口',
+          model: 'test-model',
+          format: 'openai',
+          baseUrl: 'https://mock.example.test/v1',
+          apiKey: 'test-fixture-key',
+          contextWindow: 8192,
+          maxOutputTokens: 1024,
+        },
+      }),
+    })
+    await page.goto('http://localhost/?page=models')
+    for (const [status, expected] of [
+      [401, 'HTTP 401'],
+      [429, 'HTTP 429'],
+      [200, '10001'],
+    ] as const) {
+      await page.evaluate((status) => {
+        const core = Reflect.get(window, '__TAURI__').core
+        const original = core.invoke
+        core.invoke = (cmd: string, args: { output: { send: (data: unknown) => void } }) => {
+          if (cmd !== 'model_http') return original(cmd, args)
+          args.output.send({ kind: 'response', status, stream: false })
+          if (status === 200)
+            args.output.send({
+              kind: 'data',
+              bytes: btoa(JSON.stringify({ Code: 10001, Message: 'APIKEY private-test-detail' })),
+            })
+          args.output.send({ kind: 'end' })
+          return Promise.resolve()
+        }
+      }, status)
+      await page.getByRole('button', { name: '本机测试 测试入口' }).click()
+      const alert = page.getByRole('alert')
+      await expect(alert).toContainText(expected)
+      await expect(alert).not.toContainText('private-test-detail')
+    }
+  } finally {
+    await host.close()
+  }
+})
+
+directTest('决策模型回复无工具调用时，链路显示具体解析原因，隐藏原文', async ({ page, direct }) => {
+  await page.setViewportSize({ width: 1100, height: 760 })
+  await direct.field.fill('模拟错误决策')
+  await direct.button('发送').click()
+  await expect(page.getByText('无法解析模型回复', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: '调用链路' }).click()
+  const failed = page.locator('.trace-row').filter({ hasText: '决策' }).filter({ hasText: '失败' })
+  await expect(failed).toHaveCount(2)
+  await failed.last().click()
+  const detail = page.getByRole('region', { name: '事件详情' })
+  await expect(detail).toContainText('INVALID_RESPONSE')
+  await expect(detail).toContainText('模型未按要求返回工具调用')
+  await expect(page.locator('body')).not.toContainText('不应展示的模型原文')
 })

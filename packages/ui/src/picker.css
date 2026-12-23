@@ -461,6 +461,11 @@
     margin-right: auto;
   }
 }
+@container (min-width: 420px) and (max-width: 520px) {
+  .controls:not(:has(.compact-action, .stop)) .step-trigger span {
+    display: inline;
+  }
+}
 @container (max-width: 520px) {
   .step-trigger span {
     display: none;

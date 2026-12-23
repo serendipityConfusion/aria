@@ -28,7 +28,7 @@ import { ModelHistory, ServerModels } from './ServerModels'
 export { probeError } from './shared'
 
 const sections = [
-  { id: 'local', name: '本机模型', Icon: Laptop },
+  { id: 'local', name: '本机直连', Icon: Laptop },
   { id: 'server', name: '服务端模型', Icon: Cloud },
   { id: 'defaults', name: '默认设置', Icon: SlidersHorizontal },
 ] as const
@@ -199,7 +199,7 @@ export function ModelManager({
         baseUrl: profile.baseUrl.trim(),
         proxy: profile.proxy.trim(),
       }
-      if (!clean.name || !modelName(clean.model)) throw Error('请填写有效的入口和模型名称。')
+      if (!clean.name || !modelName(clean.model)) throw Error('请填写有效的提供方名称和默认模型。')
       for (const address of [clean.baseUrl, clean.proxy].filter(Boolean)) {
         if (!URL.canParse(address)) throw Error('请填写完整的 HTTP 或 HTTPS 地址。')
         const url = new URL(address)
@@ -424,33 +424,39 @@ export function ModelManager({
           {codex ? (
             <p>当前使用 Codex。可在模型选择器中设置直连模型作为新对话默认值。已绑定的会话保留原配置。</p>
           ) : (
-            <div className="model-overview">
-              <div>
-                <small>
-                  当前会话 ·{' '}
-                  {currentModel?.profile === 'unavailable'
-                    ? '不可用'
-                    : currentModel?.id
-                      ? isLocal(currentModel.id)
-                        ? '本机直连'
-                        : localCore
-                          ? '不可用'
-                          : '指定服务端模型'
-                      : info.model
-                        ? '跟随助手'
-                        : '未选择'}
-                </small>
-                <strong>{(currentModel?.model ?? info.model) || '未选择模型'}</strong>
-              </div>
-              {!localCore && (
+            (!localCore ||
+              currentModel?.model ||
+              currentModel?.profile === 'unavailable' ||
+              info.model ||
+              drafts.length > 0) && (
+              <div className="model-overview">
                 <div>
                   <small>
-                    {assistantName} · {panel.assistant.main ? '独立配置' : '跟随服务端'}
+                    当前会话 ·{' '}
+                    {currentModel?.profile === 'unavailable'
+                      ? '不可用'
+                      : currentModel?.id
+                        ? isLocal(currentModel.id)
+                          ? '本机直连'
+                          : localCore
+                            ? '不可用'
+                            : '指定服务端模型'
+                        : info.model
+                          ? '跟随助手'
+                          : '未选择'}
                   </small>
-                  <strong>{info.model || '未配置'}</strong>
+                  <strong>{(currentModel?.model ?? info.model) || '未选择模型'}</strong>
                 </div>
-              )}
-            </div>
+                {!localCore && (
+                  <div>
+                    <small>
+                      {assistantName} · {panel.assistant.main ? '独立配置' : '跟随服务端'}
+                    </small>
+                    <strong>{info.model || '未配置'}</strong>
+                  </div>
+                )}
+              </div>
+            )
           )}
           <ModelPicker
             control={picker}

@@ -509,6 +509,17 @@ const actionNames: Record<string, string> = {
   compact: '生成摘要',
   selection: '选择文件',
 }
+const responseIssues = new Map([
+  ['stream', '流式回复不完整或分片格式异常'],
+  ['truncated', '模型输出达到长度上限，回复被截断'],
+  ['multiple', '模型返回了不支持的组合。仅支持并发执行独立的只读文件查询'],
+  ['missing', '模型未按要求返回工具调用'],
+  ['arguments', '工具参数不是有效的 JSON 对象'],
+  ['action', '动作名称、调用标识或参数不符合要求'],
+  ['format', '模型回复结构与接口约定不符'],
+  ['filtered', '提供方的内容过滤中断了回复'],
+])
+
 function ModelDetail({ request: r }: { request: NonNullable<TraceEvent['model']> }) {
   return (
     <dl>
@@ -546,6 +557,12 @@ function ModelDetail({ request: r }: { request: NonNullable<TraceEvent['model']>
         <>
           <dt>错误码</dt>
           <dd>{r.errorCode}</dd>
+          {r.responseIssue && responseIssues.has(r.responseIssue) && (
+            <>
+              <dt>解析原因</dt>
+              <dd>{responseIssues.get(r.responseIssue)}</dd>
+            </>
+          )}
         </>
       )}
     </dl>

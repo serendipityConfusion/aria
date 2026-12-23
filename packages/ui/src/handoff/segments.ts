@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ChatSnapshot, CodexSnapshot, HandoffEnd, HandoffStatus, ModelAttempt } from '@aria/contracts'
 import { api, localCore, remote } from '../api'
+import { displayAttempts } from '../local-model'
 
 type Segment = {
   link: HandoffStatus
@@ -20,6 +21,7 @@ export function previous(links: HandoffStatus[] | undefined, end: HandoffEnd) {
 // read-only and never become part of the active snapshot or model request.
 export async function readSegments(incoming: HandoffStatus, cancelled = () => false, withRequests = true) {
   const segments: Segment[] = []
+  const names = new Map<string, string>()
   const seen = new Set([incoming.to?.conversationId])
   let link: HandoffStatus | undefined = incoming
   while (link?.inline && link.from && link.to && !cancelled()) {
@@ -44,7 +46,9 @@ export async function readSegments(incoming: HandoffStatus, cancelled = () => fa
       throw Error('STALE_REVISION')
     const requests =
       withRequests && end.engine === 'direct' && !cancelled()
-        ? await api<ModelAttempt[]>(url + '/requests').catch(() => [])
+        ? await api<ModelAttempt[]>(url + '/requests')
+            .then((rows) => displayAttempts(rows, names))
+            .catch(() => [])
         : []
     segments.push({ link, id, view, requests })
     link = previous(view.handoffs, end)

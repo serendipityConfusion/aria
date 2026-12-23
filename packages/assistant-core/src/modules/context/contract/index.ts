@@ -35,6 +35,7 @@ export type ResultView = Readonly<{
   content: string
   toolId: string
   params: Record<string, unknown>
+  batchId?: string
   providerCallId: string
 }>
 

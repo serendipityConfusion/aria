@@ -855,7 +855,9 @@ export async function localPolicy(
       await audit.security(user, 'permission.requested', p.revision, scope.assistantId, r.callId)
       return card
     },
-    async review(scope, card, r, choice) {
+    async review(scope, card, r, choice, inherited = false) {
+      if (inherited && (card.toolId !== 'files.write' || r.sessionFile?.id !== 'files.write' || choice !== 'once'))
+        throw Error('INVALID_MESSAGE')
       const p = await current(true)
       if (!p.enabled && r.localTool !== 'https' && r.localTool !== 'codex' && card.toolId !== 'files.write')
         throw Error('PERMISSIONS_DISABLED')
@@ -906,7 +908,13 @@ export async function localPolicy(
         [user, p.revision],
       )
       if (updated.affectedRows !== 1) throw Error('STALE_REVISION')
-      await audit.security(user, `permission.${choice}`, p.revision + 1, scope.assistantId, r.callId)
+      await audit.security(
+        user,
+        inherited ? 'permission.directory' : `permission.${choice}`,
+        p.revision + 1,
+        scope.assistantId,
+        r.callId,
+      )
       return p.revision + 1
     },
     async recordSkipped(scope, reason, id) {

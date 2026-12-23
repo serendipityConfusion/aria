@@ -49,10 +49,38 @@ fn publish(dir: &File, from: &str, to: &str, create: bool) -> Result<()> {
 }
 
 impl Folder {
+    pub(super) fn undo_create(&self, path: &str, expected: &str) -> Result<()> {
+        let file = self.resolve_file(path)?;
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let dir = self.child_dir(parent)?;
+        if hash(self.read_text(path)?.as_bytes()) != expected || !same(&dir, name, &file) {
+            return Err(CHANGED);
+        }
+        let tmp = format!(".aria-{}.undo", hex::encode(rand::random::<[u8; 16]>()));
+        publish(&dir, name, &tmp, true)?;
+        let mut bytes = Vec::new();
+        if !same(&dir, &tmp, &file)
+            || file.take(TEXT_LIMIT + 1).read_to_end(&mut bytes).is_err()
+            || hash(&bytes) != expected
+            || unlinkat(&dir, tmp.as_str(), AtFlags::empty()).is_err()
+        {
+            publish(&dir, &tmp, name, true).map_err(|_| UNCERTAIN)?;
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
     pub fn write_in(folders: &[Folder], name: &str, plan: &FileWrite) -> Result<Value> {
+        Self::publish_text(folders, name, plan, false)
+    }
+    pub(super) fn publish_text(
+        folders: &[Folder],
+        name: &str,
+        plan: &FileWrite,
+        restore: bool,
+    ) -> Result<Value> {
         if name.chars().count() > 512
             || !name.split('/').all(visible)
-            || plan.text.is_empty()
+            || (!restore && plan.text.is_empty())
             || plan.text.starts_with("%PDF-")
             || plan
                 .text
@@ -232,6 +260,15 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "已更新");
         assert_eq!(std::fs::read_dir(base.join("资料")).unwrap().count(), 1);
         assert!(!base.join("记录.md").exists());
+        assert_eq!(
+            folders[0].undo_create("记录.md", &hash("首行".as_bytes())),
+            Err(CHANGED)
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "已更新");
+        folders[0]
+            .undo_create("记录.md", &hash("已更新".as_bytes()))
+            .unwrap();
+        assert!(!file.exists());
     }
     #[test]
     fn write_rechecks_scope_and_rejects_links_hidden_excluded_and_non_text() {

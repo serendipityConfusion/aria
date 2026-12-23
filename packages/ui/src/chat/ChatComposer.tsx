@@ -11,6 +11,7 @@ import type {
 } from '@aria/contracts'
 import { automaticStepLimit } from '@aria/contracts/steps'
 import { HandoffBanner } from '../handoff/HandoffBanner'
+import { isLocal, unavailableLocalModel } from '../local-model'
 import { StepLimit } from './StepLimit'
 import { DirectoryPicker, FilePluginNotice } from '../DirectoryPicker'
 import { ModelPicker, type PickerControl } from '../ModelPicker'
@@ -131,6 +132,28 @@ export function ChatComposer({
   const budget = snapshot?.task?.stepBudget
   const { transfer } = picker
   const { frozen } = transfer
+  const pickerDisabled = sending || loading || (!!id && !snapshot) || transfer.pickerLocked
+  const input = text.trim()
+  const missingModel = !!input && needsModel(input)
+  const sendDisabled = frozen || sending || loading || locked || (!!id && !snapshot) || !input || missingModel
+
+  function modelNote() {
+    if (loading) return '正在核对新对话默认模型…'
+    if (profile === 'unconfigured') {
+      if (!localCore || remote) return '未选择模型，消息不会发送。'
+      if (!missingModel) return null
+      return (
+        <button className="select-before-send" onClick={() => modelPicker.current?.open()} disabled={pickerDisabled}>
+          选择模型后发送消息
+        </button>
+      )
+    }
+    if (conversationModel?.profile === 'unavailable') {
+      if (!isLocal(conversationModel.id)) return '当前模型不可用，请重新选择。'
+      return error === unavailableLocalModel ? null : unavailableLocalModel
+    }
+    return destinations.length ? '对话或摘要将发送至 ' + destinations.join('、') + '。' : '本地演示不会调用外部模型。'
+  }
   const paused = budget?.continueId
   const automatic = automaticStepLimit(snapshot?.fileScope?.state === 'selected')
   return (
@@ -161,12 +184,14 @@ export function ChatComposer({
           </div>
         </div>
       )}
-      {canRetry && !frozen && (
+      {!frozen && !paused && (canRetry || ((waiting || deviceWaiting) && !card && !write)) && (
         <div className="retry-actions">
-          <button disabled={sending} onClick={() => void send('/retry')}>
-            {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
-          </button>
-          <button disabled={sending} onClick={() => void send('/stop')}>
+          {canRetry && (
+            <button disabled={sending} onClick={() => void send('/retry')}>
+              {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
+            </button>
+          )}
+          <button disabled={sending || loading || locked} onClick={() => void send('/stop')}>
             结束任务
           </button>
         </div>
@@ -184,6 +209,7 @@ export function ChatComposer({
           ref={field}
           autoFocus={desktop}
           aria-label="发送消息"
+          title={remote ? '按 / 查看命令，Shift + Enter 换行' : '按 / 查看命令，按 $ 选择技能，Shift + Enter 换行'}
           disabled={locked}
           readOnly={loading || frozen}
           aria-busy={loading}
@@ -199,13 +225,13 @@ export function ChatComposer({
                   ? '补充信息，继续刚才的任务…'
                   : remote
                     ? '输入消息，或输入 / 查看命令'
-                    : '输入消息，/ 查看命令，$ 选择技能'
+                    : '输入消息，按 / 查看命令'
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
-              void send(text)
+              if (!sendDisabled) void send(text)
             }
           }}
         />
@@ -262,7 +288,7 @@ export function ChatComposer({
                 blocked: deviceWaiting || !!write || !!card || choices,
               }}
               fallback={loading ? '读取默认模型…' : demo ? '本地演示' : fallback}
-              disabled={sending || loading || (!!id && !snapshot) || transfer.pickerLocked}
+              disabled={pickerDisabled}
               active={running || waiting || deviceWaiting || !!write || !!card}
               offline={offline}
             />
@@ -275,7 +301,13 @@ export function ChatComposer({
               current={snapshot?.fileScope}
               defaultAllowed={conversationModel?.deviceAllowed !== false}
               disabled={frozen || sending || loading || (!id && profile === 'unavailable') || (!!id && !snapshot)}
-              active={running || waiting || deviceWaiting || !!write || !!card}
+              active={
+                running ||
+                deviceWaiting ||
+                !!write ||
+                !!card ||
+                (waiting && !!(choices || paused || snapshot?.task?.stepId))
+              }
               stop={(canRetry || paused) && !write && !card ? () => send('/stop') : undefined}
               select={selectDirectory}
               manage={openDevices}
@@ -326,12 +358,7 @@ export function ChatComposer({
               停止
             </button>
           )}
-          <button
-            className="send"
-            aria-label="发送"
-            disabled={frozen || sending || loading || locked || (!!id && !snapshot) || !text.trim() || needsModel(text)}
-            onClick={() => void send(text)}
-          >
+          <button className="send" aria-label="发送" disabled={sendDisabled} onClick={() => void send(text)}>
             {sending ? <LoaderCircle className="spin" /> : <ArrowUp />}
           </button>
         </div>
@@ -342,17 +369,7 @@ export function ChatComposer({
             远端 · {remote.username} · {remote.origin}　
           </>
         )}
-        {loading
-          ? '正在核对新对话默认模型…'
-          : profile === 'unconfigured'
-            ? localCore && !remote
-              ? '未选择模型，可用 count * 统计会话目录文件。'
-              : '未选择模型，消息不会发送。'
-            : conversationModel?.profile === 'unavailable'
-              ? '当前模型不可用，请重新选择。'
-              : destinations.length
-                ? '对话或摘要将发送至 ' + destinations.join('、') + '。'
-                : '本地演示不会调用外部模型。'}
+        {modelNote()}
         {weather ? '天气查询会向 Open-Meteo 发送城市坐标。' : ''}
       </div>
     </div>

@@ -80,8 +80,9 @@ aside .brand img {
 }
 .new {
   flex: none;
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 11px;
   font-size: 14px;
   font-weight: 550;
@@ -89,7 +90,8 @@ aside .brand img {
   margin: 2px 2px 24px;
 }
 .new:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--tint);
+  color: var(--accent);
 }
 .new svg {
   stroke-width: 2.1;
@@ -610,7 +612,7 @@ textarea::placeholder {
   font-size: 13px;
   background: var(--soft);
 }
-.retry-actions button:first-child {
+.retry-actions button:first-child:not(:only-child) {
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -1218,3 +1220,58 @@ button.grant:hover:not(:disabled) {
     display: none;
   }
 }
+
+.composer:not(:focus-within) .key-hint {
+  visibility: hidden;
+}
+.draft-dialog {
+  text-align: left;
+}
+.welcome .draft-dialog p {
+  margin-bottom: 20px;
+}
+.welcome .scenarios {
+  margin-top: 16px;
+}
+@media (max-height: 610px) {
+  .welcome .workspace-actions,
+  .welcome p {
+    margin-block: 8px;
+  }
+  .welcome .scenarios {
+    margin-top: 8px;
+  }
+}
+
+.note .select-before-send {
+  display: inline-flex;
+  color: var(--accent);
+  padding: 0 6px;
+  font: inherit;
+}
+.chat-start .note {
+  min-height: 50px;
+}
+
+.project-progress {
+  margin-block: 12px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.project-progress ol {padding-left: 1.6em; color: var(--muted)}
+.project-progress [aria-current], .project-progress button {color: var(--accent)}
+.project-progress > div, .project-progress details > section > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding-block: 5px;
+}
+.project-progress > div span {color:var(--muted)}
+.project-progress summary {cursor:pointer;padding-block:6px}
+.project-progress button {padding: 4px; background: transparent; text-align:left; overflow-wrap:anywhere}
+.project-progress button:hover {text-decoration:underline}

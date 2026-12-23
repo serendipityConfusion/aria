@@ -958,7 +958,7 @@ export class Session {
       this.state.settings?.permissions === 'read-only',
     )
   }
-  async checkRetarget() {
+  async checkRetarget(allowDirectory = false) {
     const s = this.state
     await this.devices?.checkHandoff()
     await this.resetClient()
@@ -972,7 +972,7 @@ export class Session {
       s.lastMessageId ||
       s.status !== 'idle' ||
       s.waiting !== false ||
-      this.devices?.bound ||
+      (!allowDirectory && this.devices?.bound) ||
       s.deviceUsed ||
       this.auxiliary
     )
@@ -990,7 +990,7 @@ export class Session {
     native: NativeCodex,
     commit: (next: Saved) => Promise<void>,
   ) {
-    await this.checkRetarget()
+    await this.checkRetarget(true)
     const s = this.state
     const next: Saved = {
       ...s,

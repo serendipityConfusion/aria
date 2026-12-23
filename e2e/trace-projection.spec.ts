@@ -7,6 +7,7 @@ import type {
   TimelineEvent,
   CodexSnapshot,
 } from '../packages/contracts/index.js'
+import { parallelReads } from '../packages/ui/src/trace/parallel.js'
 import { projectDirect, projectCodex, projectHandoff } from '../packages/ui/src/trace/project.js'
 
 const time = (ms: number) => new Date(ms).toISOString()
@@ -553,4 +554,24 @@ test('不显示无权查看的关联会话，首发结果未知时提示核对',
   expect(projectDirect({ ...direct(), handoffs: [handoff] }, [], [], 'another')).toEqual([])
   expect(projectHandoff({ ...handoff, targetRemoved: true }).subject).not.toContain('Codex')
   expect(projectHandoff({ ...handoff, delivery: 'unknown' }, true)).toMatchObject({ state: 'unknown', issue: true })
+})
+
+test('同一步的并发调用按各自编号显示进度，乱序结果不覆盖其它查询', () => {
+  const events = [
+    event(1, 'tool.call', { callId: 'a', toolId: 'files.list' }),
+    event(2, 'tool.call', { callId: 'b', toolId: 'files.read' }),
+    event(3, 'tool.attempt', { callId: 'a' }),
+    event(4, 'tool.result', { callId: 'b', status: 'succeeded' }),
+  ]
+  expect(parallelReads(events)).toMatchObject({
+    title: '并发查询 · 已完成 1/2 项',
+    rows: [
+      { id: 'a', status: '执行中' },
+      { id: 'b', status: '读取成功' },
+    ],
+  })
+  expect(
+    parallelReads([...events, event(5, 'tool.result', { callId: 'a', status: 'failed', code: 'TIMEOUT' })])?.rows[0]
+      ?.status,
+  ).toBe('失败 · TIMEOUT')
 })

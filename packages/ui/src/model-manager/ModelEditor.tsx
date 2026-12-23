@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { ConversationModel, ModelDraft, ModelEntry, ModelPanel, ReasoningEffort } from '@aria/contracts'
 import { localCore } from '../api'
 import { httpWarning, localSelection } from '../local-model'
+import { DefaultModel } from './DefaultModel'
 import { ModelCatalog } from '../ModelCatalog'
 import { modelName } from '../local-response'
 import type { LocalDraft } from '../model-drafts'
@@ -56,6 +57,11 @@ export function ModelEditor({
   const currentWire = draft.format
   const endpoint = detected?.endpoint
   const service = detected?.service
+  function makeDefault(model: string, previous = draft.model) {
+    const old = modelName(previous)
+    setModels([...new Set([...models, old])].filter((m) => m && m !== model))
+    patch({ model })
+  }
   function changeFormat(format: keyof typeof defaults, root?: string) {
     const official = draft.baseUrl === defaults[currentWire].baseUrl
     const switchFamily = (draft.format === 'anthropic') !== (format === 'anthropic')
@@ -80,30 +86,30 @@ export function ModelEditor({
         <legend>{editing ? '编辑本机模型' : current ? '编辑模型' : '新增模型'}</legend>
         <p>
           {localCore
-            ? '配置与密钥加密保存在这台 Mac，保存后可在会话中选择。'
+            ? '选择服务后核对地址和模型，填写密钥。配置与密钥只保存在这台 Mac 上，并加密存储。'
             : '本机保存后即可在会话中选择。只有手动发布时，才会将配置和密钥发送给 Aria 服务端。'}
         </p>
         <label>
-          入口名称
-          <input
-            value={draft.name}
-            maxLength={64}
-            placeholder="例如 个人主模型"
-            required
-            onChange={(e) => patch({ name: e.target.value })}
-          />
-        </label>
-        <label>
-          接口格式
+          服务与接口格式
           <select
             aria-label="接口格式"
             value={draft.format}
             onChange={(e) => changeFormat(e.target.value as keyof typeof defaults)}
           >
-            <option value="openai">OpenAI · Chat Completions</option>
+            <option value="openai">OpenAI 兼容 · Chat Completions</option>
             <option value="openai-responses">OpenAI Responses</option>
             <option value="anthropic">Anthropic · Messages</option>
           </select>
+        </label>
+        <label>
+          提供方名称
+          <input
+            value={draft.name}
+            maxLength={64}
+            placeholder="例如 原力模型"
+            required
+            onChange={(e) => patch({ name: e.target.value })}
+          />
         </label>
         <label>
           API 根地址
@@ -143,10 +149,6 @@ export function ModelEditor({
           )}
         </div>
         {httpWarning(draft.baseUrl) && <p className="http-warning">{httpWarning(draft.baseUrl)}</p>}
-        <label>
-          模型名称
-          <input required value={draft.model} maxLength={160} onChange={(e) => patch({ model: e.target.value })} />
-        </label>
         {draft.format === 'anthropic' && (
           <label>
             Anthropic 版本
@@ -171,6 +173,7 @@ export function ModelEditor({
         {(current || localKey) && (
           <p>更换接口格式或根地址后须重新输入 API Key。{!localCore && '更换代理也需重新输入。'}</p>
         )}
+        <DefaultModel value={draft.model} models={models} change={(model) => patch({ model })} choose={makeDefault} />
         <ModelCatalog
           efforts={efforts}
           setEffort={(model, effort) => {
@@ -184,11 +187,7 @@ export function ModelEditor({
           models={models}
           disabled={busy}
           update={setModels}
-          makeDefault={(model) => {
-            const old = modelName(draft.model)
-            setModels([...new Set([...models, old])].filter((m) => m && m !== model))
-            patch({ model })
-          }}
+          makeDefault={makeDefault}
         />
         <details className="model-advanced" open={!!draft.proxy || undefined}>
           <summary>{localCore ? '高级设置 · 上下文和输出' : '高级设置 · 上下文、输出和服务端代理'}</summary>

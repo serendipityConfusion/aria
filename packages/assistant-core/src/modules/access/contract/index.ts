@@ -135,7 +135,13 @@ export interface ReadAccess extends AccessPolicy, Pick<PermissionLifecycle, 'fil
     policyRevision: number,
     purpose: string,
   ): Promise<PermissionCard>
-  review(scope: Scope, card: PermissionCard, resource: Resource, choice: PermissionChoice): Promise<number>
+  review(
+    scope: Scope,
+    card: PermissionCard,
+    resource: Resource,
+    choice: PermissionChoice,
+    inherited?: boolean,
+  ): Promise<number>
   localData(scope: Scope, policyRevision: number, fileRoots?: readonly string[]): Promise<void>
 }
 export interface FileScopePolicy {

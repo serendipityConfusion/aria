@@ -17,7 +17,15 @@ import { CodexAgent, useAgentHistory } from '../CodexAgent'
 import { localCore, remote } from '../api'
 import { conversationEvents } from '../conversation-events'
 import { HistoryDialog, HistoryActions, organize, type HistoryAction, type HistoryControls } from './HistoryActions'
-import { displayModel, findLocal, isLocal, localListener, localProblem } from '../local-model'
+import {
+  displayAttempts,
+  displayModel,
+  findLocal,
+  isLocal,
+  localListener,
+  localProblem,
+  unavailableLocalModel,
+} from '../local-model'
 import { QuickMenu } from '../QuickMenu'
 import { serverBinding, useNewChatModel } from '../new-chat-model'
 import { api, sendMessage, assistant, scoped, ApiError, message, session } from '../api'
@@ -427,6 +435,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     let last = 0
     let keepAlive: (() => void) | undefined
     // Reconnecting an event stream must not silently retarget an unsent draft.
+    const attemptNames = new Map<string, string>()
     let displayed: ChatSnapshot['conversationModel']
     let displayedFiles: ChatSnapshot['fileScope'] | null
     async function refresh() {
@@ -442,13 +451,15 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         if (!displayed && snap.conversationModel)
           displayed = remote ? snap.conversationModel : await displayModel(snap.conversationModel)
         if (disposed) return
+        const requests = remote ? calls : await displayAttempts(calls, attemptNames)
+        if (disposed) return
         if (displayedFiles === undefined) displayedFiles = snap.fileScope ?? null
         if ((snap.fileScope?.version ?? 0) !== (displayedFiles?.version ?? 0)) {
           setError('读取目录已变更，请重新打开会话核对。')
           if (displayedFiles) snap.fileScope = displayedFiles
           else delete snap.fileScope
         }
-        setLoaded({ id, snapshot: displayed ? { ...snap, conversationModel: displayed } : snap, requests: calls })
+        setLoaded({ id, snapshot: displayed ? { ...snap, conversationModel: displayed } : snap, requests })
         setOffline(false)
         last = snap.lastEventSeq
         if (!stream) {
@@ -571,7 +582,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     const item = await findLocal(model)
     if (!item) {
       if (!id) refreshModel((v) => v + 1)
-      throw Error('此模型只在保存它的客户端可用，或已被编辑或删除。请重新选择。')
+      throw Error(unavailableLocalModel)
     }
     const problem = localProblem(item.profile)
     if (problem) throw Error(problem)
@@ -682,9 +693,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     }
     if (needsModel(content)) {
       setError(
-        profile === 'unavailable' && isLocal(conversationModel?.id)
-          ? '此模型只在保存它的客户端可用，或已被编辑或删除。请重新选择。'
-          : '请先选择会话模型。',
+        profile === 'unavailable' && isLocal(conversationModel?.id) ? unavailableLocalModel : '请先选择会话模型。',
       )
       return
     }
@@ -1038,11 +1047,15 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 )}
                 {!hasMessages && !id && (
                   <ChatWelcome
+                    draft={text}
+                    chooseCodex={agents.available ? () => modelPicker.current?.open() : undefined}
                     personal={personal}
                     loading={preference.loading}
                     noModel={noModel}
                     retiredDefault={retiredGateway(preference.choice)}
-                    unavailableDefault={profile === 'unavailable' && preference.choice ? conversationModel?.model : undefined}
+                    unavailableDefault={
+                      profile === 'unavailable' && preference.choice ? conversationModel?.model : undefined
+                    }
                     openPicker={() => modelPicker.current?.open()}
                     profile={profile}
                     remote={!!remote}

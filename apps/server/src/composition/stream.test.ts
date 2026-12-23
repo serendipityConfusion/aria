@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect } from 'vitest'
 import { testDatabase } from '@aria/assistant-core/platform/testing'
-import { demoProvider } from '@aria/assistant-core/providers'
+import { demoProvider, openAIProvider } from '@aria/assistant-core/providers'
 import { createRuntime, owner } from '@aria/assistant-core'
 import type { AnswerPreview } from '@aria/contracts'
 
@@ -72,7 +72,10 @@ test('格式错误重试前清除草稿，历史和活动中没有失败的内�
         if (p !== 'decision') return demoProvider.request(p, m, max, signal, tools)
         if (++attempts === 1) {
           preview?.('失败草稿')
-          throw Error('INVALID_RESPONSE')
+          const invalid = openAIProvider('test', 'mock', async () =>
+            Response.json({ choices: [{ finish_reason: 'stop', message: { content: '失败草稿' } }] }),
+          )
+          return invalid.request(p, m, max, signal, tools)
         }
         preview?.('完成')
         return { kind: 'finish', text: '完成回复' }
@@ -89,7 +92,12 @@ test('格式错误重试前清除草稿，历史和活动中没有失败的内�
     expect(seen).toEqual(['失败草稿', null, '完成', null])
     const snapshot = await runtime.queries.snapshot(scope)
     expect(snapshot.messages.map((m) => m.content)).toEqual(['你好', '完成回复'])
-    expect(JSON.stringify([snapshot, await runtime.log.search(scope)])).not.toContain('失败草稿')
+    const log = await runtime.log.search(scope)
+    expect(log.find((row) => row.status === 'failed')).toMatchObject({
+      errorCode: 'INVALID_RESPONSE',
+      responseIssue: 'missing',
+    })
+    expect(JSON.stringify([snapshot, log])).not.toContain('失败草稿')
   } finally {
     unsubscribe()
     await runtime.stop()

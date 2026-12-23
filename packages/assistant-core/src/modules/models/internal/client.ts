@@ -61,6 +61,7 @@ export class ClientModels implements LocalModels {
       ...adapter,
       profileId: budget.format,
       model: '本机模型',
+      localBinding: id,
       destination: '本机直连',
       recipient: fingerprint([id, budget.format]),
       contextWindow: budget.contextWindow,
@@ -97,7 +98,12 @@ export class ClientModels implements LocalModels {
           if (!writer) {
             if (chunk.status !== 200) {
               finish()
-              resolve(new Response('{}', { status: chunk.status, headers: { 'content-type': 'application/json' } }))
+              resolve(
+                new Response(chunk.data ? JSON.stringify({ error: { code: chunk.data } }) : '{}', {
+                  status: chunk.status,
+                  headers: { 'content-type': 'application/json' },
+                }),
+              )
               return
             }
             const stream = new ReadableStream<Uint8Array>({
@@ -148,7 +154,16 @@ export class ClientModels implements LocalModels {
       typeof chunk.done !== 'boolean' ||
       typeof chunk.stream !== 'boolean' ||
       !Number.isInteger(chunk.status) ||
-      (chunk.status !== 200 && (chunk.status < 400 || chunk.status > 599 || !chunk.done || chunk.data.length > 0)) ||
+      (chunk.status !== 200 &&
+        (chunk.status < 400 ||
+          chunk.status > 599 ||
+          !chunk.done ||
+          (chunk.data.length > 0 &&
+            !(
+              chunk.status === 400 &&
+              !chunk.stream &&
+              ['MODEL_INPUT_LIMIT', 'MODEL_TOOL_HISTORY', 'MODEL_PARAMETER'].includes(chunk.data)
+            )))) ||
       (chunk.status === 200 && job.seq > 0 && chunk.stream !== job.stream) ||
       job.size + Buffer.byteLength(chunk.data) > 4 * 1024 * 1024 ||
       job.seq >= 2048

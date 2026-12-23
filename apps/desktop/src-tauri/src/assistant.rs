@@ -24,6 +24,7 @@ use tokio::sync::oneshot;
 const OFFLINE: &str = "LOCAL_CORE_UNAVAILABLE";
 type Answer = oneshot::Sender<Result<Value>>;
 struct State {
+    projects: HashMap<u64, Arc<std::sync::atomic::AtomicBool>>,
     input: Option<mpsc::SyncSender<Value>>,
     requests: HashMap<u64, Answer>,
     device: Option<(u64, mpsc::Sender<String>)>,
@@ -41,6 +42,9 @@ impl State {
             })
     }
     fn close(&mut self) {
+        for flag in self.projects.values() {
+            flag.store(true, Ordering::Release);
+        }
         self.input.take();
         self.device.take();
         self.requests.clear();
@@ -131,6 +135,7 @@ impl Assistant {
             }
         });
         let mut state = State {
+            projects: HashMap::new(),
             input: Some(input),
             requests: HashMap::new(),
             device: None,
@@ -175,6 +180,25 @@ impl Assistant {
             Some("ready") => {
                 let host = self.clone();
                 thread::spawn(move || client::run_private(host.local.clone(), || host.device()));
+            }
+            Some("project.cancel") => {
+                if let Some(flag) = state.projects.get(&frame["id"].as_u64().ok_or(OFFLINE)?) {
+                    flag.store(true, Ordering::Release);
+                }
+            }
+            Some("project") => {
+                let id = frame["id"].as_u64().ok_or(OFFLINE)?;
+                let host = self.clone();
+                let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                state.projects.insert(id, flag.clone());
+                thread::spawn(move || {
+                    let result = crate::folder::run_project(&host.local, &frame["request"], &flag);
+                    if let Ok(mut state) = host.state.lock() {
+                        state.projects.remove(&id);
+                        let _ = state
+                            .write(json!({"type":"project.result","id":id,"result":result.ok()}));
+                    }
+                });
             }
             Some("response") => {
                 let id = frame["id"].as_u64().ok_or(OFFLINE)?;
@@ -580,6 +604,7 @@ mod tests {
                             .map(|r| &r["alias"])
                             .collect();
                         assert_eq!(payload["directories"], json!(expected));
+                        let mut parallel = None;
                         let (name, args) = match body["tools"][0]["function"]["name"]
                             .as_str()
                             .unwrap()
@@ -690,17 +715,20 @@ mod tests {
                                         )
                                     }
                                     6 => {
+                                        assert_eq!(body["parallel_tool_calls"], true);
+                                        parallel = Some(action("files.count"));
                                         assert_eq!(previous["files"][0]["path"], "乙/文档/说明.ts");
                                         (
                                             action("files.read"),
                                             json!({"relativePath":previous["files"][0]["path"]}),
                                         )
                                     }
-                                    7 => {
-                                        assert_eq!(previous["text"], "export const ver = 25");
-                                        (action("files.count"), json!({}))
-                                    }
                                     8 => {
+                                        assert_eq!(results[6]["text"], "export const ver = 25");
+                                        let messages = body["messages"].as_array().unwrap();
+                                        let group = &messages[messages.len() - 3]["tool_calls"];
+                                        assert_eq!(group.as_array().unwrap().len(), 2);
+                                        assert_eq!(group[1]["id"], "count_parallel");
                                         assert_eq!(previous["count"], 78);
                                         assert_eq!(previous["directories"], 1);
                                         (
@@ -735,7 +763,13 @@ mod tests {
                                 ("aria_finish", json!({"text":"已读资料甲和资料乙"}))
                             }
                         };
-                        let data=json!({"choices":[{"message":{"tool_calls":[{"type":"function","id":notice["requestId"],"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]}).to_string();
+                        let mut calls = vec![
+                            json!({"type":"function","id":notice["requestId"],"function":{"name":name,"arguments":args.to_string()}}),
+                        ];
+                        if let Some(count) = parallel {
+                            calls.push(json!({"type":"function","id":"count_parallel","function":{"name":count,"arguments":"{}"}}));
+                        }
+                        let data=json!({"choices":[{"message":{"tool_calls":calls},"finish_reason":"tool_calls"}]}).to_string();
                         call(&host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
                     }
                     snapshot = call(&host, &path, Value::Null).await;
@@ -786,6 +820,108 @@ mod tests {
                     .len(),
                 2
             );
+            // Drive an ordinary OpenAI-compatible route through two edits, then undo both.
+            let status = online(&host, 2).await;
+            let created=call(&host,"conversations/directory",json!({"directory":dirs[0],"version":0,"revision":status["revision"],"forConversation":true,"confirm":true})).await;
+            let project = format!(
+                "conversations/{}",
+                created["conversationId"].as_str().unwrap()
+            );
+            let chosen=call(&host,&format!("{project}/model"),json!({"revision":0,"modelRouteId":"unconfigured","confirm":true,"id":id,"local":{"format":"openai","contextWindow":32768,"maxOutputTokens":4096}})).await;
+            let alias = status["roots"][0]["alias"].as_str().unwrap();
+            std::fs::write(
+                dir.path().join(alias).join("Makefile"),
+                "test:\n\t@grep -q 红茶 *.txt\n",
+            )
+            .unwrap();
+            let file = format!("{alias}.txt");
+            let sent=host.request(json!({"assistant":"main","url":format!("{project}/messages"),"method":"POST","modelRouteId":chosen["modelRouteId"],"fileVersion":1,"body":{"clientMessageId":"patch-test","text":"修复项目代码问题并运行测试"}})).await.unwrap();
+            assert!(sent["error"].is_null(), "{sent}");
+            let mut step = 0;
+            let mut final_state = Value::Null;
+            for _ in 0..120 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let batch = call(
+                    &host,
+                    &format!("{project}/poll"),
+                    json!({"after":0,"mark":""}),
+                )
+                .await;
+                for notice in batch["notices"].as_array().unwrap() {
+                    let job = format!("{project}/local/{}", notice["requestId"].as_str().unwrap());
+                    let claimed = call(&host, &format!("{job}/claim"), json!({"routeId":id})).await;
+                    let body = &claimed["body"];
+                    let tools = body["tools"].as_array().unwrap();
+                    let (name, args) = if tools[0]["function"]["name"] == "aria_intent" {
+                        ("aria_intent", json!({"keywords":[],"relation":"new"}))
+                    } else {
+                        let action = |prefix: &str| {
+                            tools
+                                .iter()
+                                .find(|t| {
+                                    t["function"]["description"]
+                                        .as_str()
+                                        .unwrap_or("")
+                                        .starts_with(prefix)
+                                })
+                                .unwrap_or_else(|| panic!("missing {prefix} {tools:?}"))["function"]
+                                ["name"]
+                                .as_str()
+                                .unwrap()
+                        };
+                        step += 1;
+                        match step {
+                            1 => (
+                                action("project.plan"),
+                                json!({"steps":["定位","修复","测试"],"completed":0}),
+                            ),
+                            2 | 5 => (action("files.read"), json!({"relativePath":file})),
+                            3 => (
+                                action("files.patch"),
+                                json!({"relativePath":file,"oldText":"龙井茶","newText":"绿茶"}),
+                            ),
+                            4 | 7 => (action("project.shell"), json!({"command":"make test"})),
+                            6 => {
+                                assert!(body["messages"].to_string().contains("退出码 2"));
+                                (
+                                    action("files.patch"),
+                                    json!({"relativePath":file,"oldText":"绿茶","newText":"红茶"}),
+                                )
+                            }
+                            _ => ("aria_finish", json!({"text":"完成"})),
+                        }
+                    };
+                    let data=json!({"choices":[{"message":{"tool_calls":[{"type":"function","id":notice["requestId"],"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]}).to_string();
+                    call(&host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
+                }
+                final_state = call(&host, &project, Value::Null).await;
+                if matches!(
+                    final_state["task"]["status"].as_str(),
+                    Some("completed" | "failed")
+                ) {
+                    break;
+                }
+            }
+            assert_eq!(
+                final_state["task"]["status"], "completed",
+                "{step} {final_state}"
+            );
+            assert_eq!(final_state["project"]["commands"][0]["result"], "退出码 0");
+            let changes = final_state["project"]["changes"].as_array().unwrap();
+            assert_eq!(changes.len(), 2, "{final_state}");
+            for (change, word) in changes.iter().zip(["红茶", "绿茶"]) {
+                let url = format!("{project}/changes/{}", change["id"].as_str().unwrap());
+                let preview = call(&host, &format!("{url}/preview"), json!({})).await;
+                assert!(preview["after"].as_str().unwrap().starts_with(word));
+                call(&host, &format!("{url}/undo"), json!({})).await;
+            }
+            assert!(std::fs::read_to_string(
+                dir.path()
+                    .join(status["roots"][0]["alias"].as_str().unwrap())
+                    .join(file)
+            )
+            .unwrap()
+            .starts_with("龙井茶"));
             host.stop();
             drop(host);
             tokio::time::sleep(Duration::from_millis(500)).await;

@@ -69,12 +69,31 @@ export class Audit implements AuditWriter, AuditReader, DeletionAudit {
         `SELECT time,event,revision,assistant_id AS "assistantId",reference FROM audit_security
            WHERE user_id=$1 AND (
              ($2::text IS NULL AND event NOT LIKE 'model.%' AND event NOT LIKE 'plugin.%' AND event NOT LIKE 'tool.%'
-               AND (event NOT LIKE 'permission.%' OR event='permission.revoked'))
+               AND (event NOT LIKE 'permission.%' OR event IN ('permission.revoked','permission.directory')))
              OR (assistant_id=$2 AND (event LIKE 'plugin.%' OR event LIKE 'tool.%'))
            ) ORDER BY seq DESC LIMIT 50`,
         [userId, pluginAssistant ?? null],
       )
     ).rows
+  }
+  // Before per-request bindings, model selections were recorded in the same transaction as route changes.
+  async conversationRoutes(scope: Scope) {
+    const { rows } = await this.db.sql().query<{ time: string; reference: string }>(
+      `SELECT time,reference FROM audit_security
+       WHERE user_id=$1 AND assistant_id=$2 AND event='model.conversation'
+       AND position($3 in reference)>0 ORDER BY time,seq`,
+      [scope.userId, scope.assistantId, scope.conversationId],
+    )
+    return rows.flatMap(({ time, reference }) => {
+      try {
+        const entry = JSON.parse(reference)
+        if (entry.conversationId !== scope.conversationId) return []
+        const binding = typeof entry.id === 'string' && entry.id.startsWith('local:') ? entry.id : null
+        return [{ at: new Date(time).getTime(), binding }]
+      } catch {
+        return []
+      }
+    })
   }
   async modelHistory(userId: string) {
     return (

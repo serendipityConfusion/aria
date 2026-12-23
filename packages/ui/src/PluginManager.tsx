@@ -160,8 +160,8 @@ export function PluginManager({
                               {t.id === 'reports.search' && <p>依赖 reports.read，关闭读取后无法检索周报。</p>}
                               {t.id === 'files.search' && (
                                 <p>
-                                  会话授权后可浏览、查属性、检索和统计。新建、修改或追加文本须逐次确认。关闭 files.read
-                                  后模型只能统计，手动检索的候选不会交给模型。
+                                  会话授权后可浏览、查属性、检索和统计。可按你的要求直接新建、修改或追加文本。关闭
+                                  files.read 后模型只能统计，手动检索的候选不会交给模型。
                                 </p>
                               )}
                               <p>

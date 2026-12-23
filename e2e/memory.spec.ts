@@ -111,7 +111,7 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     await expect(page.getByText(/已使用.*条|\/ 10 MB/)).toHaveCount(0)
     await page.getByLabel('搜索个人记忆').fill('会议日程')
     await expect(page.getByText('会议日程只在下午安排', { exact: true })).toBeVisible()
-    const semantic = page.getByLabel('本次使用混合检索')
+    const semantic = page.getByLabel('同时查找意思相近的内容')
     await expect(semantic).not.toBeChecked()
     await semantic.check()
     await expect(page.getByRole('button', { name: '在本机检索' })).toBeEnabled()

@@ -1,3 +1,4 @@
+import type { HandoffDirectory } from '@aria/assistant-core'
 import { owner, type Runtime } from '@aria/assistant-core'
 import type { Scope } from '@aria/assistant-core/platform/scope'
 import type { ConversationModelChange } from '@aria/contracts'
@@ -12,8 +13,9 @@ export function directTarget(runtime: Runtime) {
       change: ConversationModelChange,
       history?: { title?: string; archived?: boolean },
       commit?: (route: string) => Promise<void>,
+      directory?: HandoffDirectory,
     ) {
-      return runtime.createHandoffTarget({ ...owner, assistantId, conversationId }, change, history, commit)
+      return runtime.createHandoffTarget({ ...owner, assistantId, conversationId }, change, history, commit, directory)
     },
     reselect(
       assistantId: string,
@@ -31,7 +33,7 @@ export function directTarget(runtime: Runtime) {
           conversationId,
         })
         if (!conversationModel) throw Error('RESULT_UNKNOWN')
-        return { ...conversationModel, directorySelected: fileScope?.state === 'selected' }
+        return { ...conversationModel, directoryVersion: fileScope?.version ?? 0 }
       } catch (e) {
         if (e instanceof Error && e.message === 'NOT_FOUND') return null
         throw e
@@ -138,6 +140,7 @@ export function directSource(runtime: Runtime, hasReferences: (scope: Scope) => 
     return {
       ...(item && { title: item.title, archived: !!item.archived }),
       entries,
+      ...(view.fileScope && { directory: { conversationId, files: view.fileScope } }),
       directId: view.conversationModel?.id ?? null,
       running,
       truncated: false,

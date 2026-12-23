@@ -1788,7 +1788,7 @@ test('自主浏览被拒绝时不派发，也不把拒绝视为下次授权', as
   expect(frames.some((f) => f.type === 'read')).toBe(false)
 })
 
-test('自定义步数上限不会跳过写入确认，继续汇总复用回执且不再次写入', async () => {
+test('自定义步数上限内直接继承目录授权，继续汇总复用回执且不再次写入', async () => {
   writable = metadata = scoped = direct = true
   await pairReady()
   const scope = await projectScope()
@@ -1805,18 +1805,11 @@ test('自定义步数上限不会跳过写入确认，继续汇总复用回执�
   await r.commands.submit(scope, randomUUID(), '帮我新建一份记录', undefined, 1, undefined, undefined, { stepLimit: 1 })
   await r.idle()
   const first = (await r.queries.snapshot(scope)).task!
-  expect(first.status).toBe('waiting_permission')
-  expect(first.stepBudget).toEqual({ used: 1, limit: 1 })
-  expect(frames.some((f) => f.type === 'write')).toBe(false)
-  const card = first.permission!
-  await r.commands.decide(scope, {
-    choice: 'once',
-    requestId: card.requestId,
-    revision: card.revision,
-    actionId: randomUUID(),
-    writeDigest: card.writeDigest!,
-  })
-  await r.idle()
+  expect(first.permission).toBeUndefined()
+  expect(
+    (await db.sql().query("SELECT event FROM audit_security WHERE event='permission.directory'")).rows,
+  ).toHaveLength(1)
+  expect(frames.filter((f) => f.type === 'write')).toHaveLength(1)
   const paused = (await r.queries.snapshot(scope)).task!
   expect(paused.status).toBe('waiting_input')
   const options = { continueId: paused.stepBudget!.continueId!, stepLimit: 1 }
@@ -1831,7 +1824,7 @@ test('自定义步数上限不会跳过写入确认，继续汇总复用回执�
   expect(frames.filter((f) => f.type === 'write')).toHaveLength(1)
 })
 
-test('写入必须单次确认，拒绝、刷新、重放和越界均不额外写入', async () => {
+test('用户明确要求预览时单次确认，拒绝、刷新、重放和越界均不额外写入', async () => {
   writable = metadata = scoped = direct = true
   await pairReady()
   const scope = await projectScope()
@@ -1849,7 +1842,7 @@ test('写入必须单次确认，拒绝、刷新、重放和越界均不额外�
       params: { mode: 'create', relativePath, content },
     }
   })
-  const submit = async (text = '帮我新建一份记录') => {
+  const submit = async (text = '写入前先确认，帮我新建一份记录') => {
     await r.commands.submit(scope, randomUUID(), text, undefined, 1)
     await r.idle()
     return (await r.queries.snapshot(scope)).task?.permission
@@ -1937,7 +1930,7 @@ test('追加必须先读取本轮的同一份文件，预览绑定旧内容，�
     }
   })
   const submit = async () => {
-    await r.commands.submit(scope, randomUUID(), '追加一行到 log.txt', undefined, 1)
+    await r.commands.submit(scope, randomUUID(), '写入前先确认，追加一行到 log.txt', undefined, 1)
     await r.idle()
     return (await r.queries.snapshot(scope)).task?.permission
   }
@@ -1973,25 +1966,17 @@ test('查找并写入交由模型连续操作，开启审批时写入只授权�
       params: { relativePath: 'summary.md', mode: 'create', content: '摘要' },
     }
   })
+  corruptReceipt = true
   await r.commands.submit(scope, randomUUID(), '查找包含退款的文件，并将摘要写入 summary.md', undefined, 1)
   await r.idle()
-  const card = (await r.queries.snapshot(scope)).task!.permission!
-  expect(card?.toolId).toBe('files.write')
-  expect(card.onceOnly).toBe(true)
-  corruptReceipt = true
-  await r.commands.decide(scope, {
-    choice: 'once',
-    requestId: card.requestId,
-    revision: card.revision,
-    actionId: randomUUID(),
-    writeDigest: card.writeDigest!,
-  })
-  await r.idle()
-  const detail = await r.queries.toolCall(scope, card.callId)
+  const snap = await r.queries.snapshot(scope)
+  expect(snap.task?.permission).toBeUndefined()
+  const callId = String(frames.find((f) => f.type === 'write')!.callId)
+  const detail = await r.queries.toolCall(scope, callId)
   expect(detail.code).toBe('WRITE_UNCERTAIN')
   expect(frames.filter((f) => f.type === 'write')).toHaveLength(1)
   expect(frames.filter((f) => f.type === 'policy').at(-1)?.grants).toEqual([
-    expect.objectContaining({ choice: 'once', toolId: 'files.write', callId: card.callId }),
+    expect.objectContaining({ choice: 'once', toolId: 'files.write', callId }),
   ])
 })
 
@@ -2028,7 +2013,7 @@ test('多目录为空时浏览返回可用于新建的来源前缀，派发后�
       params: { relativePath, mode: 'create', content: '新文档' },
     }
   })
-  await r.commands.submit(scope, randomUUID(), '浏览目录并在乙中新建说明文档', undefined, 1)
+  await r.commands.submit(scope, randomUUID(), '写入前先确认，浏览目录并在乙中新建说明文档', undefined, 1)
   await r.idle()
   expect(prompts.length).toBeGreaterThan(1)
   for (const prompt of prompts) expect(prompt).toContain(JSON.stringify({ directories: ['周报/甲', '其它资料/乙'] }))
@@ -2053,7 +2038,7 @@ test('失效预览不阻塞打开会话，不能确认但可以拒绝', async ()
   scoped = direct = metadata = writable = true
   await pairReady()
   const scope = await projectScope()
-  await r.commands.submit(scope, randomUUID(), '新建文件 test.md：一行文字', undefined, 1)
+  await r.commands.submit(scope, randomUUID(), '写入前先确认，新建文件 test.md：一行文字', undefined, 1)
   await r.idle()
   const card = (await r.queries.snapshot(scope)).task!.permission!
   expect(card.writePreview).toBeTruthy()
@@ -2075,7 +2060,7 @@ test('离线写入确认过期后重新连接也不能派发', async () => {
   scoped = direct = metadata = writable = true
   await pairReady()
   const scope = await projectScope()
-  await r.commands.submit(scope, randomUUID(), '新建文件 日记.md：测试', undefined, 1)
+  await r.commands.submit(scope, randomUUID(), '写入前先确认，新建文件 日记.md：测试', undefined, 1)
   await r.idle()
   const card = (await r.queries.snapshot(scope)).task!.permission!
   socket.terminate()
@@ -2126,7 +2111,7 @@ test('仅向模型提供摘录时阻止替换全文，追加仍保留完整原�
   expect(snapshot.task?.permission?.toolId).toBeUndefined()
   expect(snapshot.events.findLast((e) => e.type === 'step.failed')?.data.reason).toBe('WRITE_NEEDS_FULL_TEXT')
   mode = 'append'
-  await r.commands.submit(scope, randomUUID(), '请追加到记录文档', undefined, 1)
+  await r.commands.submit(scope, randomUUID(), '写入前先确认，请追加到记录文档', undefined, 1)
   await r.idle()
   const card = (await r.queries.snapshot(scope)).task?.permission
   expect(card?.writePreview?.after.endsWith('不可丢失的后半段补充')).toBe(true)
@@ -2134,7 +2119,7 @@ test('仅向模型提供摘录时阻止替换全文，追加仍保留完整原�
 })
 
 test.each([false, true])(
-  '技能脚本只接收本轮所选文本副本，写入另行预览并确认，不能跨轮复用文件（工具审批 %s）',
+  '技能脚本只接收本轮所选文本副本，写入直接继承会话目录，不能跨轮复用文件（工具审批 %s）',
   async (enabled) => {
     const source = 'function run(){return {size:files["项目.txt"].length, count:Object.keys(files).length}}'
     skill = parseCodex({
@@ -2207,15 +2192,9 @@ test.each([false, true])(
     fileText = 'changed'
     await approve(script!)
     expect(JSON.parse(results[0]!)).toEqual({ size: text.length, count: 1 })
-    const write = (await r.queries.snapshot(scope)).task?.permission
-    expect(write).toMatchObject({
-      toolId: 'files.write',
-      onceOnly: true,
-      writePreview: { before: null, after: '长度 ' + text.length },
-    })
+    expect((await r.queries.snapshot(scope)).task?.permission).toBeUndefined()
     const writes = () => frames.filter((f) => f.type === 'write')
-    expect(writes()).toHaveLength(0)
-    await approve(write!)
+    expect(writes()[0]).toMatchObject({ write: { mode: 'create', text: '长度 ' + text.length } })
     expect(writes()).toHaveLength(1)
     expect(reads).toBe(1)
     skipRead = true
@@ -2223,5 +2202,319 @@ test.each([false, true])(
     expect((await r.queries.snapshot(scope)).events.some((e) => e.data.code === 'PERMISSION_DENIED')).toBe(true)
     expect(writes()).toHaveLength(1)
     expect(results).toHaveLength(1)
+  },
+)
+
+test('通用问答等待补充时可授权项目目录，不取消任务或自动读取，下一条消息继续', async () => {
+  scoped = metadata = direct = true
+  await pairReady()
+  vi.spyOn(demoProvider, 'request').mockImplementation(async (purpose, messages, ...args) => {
+    if (purpose === 'decision' && !args[2]?.length) return { kind: 'ask', text: '请提供项目文件。' }
+    return realRequest(purpose, messages, ...args)
+  })
+  const scope = await ask('获取一下这个项目')
+  const before = await r.queries.snapshot(scope)
+  expect(before.task).toMatchObject({ mode: 'general', status: 'waiting_input' })
+  await r.devices.selectDirectory(
+    owner,
+    {
+      confirm: true,
+      version: 0,
+      revision: (await state()).revision,
+      directory: { rootId: root.id, path: '进度', identity },
+    },
+    scope.conversationId,
+  )
+  const waiting = await r.queries.snapshot(scope)
+  expect(waiting.task).toEqual(before.task)
+  expect(waiting.messages).toEqual(before.messages)
+  expect(waiting.fileScope?.state).toBe('selected')
+  expect(reads).toBe(0)
+  await r.commands.submit(scope, randomUUID(), '分析已授权的项目，给出改进意见', undefined, 1)
+  await r.idle()
+  expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toContain('index.ts')
+})
+
+test.each(['完成', '停止', '部分失败', '拒绝审批'])(
+  '直连并发读取四个文件，逆序回执按原顺序交给模型 · %s',
+  async (mode) => {
+    scoped = metadata = direct = hold = true
+    await pairReady()
+    if (mode === '拒绝审批') {
+      await r.devices.change(owner, { kind: 'permissions', enabled: true, revision: (await state()).revision })
+      await expect.poll(async () => (await state()).device?.online).toBe(true)
+    }
+    const scope = await projectScope()
+    const names = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md']
+    let decisions = 0
+    const seen: string[] = []
+    vi.spyOn(demoProvider, 'request').mockImplementation(async (purpose, messages, ...args) => {
+      if (purpose !== 'decision') return realRequest(purpose, messages, ...args)
+      const provider = openAIProvider('test', 'deepseek-flash', async (_, init) => {
+        const body = JSON.parse(String(init?.body))
+        const name = 'tool_' + ((args[2]?.findIndex((tool) => tool.id === 'files.read') ?? -1) + 1)
+        const tool_calls =
+          ++decisions === 1
+            ? names.map((relativePath, i) => ({
+                type: 'function',
+                id: 'p' + i,
+                function: { name, arguments: JSON.stringify({ relativePath }) },
+              }))
+            : [{ type: 'function', id: 'done', function: { name: 'aria_finish', arguments: '{"text":"读取完成"}' } }]
+        if (decisions === 2) {
+          const history = body.messages.slice(-6)
+          expect(history[0].tool_calls.map((c: { id: string }) => c.id)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4'])
+          for (const m of history.slice(1)) {
+            expect(m.tool_call_id).toBe('p' + seen.length)
+            seen.push(JSON.parse(m.content).text)
+          }
+        }
+        return Response.json({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls } }] })
+      })
+      return provider.request(purpose, messages, ...args)
+    })
+    await r.commands.submit(scope, randomUUID(), '请分析这个项目的主要设计', undefined, 1)
+    const sent = () => frames.filter((f) => f.type === 'read')
+    if (mode === '拒绝审批') {
+      await r.idle()
+      const card = (await r.queries.snapshot(scope)).task!.permission!
+      expect(card.operationId).toBe('files.read')
+      await r.commands.decide(scope, {
+        choice: 'deny',
+        revision: card.revision,
+        requestId: card.requestId,
+        actionId: randomUUID(),
+      })
+      await r.idle()
+      expect(sent()).toHaveLength(0)
+      return
+    }
+    await expect.poll(() => sent().length, { timeout: 4000 }).toBe(4)
+    const reply = (f: Record<string, unknown>) =>
+      socket.send(
+        JSON.stringify({
+          type: 'result',
+          callId: f.callId,
+          attempt: f.attempt,
+          revision: f.revision,
+          deviceId: f.deviceId,
+          ...(mode === '部分失败' && f.relativePath === 'b.md'
+            ? { code: 'FILE_NOT_FOUND' }
+            : { code: 'OK', text: '内容' + String(f.relativePath) }),
+        }),
+      )
+    if (mode === '停止') {
+      await r.commands.submit(scope, randomUUID(), '/stop')
+      sent().forEach(reply)
+    } else {
+      sent().reverse().forEach(reply)
+      if (mode === '完成') {
+        await expect.poll(() => sent().length).toBe(5)
+        reply(sent()[4]!)
+      }
+    }
+    await r.idle()
+    expect(seen).toEqual(mode !== '完成' ? [] : names.map((n) => '内容' + n))
+    expect(decisions).toBe(mode !== '完成' ? 1 : 2)
+    expect((await db.sql().query("SELECT call_id FROM task_reads WHERE state<>'done'")).rows).toHaveLength(0)
+    const snap = await r.queries.snapshot(scope)
+    expect(snap.events.filter((e) => e.type === 'tool.call')).toHaveLength(5)
+    if (mode === '部分失败') {
+      expect(sent()).toHaveLength(4)
+      expect(snap.task?.status).toBe('waiting_input')
+    }
+    if (mode === '完成') expect(snap.messages.at(-1)?.content).toBe('读取完成')
+  },
+)
+
+test.each(['单条', '整批', '仍请求工具', 'HTTP 400'])('跨轮复用编号和重复文件查询 · %s', async (mode) => {
+  writable = mode === 'HTTP 400'
+  scoped = metadata = direct = true
+  await pairReady()
+  const scope = await projectScope()
+  let decisions = 0
+  const ids: string[] = []
+  const offered: string[] = []
+  vi.spyOn(demoProvider, 'request').mockImplementation(async (purpose, messages, ...args) => {
+    if (purpose !== 'decision') return realRequest(purpose, messages, ...args)
+    const provider = openAIProvider('test', 'deepseek-flash', async (_, init) => {
+      const body = JSON.parse(String(init?.body))
+      const name = 'tool_' + ((args[2]?.findIndex((t) => t.id === 'files.read') ?? -1) + 1)
+      const batch = (paths: string[]) =>
+        paths.map((relativePath, i) => ({
+          type: 'function',
+          id: 'p' + i,
+          function: { name, arguments: JSON.stringify({ relativePath }) },
+        }))
+      decisions++
+      if (decisions === 3 && mode === 'HTTP 400') return Response.json({}, { status: 400 })
+      if (decisions === 4) {
+        offered.push(
+          ...Object.keys(body).filter((key) => ['tools', 'tool_choice', 'parallel_tool_calls'].includes(key)),
+        )
+        expect(
+          body.messages.every((m: { role: string; tool_calls?: unknown }) => m.role !== 'tool' && !m.tool_calls),
+        ).toBe(true)
+        ids.push(
+          ...JSON.parse(body.messages.at(-2).content.split('\n').at(-1)).results.map((r: { id: string }) => r.id),
+        )
+        if (mode !== '仍请求工具')
+          return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '已总结' } }] })
+      }
+      const tool_calls =
+        decisions === 1
+          ? batch(['a.md', 'b.md'])
+          : decisions === 2
+            ? batch(['a.md', 'c.md'])
+            : decisions === 3
+              ? batch(mode === '单条' ? ['a.md'] : ['a.md', 'c.md'])
+              : mode === '仍请求工具'
+                ? batch(['d.md'])
+                : [{ type: 'function', id: 'end', function: { name: 'aria_finish', arguments: '{"text":"已总结"}' } }]
+      return Response.json({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls } }] })
+    })
+    return provider.request(purpose, messages, ...args)
+  })
+  await r.commands.submit(scope, randomUUID(), '帮我分析这个项目的结构', undefined, 1)
+  await r.idle()
+  const snap = await r.queries.snapshot(scope)
+  expect(
+    frames
+      .filter((f) => f.type === 'read')
+      .map((f) => f.relativePath)
+      .sort(),
+  ).toEqual(['a.md', 'b.md', 'c.md'])
+  expect(decisions).toBe(4)
+  expect(new Set(ids).size).toBe(3)
+  expect(offered).toEqual([])
+  if (mode === '仍请求工具') {
+    expect(snap.task?.status).toBe('waiting_input')
+    expect(snap.events.findLast((e) => e.type === 'step.failed')?.data.reason).toBe('REPEATED_TOOL_CALL')
+  } else expect(snap.messages.at(-1)?.content).toBe('已总结')
+})
+
+test('可写 Mac 的 77 份只读回执遭拒后用短文本回答，不执行额外工具', async () => {
+  scoped = metadata = direct = writable = true
+  fileText = 'abc'.repeat(200)
+  await pairReady()
+  const scope = await projectScope()
+  let decisions = 0
+  let recovery: { messages: { role: string; content: string; tool_calls?: unknown }[]; tools?: unknown } | undefined
+  vi.spyOn(demoProvider, 'request').mockImplementation(async (purpose, messages, ...args) => {
+    if (purpose !== 'decision') return realRequest(purpose, messages, ...args)
+    const provider = openAIProvider('test', 'deepseek-flash', async (_, init) => {
+      const body = JSON.parse(String(init?.body))
+      decisions++
+      if (decisions === 1) {
+        const name = 'tool_' + ((args[2]?.findIndex((t) => t.id === 'files.read') ?? -1) + 1)
+        const tool_calls = Array.from({ length: 77 }, (_, i) => ({
+          type: 'function',
+          id: 'read_' + i,
+          function: { name, arguments: JSON.stringify({ relativePath: i + '.md' }) },
+        }))
+        return Response.json({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls } }] })
+      }
+      if (decisions <= 4) return Response.json({ error: { code: 'MODEL_TOOL_HISTORY' } }, { status: 400 })
+      recovery = body
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: '已完成项目分析' } }] })
+    })
+    return provider.request(purpose, messages, ...args)
+  })
+  await r.commands.submit(scope, randomUUID(), '帮我分析这个项目的设计思想', undefined, 1)
+  await r.idle()
+  const failed = await r.queries.snapshot(scope)
+  expect(failed.task?.status).toBe('waiting_input')
+  expect(failed.events.findLast((e) => e.type === 'step.failed')?.data.reason).toBe('MODEL_TOOL_HISTORY')
+  expect(decisions).toBe(3)
+  await r.commands.submit(scope, randomUUID(), '/retry', undefined, 1)
+  await r.idle()
+  const snap = await r.queries.snapshot(scope)
+  expect(decisions).toBe(5)
+  expect(frames.filter((f) => f.type === 'read')).toHaveLength(77)
+  expect(frames.filter((f) => f.type === 'write')).toHaveLength(0)
+  expect(recovery?.tools).toBeUndefined()
+  expect(recovery?.messages.every((m) => m.role !== 'tool' && !m.tool_calls)).toBe(true)
+  const records = JSON.parse(recovery!.messages.at(-2)!.content.split('\n').at(-1)!).results
+  expect(records).toHaveLength(77)
+  expect(records[76]).toMatchObject({ params: { relativePath: '76.md' }, result: { excerpt: true } })
+  expect(records[76].result.text.length).toBeLessThanOrEqual(24000 / 77)
+  expect(snap.messages.at(-1)?.content).toContain('已完成项目分析')
+  expect(snap.messages.at(-1)?.content).toContain('摘录')
+}, 60000)
+
+test.each(['create', 'append', 'replace', 'deny', 'excerpt'])(
+  '文件查询恢复后继承目录授权且不重发 · %s',
+  async (scenario) => {
+    scoped = metadata = direct = writable = true
+    await pairReady()
+    const scope = await projectScope()
+    const mode = scenario === 'deny' ? 'create' : scenario === 'excerpt' ? 'replace' : scenario
+    if (scenario === 'excerpt') fileText = 'x'.repeat(28000)
+    const relativePath = 'notes.md'
+    let calls = 0
+    const offers: string[][] = []
+    vi.spyOn(demoProvider, 'request').mockImplementation(async (purpose, messages, ...args) => {
+      if (purpose !== 'decision') return realRequest(purpose, messages, ...args)
+      const provider = openAIProvider('test', 'deepseek-flash', async (_, init) => {
+        const body = JSON.parse(String(init?.body))
+        const tools = (args[2] ?? []).map((t) => t.id)
+        offers.push(tools)
+        calls++
+        if (calls > 3 || (calls === 2 && scenario !== 'append')) return Response.json({}, { status: 400 })
+        const write = calls === 3
+        const name = 'tool_' + (tools.indexOf(write ? 'files.write' : 'files.read') + 1)
+        const params = write
+          ? { relativePath, mode, content: '新增内容' }
+          : { relativePath: mode === 'create' ? 'source.md' : relativePath }
+        if (write) expect(body.messages.some((m: { role: string }) => m.role === 'tool')).toBe(false)
+        return Response.json({
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              message: {
+                tool_calls: [{ type: 'function', id: 'same', function: { name, arguments: JSON.stringify(params) } }],
+              },
+            },
+          ],
+        })
+      })
+      return provider.request(purpose, messages, ...args)
+    })
+    const text =
+      mode === 'create'
+        ? '读取 source.md 并将结果保存为 notes.md'
+        : mode === 'append'
+          ? '追加一行到 notes.md'
+          : '修改 notes.md 的内容'
+    await r.commands.submit(scope, randomUUID(), scenario === 'deny' ? '写入前先确认，' + text : text, undefined, 1)
+    await r.idle()
+    const snap = await r.queries.snapshot(scope)
+    const writes = () => frames.filter((f) => f.type === 'write')
+    expect(offers[2]).toEqual(['files.read', 'files.write'])
+    if (scenario === 'excerpt') {
+      expect(snap.events.findLast((e) => e.type === 'step.failed')?.data.reason).toBe('WRITE_NEEDS_FULL_TEXT')
+      expect(writes()).toHaveLength(0)
+      return
+    }
+    if (scenario === 'deny') {
+      const card = snap.task!.permission!
+      await r.commands.decide(scope, {
+        choice: 'deny',
+        revision: card.revision,
+        requestId: card.requestId,
+        actionId: randomUUID(),
+      })
+      await r.idle()
+    } else {
+      expect(snap.events.some((e) => e.type === 'permission.requested')).toBe(false)
+      expect(writes()[0]).toMatchObject({
+        write: { mode, text: mode === 'append' ? defaultText + '新增内容' : '新增内容' },
+      })
+    }
+    expect(writes()).toHaveLength(scenario === 'deny' ? 0 : 1)
+    if (scenario !== 'deny') {
+      expect(calls).toBe(4)
+      expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toContain('notes.md')
+    }
   },
 )

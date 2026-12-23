@@ -30,6 +30,7 @@ const events: Record<string, string> = {
   'calendar.unbound': '已解除日历绑定',
   'device.bound': '已绑定目录',
   'device.unbound': '已解除绑定',
+  'permission.directory': '写入沿用会话目录授权',
   'permission.revoked': '已撤销授权',
 }
 const name = (id: string) => (id === 'life' ? '生活助手' : '工作助手')
@@ -169,12 +170,18 @@ export function FilePicker({ choices, send, sending }: { choices: FileChoices } 
   )
 }
 export function FileRecovery({
+  directorySelected,
   events,
   openDirectory,
   openDevices,
   send,
   sending,
-}: { events: readonly TimelineEvent[]; openDirectory: () => void; openDevices: () => void } & FileActions) {
+}: {
+  directorySelected: boolean
+  events: readonly TimelineEvent[]
+  openDirectory: () => void
+  openDevices: () => void
+} & FileActions) {
   const step = events.findLast((e) => e.type === 'step.failed' || e.type === 'step.started')
   if (step?.type !== 'step.failed') return null
   const calendar = events.findLast(
@@ -228,9 +235,17 @@ export function FileRecovery({
     ['DIRECTORY_REQUIRED', 'ROOT_NOT_SELECTED', 'ROOT_NOT_BOUND'].includes(String(event.data.reason)) ||
     event.data.code === 'ROOT_CHANGED'
   )
-    return (
+    return directorySelected && event.data.code !== 'ROOT_CHANGED' ? (
       <section className="report-help" aria-label="会话读取范围">
-        <p>结束当前任务后，直接在本会话选择目录，再发送消息。</p>
+        <p role="status">目录已授权。点击「重试当前步骤」或补充消息继续。</p>
+      </section>
+    ) : (
+      <section className="report-help" aria-label="会话读取范围">
+        <p>
+          {event.data.code === 'ROOT_CHANGED'
+            ? '原目录已变更，请重新确认读取范围。'
+            : '选择目录后可重试当前步骤或补充消息，原任务会保留。'}
+        </p>
         <button className="grant" disabled={sending} onClick={openDirectory}>
           选择会话目录
         </button>
@@ -475,7 +490,7 @@ export function Devices() {
     </section>
   )
 }
-function WritePreview({ preview }: { preview: NonNullable<PermissionCard['writePreview']> }) {
+export function WritePreview({ preview }: { preview: NonNullable<PermissionCard['writePreview']> }) {
   const { before, after, mode } = preview
   const [full, setFull] = useState(false)
   // Keep changed lines literal, including leading spaces and the last newline.

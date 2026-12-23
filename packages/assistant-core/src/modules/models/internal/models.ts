@@ -12,6 +12,7 @@ import type {
   SummaryModel,
 } from '../contract/index.js'
 import { fitFileExcerpts } from '../../../platform/file-excerpts.js'
+import { InvalidResponse } from './stream.js'
 import type { Provider } from './provider.js'
 import { fingerprint } from '../../../platform/hash.js'
 import type { FileSelectionInput, ChatMessage } from '../contract/index.js'
@@ -51,6 +52,11 @@ function failure(error: unknown) {
   if (error instanceof Error && error.message === 'INVALID_RESPONSE') return 'INVALID_RESPONSE'
   if (error instanceof Error && error.name.includes('Timeout')) return 'TIMEOUT'
   const status = (error as { status?: number })?.status
+  if (status === 400) {
+    const code = (error as { code?: unknown }).code
+    if (code === 'MODEL_INPUT_LIMIT' || code === 'MODEL_TOOL_HISTORY' || code === 'MODEL_PARAMETER') return code
+    return 'MODEL_BAD_REQUEST'
+  }
   if (status === 429) return 'RATE_LIMITED'
   if (status === 401 || status === 403) return 'AUTH_FAILED'
   return 'UNAVAILABLE'
@@ -110,7 +116,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
   async search(scope: Scope) {
     const rows = await this.db.sql().query<ModelAttempt>(
       `SELECT id AS "requestId", started_at AS "startedAt", error_code AS "errorCode", step_id AS "stepId", profile_id AS "profileId", model, status, manifest->>'purpose' AS purpose, attempt, action, destination,
-       manifest->>'reasoningEffort' AS "reasoningEffort",manifest->'messageSeqs' AS "messageSeqs",manifest->'toolVersions' AS "toolVersions",manifest->'resultRefs' AS "resultRefs",
+       manifest->>'responseIssue' AS "responseIssue",manifest->>'localBinding' AS "localBinding",manifest->>'reasoningEffort' AS "reasoningEffort",manifest->'messageSeqs' AS "messageSeqs",manifest->'toolVersions' AS "toolVersions",manifest->'resultRefs' AS "resultRefs",
        round(extract(epoch from ended_at-started_at)*1000)::int AS "durationMs",
        input_tokens AS "inputTokens",output_tokens AS "outputTokens" 
        FROM model_requests WHERE user_id=$1 AND assistant_id=$2 AND conversation_id=$3 ORDER BY seq`,
@@ -142,7 +148,11 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
           step?.stepId ?? null,
           profileId,
           model,
-          JSON.stringify(effort ? { ...manifest, reasoningEffort: effort } : manifest),
+          JSON.stringify({
+            ...manifest,
+            ...(effort && { reasoningEffort: effort }),
+            localBinding: this.provider.localBinding,
+          }),
           attempt,
           this.provider.destination ?? (profileId === 'demo' ? 'local' : 'api.openai.com'),
         ],
@@ -158,6 +168,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
           step?.tools,
           step?.onPreview,
           effort,
+          step?.answerOnly,
         )
         signal.throwIfAborted()
         if (
@@ -171,13 +182,13 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       } catch (error) {
         step?.onPreview?.('')
         const code = signal.aborted ? 'CANCELLED' : failure(error)
+        const issue = !signal.aborted && error instanceof InvalidResponse ? error.issue : undefined
         await this.db
           .sql()
-          .query('UPDATE model_requests SET ended_at=now(), status=$2,error_code=$3 WHERE id=$1', [
-            id,
-            signal.aborted ? 'cancelled' : 'failed',
-            code,
-          ])
+          .query(
+            'UPDATE model_requests SET ended_at=now(), status=$2,error_code=$3,manifest=manifest || $4::jsonb WHERE id=$1',
+            [id, signal.aborted ? 'cancelled' : 'failed', code, JSON.stringify({ responseIssue: issue })],
+          )
         if (attempt === 1 && code === 'INVALID_RESPONSE') continue
         throw new Error(code)
       }

@@ -158,7 +158,7 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
     await page.getByRole('button', { name: '本机管理' }).click()
     const dialog = page.getByRole('dialog')
     const space = page.getByRole('main', { name: '提供方管理' })
-    await expect(space.getByRole('button', { name: '本机模型' })).toBeVisible()
+    await expect(space.getByRole('button', { name: '本机直连' })).toBeVisible()
     await expect(space.getByRole('button', { name: /调用明细/ })).toHaveCount(0)
     await space.getByRole('button', { name: '返回对话' }).click()
     await page.getByRole('button', { name: '展开侧栏' }).click()
