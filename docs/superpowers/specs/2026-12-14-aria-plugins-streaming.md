@@ -1,5 +1,7 @@
 # Aria 第五阶段 · 插件管理与流式对话
 
+> 交互参考。旧设备相关条款仅适用于兼容路径。 [当前架构](../../architecture/overview.md) · [权限说明](../../architecture/permissions.md)
+
 2026-12-14 · Web 与 Mac 共用对话页
 
 ## 1. 按助手管理插件

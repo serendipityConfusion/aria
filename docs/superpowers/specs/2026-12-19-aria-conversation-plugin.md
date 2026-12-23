@@ -1,5 +1,7 @@
 # Aria 对话插件契约与接入规范
 
+> 现行宿主对话插件契约。仅适用于受信任的内置插件。 [当前架构](../../architecture/overview.md) · [权限说明](../../architecture/permissions.md)
+
 2026-12-19 · 契约 v1 · 已实现（个人记忆 `aria-memory`）
 
 本文记录随宿主编译的可信对话插件如何接入原有模型与 Codex 两条管道。它补充[插件接入与运行规范](2026-12-13-aria-plugin-spec.md)：那篇描述可分发的技能包（清单 + 技能正文 + JSON Schema 工具），本文描述只能由本机宿主注册的 `ConversationPlugin`。与实现冲突时以代码和测试为准。
@@ -90,12 +92,12 @@ Codex 不经过 Agent 的上下文组装，宿主在 [host.ts](../../../apps/des
 ## 4. 安全与隔离
 
 - **可信来源**：只有编译进宿主的代码能实现 `ConversationPlugin`。技能包清单没有对应字段，导入技能不能挂接回复或取得密钥。`manifest.id` 必须带 `aria-` 前缀且宿主必须提供 `localDeviceKey`。
-- **密钥**：宿主用种子经 HMAC 派生各用途子密钥（如 `personal-context`、`model-drafts`），每条记录以 `assistant:id:version` 作为关联数据用 chacha20poly1305 封存（[sealed.ts](../../../packages/assistant-core/src/platform/sealed.ts)）。密文列按助手隔离；换密钥无法解密。
+- **密钥**：宿主用种子经 HMAC 派生各用途子密钥（如 `personal-context`、`model-drafts`），每条记录以 `assistant:id:version` 作为关联数据用 AES-256-GCM 封存（[sealed.ts](../../../packages/assistant-core/src/platform/sealed.ts)）。密文列按助手隔离；换密钥无法解密。
 - **按助手隔离**：工作助手和生活助手各自保存开关、策略、条目和回合绑定；`list`/`resolve`/`context` 都按 `assistantId` 过滤。
 - **停用即失败关闭**：插件内每个读写操作在事务中再次查询 `isEnabled`，停用后抛 `PLUGIN_DISABLED`，不依赖界面隐藏。旧回合绑定在停用时删除；重新启用后不会复活旧绑定或自动记忆策略（策略版本轮换，旧确认失效）。
 - **版本与并发**：条目和策略带随机 `version`，更新/删除按版本条件写入，冲突抛 `PERSONAL_CHANGED`；容量检查在表锁下进行，避免并发新增绕过上限。
 - **模型输出不可信**：`ReplyHook` 解析的标记必须逐字匹配用户本轮原句；自动记忆在写入前排除敏感类别、临时要求、引用和指令性文本，模型只能从本轮用户原话中选一条，不能生成新内容。
-- **外发边界**：只有用户选中（固定附带或引用一次）的条目会进入 `context`/`reference` 并发给当前模型；插件自身不发起网络请求。
+- **外发边界**：用户选择固定附带或引用一次的条目，以及用户开启自动记忆后在额度内自动固定、未被本轮移除的条目，会进入 `context`/`reference` 并发给当前模型；插件自身不发起网络请求。
 
 ## 5. 验收
 

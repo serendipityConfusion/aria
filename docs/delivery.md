@@ -1,19 +1,18 @@
-# Aria 交付与验收记录
+# Aria 验收记录与已知限制
 
-截至 2026-12-23，基线 `1cabb53`。以下合并会话设计、同机交接、网关退出、双端解耦和项目执行的结果。原方案保留中间设计与测试细节，当前操作以[使用手册](../README.md)为准，未完成项统一见[路线图](roadmap.md)。
+截至 2026-12-23，基线 `1cabb53`。本页记录开发阶段的功能边界与验证证据。使用方法见[文档导航](README.md)，待验证项见[路线图](roadmap.md)。
 
 ## 模型与会话
 
 - **默认模型**　显式偏好优先，否则跟随助手默认直连。安装 CLI 只增加选项。默认入口失效时显示原因，用户核对接收方后重新绑定，保留输入框草稿。历史会话不会自动改投。
 - **执行引擎**　普通 API 支持 Chat Completions、Responses、Anthropic Messages 和自定义地址。Codex 可选，入口为「Codex · 系统配置」和「Codex · Aria 配置」。未验证版本提示风险，按实际协议与审批能力决定可用操作。
-- **旧配置**　`485cabc` 退出 Codex 专用网关及旧直连格式 `format=codex`。旧网关历史可读、可交出。旧 App Server 入口可另建直连，用户重新填写密钥。保留 CLI 原生配置。
 - **调用链路**　对话中每轮显示一行摘要，展开查看步骤，独立链路页核对模型请求、工具、授权和错误。回归见[摘要](../e2e/turn-summary.spec.ts)与[链路](../e2e/trace-view.spec.ts)。
 
 ## 项目编辑与验证
 
 - **会话目录写入**　明确要求写入后，Aria 在已授权会话目录中直接写入，不再逐次询问；说「写入前先确认」时仍展示预览，预览五分钟内有效，拒绝或发送新消息会取消。仅支持在已有目录中新建、替换全文或追加非空 UTF-8 文本，最终文件最多 64 KiB；修改或追加前须在本轮读取同一路径，原文变化时停止。结果未知时不自动重写。权限语义见[目录写入与项目沙箱决策](decisions/0002-directory-write-and-project-sandbox.md)。
 - **项目模式**　单个会话目录下，直连模型可用 `project.plan` 维护计划、`files.patch` 替换唯一匹配的文本、`project.shell` 在离线临时副本运行常用编译和测试命令。已识别的命令沿用目录授权，其余命令仍需确认；副本限 1 GiB、6 万项，不含隐藏项、链接、排除项、target 和 coverage，执行限时 120 秒，构建产物不回写。只应授权可信项目，命令输出会交给当前模型。
-- **差异与撤销**　对话下方展示文件变更。任务结束后按同一文件从新到旧撤销，撤销新建会移除该文件；当前内容与写入时不同则停止。变更正文和命令记录在本机加密保存，每个会话保留最近 128 条，仅展示当前授权版本，删除会话时一并清除。回归见[项目单元测试](../packages/assistant-core/src/platform/project.test.ts)、[项目界面用例](../e2e/project.spec.ts)及 [Rust 单元测试](../apps/desktop/src-tauri/src/project.rs)。
+- **差异与撤销**　单目录会话下方展示文件变更，多目录写入没有项目快照。任务结束后按同一文件从新到旧撤销，撤销新建会移除该文件；当前内容与写入时不同则停止。变更正文和命令记录在本机加密保存，每个会话保留最近 128 条，仅展示当前授权版本，删除会话时一并清除。回归见[项目单元测试](../packages/assistant-core/src/platform/project.test.ts)、[项目界面用例](../e2e/project.spec.ts)、[Rust 单元测试](../apps/desktop/src-tauri/src/project.rs)和[独立宿主联调](../apps/desktop/src-tauri/src/assistant.rs)。后者以模拟提供方驱动临时目录中的真实 `make test`，覆盖失败、再次修改、重测和撤销。普通 `cargo test` 会跳过这项联调，见[单独运行方式](development/testing.md#项目执行联调)。
 
 ## 切换与交接
 
@@ -23,15 +22,15 @@
 | 单击选择后确认摘要交接 | 同一逻辑对话显示提示，只带用户保留的摘要。当前会话目录范围自动沿用，审批和待执行操作留在来源 | 交接后首发复核接收方，首轮暂停自动记忆，连续交接不自动转发上一份摘要 |
 | 符合条件的 Codex 首轮失败重试 | 无回复、无工具执行、无待核对操作时可切换模型，在原气泡编辑 | 重试替换原提问，保留未发送草稿 |
 
-H1–H7 覆盖同一台 Mac、同一本机助手下的直连互换、Codex 转直连、直连转 Codex、两种 Codex 配置互换。前两种可在没有 CLI 时使用。交接后首次发送前可改选兼容接收方，保留已确认的摘要。目录范围随交接沿用，过期预览不能恢复旧授权，重启后保留；回归见[目录交接用例](../apps/desktop/src/handoff/directory.test.ts)与[交接用例](../e2e/handoff.spec.ts)。详见[操作与例外](../README.md#同机对话交接)。
+同机交接覆盖同一台 Mac、同一本机助手下的直连互换、Codex 转直连、直连转 Codex、两种 Codex 配置互换。前两种可在没有 CLI 时使用。交接后首次发送前可改选兼容接收方，保留已确认的摘要。目录范围随交接沿用，过期预览不能恢复旧授权，重启后保留；回归见[目录交接用例](../apps/desktop/src/handoff/directory.test.ts)与[交接用例](../e2e/handoff.spec.ts)。详见[操作与例外](user-guide/models.md#同机对话交接)。
 
 ## 桌面与 Web
 
 `7981d27` 完成独立构建。共享界面和静态资源位于 [packages/ui](../packages/ui/)。[桌面入口](../apps/desktop/frontend/)使用 Tauri IPC，[Web 入口](../apps/web/src/)管理 HTTP、CSRF 和 Worker。
 
-Mac 保留本机工具私有管道，高级设置可登录远端工作区。移除 Web 配对、工具共享、旧站点导入和桌面向服务端发布模型的入口。Web 仍可管理服务端模型和撤销已有设备，旧设备协议仍由服务端维护。跨端转移模型使用六字段 JSON，密钥、会话和授权不随文件迁移。
+Mac 通过私有管道调用本机工具。登录远端工作区不会共享本机工具。跨端转移模型使用六字段 JSON，密钥、会话和授权不随文件迁移。
 
-## 历史验收
+## 验证范围与缺口
 
 以下是各阶段的本机记录，不能代替新版本回归。召回复测数据见[路线图](roadmap.md)，题集和统计口径见[评估说明](../apps/desktop/evaluation/README.md)。
 
@@ -39,12 +38,8 @@ Mac 保留本机工具私有管道，高级设置可登录远端工作区。移�
 - **主链路与兼容性**　真实 Codex CLI 0.179.0 配合本机模拟上游，验证了文件读取、授权、写入确认和记忆召回。日历使用测试设备与 Swift 测试后端验证空档、确认、提醒参数、重复确认与回执。升级 CLI 时在[版本矩阵](../apps/desktop/src/codex/protocol.ts)登记通过验证的版本，补充对应的[协议样本](../apps/desktop/src/codex/fixtures/)，运行 `pnpm test:desktop:agent`。
 - **容量**　`pnpm benchmark:memory` 使用合成文本与内存 PGlite。调整前以 2,000 条、9,496,891 字节测得解密含解析 62.3 ms、加载含解密 112 ms、首次搜索 14.5 ms、首次草稿建议 669.7 ms。提高上限后按 2,000 条、10,000,000 字节复测，解密含解析 75.9 ms、加载含解密 204.1 ms、首次搜索 27.3 ms、预热后搜索 12.4 ms、预热后建议 4.5 ms。首次建议计算 983.9 ms，100 条起交给 Web Worker 预热。以上为本机单次测量，不包含界面渲染。每条消息仍限制为 8 条、6,000 字。
 - **导入和管理**　[冒烟用例](../e2e/memory.spec.ts)使用临时加密库，覆盖文件夹选择与取消、50 段预览与删改、重复项确认、来源回看、合并、批删、周回顾、模板草稿和统计。满额用例将加密库填到两项上限，校验界面配额、分批显示、关键词搜索、后台建议和超额拦截。CI 另覆盖目录授权、Biome 和词法基线。
-- **分发**　已构建 arm64 本机 ad hoc 签名包，解压后复核 SHA-256、签名、权限和系统框架链接。随包运行时通过独立启动、满额库导入、重启后检索与助手隔离测试。提供[首次打开和源码构建路径](../README.md#在-mac-桌面端聊天)。尚未确认 Developer ID 身份、进行公证、对外发布或在无开发环境的 Mac 上验收。
+- **分发**　已构建 arm64 本机 ad hoc 签名包，解压后复核 SHA-256、签名、权限和系统框架链接。随包运行时通过独立启动、满额库导入、重启后检索与助手隔离测试。提供[首次打开和源码构建路径](user-guide/desktop.md)。尚未确认 Developer ID 身份、进行公证、对外发布或在无开发环境的 Mac 上验收。
 
 后续构建已支持固定本机签名和独立钥匙串组件。上面的临时签名结果仅代表早期包，不能证明已获公证。
 
-## 原始方案与契约
-
-- [会话设计与阶段验收](superpowers/specs/2026-12-20-aria-model-provider-handoff-plan.md) · [交接 H1–H7](superpowers/plans/2026-12-21-aria-handoff.md)
-- [专用网关退出](superpowers/plans/2026-12-22-aria-codex-gateway-retirement.md) · [桌面与 Web 解耦](superpowers/plans/2026-12-22-aria-desktop-web-decoupling.md)
-- [模块边界](superpowers/specs/2026-12-13-aria-module-contracts.md) · [敏感操作](superpowers/specs/2026-12-13-aria-sensitive-actions.md) · [对话插件](superpowers/specs/2026-12-19-aria-conversation-plugin.md) · [审计与回执示例](examples/)
+更多实现细节见[架构决策](decisions/README.md)和[审计与回执示例](examples/)。

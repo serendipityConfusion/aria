@@ -4,7 +4,7 @@
 .NOTPARALLEL:
 
 .PHONY: help install build web server registry dev start desktop-prepare desktop-debug desktop desktop-build
-.PHONY: lint typecheck test check test-e2e desktop-test desktop-integration
+.PHONY: lint typecheck test docs-check check test-e2e desktop-test desktop-integration
 
 help: ## 列出可用命令
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-21s %s\n", $$1, $$2 }' Makefile
@@ -48,7 +48,10 @@ typecheck: ## 检查工作区和测试代码的类型
 test: ## 运行工作区单元测试
 	pnpm run test
 
-check: lint typecheck test ## 依次运行代码规范、类型检查和单元测试
+docs-check: ## 检查文档链接、锚点和废弃引用
+	node docs/check-links.mjs
+
+check: docs-check lint typecheck test ## 依次运行文档检查、代码规范检查、类型检查和单元测试
 
 test-e2e: ## 编译并运行 Playwright 端到端测试
 	pnpm run test:e2e

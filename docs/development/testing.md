@@ -1,0 +1,67 @@
+# 验证与回归测试
+
+[文档首页](../README.md) · [能力矩阵](../capabilities.md) · [权限与数据](../architecture/permissions.md)
+
+先按[开发环境](setup.md)安装依赖。按变更范围选择下列命令，桌面端命令需要 macOS。质量指标与验收样例见[评测指南](../evaluation/README.md)。
+
+## 验证
+
+```sh
+pnpm lint
+pnpm typecheck
+pnpm test
+# 2,000 条、10 MB 合成数据，内存数据库，不读取个人资料
+pnpm benchmark:memory
+# 50 个手写中文问题和 20 个无关问题。macOS 需要系统中文句向量模型，可加 --lexical 只跑词法基线
+node --test apps/desktop/evaluation/metrics.test.mjs
+pnpm eval:memory --ranks
+pnpm test:e2e
+node --test docs/examples/*.test.mts
+# macOS 另跑 Swift 日历测试、Rust 单元测试和跨语言调用测试
+pnpm desktop:test
+# CI 冒烟，使用临时加密库和本机回环设备，需先完成上一步
+pnpm exec playwright install chromium
+ARIA_TEST_BROWSER=chromium node apps/desktop/test-integration.mjs --smoke
+# Rust + NestJS + 网页联调
+pnpm test:desktop
+# 在已登录的 macOS 图形会话中打开临时测试窗口
+pnpm test:desktop:chat
+# 需要本机 Codex CLI。使用临时配置、插件市场和本机模拟服务，验证本机与独立 CLI 隔离、按会话授权和确认写入、模拟日历预检与改口、接收方校验、插件安装、应用连接、MCP 授权与取消、模型请求次数、连续追问、工具审批和恢复。
+# 安装测试插件时关闭 OAuth 发现，收到安装回执后再模拟授权或取消。测试会检查授权网页的访问次数为零，无需操作浏览器。
+pnpm test:desktop:agent
+# 独立运行、临时目录检索、重启、直连、账号登录与退出、工作区隔离
+pnpm test:standalone
+# 检查最终 .app 的 Swift 和 EventKit 链接、签名、日历权限和新旧系统的用途说明
+pnpm desktop:build
+```
+
+- `pnpm test` 默认使用内存 PGlite。可单独为测试进程设置 `ARIA_TEST_DATABASE_URL`，追加真实 PostgreSQL 并发提交与回滚测试。该用例创建并在结束时删除独立随机 schema，需要测试库的创建权限。
+- `pnpm test:e2e` 默认使用本机 Chrome，在临时目录和随机端口下测试本机免登录对话、已有配置下重启后恢复工作区及刷新 CSRF 令牌、失效登录恢复、刷新、历史回放、重启、工具审计、压缩、拒绝未绑定操作与移动端布局。模型测试覆盖本地加密草稿、发布前无上传、发布失败恢复、默认与覆盖、三种接口的连接测试、旧窗口保护和草稿保留。调用链路测试覆盖跨窗口更新、前进后退、侧栏切换、旧响应晚到、审计失败重试和删除后的清理。工作区用例验证服务端启动模型、跨重启登录、改密后撤销旧登录，以及停用所有模型后保留历史并阻止发送。没有 Chrome 时可以先运行 `pnpm exec playwright install chromium`，再运行 `ARIA_TEST_BROWSER=chromium pnpm test:e2e`。
+- `pnpm test:desktop` 先准备独立的联调环境，用 `openssl` 生成临时证书，验证 Rust 客户端与服务端的本机 WSS 连接，再用 Playwright 和仅测试构建提供的旧客户端验证本机 WS 服务端协议、会话内添加与授权、子目录隔离、全局绑定、按名称查找 PDF 和无后缀文件、按 CSV 正文定位行号、自动选读多份文件、独立审批、调用明细回放和助手隔离。还用模拟的桌面状态验证旧配对入口已移除、连接概览、断线、活动筛选和资源管理。使用临时目录、临时密钥和随机端口，不修改系统信任，不使用真实用户的钥匙串和目录选择器。日历联调使用测试替身，覆盖直接申请权限、拒绝访问、取消、改口、刷新确认、写后断线与回执核对，不会操作系统日历。
+- `pnpm test:desktop:chat` 在真实 WKWebView 中使用临时演示服务，验证直接聊天、调用链路、工具明细、插件开关、停止生成、Markdown、切换本机管理、草稿保留、离线提示、历史回放和删除确认。默认加载本机 HTTP 服务提供的 Web 页面，使用临时会话。设置 `ARIA_TEST_STANDALONE=1` 时加载应用内的桌面资源。WebKit 保存加密草稿时可能要求确认系统钥匙串访问。
+- `pnpm test:standalone` 覆盖当前独立版 Mac 客户端。它使用临时账号和模拟模型，检查无模型首次启动、本机直连、JSON 与文件夹插件的预览安装、按助手启用与重启恢复、切换远端工作区、退出后恢复本机历史。
+- `ARIA_TEST_STANDALONE=1 ARIA_TEST_MODEL_APPROVAL=1 pnpm test:desktop:chat` 用临时本机配置和模拟网关验证原生直连弹窗，覆盖取消、允许并记住、复用和撤销后重新询问。
+- 示例脚本单独验证敏感写入与写入回执核对，未接入对话服务。
+
+## 项目执行联调
+
+在已配置开发环境的 Mac 上从仓库根目录运行。打包脚本会清理生成的运行时，请在打包前验证或重新准备。
+
+```sh
+pnpm desktop:prepare
+(cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored)
+pnpm exec playwright test e2e/project.spec.ts
+```
+
+第一项准备运行时，第二项运行平时跳过的独立宿主测试，第三项使用桌面前端和模拟交互检查计划、差异及撤销冲突。普通 CI 冒烟未包含上述完整链路。Playwright 默认使用 Chrome，也可安装 Chromium 并设置 `ARIA_TEST_BROWSER=chromium`。
+
+## 文档检查
+
+在仓库根目录运行，无需启动服务。CI 的 `test` 作业和 `make check` 都会执行第一项，也可用 `make docs-check` 单独运行。检查覆盖 Markdown 本地链接、标题锚点、废弃手册入口和记忆专项编号。移动章节时仍需人工核对链接文字与目标内容。其余命令分别验证独立示例、记忆计分和合成词法基线。
+
+```sh
+node docs/check-links.mjs
+node --test docs/examples/*.test.mts
+node --test apps/desktop/evaluation/metrics.test.mjs
+pnpm eval:memory --lexical
+```

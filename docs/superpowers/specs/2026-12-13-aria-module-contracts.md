@@ -1,5 +1,7 @@
 # Aria 内部模块设计与契约
 
+> 参考契约。模块职责仍可参考，类型签名以源码中的 contract 为准。 [当前架构](../../architecture/overview.md) · [权限说明](../../architecture/permissions.md)
+
 2026-12-13 · v0.5 · 配套[总体设计](2026-12-13-aria-design.md)和[技术选型](2026-12-13-aria-stack.md)
 
 ## 1. 助手内部如何分工

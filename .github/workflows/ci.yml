@@ -23,6 +23,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: node docs/check-links.mjs
       - run: pnpm lint
       - run: node --test apps/desktop/evaluation/metrics.test.mjs
       - run: pnpm eval:memory --lexical

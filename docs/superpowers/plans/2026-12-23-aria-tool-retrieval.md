@@ -1,6 +1,6 @@
 # Aria 技能与工具注册、复用及检索计划
 
-2026-12-23 · 候选专项，未排期。以 `ea5c044` 为设计基线。[记忆召回](2026-12-21-aria-memory-recall.md)继续优先。本专项可独立验证，无需先实现[多 Agent 编排](2026-12-22-aria-agent-orchestration.md)。
+2026-12-23 · T0、T1 纳入近期规划，后续按条件推进。以 `ea5c044` 为设计基线。[记忆召回](2026-12-21-aria-memory-recall.md)并行评估。本专项可独立验证，无需先实现[多 Agent 编排](2026-12-22-aria-agent-orchestration.md)。
 
 ## 设计依据与范围
 

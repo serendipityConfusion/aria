@@ -1,5 +1,7 @@
 # Aria 敏感操作的代码执行与审计
 
+> 部分替代。日历和外部副作用仍需逐次确认。Mac 目录写入、补丁和已识别项目命令的例外见 [ADR 0002](../../decisions/0002-directory-write-and-project-sandbox.md)。 [当前架构](../../architecture/overview.md) · [权限说明](../../architecture/permissions.md)
+
 2026-12-13 · v0.2 · [内部模块契约](2026-12-13-aria-module-contracts.md)的强制执行规则
 
 **权限和写入由预先编写、审核并注册的代码处理。** 模型可提议业务目标和候选参数。服务端 TypeScript 处理权限、确认、派发和审计，电脑端 Rust 复核本机授权并执行本机操作。审批、执行、核对回执的路径在模型离线时也能独立运行。

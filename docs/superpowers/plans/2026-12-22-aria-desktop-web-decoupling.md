@@ -8,7 +8,7 @@
 
 - **本机入口**　Mac 使用内置助手。连接概览只管理本机，通过「高级 → 远端工作区」主动登录。保留已登录身份、离线退出和损坏登录清理。远端请求带工作区 ID，失效后停止，旧页面无法改发本机。
 - **独立构建**　共享组件、样式和静态资源位于 `packages/ui`。桌面入口位于 `apps/desktop/frontend`，Vite 生成 `frontend/dist` 后由 `prepare-runtime.mjs` 放到 `ui/assistant`。Web 从 `apps/web/src` 构建。两个入口在挂载前安装各自的 `UiHost`，宿主类型与登录状态分开表示。浏览器拥有 HTTP、CSRF、事件流和模型 Worker，Mac 使用 Tauri 和原生模型请求。缺少桥接时停止启动。
-- **旧能力退出**　生产版 Mac 不再启动 Web 设备连接、提供配对命令、访问旧设备库或加载旧站点。保留私有管道和本机审批、授权、写入回执。Web 页面只提供原设备管理与撤销，不再发码或确认配对。服务端保留旧客户端协议，包含发码与确认接口。Rust 的旧网络客户端仅用于测试。升级步骤见 [README](../../../README.md#连接个人电脑) 及首页的旧版升级提示。
+- **旧能力退出**　生产版 Mac 不再启动 Web 设备连接、提供配对命令、访问旧设备库或加载旧站点。保留私有管道和本机审批、授权、写入回执。Web 页面只提供原设备管理与撤销，不再发码或确认配对。服务端保留旧客户端协议，包含发码与确认接口。Rust 的旧网络客户端仅用于测试。
 - **模型**　Mac 只管理本机模型，Web 保留服务端发布和默认设置。撤销旧站点导入命令，改用六字段 JSON 手动导出、预览和保存。旧副本、凭据、会话和授权不自动迁移。
 - **验证**　在临时副本中分别移除另一应用再离线安装构建。运行 `e2e/host-boundary.spec.ts`、`e2e/model-transfer.spec.ts` 和现有工作区、交接、工具、记忆测试。旧设备回归通过测试专用 Rust 客户端连接临时服务。本机 WKWebView 使用临时数据与模拟上游，Codex 授权页访问须为零。
 
@@ -20,7 +20,7 @@
 
 **技术栈**　pnpm workspace、TypeScript、React、Vite、Tauri、Rust、PGlite、Vitest、Playwright、WKWebView。
 
-**设计依据**　[产品定位](../../product.md)、[路线图](../../roadmap.md)、[本机安装与远端工作区](../../../README.md)、[同机交接](2026-12-21-aria-handoff.md)。
+**设计依据**　[产品定位](../../product.md)、[路线图](../../roadmap.md)、[Mac 构建与首次使用](../../user-guide/desktop.md)、[远端工作区](../../development/web.md#远端工作区)、[同机交接](2026-12-21-aria-handoff.md)。
 
 ## 一、范围与决策
 

@@ -1,8 +1,9 @@
 # Aria 个人 AI 助手设计草案
 
+> 历史设计。统一调度和共享会话已被独立工作区替代。 [当前架构](../../architecture/overview.md) · [权限说明](../../architecture/permissions.md)
+
 2026-12-13 · v0.7 · 新增轮次与步骤、斜杠命令和事件分类
 
-> **架构演进 · 2026-12-15**　本文的统一调度与共享会话描述适用于现有版本。下一版按[本机运行、独立 Web 与技能和模型仓库设计](2026-12-15-aria-desktop-runtime-design.md)拆分运行端，继续沿用本文的对话和任务规则。
 
 配套的[插件接入与运行规范](2026-12-13-aria-plugin-spec.md)定义了清单、用户与助手授权、模型入口、超时重试和 Compact。插件作者可用[清单 Schema](aria-plugin.schema.json)校验元数据。
 
