@@ -42,4 +42,4 @@
 
 [多 Agent 编排 A1–A7](superpowers/plans/2026-12-22-aria-agent-orchestration.md)计划支持独立选择决策模型，让不同提供方的子模型并发执行。当前仍优先推进记忆召回。待本轮召回评估结束、核心回归稳定且出现重复分工需求后，再评审是否启动只读项目评审试点。
 
-[技能与工具检索 T0–T6](superpowers/plans/2026-12-23-aria-tool-retrieval.md)可独立于多 Agent 推进。首批只建立基线并将现有排序接到可替换接口，随后验证权限预筛、工具按需加载和串行多技能。Codex 线程单独验收，记忆召回仍优先。
+[技能与工具注册、复用及检索 T0–T7](superpowers/plans/2026-12-23-aria-tool-retrieval.md)遵循[插件能力架构决策](decisions/0001-plugin-capabilities.md)。首批验证现有行为并拆分技能和工具注册。随后处理跨插件依赖、权限与去重，再引入可替换检索、工作流和 Codex 适配。多 Agent 隔离按需启动，记忆召回仍优先。
