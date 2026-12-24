@@ -185,3 +185,126 @@ test('项目任务模式切换后需恢复原模式才能重试', async ({ page 
     await host.close()
   }
 })
+
+test('授权目录清理后同步已选范围，保留有效目录和输入草稿', async ({ page }) => {
+  const path = 'conversations/prune'
+  const dirs = ['移走的目录', '保留的目录'].map((alias, i) => ({
+    rootId: 'root' + i,
+    alias,
+    identity: 'identity' + i,
+    path: '',
+  }))
+  let removed = false
+  let removeLast = false
+  const host = await localHost(page, ({ url }) => {
+    if (url === path)
+      return {
+        messages: [],
+        events: [],
+        lastEventSeq: 0,
+        task: null,
+        fileScope: removeLast
+          ? { version: 3, state: 'revoked' }
+          : {
+              version: removed ? 2 : 1,
+              state: 'selected',
+              directories: removed ? dirs.slice(1) : dirs,
+              root: { id: removed ? 'root1' : 'root0', alias: removed ? '保留的目录' : '移走的目录' },
+              path: '',
+            },
+      }
+    if (url === path + '/requests' || url === path + '/audit') return []
+    if (url === 'devices') {
+      removed = true
+      return {
+        revision: 3,
+        available: true,
+        device: { online: true, id: 'mac' },
+        directoriesSupported: true,
+        conversationDirectoriesSupported: true,
+        multipleDirectoriesSupported: true,
+        roots: removeLast ? [] : [{ id: 'root1', alias: '保留的目录', bound: true }],
+      }
+    }
+  })
+  try {
+    await page.goto('http://localhost/?chat=prune')
+    const trigger = page.getByRole('button', { name: /^会话读取目录/ })
+    await expect(trigger).toContainText('2 个目录')
+    const field = page.locator('.composer textarea')
+    await field.fill('待发送的草稿')
+    await trigger.click()
+    const picker = page.getByRole('dialog', { name: '会话读取目录' })
+    await expect(picker).toContainText('已选 · 1 个目录')
+    await expect(picker).not.toContainText('移走的目录')
+    await picker.getByRole('button', { name: '关闭目录选择' }).click()
+    await expect(trigger).toContainText('保留的目录')
+    removeLast = true
+    await trigger.click()
+    await expect(picker).toContainText('原目录已失效')
+    await expect(picker).not.toContainText('保留的目录')
+    await picker.getByRole('button', { name: '关闭目录选择' }).click()
+    await expect(trigger).toContainText('目录失效')
+    await expect(field).toHaveValue('待发送的草稿')
+    expect(host.calls.some((c) => c.url === path + '/directory')).toBe(false)
+  } finally {
+    await host.close()
+  }
+})
+
+test('授权目录清理后 Codex 立即刷新，不等待长轮询', async ({ page }) => {
+  const id = crypto.randomUUID()
+  const root = { id: 'old', alias: '旧目录' }
+  const agent = {
+    id,
+    title: '授权测试',
+    path: '/tmp/mock',
+    scratch: true,
+    updated: 1,
+    settings: { model: 'mock', disabled: [] },
+    model: 'mock',
+    profile: 'local',
+    status: 'idle',
+    revision: 1,
+    waiting: false,
+    approvals: [],
+    runId: '',
+    entries: [],
+    deviceTools: true,
+    fileScope: {
+      state: 'selected',
+      version: 1,
+      root,
+      path: '',
+      directories: [{ rootId: root.id, alias: root.alias, path: '', identity: 'original' }],
+    },
+  }
+  let missing = false
+  const host = await localHost(page, ({ url, body }) => {
+    if (url === 'agent/list') return { available: true, items: [agent] }
+    if (url === 'agent/poll') {
+      if ((body as { revision: number }).revision !== -1) return null
+      return missing ? { ...agent, revision: 2, fileScope: { state: 'revoked', version: 2 } } : agent
+    }
+    if (url === 'devices') {
+      missing = true
+      return {
+        device: { online: true, id: 'mac' },
+        available: true,
+        directoriesSupported: true,
+        conversationDirectoriesSupported: true,
+        roots: [],
+      }
+    }
+  })
+  try {
+    await page.goto('http://localhost/?agent=' + id)
+    await page.getByRole('button', { name: '会话读取目录 · 旧目录' }).click()
+    const dialog = page.getByRole('dialog', { name: '会话读取目录' })
+    await expect(dialog).toContainText('原目录已失效')
+    await expect(dialog).not.toContainText('旧目录')
+    expect(host.calls.some((c) => c.url === 'agent/directory')).toBe(false)
+  } finally {
+    await host.close()
+  }
+})

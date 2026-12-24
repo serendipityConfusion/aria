@@ -21,6 +21,7 @@ export type FilePlugins = {
 type Props = {
   plugins: FilePlugins
   ref?: Ref<{ open: () => void }>
+  refreshScope?: (missing: string[]) => void
   current: ConversationFiles | undefined
   defaultAllowed: boolean
   codexDestination?: string
@@ -88,6 +89,7 @@ export function DirectoryPicker({
   plugins,
   ref,
   current,
+  refreshScope,
   defaultAllowed,
   disabled,
   active,
@@ -185,7 +187,12 @@ export function DirectoryPicker({
     let disposed = false
     api<DeviceStatus>('devices')
       .then((s) => {
-        if (!disposed) setStatus(s)
+        if (disposed) return
+        setStatus(s)
+        if (localCore && !remote && s.device?.online && s.roots) {
+          const missing = saved.filter((d) => !s.roots.some((root) => root.id === d.rootId))
+          if (missing.length) refreshScope?.(missing.map((d) => d.rootId))
+        }
       })
       .catch((e) => {
         if (!disposed) setError(message(e))
@@ -195,6 +202,20 @@ export function DirectoryPicker({
       request.current++
     }
   }, [open, refresh])
+  // Reconcile only removals confirmed by both the inventory and the conversation.
+  // Never silently adopt another window's additions or discard pending choices.
+  useEffect(() => {
+    if (!open || !status?.device?.online || !status.roots || !current || current.version <= version) return
+    const live = selected.filter((d) => status.roots.some((root) => root.id === d.rootId))
+    if (
+      live.length === selected.length ||
+      live.length !== saved.length ||
+      live.some((d, i) => saved[i]?.identity !== d.identity)
+    )
+      return
+    setSelected(live)
+    setVersion(current.version)
+  }, [open, status, current, selected, version])
   async function reloadPolicy() {
     try {
       const next = await api<DeviceStatus>('devices')

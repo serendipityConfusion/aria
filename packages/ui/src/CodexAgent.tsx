@@ -531,6 +531,16 @@ export function CodexAgent({
       setBusy(false)
     }
   }
+  async function refreshScope() {
+    if (!snapshot) return
+    try {
+      // Bypass long polling when the Mac inventory already lost a selected root.
+      const next = await api<CodexSnapshot | null>('agent/poll', { id: snapshot.id, revision: -1 })
+      if (next) apply(next)
+    } catch (e) {
+      if (live.current) setError(message(e))
+    }
+  }
   async function selectDirectory(change: FileScopeChange) {
     if (busy) return
     setBusy(true)
@@ -1050,6 +1060,7 @@ export function CodexAgent({
                 ) : (
                   <DirectoryPicker
                     ref={directoryPicker}
+                    refreshScope={refreshScope}
                     plugins={plugins}
                     current={snapshot?.fileScope}
                     defaultAllowed={false}

@@ -318,6 +318,26 @@ impl Folder {
         folder.root()?;
         Ok(folder)
     }
+    // Only a missing entry on the original volume proves removal. In particular,
+    // /Volumes may still exist while the disk containing the grant is offline.
+    pub(crate) fn missing(&self) -> bool {
+        let Ok(mut parent) = File::open("/") else {
+            return false;
+        };
+        for part in self.path.iter().skip(1) {
+            let Some(name) = part.to_str() else {
+                return false;
+            };
+            match open(&parent, name, true) {
+                Ok(child) => parent = child,
+                Err("FILE_NOT_FOUND") => {
+                    return parent.metadata().is_ok_and(|m| m.dev() == self.dev);
+                }
+                Err(_) => return false,
+            }
+        }
+        false
+    }
     fn base(&self) -> Result<File> {
         let mut fd = File::open("/").map_err(|_| DENIED)?;
         for p in self.path.iter().skip(1) {
@@ -899,6 +919,20 @@ impl Folder {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+    #[test]
+    fn missing_entry_must_be_on_the_granted_volume() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("project");
+        std::fs::create_dir(&path).unwrap();
+        let mut folder = Folder::bind(&path, "project", vec![]).unwrap();
+        assert!(!folder.missing());
+        std::fs::remove_dir(&path).unwrap();
+        assert!(folder.missing());
+        // The parent visible after unmount belongs to a different volume.
+        folder.dev ^= 1;
+        assert!(!folder.missing());
+    }
+
     #[test]
     fn multi_directory_reads_are_qualified_and_scan_overlaps_once() {
         let temp = tempfile::tempdir().unwrap();

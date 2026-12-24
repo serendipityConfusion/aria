@@ -109,6 +109,7 @@ fn helper_seed(expected: &str) -> Result<[u8; 32]> {
 }
 #[tauri::command]
 async fn status(host: State<'_, Assistant>) -> Result<serde_json::Value> {
+    client::refresh_folders(&host.local).await?;
     Ok(lock(&host.local)?.local_state())
 }
 #[tauri::command]

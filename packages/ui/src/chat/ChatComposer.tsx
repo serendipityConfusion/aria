@@ -71,6 +71,7 @@ export function ChatComposer({
   profile,
   effort,
   modelPicker,
+  refreshScope,
   directoryPicker,
   filePlugins,
   selectDirectory,
@@ -128,6 +129,7 @@ export function ChatComposer({
   profile: string
   effort: ReasoningEffort | undefined
   modelPicker: RefObject<{ open: () => void } | null>
+  refreshScope: (missing: string[]) => void
   directoryPicker: RefObject<{ open: () => void } | null>
   filePlugins: DirectoryPlugins
   selectDirectory: (change: FileScopeChange) => Promise<void>
@@ -308,6 +310,7 @@ export function ChatComposer({
           )}
           {!page && !remote && (
             <DirectoryPicker
+              refreshScope={refreshScope}
               ref={directoryPicker}
               plugins={filePlugins}
               key={'dir-' + id}

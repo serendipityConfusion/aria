@@ -241,6 +241,19 @@ impl Assistant {
         })
     }
     pub async fn request(&self, payload: Value) -> Result<Value> {
+        if payload["url"] == "devices"
+            && payload["method"] == "GET"
+            && payload["workspaceId"].is_null()
+        {
+            client::refresh_folders(&self.local).await?;
+            // Do not return the old inventory while the authenticated device reconnects.
+            for _ in 0..40 {
+                if !client::lock(&self.local)?.syncing_folders() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
         self.dispatch(payload, None).await
     }
     async fn dispatch(&self, payload: Value, project: Option<std::path::PathBuf>) -> Result<Value> {
@@ -955,6 +968,21 @@ mod tests {
                 call(&reopened, &path, Value::Null).await["messages"],
                 snapshot["messages"]
             );
+            let removed = &status["roots"][0];
+            std::fs::rename(
+                dir.path().join(removed["alias"].as_str().unwrap()),
+                dir.path().join("移走"),
+            )
+            .unwrap();
+            let refreshed = call(&reopened, "devices", Value::Null).await;
+            assert_eq!(refreshed["roots"].as_array().unwrap().len(), 1);
+            assert_ne!(refreshed["roots"][0]["id"], removed["id"]);
+            let narrowed = call(&reopened, &path, Value::Null).await;
+            let remaining = narrowed["fileScope"]["directories"].as_array().unwrap();
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0]["rootId"], refreshed["roots"][0]["id"]);
+            let revoked = call(&reopened, &project, Value::Null).await;
+            assert_eq!(revoked["fileScope"]["state"], "revoked");
             reopened.stop();
         })
     }

@@ -38,6 +38,7 @@ impl Transport for Pipe {
     }
 }
 
+const SYNCING: &str = "正在同步目录";
 const CHANGED: &str = "设置已更新";
 const OFFLINE: &str = "连接中断，正在重连";
 const INVALID: &str = "设备协议校验失败";
@@ -66,14 +67,17 @@ impl Local {
         let config = store.load()?;
         let mut connection = Connection::default();
         connection.connecting("正在连接本机助手");
-        Ok(Arc::new(Mutex::new(Self {
+        let mut local = Self {
             config,
             store,
             generation: 0,
             status: "正在连接本机助手",
             connection,
             key: SigningKey::from_bytes(&seed),
-        })))
+        };
+        let missing = missing_ids(local.config.roots());
+        local.remove_folders(&missing)?;
+        Ok(Arc::new(Mutex::new(local)))
     }
     pub fn model_origins(&self) -> &std::collections::BTreeSet<String> {
         &self.config.model_origins
@@ -89,6 +93,9 @@ impl Local {
         self.store.save(&next)?;
         self.config = next;
         Ok(())
+    }
+    pub fn syncing_folders(&self) -> bool {
+        self.status == SYNCING
     }
     pub fn local_state(&self) -> Value {
         let fingerprint = hash(self.key.verifying_key().as_bytes());
@@ -121,7 +128,7 @@ impl Local {
         } else {
             config.additional.push(folder);
         }
-        self.replace(config, "正在同步目录")
+        self.replace(config)
     }
     // A system selection only registers a candidate. Re-selecting an existing
     // folder preserves its original alias, exclusions and stable root ID.
@@ -157,22 +164,48 @@ impl Local {
     }
     pub fn remove_folder(&mut self, id: &str) -> Result<()> {
         self.config.root(id)?;
+        self.remove_folders(&[id.to_owned()])
+    }
+    fn remove_folders(&mut self, ids: &[String]) -> Result<()> {
+        if !self.config.roots().any(|f| ids.contains(&f.id)) {
+            return Ok(());
+        }
         let mut config = self.config.clone();
         // 不把其它授权目录提升为旧会话的默认目录。
-        config.folder = config.folder.filter(|f| f.id != id);
-        config.additional.retain(|f| f.id != id);
-        self.replace(config, "正在同步目录")
+        config.folder = config.folder.filter(|f| !ids.contains(&f.id));
+        config.additional.retain(|f| !ids.contains(&f.id));
+        self.replace(config)
     }
-    fn replace(&mut self, config: Config, status: &'static str) -> Result<()> {
+    fn replace(&mut self, config: Config) -> Result<()> {
         self.store.save(&config)?;
         self.store.pending(0)?;
         self.config = config;
-        self.status = status;
-        self.connection.connecting(status);
+        self.status = SYNCING;
+        self.connection.connecting(SYNCING);
         self.generation += 1;
         Ok(())
     }
 }
+fn missing_ids<'a>(roots: impl Iterator<Item = &'a Folder>) -> Vec<String> {
+    roots
+        .filter(|f| f.missing())
+        .map(|f| f.id.clone())
+        .collect()
+}
+
+// Never hold the device mutex while opening possibly slow volume paths.
+// Reconcile by grant ID so a concurrent re-authorization is preserved.
+pub async fn refresh_folders(state: &Shared) -> Result<()> {
+    let roots = lock(state)?.config.roots().cloned().collect::<Vec<_>>();
+    if roots.is_empty() {
+        return Ok(());
+    }
+    let missing = tokio::task::spawn_blocking(move || missing_ids(roots.iter()))
+        .await
+        .map_err(|_| OFFLINE)?;
+    lock(state)?.remove_folders(&missing)
+}
+
 fn send(ws: &mut impl Transport, v: Value) -> Result<()> {
     ws.write(v)
 }
@@ -710,6 +743,54 @@ mod tests {
             assert_eq!(serve(&local, 0, pipe), Err(INVALID));
             assert!(lock(&local).unwrap().model_origins().contains(origin));
         }
+    }
+
+    #[test]
+    fn prune_missing_roots_once_without_promoting_or_rebinding() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [3; 32];
+        let store = Store::open(&dir.path().join("config.db"), key).unwrap();
+        let bind = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            Folder::bind(&path, name, vec![]).unwrap()
+        };
+        let first = bind("first");
+        let nested_path = dir.path().join("parent/child");
+        std::fs::create_dir_all(&nested_path).unwrap();
+        let nested = Folder::bind(&nested_path, "nested", vec![]).unwrap();
+        let keep = bind("keep");
+        let replaced = bind("replaced");
+        store
+            .save(&Config {
+                device: Some("device".into()),
+                folder: Some(first.clone()),
+                additional: vec![nested, keep.clone(), replaced.clone()],
+                ..Default::default()
+            })
+            .unwrap();
+        std::fs::remove_dir(dir.path().join("first")).unwrap();
+        std::fs::remove_dir_all(dir.path().join("parent")).unwrap();
+        std::fs::rename(dir.path().join("replaced"), dir.path().join("old")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("keep"), dir.path().join("replaced")).unwrap();
+        let local = Local::new(store, key).unwrap();
+        let mut s = lock(&local).unwrap();
+        assert_eq!(s.generation, 1);
+        let persisted = s.store.load().unwrap();
+        assert!(persisted.folder.is_none());
+        assert_eq!(persisted.additional.len(), 2);
+        assert_eq!(persisted.additional[0].id, keep.id);
+        assert!(persisted
+            .root(&replaced.id)
+            .unwrap()
+            .browse("", "", false)
+            .is_err());
+        s.remove_folders(&[first.id.clone()]).unwrap();
+        assert_eq!(s.generation, 1);
+        std::fs::create_dir(dir.path().join("first")).unwrap();
+        let new_id = s.register_choice(&dir.path().join("first")).unwrap();
+        assert_ne!(new_id, first.id);
+        assert_eq!(s.config.root(&new_id).unwrap().alias, "first");
     }
 
     #[test]
