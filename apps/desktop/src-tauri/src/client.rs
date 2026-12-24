@@ -75,7 +75,7 @@ impl Local {
             connection,
             key: SigningKey::from_bytes(&seed),
         };
-        let missing = missing_ids(local.config.roots());
+        let missing = invalid_root_ids(local.config.roots());
         local.remove_folders(&missing)?;
         Ok(Arc::new(Mutex::new(local)))
     }
@@ -186,9 +186,9 @@ impl Local {
         Ok(())
     }
 }
-fn missing_ids<'a>(roots: impl Iterator<Item = &'a Folder>) -> Vec<String> {
+fn invalid_root_ids<'a>(roots: impl Iterator<Item = &'a Folder>) -> Vec<String> {
     roots
-        .filter(|f| f.missing())
+        .filter(|f| f.grant_invalidated())
         .map(|f| f.id.clone())
         .collect()
 }
@@ -200,7 +200,7 @@ pub async fn refresh_folders(state: &Shared) -> Result<()> {
     if roots.is_empty() {
         return Ok(());
     }
-    let missing = tokio::task::spawn_blocking(move || missing_ids(roots.iter()))
+    let missing = tokio::task::spawn_blocking(move || invalid_root_ids(roots.iter()))
         .await
         .map_err(|_| OFFLINE)?;
     lock(state)?.remove_folders(&missing)
@@ -743,6 +743,31 @@ mod tests {
             assert_eq!(serve(&local, 0, pipe), Err(INVALID));
             assert!(lock(&local).unwrap().model_origins().contains(origin));
         }
+    }
+
+    #[test]
+    fn stale_local_identity_is_removed_from_storage_even_when_the_directory_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = [4; 32];
+        let store = Store::open(&dir.path().join("config.db"), key).unwrap();
+        let home = std::env::home_dir().unwrap();
+        let mut saved = json!(Folder::bind(&home, "test", vec![]).unwrap());
+        if saved["data_volume"] != true || !home.starts_with("/Users") {
+            return;
+        }
+        saved.as_object_mut().unwrap().remove("data_volume");
+        saved["dev"] = json!(saved["dev"].as_u64().unwrap() ^ 1);
+        store
+            .save(&Config {
+                folder: Some(serde_json::from_value(saved).unwrap()),
+                ..Default::default()
+            })
+            .unwrap();
+        let local = Local::new(store, key).unwrap();
+        let state = lock(&local).unwrap();
+        assert!(state.store.load().unwrap().folder.is_none());
+        assert_eq!(state.local_state()["folders"], json!([]));
+        assert!(home.is_dir());
     }
 
     #[test]

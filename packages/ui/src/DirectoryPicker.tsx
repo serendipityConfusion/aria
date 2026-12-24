@@ -305,7 +305,7 @@ export function DirectoryPicker({
         setLocation(undefined)
         if (!next.path && inventory?.roots.some((root) => root.id === next.root.id)) {
           setUnavailable((ids) => [...ids, next.root.id])
-          setError('目录暂不可用，请检查磁盘连接和访问权限后重新打开目录选择。')
+          setError('无法确认目录是否仍存在，已保留记录。重新打开目录选择可重试。')
         }
         if (inventory?.device?.online && localCore && !remote) {
           const ids = new Set(inventory.roots.map((root) => root.id))

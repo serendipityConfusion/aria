@@ -23,6 +23,8 @@ pub struct Folder {
     pub id: String,
     pub alias: String,
     path: PathBuf,
+    #[serde(default)]
+    data_volume: Option<bool>,
     dev: u64,
     ino: u64,
     exclude: Vec<String>,
@@ -306,27 +308,62 @@ impl Folder {
         if !meta.is_dir() || path.parent().is_none() {
             return Err(DENIED);
         }
-        let folder = Self {
+        let mut folder = Self {
             id: hex::encode(rand::random::<[u8; 16]>()),
             alias: alias.to_owned(),
             path,
+            data_volume: None,
             dev: meta.dev(),
             ino: meta.ino(),
             exclude,
             scope: None,
         };
-        folder.root()?;
+        folder.data_volume = Self::on_data_volume(&folder.root()?);
         Ok(folder)
     }
+    fn on_data_volume(dir: &File) -> Option<bool> {
+        let stat = rustix::fs::fstatfs(dir).ok()?;
+        let mount = stat.f_mntonname.split(|c| *c == 0).next()?;
+        Some(
+            mount
+                .iter()
+                .map(|c| *c as u8)
+                .eq(b"/System/Volumes/Data".iter().copied()),
+        )
+    }
+
+    fn can_confirm_removal(&self, parent: &File) -> bool {
+        let Ok(meta) = parent.metadata() else {
+            return false;
+        };
+        // A mount point can disappear while its parent remains on the startup disk.
+        let data = Self::on_data_volume(parent);
+        if data == Some(true)
+            && (self.path.starts_with("/Volumes") || self.data_volume == Some(false))
+        {
+            return false;
+        }
+        if meta.dev() == self.dev {
+            return self.data_volume.is_none() || self.data_volume == data;
+        }
+        // Device numbers can change across boots. For grants predating the volume
+        // marker, limit recovery to the current user's local home directory.
+        let local = self.data_volume.unwrap_or_else(|| {
+            std::env::home_dir()
+                .is_some_and(|home| home.starts_with("/Users") && self.path.starts_with(home))
+        });
+        local && data == Some(true)
+    }
+
     fn replaced_by_file(&self, parent: &File, name: &str) -> bool {
         statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|m| {
             m.st_dev as u64 == self.dev
                 && FileType::from_raw_mode(m.st_mode) == FileType::RegularFile
         })
     }
-    // Only prune confirmed disappearance or replacement on the original volume.
+    // Revoke confirmed missing or replaced roots and stale local identities.
     // /Volumes may still exist while the disk containing the grant is offline.
-    pub(crate) fn missing(&self) -> bool {
+    pub(crate) fn grant_invalidated(&self) -> bool {
         let Ok(mut parent) = File::open("/") else {
             return false;
         };
@@ -337,14 +374,16 @@ impl Folder {
             match open(&parent, name, true) {
                 Ok(child) => parent = child,
                 Err("FILE_NOT_FOUND") => {
-                    return parent.metadata().is_ok_and(|m| m.dev() == self.dev);
+                    return self.can_confirm_removal(&parent);
                 }
                 Err(_) => return self.replaced_by_file(&parent, name),
             }
         }
-        parent
-            .metadata()
-            .is_ok_and(|m| m.dev() == self.dev && m.ino() != self.ino)
+        // An open path can still fail base() after a local device renumbering.
+        // Revoke that stale grant instead of trusting the inode on a new device.
+        parent.metadata().is_ok_and(|m| {
+            (m.dev() != self.dev || m.ino() != self.ino) && self.can_confirm_removal(&parent)
+        })
     }
     // Check only previously selected relative paths under the original root.
     // Preserve grants on unreadable paths, symlinks and volume changes.
@@ -1002,14 +1041,42 @@ mod tests {
         std::fs::remove_dir(&child).unwrap();
         std::fs::write(&child, "").unwrap();
         assert!(selected.missing_subdirectory());
-        assert!(!root.missing());
+        assert!(!root.grant_invalidated());
         std::fs::rename(&path, temp.path().join("old-test")).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert!(root.missing());
+        assert!(root.grant_invalidated());
         assert_eq!(root.base().unwrap_err(), "ROOT_CHANGED");
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, "").unwrap();
-        assert!(root.missing());
+        assert!(root.grant_invalidated());
+    }
+
+    #[test]
+    fn missing_home_entry_after_device_renumbering() {
+        let home = std::env::home_dir().unwrap();
+        let mut folder = Folder::bind(&home, "home", vec![]).unwrap();
+        if folder.data_volume != Some(true) || !home.starts_with("/Users") {
+            return;
+        }
+        let dev = folder.dev;
+        folder.dev ^= 1;
+        assert_eq!(folder.base().unwrap_err(), "ROOT_CHANGED");
+        assert!(folder.grant_invalidated());
+        folder.data_volume = None;
+        assert!(folder.grant_invalidated());
+        folder.data_volume = Some(false);
+        assert!(!folder.grant_invalidated());
+        folder.data_volume = Some(true);
+        folder.path.push(format!("aria-missing-{}", folder.id));
+        assert!(folder.grant_invalidated());
+        folder.data_volume = None;
+        assert!(folder.grant_invalidated());
+        folder.data_volume = Some(false);
+        assert!(!folder.grant_invalidated());
+        folder.dev = dev;
+        folder.data_volume = None;
+        folder.path = Path::new("/Volumes").join(format!("aria-offline-{}", folder.id));
+        assert!(!folder.grant_invalidated());
     }
 
     #[test]
@@ -1018,12 +1085,13 @@ mod tests {
         let path = temp.path().join("project");
         std::fs::create_dir(&path).unwrap();
         let mut folder = Folder::bind(&path, "project", vec![]).unwrap();
-        assert!(!folder.missing());
+        assert!(!folder.grant_invalidated());
         std::fs::remove_dir(&path).unwrap();
-        assert!(folder.missing());
+        assert!(folder.grant_invalidated());
         // The parent visible after unmount belongs to a different volume.
+        folder.data_volume = Some(false);
         folder.dev ^= 1;
-        assert!(!folder.missing());
+        assert!(!folder.grant_invalidated());
     }
 
     #[test]
