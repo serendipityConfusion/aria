@@ -169,7 +169,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     })
   }
   const modelPicker = useRef<{ open: () => void }>(null)
-  const scopeRefresh = useRef<((missing: string[]) => void) | null>(null)
+  const scopeRefresh = useRef<(() => void) | null>(null)
   const directoryPicker = useRef<{ open: () => void }>(null)
   const [requestedModel, requestModel] = useState<string | null>(null)
   const localTurns = useRef(new Map<string, ReturnType<typeof localListener>>())
@@ -447,7 +447,6 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     // Reconnecting an event stream must not silently retarget an unsent draft.
     const attemptNames = new Map<string, string>()
     let displayed: ChatSnapshot['conversationModel']
-    let missingRoots: string[] = []
     let displayedFiles: ChatSnapshot['fileScope'] | null
     async function refresh() {
       if (disposed) return
@@ -465,25 +464,26 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         const requests = remote ? calls : await displayAttempts(calls, attemptNames)
         if (disposed) return
         if (displayedFiles === undefined) displayedFiles = snap.fileScope ?? null
-        // Accept only the exact removal confirmed by the Mac inventory.
-        // Other cross-window changes still require review before sending.
+        // Only an authenticated removal may narrow a live draft. A manual
+        // selection or a new target still requires cross-window review.
         if (
-          missingRoots.length &&
+          onMac &&
+          snap.fileScope?.pruned &&
           displayedFiles?.directories &&
-          snap.fileScope &&
           snap.fileScope.version > displayedFiles.version
         ) {
-          const kept = displayedFiles.directories.filter((d) => !missingRoots.includes(d.rootId))
           const next = snap.fileScope
+          const before = displayedFiles.directories
           if (
-            kept.length === 0
-              ? next.state === 'revoked'
-              : next.state === 'selected' &&
-                next.directories?.length === kept.length &&
-                kept.every((d, i) => d.identity === next.directories?.[i]?.identity)
+            next.state === 'revoked' ||
+            (next.state === 'selected' &&
+              next.directories?.length &&
+              next.directories.length < before.length &&
+              next.directories.every((d) =>
+                before.some((prev) => prev.identity === d.identity && prev.rootId === d.rootId && prev.path === d.path),
+              ))
           )
             displayedFiles = next
-          missingRoots = []
         }
         if ((snap.fileScope?.version ?? 0) !== (displayedFiles?.version ?? 0)) {
           setError('读取目录已变更，请重新打开会话核对。')
@@ -543,10 +543,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         }
       }
     }
-    scopeRefresh.current = (missing) => {
-      missingRoots = missing
-      void refresh()
-    }
+    scopeRefresh.current = refresh
     void refresh()
     return () => {
       scopeRefresh.current = null
@@ -1206,7 +1203,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 profile={profile}
                 effort={effort}
                 modelPicker={modelPicker}
-                refreshScope={(missing) => scopeRefresh.current?.(missing)}
+                refreshScope={() => scopeRefresh.current?.()}
                 directoryPicker={directoryPicker}
                 filePlugins={filePlugins}
                 selectDirectory={selectDirectory}

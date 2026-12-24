@@ -124,6 +124,23 @@ fn inherits_directory(cmd: &str) -> bool {
 }
 
 pub(crate) fn run_project(local: &Shared, request: &Value, cancel: &AtomicBool) -> Result<String> {
+    if request["kind"] == "missingDirectories" {
+        let targets = request["directories"]
+            .as_array()
+            .filter(|xs| xs.len() <= 64)
+            .ok_or(DENIED)?;
+        let mut missing = Vec::new();
+        for (i, target) in targets.iter().enumerate() {
+            if cancel.load(Ordering::Acquire) {
+                return Err(DENIED);
+            }
+            let folder = lock(local)?.project_folder(target);
+            if folder.is_ok_and(|f| f.missing_subdirectory()) {
+                missing.push(i);
+            }
+        }
+        return Ok(serde_json::json!(missing).to_string());
+    }
     let target = &request["directory"];
     let get = || lock(local)?.project_folder(target);
     let folder = get()?;

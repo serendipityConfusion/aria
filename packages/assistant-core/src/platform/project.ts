@@ -9,9 +9,11 @@ import type {
 import type { Database } from './db.js'
 import { protect, unprotect } from './sealed.js'
 
-export type ProjectRequest = { directory: DirectoryTarget } & (
-  { kind: 'shell'; command: string } | { kind: 'undo'; name: string; expected: string; before: string | null }
-)
+export type ProjectRequest =
+  | { kind: 'missingDirectories'; directories: DirectoryTarget[] }
+  | ({ directory: DirectoryTarget } & (
+      { kind: 'shell'; command: string } | { kind: 'undo'; name: string; expected: string; before: string | null }
+    ))
 export type ProjectBridge = (request: ProjectRequest, signal?: AbortSignal) => Promise<string>
 type Entry =
   | { kind: 'write'; name: string; preview: FileWritePreview }
@@ -62,14 +64,24 @@ export class ProjectLog {
         protect(this.key, id, JSON.stringify({ ...body, completedAt: Date.now() })),
       ])
   }
-  async list(conversation: string, version: number, task?: string, recipient?: string): Promise<Saved[]> {
+  private async list(conversation: string, version: number, task?: string) {
     const rows = await this.db
       .sql()
-      .query<{ id: string; task: string; payload: Record<string, unknown> }>(
-        'SELECT id,task,payload FROM desktop_project WHERE conversation=$1 AND version=$2 AND ($3::text IS NULL OR task=$3) AND ($4::text IS NULL OR recipient=$4) ORDER BY n DESC LIMIT 128',
-        [conversation, version, task ?? null, recipient ?? null],
+      .query<{ id: string; task: string; recipient: string; payload: Record<string, unknown> }>(
+        'SELECT id,task,recipient,payload FROM desktop_project WHERE conversation=$1 AND version=$2 AND ($3::text IS NULL OR task=$3) ORDER BY n DESC LIMIT 128',
+        [conversation, version, task ?? null],
       )
-    return rows.rows.map(({ id, task, payload }) => ({ id, task, body: JSON.parse(unprotect(this.key, id, payload)) }))
+    return rows.rows.map(({ id, task, recipient, payload }) => ({
+      id,
+      task,
+      recipient,
+      body: JSON.parse(unprotect(this.key, id, payload)) as Entry,
+    }))
+  }
+  async recovery(conversation: string, version: number, task: string, recipient: string) {
+    // Uncertain side effects block the task across recipients. Never replay another recipient's context.
+    const rows = await this.list(conversation, version, task)
+    return { pause: commandPause(rows), log: rows.filter((row) => row.recipient === recipient) }
   }
   async status(conversation: string, version: number, currentTask: string | null): Promise<ProjectStatus> {
     return projectStatus(await this.list(conversation, version), currentTask)

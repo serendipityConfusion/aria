@@ -21,7 +21,7 @@ export type FilePlugins = {
 type Props = {
   plugins: FilePlugins
   ref?: Ref<{ open: () => void }>
-  refreshScope?: (missing: string[]) => void
+  refreshScope?: () => void
   current: ConversationFiles | undefined
   defaultAllowed: boolean
   codexDestination?: string
@@ -102,6 +102,7 @@ export function DirectoryPicker({
   const { trigger, dialog } = useAnchoredPicker(open, setOpen)
   useImperativeHandle(ref, () => ({ open: () => trigger.current?.click() }), [trigger])
   const [selected, setSelected] = useState<Choice[]>([])
+  const initialChoices = useRef<Choice[]>([])
   const [version, setVersion] = useState(0)
   const [status, setStatus] = useState<DeviceStatus>()
   const [location, setLocation] = useState<Location>()
@@ -190,8 +191,7 @@ export function DirectoryPicker({
         if (disposed) return
         setStatus(s)
         if (localCore && !remote && s.device?.online && s.roots) {
-          const missing = saved.filter((d) => !s.roots.some((root) => root.id === d.rootId))
-          if (missing.length) refreshScope?.(missing.map((d) => d.rootId))
+          if (saved.some((d) => d.path || !s.roots.some((root) => root.id === d.rootId))) refreshScope?.()
         }
       })
       .catch((e) => {
@@ -202,20 +202,23 @@ export function DirectoryPicker({
       request.current++
     }
   }, [open, refresh])
-  // Reconcile only removals confirmed by both the inventory and the conversation.
-  // Never silently adopt another window's additions or discard pending choices.
+  // Narrow the original grant only. Keep edits made while the snapshot was in flight.
   useEffect(() => {
-    if (!open || !status?.device?.online || !status.roots || !current || current.version <= version) return
-    const live = selected.filter((d) => status.roots.some((root) => root.id === d.rootId))
+    if (!open || !status?.device?.online || !current?.pruned || current.version <= version) return
+    const original = initialChoices.current
+    const remaining = current.directories ?? []
     if (
-      live.length === selected.length ||
-      live.length !== saved.length ||
-      live.some((d, i) => saved[i]?.identity !== d.identity)
+      remaining.length >= original.length ||
+      remaining.some((d) => !original.some((old) => old.identity === d.identity))
     )
       return
-    setSelected(live)
+    const expired = new Set(
+      original.filter((d) => !remaining.some((item) => item.identity === d.identity)).map((d) => d.identity),
+    )
+    initialChoices.current = remaining
+    setSelected((items) => items.filter((item) => !expired.has(item.identity)))
     setVersion(current.version)
-  }, [open, status, current, selected, version])
+  }, [open, status, current, version])
   async function reloadPolicy() {
     try {
       const next = await api<DeviceStatus>('devices')
@@ -336,6 +339,7 @@ export function DirectoryPicker({
         aria-haspopup="dialog"
         data-state={current?.state}
         onClick={() => {
+          initialChoices.current = saved
           setSelected(saved)
           setVersion(current?.version ?? 0)
           setStatus(undefined)

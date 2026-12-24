@@ -338,6 +338,37 @@ impl Folder {
         }
         false
     }
+    // Check only previously selected relative paths under the original root.
+    // Preserve grants on unreadable paths, symlinks and volume changes.
+    pub(crate) fn missing_subdirectory(&self) -> bool {
+        let Some(scope) = &self.scope else {
+            return false;
+        };
+        let Ok(mut parent) = self.base() else {
+            return false;
+        };
+        for part in scope.path.split('/') {
+            if !visible(part) {
+                return false;
+            }
+            match open(&parent, part, true) {
+                Ok(child) => {
+                    let Ok(meta) = child.metadata() else {
+                        return false;
+                    };
+                    if meta.dev() != self.dev
+                        || self.excluded(&parent, part, meta.ino()).unwrap_or(true)
+                    {
+                        return false;
+                    }
+                    parent = child;
+                }
+                Err("FILE_NOT_FOUND") => return true,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
     fn base(&self) -> Result<File> {
         let mut fd = File::open("/").map_err(|_| DENIED)?;
         for p in self.path.iter().skip(1) {
@@ -919,6 +950,30 @@ impl Folder {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+    #[test]
+    fn subdirectory_cleanup_only_accepts_a_confirmed_missing_entry() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("root");
+        std::fs::create_dir_all(base.join("excluded")).unwrap();
+        std::fs::create_dir_all(base.join("live")).unwrap();
+        symlink(base.join("live"), base.join("link")).unwrap();
+        let root = Folder::bind(&base, "资料", vec!["excluded".into()]).unwrap();
+        let missing = |path: &str| {
+            root.scoped(Some(Directory {
+                path: path.into(),
+                identity: "original".into(),
+            }))
+            .missing_subdirectory()
+        };
+        for path in ["", "live", "excluded/gone", "link/gone", "../gone", "/gone"] {
+            assert!(!missing(path), "{path}");
+        }
+        assert!(missing("live/gone"));
+        assert!(missing("gone/child"));
+        std::fs::rename(&base, temp.path().join("moved")).unwrap();
+        assert!(!missing("live/gone"));
+    }
+
     #[test]
     fn missing_entry_must_be_on_the_granted_volume() {
         let temp = tempfile::tempdir().unwrap();

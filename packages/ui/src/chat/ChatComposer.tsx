@@ -129,7 +129,7 @@ export function ChatComposer({
   profile: string
   effort: ReasoningEffort | undefined
   modelPicker: RefObject<{ open: () => void } | null>
-  refreshScope: (missing: string[]) => void
+  refreshScope: () => void
   directoryPicker: RefObject<{ open: () => void } | null>
   filePlugins: DirectoryPlugins
   selectDirectory: (change: FileScopeChange) => Promise<void>

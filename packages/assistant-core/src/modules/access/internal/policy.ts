@@ -57,8 +57,13 @@ export const accessMigrations: Migration[] = [
     id: 'access/007_multiple_directories',
     statements: ["ALTER TABLE access_directories ADD COLUMN additional jsonb NOT NULL DEFAULT '[]'"],
   },
+  {
+    id: 'access/008_pruned_scope',
+    statements: ['ALTER TABLE access_directories ADD COLUMN pruned boolean NOT NULL DEFAULT false'],
+  },
 ]
 type Selection = {
+  pruned: boolean
   additional: DirectoryTarget[]
   version: number
   device_id: string | null
@@ -79,7 +84,14 @@ type Policy = {
   calendar_bound: boolean
   bound: boolean
 }
-type PolicyService = FileScopePolicy & DeviceAccess & ReadAccess & PermissionLifecycle & PluginPolicy & ModelPolicy
+type PolicyService = {
+  pruneSubdirectories(check: (targets: DirectoryTarget[]) => Promise<Set<string>>): Promise<boolean>
+} & FileScopePolicy &
+  DeviceAccess &
+  ReadAccess &
+  PermissionLifecycle &
+  PluginPolicy &
+  ModelPolicy
 export async function localPolicy(
   db: Database,
   owner: Principal,
@@ -147,7 +159,7 @@ export async function localPolicy(
     if (rev && rev > 1) {
       await sql.query('DELETE FROM access_grants WHERE user_id=$1', [user])
       await sql.query(
-        'UPDATE access_directories SET revoked=true,version=version+1 WHERE user_id=$1 AND root_id IS NOT NULL AND NOT revoked',
+        'UPDATE access_directories SET revoked=true,pruned=false,version=version+1 WHERE user_id=$1 AND root_id IS NOT NULL AND NOT revoked',
         [user],
       )
       await audit.security(user, 'settings.changed', rev)
@@ -284,6 +296,36 @@ export async function localPolicy(
       ? [p.name, folder, r.params.relativePath].join(' / ')
       : String(r.params.city)
   }
+  type GrantRow = Selection & { conversation_id: string; assistant_id: string }
+  async function shrink(row: GrantRow, remaining: DirectoryTarget[], pruneRevision?: number) {
+    const [first, ...others] = remaining
+    const result = await db
+      .requireTransaction('access.shrink')
+      .query(
+        'UPDATE access_directories SET revoked=$2,version=version+1,root_id=$3,directory=$4,additional=$5,pruned=$9 WHERE conversation_id=$1 AND version=$6 AND NOT revoked AND device_id=$7 AND user_id=$8',
+        [
+          row.conversation_id,
+          !first,
+          first?.rootId ?? row.root_id,
+          first ? JSON.stringify({ path: first.path, identity: first.identity }) : null,
+          JSON.stringify(others),
+          row.version,
+          row.device_id,
+          user,
+          pruneRevision !== undefined,
+        ],
+      )
+    if (!result.affectedRows) return false
+    if (pruneRevision === undefined) return true
+    await audit.security(
+      user,
+      'directory.pruned',
+      pruneRevision,
+      row.assistant_id,
+      fingerprint([row.conversation_id, row.version + 1]),
+    )
+    return true
+  }
   async function bump(p: Policy, event: SecurityEvent, reset: boolean, reference?: string, revokeAll = false) {
     const folderChange = ['device.root', 'device.bound', 'device.unbound'].includes(event)
     const sql = db.requireTransaction('access.change')
@@ -295,7 +337,7 @@ export async function localPolicy(
           .filter((root) => event !== 'device.unbound' || root.id !== reference)
           .map((root) => root.id)
     if (folderChange || revokeAll) {
-      const live = await sql.query<Selection & { conversation_id: string }>(
+      const live = await sql.query<GrantRow>(
         'SELECT * FROM access_directories WHERE user_id=$1 AND NOT revoked AND root_id IS NOT NULL FOR UPDATE',
         [user],
       )
@@ -303,17 +345,9 @@ export async function localPolicy(
         const before = targets(row)
         const remaining = before.filter((d) => ids.includes(d.rootId))
         if (before.length === remaining.length) continue
-        const [first, ...others] = remaining
-        await sql.query(
-          'UPDATE access_directories SET revoked=$2,version=version+1,root_id=$3,directory=$4,additional=$5 WHERE conversation_id=$1',
-          [
-            row.conversation_id,
-            !first,
-            first?.rootId ?? row.root_id,
-            first ? JSON.stringify({ path: first.path, identity: first.identity }) : null,
-            JSON.stringify(others),
-          ],
-        )
+        // Explicit unbinding and policy resets have their own audit and require
+        // the normal cross-window review. Only inventory loss is auto-applied.
+        await shrink(row, remaining, event === 'device.root' && !revokeAll ? p.revision + 1 : undefined)
       }
     }
     if (folderChange) {
@@ -348,13 +382,46 @@ export async function localPolicy(
     return p.disabled[principal.assistantId] ?? []
   }
   const policy: PolicyService = {
+    async pruneSubdirectories(check) {
+      // Release the transaction during native I/O. A newer selection must win.
+      const rows = await db.transaction(async () => {
+        const p = await current()
+        if (!p.device_id) return []
+        return (
+          await db
+            .sql()
+            .query<GrantRow>(
+              "SELECT * FROM access_directories WHERE user_id=$1 AND device_id=$2 AND NOT revoked AND directory IS NOT NULL AND (directory->>'path' <> '' OR additional <> '[]'::jsonb)",
+              [user, p.device_id],
+            )
+        ).rows
+      })
+      const unique = new Map<string, DirectoryTarget>()
+      for (const row of rows) for (const d of targets(row)) if (d.path) unique.set(d.identity, d)
+      if (!unique.size) return false
+      const missing = await check([...unique.values()])
+      if (!missing.size) return false
+      return db.transaction(async () => {
+        const p = await current(true)
+        let changed = false
+        for (const row of rows) {
+          if (row.device_id !== p.device_id) continue
+          const before = targets(row)
+          const remaining = before.filter((d) => !d.path || !missing.has(d.identity))
+          if (remaining.length !== before.length && (await shrink(row, remaining, p.revision))) changed = true
+        }
+        return changed
+      })
+    },
     async fileScope(scope) {
       const s = await selected(scope)
       if (!s) return undefined
       const p = await current()
       const root = resolveRoot(p, s)
-      if (!root || !s.directory) return { version: s.version, state: s.root_id ? 'revoked' : 'disabled' }
+      const pruned = s.pruned ? { pruned: true } : {}
+      if (!root || !s.directory) return { ...pruned, version: s.version, state: s.root_id ? 'revoked' : 'disabled' }
       return {
+        ...pruned,
         directories: directories(p, s),
         version: s.version,
         state: 'selected',
@@ -383,7 +450,7 @@ export async function localPolicy(
       await sql.query(
         `INSERT INTO access_directories(conversation_id,user_id,assistant_id,version,device_id,root_id,directory,additional)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT(conversation_id) DO UPDATE SET version=$4,device_id=$5,root_id=$6,directory=$7,additional=$8,revoked=false`,
+        ON CONFLICT(conversation_id) DO UPDATE SET version=$4,device_id=$5,root_id=$6,directory=$7,additional=$8,revoked=false,pruned=false`,
         [
           scope.conversationId,
           user,

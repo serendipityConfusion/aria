@@ -1,7 +1,6 @@
 import {
   type ProjectLog,
   projectDirectory,
-  commandPause,
   unknownCommand,
   projectContext,
   planTool,
@@ -1611,8 +1610,7 @@ export class Agent implements AgentCommands, AgentQueries {
     const extra: ModelTool[] = []
     const canWrite = writeRequested && fileTools.some((t) => t.id === 'files.write')
     if (project && directory && selection && fileTools.some((t) => t.id === 'files.read') && (canWrite || run)) {
-      const log = await project.list(scope.conversationId, selection.version, ctx.taskId, recipient)
-      const pause = commandPause(log)
+      const { log, pause } = await project.recovery(scope.conversationId, selection.version, ctx.taskId, recipient)
       if (pause) {
         const reason = pause === unknownCommand ? pause + '，无法确认上次命令是否执行或完成' : pause
         return this.finish(f, {

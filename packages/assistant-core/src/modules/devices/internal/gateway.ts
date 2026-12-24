@@ -96,6 +96,7 @@ export class Gateway implements DeviceOperations, DeviceTransport, CalendarTrans
     private changed: () => Promise<void>,
     private synced: () => Promise<void>,
     private localKey?: string,
+    private pruneDirectories?: () => Promise<boolean>,
   ) {}
   private serial<T>(work: () => Promise<T>) {
     const result = this.sequence.then(work)
@@ -113,6 +114,7 @@ export class Gateway implements DeviceOperations, DeviceTransport, CalendarTrans
   }
   async status(principal: Principal): Promise<DeviceStatus> {
     this.assertOwner(principal)
+    if (this.pruneDirectories && this.active?.ready && (await this.pruneDirectories())) await this.syncDirectories()
     return this.db.transaction(async () => {
       const saved = await this.paired(),
         state = await this.policy.status(principal)
@@ -448,6 +450,7 @@ export class Gateway implements DeviceOperations, DeviceTransport, CalendarTrans
     this.active?.ws.terminate()
     this.active = peer
     peer.device = { ...saved, root }
+    await this.pruneDirectories?.()
     await this.refresh()
   }
   private async message(peer: Peer, m: Record<string, unknown>) {

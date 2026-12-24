@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { expect, test, vi } from 'vitest'
 import { Gateway } from '../modules/devices/internal/gateway.js'
 import { demoProvider, type Provider } from '../modules/models/internal/provider.js'
+import { ProjectLog } from '../platform/project.js'
 import { testDatabase } from '../platform/testing.js'
 import { createRuntime, owner } from './runtime.js'
 
@@ -163,6 +164,18 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(bridge).toHaveBeenCalledTimes(2)
     await runtime.stop()
     runtime = await boot()
+    // Simulate a changed recipient without relaxing the live model-switch guard.
+    await db.sql().query("UPDATE desktop_project SET recipient='other' WHERE id=$1", [lost.project!.commands[0]!.id])
+    expect((await runtime.queries.snapshot(scope)).project?.commands[0]?.state).toBe('unknown')
+    expect((await runtime.projectReceipt(scope, lost.project!.commands[0]!.id)).output).toContain('结果未知')
+    const records = new ProjectLog(db, receiptKey, bridge)
+    const taskId = lost.task!.taskId
+    const recovery = await records.recovery(scope.conversationId, 1, taskId, 'new-recipient')
+    expect(recovery.pause).toBe('命令结果未知')
+    expect(recovery.log).toEqual([])
+    expect((await records.recovery(scope.conversationId, 1, taskId, 'other')).log).toHaveLength(1)
+    expect((await records.recovery(scope.conversationId, 2, taskId, 'other')).pause).toBeUndefined()
+    expect((await records.recovery(scope.conversationId, 1, randomUUID(), 'other')).pause).toBeUndefined()
     const resumed = await send('继续', 'project.shell')
     expect(resumed.messages.at(-1)?.content).toContain('结果未知')
     expect(bridge).toHaveBeenCalledTimes(2)

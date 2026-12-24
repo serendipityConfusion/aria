@@ -983,7 +983,66 @@ mod tests {
             assert_eq!(remaining[0]["rootId"], refreshed["roots"][0]["id"]);
             let revoked = call(&reopened, &project, Value::Null).await;
             assert_eq!(revoked["fileScope"]["state"], "revoked");
+            // Removing a nested grant must leave its root and sibling usable.
+            let root = &refreshed["roots"][0];
+            let base = dir.path().join(root["alias"].as_str().unwrap());
+            let mut children = vec![];
+            for child in ["组/子目录", "保留"] {
+                std::fs::create_dir_all(base.join(child)).unwrap();
+                let page = call(
+                    &reopened,
+                    "devices/directories",
+                    json!({
+                        "rootId": root["id"], "path": child,
+                        "revision": refreshed["revision"], "forConversation": true
+                    }),
+                ).await;
+                children
+                    .push(json!({"rootId":root["id"],"path":child,"identity":page["identity"]}));
+            }
+            let selected = call(
+                &reopened,
+                "conversations/directory",
+                json!({
+                    "directory": children[0], "additional": [children[1]], "version": 0,
+                    "revision": refreshed["revision"], "forConversation": true, "confirm": true
+                }),
+            ).await;
+            let nested = format!(
+                "conversations/{}",
+                selected["conversationId"].as_str().unwrap()
+            );
+            std::fs::remove_dir_all(base.join("组")).unwrap();
+            let inventory = call(&reopened, "devices", Value::Null).await;
+            assert_eq!(inventory["roots"], refreshed["roots"]);
+            assert_eq!(inventory["revision"], refreshed["revision"]);
+            let reduced = call(&reopened, &nested, Value::Null).await;
+            assert_eq!(reduced["fileScope"]["version"], 2);
+            assert_eq!(reduced["fileScope"]["pruned"], true);
+            assert_eq!(reduced["fileScope"]["directories"][0]["path"], "保留");
+            assert_eq!(
+                reduced["fileScope"]["directories"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
+            std::fs::remove_dir(base.join("保留")).unwrap();
             reopened.stop();
+            drop(reopened);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let restarted = Assistant::launch_with_cli(&runtime, &data, key, None).unwrap();
+            online(&restarted, 1).await;
+            let last = call(&restarted, &nested, Value::Null).await;
+            assert_eq!(
+                last["fileScope"],
+                json!({"version":3,"state":"revoked","pruned":true})
+            );
+            assert_eq!(
+                call(&restarted, &path, Value::Null).await["fileScope"],
+                narrowed["fileScope"]
+            );
+            restarted.stop();
         })
     }
 }

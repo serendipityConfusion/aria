@@ -67,6 +67,7 @@ export type SecurityEvent =
   | 'directory.browsed'
   | 'directory.selected'
   | 'directory.disabled'
+  | 'directory.pruned'
   | 'device.calendar'
   | 'calendar.bound'
   | 'calendar.unbound'

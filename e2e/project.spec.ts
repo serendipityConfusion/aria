@@ -204,9 +204,10 @@ test('授权目录清理后同步已选范围，保留有效目录和输入草�
         lastEventSeq: 0,
         task: null,
         fileScope: removeLast
-          ? { version: 3, state: 'revoked' }
+          ? { version: 3, state: 'revoked', pruned: true }
           : {
               version: removed ? 2 : 1,
+              pruned: removed,
               state: 'selected',
               directories: removed ? dirs.slice(1) : dirs,
               root: { id: removed ? 'root1' : 'root0', alias: removed ? '保留的目录' : '移走的目录' },
@@ -254,7 +255,7 @@ test('授权目录清理后同步已选范围，保留有效目录和输入草�
 
 test('授权目录清理后 Codex 立即刷新，不等待长轮询', async ({ page }) => {
   const id = crypto.randomUUID()
-  const root = { id: 'old', alias: '旧目录' }
+  const root = { id: 'old', alias: '资料' }
   const agent = {
     id,
     title: '授权测试',
@@ -275,8 +276,8 @@ test('授权目录清理后 Codex 立即刷新，不等待长轮询', async ({ p
       state: 'selected',
       version: 1,
       root,
-      path: '',
-      directories: [{ rootId: root.id, alias: root.alias, path: '', identity: 'original' }],
+      path: '旧目录',
+      directories: [{ rootId: root.id, alias: root.alias, path: '旧目录', identity: 'original' }],
     },
   }
   let missing = false
@@ -284,7 +285,7 @@ test('授权目录清理后 Codex 立即刷新，不等待长轮询', async ({ p
     if (url === 'agent/list') return { available: true, items: [agent] }
     if (url === 'agent/poll') {
       if ((body as { revision: number }).revision !== -1) return null
-      return missing ? { ...agent, revision: 2, fileScope: { state: 'revoked', version: 2 } } : agent
+      return missing ? { ...agent, revision: 2, fileScope: { state: 'revoked', version: 2, pruned: true } } : agent
     }
     if (url === 'devices') {
       missing = true
@@ -293,16 +294,17 @@ test('授权目录清理后 Codex 立即刷新，不等待长轮询', async ({ p
         available: true,
         directoriesSupported: true,
         conversationDirectoriesSupported: true,
-        roots: [],
+        roots: [{ ...root, bound: true }],
       }
     }
   })
   try {
     await page.goto('http://localhost/?agent=' + id)
-    await page.getByRole('button', { name: '会话读取目录 · 旧目录' }).click()
+    await page.getByRole('button', { name: '会话读取目录 · 资料/旧目录' }).click()
     const dialog = page.getByRole('dialog', { name: '会话读取目录' })
     await expect(dialog).toContainText('原目录已失效')
     await expect(dialog).not.toContainText('旧目录')
+    await expect(dialog).toContainText('资料')
     expect(host.calls.some((c) => c.url === 'agent/directory')).toBe(false)
   } finally {
     await host.close()

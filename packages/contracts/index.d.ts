@@ -70,6 +70,7 @@ export type FileScopeChange = {
   additional?: DirectoryTarget[]
 }
 export type ConversationFiles = {
+  pruned?: boolean
   version: number
   state: 'selected' | 'disabled' | 'revoked'
   directories?: (DirectoryTarget & { alias: string })[]

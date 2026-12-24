@@ -216,6 +216,30 @@ export async function createRuntime(
       const { disabled } = await access.preferences({ ...owner, assistantId })
       return !disabled.includes(conversationPlugin.manifest.id)
     })
+  const pruneDirectories = project
+    ? () =>
+        access.pruneSubdirectories(async (targets) => {
+          const missing = new Set<string>()
+          for (let start = 0; start < targets.length; start += 64) {
+            const directories = targets.slice(start, start + 64)
+            try {
+              const result: unknown = JSON.parse(
+                await project.bridge({ kind: 'missingDirectories', directories }, AbortSignal.timeout(3000)),
+              )
+              if (
+                !Array.isArray(result) ||
+                !result.every((i) => Number.isInteger(i) && i >= 0 && i < directories.length)
+              )
+                continue
+              for (const i of result) missing.add(directories[i]!.identity)
+            } catch {
+              // A missing response cannot revoke a grant.
+              break
+            }
+          }
+          return missing
+        })
+    : undefined
   const gateway: Gateway = new Gateway(
     db,
     owner.userId,
@@ -224,6 +248,7 @@ export async function createRuntime(
     async () => agent.invalidate(),
     async () => agent.recoverCalendar(),
     options.localDeviceKey,
+    pruneDirectories,
   )
   const devices: DeviceManagement = {
     chooseDirectory: gateway.chooseDirectory.bind(gateway),

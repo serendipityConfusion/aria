@@ -24,6 +24,7 @@ const events: Record<string, string> = {
   'directory.requested': '已请求在 Mac 上选择目录',
   'directory.browsed': '已浏览文件目录',
   'directory.selected': '已设置会话读取目录',
+  'directory.pruned': '已移除失效的会话目录授权',
   'directory.disabled': '已关闭会话文件读取',
   'device.root': '电脑更新了目录',
   'calendar.bound': '已绑定日历',
