@@ -264,6 +264,7 @@ function useModelDefaults(
 }
 
 export function CodexAgent({
+  directoryDraft,
   setAgentLinks,
   picker,
   initialSettings,
@@ -293,6 +294,7 @@ export function CodexAgent({
   controls: HistoryControls
   personal: Personal
   openPersonal: () => void
+  directoryDraft: import('./DirectoryPicker').DraftControl | undefined
   plugins: FilePlugins
   manageDevices: () => void
   select: (id: string, created?: boolean) => void
@@ -487,7 +489,7 @@ export function CodexAgent({
     setError('')
     clearError()
     try {
-      if (action === 'attach' && !snapshot && !initialSettings) {
+      if (action === 'attach' && !snapshot && !initialSettings && !directoryDraft?.value) {
         const linked = await api<CodexSummary>('agent/create', {
           profile,
           grant: project?.grant,
@@ -500,10 +502,20 @@ export function CodexAgent({
         changed()
         return
       }
-      const current = await prepareDraft()
+      let current = await prepareDraft()
       if (action !== 'attach' && action !== 'send') {
         setPanel(action)
         return
+      }
+      if (directoryDraft?.value) {
+        current = await api<CodexSnapshot>('agent/directory', {
+          id: current.id,
+          revision: current.revision,
+          change: directoryDraft.value.change,
+        })
+        if (!live.current) return
+        apply(current)
+        directoryDraft.set(undefined)
       }
       const result = await api<CodexSnapshot>('agent/' + action, {
         id: current.id,
@@ -653,9 +665,7 @@ export function CodexAgent({
   const blank = (fresh || !!snapshot) && !incoming && !snapshot?.entries.length
   const settings = snapshot ? snapshot.settings : initialSettings
   const gateway = settings?.gateway
-  const source = gateway
-    ? '原 Codex 网关 · ' + gateway.name
-    : codexName(snapshot?.profile ?? profile)
+  const source = gateway ? '原 Codex 网关 · ' + gateway.name : codexName(snapshot?.profile ?? profile)
   const defaults = useModelDefaults(
     snapshot?.profile ?? profile,
     fresh && !initialSettings,
@@ -1062,6 +1072,7 @@ export function CodexAgent({
                     ref={directoryPicker}
                     refreshScope={refreshScope}
                     plugins={plugins}
+                    draft={snapshot?.fileScope ? undefined : directoryDraft}
                     current={snapshot?.fileScope}
                     defaultAllowed={false}
                     active={!!running || !!snapshot?.calendar}

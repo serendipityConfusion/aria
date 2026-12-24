@@ -74,6 +74,7 @@ export function ChatComposer({
   refreshScope,
   directoryPicker,
   filePlugins,
+  directoryDraft,
   selectDirectory,
   destinations,
   localCore,
@@ -132,6 +133,7 @@ export function ChatComposer({
   refreshScope: () => void
   directoryPicker: RefObject<{ open: () => void } | null>
   filePlugins: DirectoryPlugins
+  directoryDraft: import('../DirectoryPicker').DraftControl | undefined
   selectDirectory: (change: FileScopeChange) => Promise<void>
   destinations: string[]
   localCore: boolean
@@ -164,7 +166,7 @@ export function ChatComposer({
   }
   const savedMode = snapshot?.task?.projectMode ?? 'auto'
   const paused = budget?.continueId
-  const automatic = automaticStepLimit(snapshot?.fileScope?.state === 'selected')
+  const automatic = automaticStepLimit((directoryDraft?.value?.scope ?? snapshot?.fileScope)?.state === 'selected')
   return (
     <div className="dock">
       {handoff}
@@ -314,6 +316,7 @@ export function ChatComposer({
               ref={directoryPicker}
               plugins={filePlugins}
               key={'dir-' + id}
+              draft={directoryDraft}
               current={snapshot?.fileScope}
               defaultAllowed={conversationModel?.deviceAllowed !== false}
               disabled={frozen || sending || loading || (!id && profile === 'unavailable') || (!!id && !snapshot)}

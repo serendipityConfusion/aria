@@ -18,7 +18,14 @@ export type FilePlugins = {
   enable: (id: string, onError?: (message: string) => void) => Promise<void>
 }
 
+export type DirectoryDraft = { change: FileScopeChange; scope: ConversationFiles }
+export type DraftControl = {
+  value: DirectoryDraft | undefined
+  set: (value: DirectoryDraft | undefined) => void
+}
+
 type Props = {
+  draft?: DraftControl | undefined
   plugins: FilePlugins
   ref?: Ref<{ open: () => void }>
   refreshScope?: () => void
@@ -88,7 +95,8 @@ export function FilePluginNotice({
 export function DirectoryPicker({
   plugins,
   ref,
-  current,
+  current: persisted,
+  draft,
   refreshScope,
   defaultAllowed,
   disabled,
@@ -98,6 +106,7 @@ export function DirectoryPicker({
   manage,
   codexDestination,
 }: Props) {
+  const current = draft?.value?.scope ?? persisted
   const [open, setOpen] = useState(false)
   const { trigger, dialog } = useAnchoredPicker(open, setOpen)
   useImperativeHandle(ref, () => ({ open: () => trigger.current?.click() }), [trigger])
@@ -155,7 +164,7 @@ export function DirectoryPicker({
   const enableWithGrant =
     status?.filePluginDisabled &&
     (status.fileReadEnabled || status.fileSearchEnabled) &&
-    (!saved.length || adding || (location && !changed))
+    (draft || !saved.length || adding || (location && !changed))
   function grantLabel(count: number) {
     if (saving) return '保存中…'
     if (enableWithGrant) return count > 1 ? '授权 ' + count + ' 个目录并启用文件检索' : '授权并启用文件检索'
@@ -324,7 +333,7 @@ export function DirectoryPicker({
     setError('')
     setSaving(true)
     try {
-      await select({
+      const change: FileScopeChange = {
         directory,
         ...(directory && enableWithGrant ? { enableFilePlugin: true } : {}),
         ...(additional.length ? { additional } : {}),
@@ -332,7 +341,29 @@ export function DirectoryPicker({
         confirm: true,
         revision: status.revision,
         version,
-      })
+      }
+      if (draft) {
+        if (change.enableFilePlugin) {
+          const key = request.current
+          const latest = await api<DeviceStatus>('devices')
+          if (request.current !== key) return
+          if (latest.revision !== change.revision || latest.device?.id !== status.device?.id)
+            throw new ApiError('STALE_REVISION')
+        }
+        const root = choices[0]
+        draft.set({
+          change,
+          scope: root
+            ? {
+                version: 0,
+                state: 'selected',
+                directories: choices,
+                root: { id: root.rootId, alias: root.alias },
+                path: root.path,
+              }
+            : { version: 0, state: 'disabled' },
+        })
+      } else await select(change)
       setOpen(false)
     } catch (e) {
       setError(message(e))
@@ -353,7 +384,7 @@ export function DirectoryPicker({
         ref={trigger}
         className="directory-trigger"
         disabled={disabled}
-        title={summary}
+        title={draft?.value ? summary + ' · 首次发送时生效' : summary}
         aria-label={'会话读取目录 · ' + summary}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -415,7 +446,7 @@ export function DirectoryPicker({
             {enableWithGrant ? (
               <div className="file-plugin-notice" role="status">
                 <div>
-                  授权时将启用「文件检索」。
+                  {draft ? '首次发送时' : '授权时'}将启用「文件检索」。
                   <small>
                     插件对{assistant === 'life' ? '生活助手' : '工作助手'}
                     的所有对话生效。目录仅授权本对话，读取和搜索开关保持原设置。
@@ -551,6 +582,7 @@ export function DirectoryPicker({
             ) : (
               <div className="picker-impact">
                 <p>
+                  {draft && '首次发送时生效，未发送不会保存新会话。'}
                   {codexDestination ? (
                     <>
                       授权仅限当前对话。{codexDestination}{' '}

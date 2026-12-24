@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import type { ProjectMode, ReasoningEffort } from '@aria/contracts'
 import { countExtension } from '@aria/contracts/file-count'
+import type { DirectoryDraft } from '../DirectoryPicker'
 import { CodexAgent, useAgentHistory } from '../CodexAgent'
 import { localCore, remote } from '../api'
 import { conversationEvents } from '../conversation-events'
@@ -119,6 +120,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const resetPersonal = personal.reset
   const [agentKey, resetAgent] = useState(0)
   const empty = !id && !agentId
+  const [pendingDirectory, setPendingDirectory] = useState<DirectoryDraft>()
+  const directoryDraft = empty ? { value: pendingDirectory, set: setPendingDirectory } : undefined
+  const files = directoryDraft?.value?.scope ?? snapshot?.fileScope
   const [modelRefresh, refreshModel] = useState(0)
   const preference = useNewChatModel(empty, info.modelRouteId, modelRefresh, agents.error ? false : agents.available)
   const source = codexProfile(preference.choice)
@@ -128,6 +132,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     (key: string, created = false) => {
       history.pushState(null, '', scoped(key ? '?agent=' + encodeURIComponent(key) : location.pathname))
       setPage(null)
+      setPendingDirectory(undefined)
       setId('')
       if (!created) {
         resetPersonal()
@@ -275,6 +280,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }, [refreshList, refreshPlugins])
   const select = useCallback(
     (next: string, push = true, keepSelection = false) => {
+      setPendingDirectory(undefined)
       if (!keepSelection) {
         resetPersonal()
         setModeDraft(undefined)
@@ -637,31 +643,18 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }
   const filePlugins = { panel, refresh: refreshPlugins, enable: enableFileSetting }
   const selectDirectory = async (change: FileScopeChange) => {
-    if (transfer.frozen) return
+    if (transfer.frozen || !id) return
     setSending(true)
     setError('')
     try {
-      const model = preference.preview?.id
-      if (model && isLocal(model)) await validateLocal(model)
-      const url = id ? 'conversations/' + encodeURIComponent(id) + '/directory' : 'conversations/directory'
-      const { conversationId } = await api<{ conversationId: string }>(
-        url,
-        id ? change : { ...change, ...preference.forCreation() },
-      )
-      if (!id && !fromUrl() && !currentPage()) {
-        setTemporary(effort, conversationId)
-        history.pushState(null, '', scoped('?chat=' + encodeURIComponent(conversationId)))
-        setModeDraft({ id: conversationId, mode: projectMode })
-        setId(conversationId)
-      } else if (id && fromUrl() === id) refreshModel((v) => v + 1)
+      await api('conversations/' + encodeURIComponent(id) + '/directory', change)
+      if (fromUrl() === id) refreshModel((v) => v + 1)
       void refreshList()
     } catch (e) {
       if (e instanceof ApiError && e.code === 'DIRECTORY_CHANGED') {
         setError(message(e))
         refreshModel((v) => v + 1)
       }
-      if (!id && e instanceof ApiError && ['STALE_REVISION', 'PROFILE_CHANGED'].includes(e.code))
-        await session().then(updateModels)
       throw e
     } finally {
       setSending(false)
@@ -740,6 +733,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     setError('')
     let conversation = id
     let sendRoute = modelRouteId
+    let fileVersion = snapshot?.fileScope?.version
     let turn: ReturnType<typeof localListener> | undefined
     const previous = localTurns.current.get(id)
     try {
@@ -750,12 +744,16 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       if (local) await validateLocal(local)
       if (!conversation) {
         const creation = preference.forCreation()
+        const grant = directoryDraft?.value?.change
         const created = await api<{ conversationId: string; conversationModel?: ConversationModel }>(
-          'conversations',
-          creation,
+          grant ? 'conversations/directory' : 'conversations',
+          grant ? { ...grant, ...creation } : creation,
         )
+        if (grant) fileVersion = grant.version + 1
         if (creation.model) {
-          const pinned = created.conversationModel
+          const pinned = grant
+            ? (await api<ChatSnapshot>('conversations/' + encodeURIComponent(created.conversationId))).conversationModel
+            : created.conversationModel
           if (
             !pinned?.id ||
             pinned.id !== creation.model.id ||
@@ -805,7 +803,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           ...(reasoningEffort && !command ? { reasoningEffort } : {}),
         },
         sendRoute,
-        snapshot?.fileScope?.version,
+        fileVersion,
       )
       if (!command || content === '/stop' || content === '/new')
         setModeDraft((draft) => (draft?.id === conversation ? undefined : draft))
@@ -853,7 +851,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     if (id === 'calendar' && conversationModel?.deviceAllowed === false) return false
     if (
       ['files', 'reports'].includes(id) &&
-      (snapshot?.fileScope ? snapshot.fileScope.state !== 'selected' : conversationModel?.deviceAllowed === false)
+      (files ? files.state !== 'selected' : conversationModel?.deviceAllowed === false)
     )
       return false
     if (!panel) {
@@ -1028,6 +1026,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         />
         {codex ? (
           <CodexAgent
+            directoryDraft={directoryDraft}
             controls={controls}
             personal={personal}
             openPersonal={() => openPage('personal')}
@@ -1206,6 +1205,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 refreshScope={() => scopeRefresh.current?.()}
                 directoryPicker={directoryPicker}
                 filePlugins={filePlugins}
+                directoryDraft={directoryDraft}
                 selectDirectory={selectDirectory}
                 destinations={destinations}
                 localCore={!!localCore}

@@ -1,6 +1,6 @@
 # Aria 验收记录与已知限制
 
-截至 2026-12-24，基线 `1f33699`。目录选择器补测基于 `e9bb602`，目录清理另含本次挂载卷核验。本页记录开发阶段的功能边界与验证证据。使用方法见[文档导航](README.md)，待验证项见[路线图](roadmap.md)。
+截至 2026-12-24，基线 `1f33699`。目录清理基于 `71d471f`，桌面前端补测包含本次新对话目录暂存改动。本页记录开发阶段的功能边界与验证证据。使用方法见[文档导航](README.md)，待验证项见[路线图](roadmap.md)。
 
 ## 项目与交接专项验收
 
@@ -9,7 +9,7 @@
 | 验收层 | 本轮结果 | 证据与边界 |
 | --- | --- | --- |
 | 宿主与 CLI | 17/17 | [交接](../apps/desktop/src/codex/handoff.test.ts)、[直连](../apps/desktop/src/handoff/direct.test.ts)、[线程切换](../apps/desktop/src/handoff/codex.test.ts)和[设备工具](../apps/desktop/src/codex/device-tools.test.ts)。包含真实 CLI 与模拟 CLI，用本机模拟上游验证目录继承、首发接收方、断线和重启不重发 |
-| 桌面前端 | 30/30 | [交接](../e2e/handoff.spec.ts) 23 项、[项目](../e2e/project.spec.ts) 7 项。在 Chrome 中验证任务模式、失败回执和窄屏恢复。直连会话移除失效目录后保留草稿和有效范围，Codex 会话在根目录仍有效时立即刷新失效子目录。浏览失效时返回最新列表 |
+| 桌面前端 | 32/32 | [交接](../e2e/handoff.spec.ts) 23 项、[项目](../e2e/project.spec.ts) 9 项。在 Chrome 中验证任务模式、失败回执和窄屏恢复。直连会话移除失效目录后保留草稿和有效范围，Codex 会话在根目录仍有效时立即刷新失效子目录。浏览失效时返回最新列表。直连与 Codex 在首次发送前只暂存目录选择 |
 | 原生项目执行 | 3/3 | [目录与离线沙箱](../apps/desktop/src-tauri/src/project.rs) 2 项、[独立宿主](../apps/desktop/src-tauri/src/assistant.rs) 1 项。在临时工程实际执行测试、修复、重测和撤销 |
 | 目录清理单测 | 6/6 | [本机列表](../apps/desktop/src-tauri/src/client.rs)验证批量清理、目录仍存在时移除设备号失效的本机授权、持久化和重新授权。[路径检查](../apps/desktop/src-tauri/src/folder.rs)验证不同卷、同名重建、普通文件替换、失效子目录、符号链接和排除项 |
 | 权限与任务恢复 | 2/2 | [授权竞争](../packages/assistant-core/src/modules/access/internal/prune.test.ts)验证旧结果不能覆盖新授权。[任务约束](../packages/assistant-core/src/composition/project-constraints.test.ts)模拟接收方变化，验证未知命令仍暂停且上下文隔离 |

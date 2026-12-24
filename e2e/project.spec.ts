@@ -348,3 +348,112 @@ test('授权目录清理在浏览中遇到失效目录时返回最新列表', as
     await host.close()
   }
 })
+
+for (const codex of [false, true]) {
+  test((codex ? 'Codex' : '直连') + ' 新对话仅选择目录不创建会话，发送时才应用', async ({ page }) => {
+    const id = crypto.randomUUID()
+    const root = { id: 'root', alias: '资料', bound: true }
+    const directory = { rootId: root.id, path: '', identity: 'identity' }
+    const scope = { version: 1, state: 'selected', root, path: '', directories: [{ ...directory, alias: root.alias }] }
+    const agent = {
+      id,
+      title: '目录草稿',
+      path: '/tmp/mock',
+      scratch: true,
+      updated: 1,
+      settings: { model: 'mock', disabled: [] },
+      model: 'mock',
+      profile: 'local',
+      status: 'idle',
+      revision: 1,
+      waiting: false,
+      approvals: [],
+      runId: '',
+      entries: [],
+      deviceTools: true,
+    }
+    const host = await localHost(page, ({ url }) => {
+      if (url === 'agent/list') return { available: true, items: [] }
+      if (url === 'devices')
+        return {
+          revision: 3,
+          available: true,
+          device: { online: true, id: 'mac' },
+          directoriesSupported: true,
+          conversationDirectoriesSupported: true,
+          multipleDirectoriesSupported: true,
+          roots: [root],
+        }
+      if (url === 'devices/directories') return { names: [], more: false, identity: directory.identity }
+      if (url === 'agent/create') return agent
+      if (url === 'agent/directory') return { ...agent, revision: 2, fileScope: scope }
+      if (url === 'agent/send') return { ...agent, revision: 3, fileScope: scope }
+      if (url === 'agent/poll') return null
+      if (url === 'conversations/directory') return { conversationId: id }
+      if (url === 'conversations/' + id)
+        return { messages: [], events: [], lastEventSeq: 0, task: null, fileScope: scope }
+      if (url.startsWith('conversations/' + id + '/')) return []
+    })
+    try {
+      if (codex)
+        await page.addInitScript(() =>
+          localStorage.setItem(
+            'aria.model-choice.' + JSON.stringify(['mac', 'owner', '', 'main']),
+            JSON.stringify({ version: 1, choice: { providerId: 'codex:local', model: '' } }),
+          ),
+        )
+      await page.goto('http://localhost/')
+      const trigger = page.getByRole('button', { name: /^会话读取目录/ })
+      const field = page.locator('.composer textarea')
+      const choose = async () => {
+        await trigger.click()
+        await page.getByRole('button', { name: '资料', exact: true }).click()
+        await page.getByRole('button', { name: '确认使用此目录' }).click()
+        await expect(trigger).toContainText('资料')
+      }
+      await field.fill('count *')
+      await choose()
+      await page.reload()
+      await expect(trigger).toContainText('授权目录')
+      await field.fill('count *')
+      await choose()
+      await expect(field).toHaveValue('count *')
+      await expect(page).toHaveURL('http://localhost/')
+      await page.getByRole('button', { name: '新对话', exact: true }).click()
+      await expect(trigger).toContainText('授权目录')
+      await choose()
+      const writes = () =>
+        host.calls.filter(
+          (c) =>
+            c.method === 'POST' &&
+            [
+              'agent/create',
+              'agent/directory',
+              'agent/send',
+              'conversations',
+              'conversations/directory',
+              'conversations/' + id + '/messages',
+            ].includes(c.url),
+        )
+      expect(writes()).toEqual([])
+      await field.fill('count *')
+      await field.press('Enter')
+      await expect
+        .poll(() => writes().map((c) => c.url))
+        .toEqual(
+          codex
+            ? ['agent/create', 'agent/directory', 'agent/send']
+            : ['conversations/directory', 'conversations/' + id + '/messages'],
+        )
+      if (codex) {
+        expect(writes()[1]?.body).toMatchObject({ change: { directory, version: 0 } })
+        expect(writes()[2]?.body).toMatchObject({ revision: 2 })
+      } else {
+        expect(writes()[0]?.body).toMatchObject({ directory, version: 0 })
+        expect(writes()[1]?.fileVersion).toBe(1)
+      }
+    } finally {
+      await host.close()
+    }
+  })
+}
