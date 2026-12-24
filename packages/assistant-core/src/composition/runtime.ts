@@ -455,6 +455,7 @@ export async function createRuntime(
     conversationPlugin,
     options.handoff,
     project,
+    !!options.localDeviceKey,
   )
   const actions: UserActions = { act: agent.act.bind(agent) }
   const commands: AgentCommands = {

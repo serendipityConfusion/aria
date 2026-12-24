@@ -1,17 +1,26 @@
+.controls :is(.model-trigger, .directory-trigger, .step-trigger, .mode-trigger) {
+  gap: 6px;
+  padding: 6px 8px;
+  min-height: 32px;
+  font-size: var(--fs-sm);
+}
+.controls :is(.model-trigger, .directory-trigger, .step-trigger, .mode-trigger):disabled,
+.model-picker button:disabled,
+.step-dialog button:disabled,
+.step-pause button:disabled {
+  opacity: 0.55;
+}
 .controls .model-trigger {
-  display: inline-flex;
   min-width: 0;
   flex: 0 1 auto;
   max-width: min(48%, 300px);
-  gap: 6px;
-  padding: 7px 9px;
   margin-left: -6px;
-  font-size: 13px;
   font-weight: 500;
   color: var(--text);
 }
-.controls .model-trigger[aria-expanded='true'] {
-  background: var(--soft);
+.controls :is(.model-trigger, .directory-trigger)[aria-expanded='true'] {
+  background: var(--tint);
+  color: var(--accent);
 }
 .model-trigger::before {
   flex: none;
@@ -41,15 +50,6 @@
 .controls .stop {
   flex: none;
 }
-@container (max-width: 580px) {
-  .controls .key-hint {
-    display: none;
-  }
-  .controls .model-trigger {
-    margin-right: auto;
-    max-width: 65%;
-  }
-}
 @container (max-width: 480px) {
   .room header .title {
     white-space: nowrap;
@@ -60,27 +60,32 @@
     display: none;
   }
 }
+dialog.model-picker[open],
+.step-dialog {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-2);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
 .model-picker {
   position: fixed;
   inset: auto;
   margin: 0;
   width: min(530px, calc(100vw - 20px));
   max-height: calc(100dvh - 20px);
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow:
-    0 10px 42px #142c5021,
-    0 2px 5px #142c500c;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
-  overflow-wrap: anywhere;
-  overscroll-behavior: contain;
 }
 .model-picker::backdrop {
   background: transparent;
+}
+.step-dialog::backdrop,
+.model-picker.management-picker::backdrop {
+  background: var(--scrim);
 }
 .model-picker svg {
   width: 16px;
@@ -96,11 +101,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px 7px 16px;
+  padding: 8px 12px 8px 16px;
   color: var(--muted);
 }
 .picker-heading {
   border-bottom: 1px solid var(--line);
+  transition: border-color var(--motion);
 }
 .picker-heading input,
 .picker-heading input:focus-visible {
@@ -109,32 +115,36 @@
   color: var(--ink);
   margin: 0;
   padding: 0;
-  height: 35px;
+  height: 36px;
   min-width: 0;
   outline: none;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .picker-heading:focus-within {
   border-color: var(--focus);
 }
 .model-picker p {
   color: var(--muted);
-  font-size: 12px;
-  margin: 5px 14px;
+  font-size: var(--fs-xs);
+  margin: 6px 16px;
 }
 .model-picker .http-warning,
-.settings .model-manager .http-warning,
+.settings .model-manager .http-warning {
+  color: var(--warning);
+}
+.step-dialog [role='alert'],
 .model-picker [role='alert'] {
-  color: var(--accent);
+  color: var(--danger);
+  font-size: var(--fs-sm);
 }
 .picker-list button {
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
   width: 100%;
-  padding: 9px;
+  padding: 10px;
   text-align: left;
-  margin: 1px 0;
+  margin: 2px 0;
   line-height: 1.4;
 }
 .picker-list {
@@ -159,7 +169,7 @@
 }
 .picker-list small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   max-width: 44%;
 }
 .picker-impact {
@@ -170,40 +180,34 @@
 }
 .picker-actions {
   border-top: 1px solid var(--line);
-  padding: 7px 10px;
+  padding: 8px 12px;
 }
 .picker-actions button:first-child {
   color: var(--text);
   flex: none;
 }
 .picker-actions span {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-align: right;
-  padding-right: 5px;
+  padding-right: 4px;
 }
 .picker-actions .apply-model {
   background: var(--accent);
   color: var(--on-accent);
-  padding: 8px 15px;
+  padding: 8px 16px;
+  font-weight: 500;
 }
 .picker-actions .apply-model:hover:enabled {
   background: var(--accent-hover);
 }
-.model-picker button:disabled {
-  opacity: 0.55;
-}
 .controls .directory-trigger {
-  font-size: 13px;
   min-width: 0;
   max-width: 28%;
-  padding: 7px 8px;
-  gap: 6px;
   color: var(--muted);
 }
 .controls .directory-trigger svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 .directory-trigger > span {
   overflow: hidden;
@@ -215,15 +219,15 @@
   color: var(--text);
 }
 .directory-trigger[data-state='revoked'] {
-  color: var(--accent);
+  color: var(--warning);
 }
 .directory-picker {
-  width: min(398px, calc(100vw - 20px));
+  width: min(400px, calc(100vw - 20px));
 }
 .directory-picker .file-plugin-notice {
-  margin: 8px 10px;
-  padding: 9px 10px;
-  border-radius: 10px;
+  margin: 8px 16px;
+  padding: 8px 12px;
+  border-radius: var(--r-m);
 }
 .directory-picker .file-plugin-notice [role='status'] {
   flex: 1 1 196px;
@@ -233,43 +237,48 @@
 }
 .directory-picker .picker-heading strong {
   flex: 1;
-  color: var(--text);
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--fs-base);
+  font-weight: 600;
   max-height: 17dvh;
   overflow: auto;
 }
 .directory-selections {
-  padding: 4px 12px 9px;
+  padding: 8px 16px 12px;
   border-bottom: 1px solid var(--line);
 }
 .directory-selections p {
-  margin: 3px 2px 6px;
+  margin: 0 0 8px;
 }
 .directory-selections > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   max-height: min(130px, 18dvh);
   overflow: auto;
 }
 .directory-selections button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
-  padding: 5px 8px;
+  padding: 4px 8px;
+  border-radius: var(--r-s);
   background: var(--tint);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--fs-xs);
+}
+.directory-selections button:hover:enabled {
+  color: var(--danger);
+  background: var(--negative);
 }
 .directory-selections button span {
   overflow-wrap: anywhere;
   text-align: left;
 }
 .directory-selections svg {
-  flex: none;
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 .directory-picker:has(.directory-selections) .directory-list {
   max-height: min(255px, 28dvh);
@@ -281,23 +290,21 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.directory-list button svg {
-  flex: none;
-}
 .devices .bound-root {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   border-top: 1px solid var(--line);
-  padding-block: 9px;
+  padding-block: 8px;
 }
 .bound-root strong {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.bound-root button {
+.devices .bound-root button {
   flex: none;
+  margin: 0;
 }
 @container (max-width: 690px) {
   .controls .key-hint {
@@ -336,21 +343,22 @@
 
 .directory-picker .add-directory {
   display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 9px;
+  padding: 10px;
   background: var(--soft);
-  width: calc(100% - 20px);
-  margin: 6px 10px;
+  width: calc(100% - 32px);
+  margin: 8px 16px;
   color: var(--accent);
-  font-size: 13px;
+  font-size: var(--fs-sm);
+}
+.directory-picker .add-directory:hover:enabled {
+  background: var(--tint);
 }
 
 .picker-preference {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin: 8px 10px;
+  margin: 8px 12px;
 }
 .picker-preference p {
   flex: 1;
@@ -359,42 +367,41 @@
 .picker-preference button {
   flex: none;
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   padding: 4px;
 }
 
 .controls .step-trigger {
   flex: none;
-  gap: 5px;
   color: var(--muted);
-  padding: 7px;
-  font-size: 13px;
 }
-.step-trigger svg {
-  width: 15px;
-  height: 15px;
+.step-trigger svg,
+.mode-trigger svg,
+.mode-dialog svg {
+  width: 16px;
+  height: 16px;
 }
 .step-dialog {
-  color: var(--ink);
-  background: var(--surface);
-  width: min(402px, calc(100vw - 28px));
+  width: min(400px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  box-shadow: 0 16px 60px #30231126;
-  padding: 22px;
-  font-size: 14px;
+  padding: 24px;
+  font-size: var(--fs-base);
 }
-.step-dialog::backdrop {
-  background: #30231140;
+@media (max-width: 480px) {
+  .step-dialog {
+    padding: 16px;
+  }
 }
 .step-dialog h2 {
-  font-size: 18px;
+  padding: 0;
+  color: var(--ink);
+  font-size: var(--fs-lg);
+  font-weight: 600;
 }
 .step-dialog p,
 .step-pause span {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 .step-dialog p {
@@ -402,23 +409,28 @@
 }
 .step-dialog input {
   height: 40px;
-  margin-bottom: 6px;
+  margin: 8px 0;
 }
-.step-dialog [role='alert'] {
-  color: var(--accent);
+.step-dialog input[aria-invalid='true'] {
+  border-color: var(--danger);
 }
 .step-presets,
 .step-actions,
 .step-pause {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 .step-presets button {
   flex: 1;
   background: var(--soft);
   padding: 8px 4px;
   white-space: nowrap;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.step-presets button[aria-pressed='false']:hover {
+  background: var(--hover);
 }
 .step-presets button[aria-pressed='true'] {
   background: var(--tint);
@@ -429,28 +441,25 @@
   justify-content: space-between;
   flex-wrap: wrap;
   background: var(--soft);
-  margin-bottom: 10px;
-  border-radius: 14px;
-  padding: 12px 14px;
-  font-size: 14px;
+  margin-bottom: 12px;
+  border-radius: var(--r-l);
+  padding: 12px 16px;
+  font-size: var(--fs-base);
 }
 .step-pause strong {
   display: block;
   font-weight: 600;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 .step-actions {
   justify-content: flex-end;
+  flex-wrap: wrap;
   margin-left: auto;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .step-actions .primary {
-  padding: 8px 14px;
+  padding: 8px 16px;
   width: auto;
-  border-radius: 10px;
-}
-.step-actions button:disabled {
-  opacity: 0.5;
 }
 @container (max-width: 760px) {
   .controls:has(.step-trigger) .key-hint,
@@ -477,17 +486,11 @@
 
 .controls .mode-trigger {
   flex: none;
-  gap: 5px;
-  padding: 7px;
-  font-size: 13px;
   color: var(--accent);
   background: var(--tint);
 }
-.mode-trigger svg,
-.mode-dialog svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
+.controls .mode-trigger:hover:enabled {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .mode-heading,
 .mode-dialog .mode-option {
@@ -500,6 +503,7 @@
   text-align: left;
   padding: 10px 12px;
   gap: 8px;
+  font-weight: 500;
   white-space: normal;
 }
 .mode-dialog .mode-option[aria-pressed='true'] {
@@ -508,9 +512,19 @@
 }
 .mode-option small {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
   color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
   line-height: 1.5;
+}
+@media (max-height: 560px) {
+  .mode-dialog > p {
+    margin-block: 4px 8px;
+  }
+  .mode-dialog .mode-option {
+    padding: 6px 8px;
+  }
 }
 @container (max-width: 620px) {
   .controls:has(.mode-trigger) {
@@ -520,4 +534,38 @@
   .controls .mode-trigger svg {
     display: none;
   }
+}
+
+.task-boundary {
+  margin: 0 4px 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  max-height: min(32dvh, 280px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.task-boundary summary {
+  cursor: pointer;
+  padding: 4px 0;
+  color: var(--accent);
+  outline-offset: -2px;
+}
+.task-boundary dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  padding: 12px;
+  margin: 4px 0;
+  background: var(--soft);
+  border-radius: var(--r-m);
+}
+.task-boundary dd {
+  margin: 0;
+}
+.task-boundary dt {
+  font-weight: 600;
+}
+.task-boundary p {
+  margin-top: 8px;
+  color: var(--muted);
 }

@@ -13,7 +13,7 @@ import type {
 import { automaticStepLimit } from '@aria/contracts/steps'
 import { HandoffBanner } from '../handoff/HandoffBanner'
 import { isLocal, unavailableLocalModel } from '../local-model'
-import { ProjectModePicker } from './ProjectModePicker'
+import { ProjectModePicker, modes } from './ProjectModePicker'
 import { StepLimit } from './StepLimit'
 import { DirectoryPicker, FilePluginNotice } from '../DirectoryPicker'
 import { ModelPicker, type PickerControl } from '../ModelPicker'
@@ -26,6 +26,7 @@ type DirectoryPlugins = ComponentProps<typeof DirectoryPicker>['plugins']
 
 export function ChatComposer({
   handoff,
+  requests,
   projectMode,
   changeMode,
   stepLimit,
@@ -81,6 +82,7 @@ export function ChatComposer({
   needsModel,
 }: {
   handoff: import('react').ReactNode
+  requests: readonly import('@aria/contracts').ModelAttempt[]
   projectMode: ProjectMode
   changeMode: (mode: ProjectMode) => void
   stepLimit: number | undefined
@@ -89,7 +91,7 @@ export function ChatComposer({
   clearError: () => void
   canRetry: boolean
   sending: boolean
-  send: (value: string) => Promise<void>
+  send: (value: string, upgrade?: 'modify' | 'verify') => Promise<void>
   deviceWaiting: boolean
   choices: boolean
   remote: Workspace | null
@@ -165,8 +167,40 @@ export function ChatComposer({
     return destinations.length ? '对话或摘要将发送至 ' + destinations.join('、') + '。' : '本地演示不会调用外部模型。'
   }
   const savedMode = snapshot?.task?.projectMode ?? 'auto'
+  const files = directoryDraft?.value?.scope ?? snapshot?.fileScope
+  const directories = files?.state === 'selected' ? (files.directories ?? []) : []
+  const pending =
+    waiting &&
+    snapshot?.events.findLast((e) => e.type === 'task.waiting_input' && e.taskId === snapshot.task?.taskId)?.data
+  const upgrade =
+    pending &&
+    pending.reason === 'PROJECT_MODE' &&
+    pending.fileVersion === files?.version &&
+    typeof pending.modePromptSeq === 'number' &&
+    pending.modePromptSeq === snapshot?.messages.at(-1)?.seq &&
+    (pending.upgrade === 'modify' || pending.upgrade === 'verify') &&
+    projectMode === 'auto' &&
+    directories.length > 0 &&
+    localCore &&
+    !remote &&
+    !choices &&
+    !card &&
+    !write &&
+    !canRetry
+      ? pending.upgrade
+      : undefined
+  const last = requests.reduce<(typeof requests)[number] | undefined>(
+    (a, b) => (!a || a.startedAt <= b.startedAt ? b : a),
+    undefined,
+  )
+  const plugin = panel?.plugins.find((p) => p.id === 'files')
+  const enabled = panel
+    ? (plugin?.tools ?? []).filter((t) => plugin?.enabled && t.enabled && t.bound).map((t) => t.id)
+    : undefined
+  const readable = enabled?.includes('files.read')
+  const writable = readable && enabled?.includes('files.search')
   const paused = budget?.continueId
-  const automatic = automaticStepLimit((directoryDraft?.value?.scope ?? snapshot?.fileScope)?.state === 'selected')
+  const automatic = automaticStepLimit(files?.state === 'selected')
   return (
     <div className="dock">
       {handoff}
@@ -177,6 +211,81 @@ export function ChatComposer({
           <button onClick={clearError}>
             <X />
           </button>
+        </div>
+      )}
+      {localCore && !remote && !page && directories.length > 0 && (
+        <details className="task-boundary">
+          <summary>
+            本任务边界 · {modes[projectMode][0]} · {directories.length} 个目录
+          </summary>
+          <dl>
+            <dt>授权范围</dt>
+            <dd>{directories.map((d) => [d.alias, d.path].filter(Boolean).join('/')).join('、')}</dd>
+            <dt>文件工具</dt>
+            <dd>
+              {enabled
+                ? enabled
+                    .map((id) => (id === 'files.read' ? '读取' : id === 'files.search' ? '搜索' : id))
+                    .join('、') || '未启用'
+                : '待核对工具设置'}
+            </dd>
+            <dt>并行读取</dt>
+            <dd>{conversationModel?.profile === 'openai' ? '最多 4 个独立只读查询' : '按顺序调用'}</dd>
+            <dt>写入上限</dt>
+            <dd>
+              {projectMode !== 'modify' || writable === false
+                ? '禁止'
+                : writable
+                  ? '按要求新建、追加或替换文本，不能删除或移动'
+                  : '需启用读取与搜索'}
+            </dd>
+            <dt>运行上限</dt>
+            <dd>
+              {directories.length !== 1
+                ? '多目录无项目验证、差异和撤销'
+                : !['verify', 'modify'].includes(projectMode) || readable === false
+                  ? '禁止'
+                  : '仅单目录离线编译与测试，需启用读取，输出会发给模型'}
+            </dd>
+            <dt>接收方</dt>
+            <dd>
+              {[conversationModel?.model || conversationModel?.name, ...destinations].filter(Boolean).join(' · ') ||
+                '请核对模型设置'}
+            </dd>
+            <dt>待确认</dt>
+            <dd>{card || write ? '在对话中核对授权卡片' : upgrade ? '选择本任务模式' : '无待确认操作'}</dd>
+            <dt>最近请求</dt>
+            <dd>
+              {last
+                ? [last.model, last.destination, last.status, (last.resultRefs?.length ?? 0) + ' 条工具结果引用'].join(
+                    ' · ',
+                  )
+                : '暂无请求记录'}
+            </dd>
+          </dl>
+          <p>显示本会话最近请求和所选模式的权限上限。发送后生效，仍遵守消息限制。需要预览时请说“写入前先确认”。</p>
+        </details>
+      )}
+      {upgrade && !frozen && !paused && (
+        <div className="step-pause" role="group" aria-label="选择本任务权限">
+          <div>
+            <strong>自动模式只读</strong>
+            <span>
+              {upgrade === 'modify' ? '允许按要求写入授权目录，单目录可离线运行验证' : '只在离线副本验证，不修改源项目'}
+            </span>
+          </div>
+          <div className="step-actions">
+            <button disabled={sending || loading || locked} onClick={() => void send('/stop')}>
+              结束任务
+            </button>
+            <button
+              className="primary"
+              disabled={sending || loading || locked || noModel}
+              onClick={() => void send('继续', upgrade)}
+            >
+              {modes[upgrade][0]}并继续
+            </button>
+          </div>
         </div>
       )}
       {paused && !frozen && (
@@ -195,7 +304,7 @@ export function ChatComposer({
           </div>
         </div>
       )}
-      {!frozen && !paused && (canRetry || ((waiting || deviceWaiting) && !card && !write)) && (
+      {!upgrade && !frozen && !paused && (canRetry || ((waiting || deviceWaiting) && !card && !write)) && (
         <div className="retry-actions">
           {canRetry && projectMode !== savedMode ? (
             <button disabled={sending} onClick={() => changeMode(savedMode)}>

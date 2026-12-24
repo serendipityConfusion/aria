@@ -457,3 +457,66 @@ for (const codex of [false, true]) {
     }
   })
 }
+
+for (const upgrade of ['verify', 'modify']) {
+  test('自动模式授权一次并保留未发送草稿 · ' + upgrade, async ({ page }) => {
+    const path = 'conversations/upgrade'
+    const host = await localHost(page, ({ url }) => {
+      if (url === path)
+        return {
+          conversationModel: {
+            id: 'demo',
+            name: '验收模型',
+            profile: 'demo',
+            model: 'demo',
+            modelRouteId: 'test',
+            destinations: [],
+          },
+          messages: [
+            { seq: 1, role: 'user', content: '运行测试' },
+            { seq: 2, role: 'assistant', content: '请确认模式' },
+          ],
+          events: [
+            {
+              seq: 1,
+              taskId: 'task',
+              type: 'task.waiting_input',
+              data: { reason: 'PROJECT_MODE', upgrade, modePromptSeq: 2, fileVersion: 1 },
+            },
+          ],
+          lastEventSeq: 1,
+          task: { taskId: 'task', status: 'waiting_input', retryAvailable: false },
+          fileScope: {
+            state: 'selected',
+            version: 1,
+            root: { id: 'root', alias: '示例' },
+            path: '',
+            directories: [{ rootId: 'root', alias: '示例', path: '', identity: 'id' }],
+          },
+        }
+      if (url === path + '/requests' || url === path + '/audit') return []
+      if (url === path + '/messages') return { taskId: 'task', messageSeq: 3 }
+    })
+    try {
+      await page.setViewportSize({ width: 360, height: 760 })
+      await page.goto('http://localhost/?chat=upgrade')
+      const group = page.getByRole('group', { name: '选择本任务权限' })
+      await expect(group.getByText('结束任务')).toBeVisible()
+      await page.getByText('本任务边界', { exact: false }).first().click()
+      await expect(page.locator('.task-boundary')).toContainText('示例')
+      await expect(page.locator('.task-boundary')).toContainText('选择本任务模式')
+      await expect(page.locator('.task-boundary')).toContainText('禁止')
+      expect(await group.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await page.locator('.task-boundary summary').click()
+      const draft = page.getByRole('textbox', { name: '发送消息' })
+      await draft.fill('未提交的草稿')
+      await group.getByRole('button', { name: upgrade === 'verify' ? '只测试并继续' : '允许修改并继续' }).click()
+      await expect
+        .poll(() => host.calls.filter((c) => c.url === path + '/messages').map((c) => c.body))
+        .toEqual([expect.objectContaining({ text: '继续', projectMode: upgrade, modePromptSeq: 2 })])
+      await expect(draft).toHaveValue('未提交的草稿')
+    } finally {
+      await host.close()
+    }
+  })
+}

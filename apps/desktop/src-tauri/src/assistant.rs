@@ -577,12 +577,12 @@ mod tests {
             for (request_id, query) in [
                 ("estimate-test", "工时估价，7小时，每小时6元"),
                 ("project-test", "帮我分析这个项目的结构"),
-                ("write-test", "在乙的文档目录中新建一份变更记录"),
+                ("write-test", "在乙的文档目录中新建一份变更记录：写入前先确认"),
                 ("standalone-test", "grep 龙井茶"),
             ] {
                 let sent=host.request(json!({
                 "assistant":"main","url":format!("{path}/messages"),"method":"POST","modelRouteId":recipient,"fileVersion":1,
-                "body":{"clientMessageId":request_id,"text":query}
+                "body":{"clientMessageId":request_id,"text":query,"projectMode":if request_id == "write-test" {"modify"} else {"auto"}}
             })).await.unwrap();
                 assert!(sent["error"].is_null(), "{sent}");
                 for _ in 0..120 {
@@ -852,6 +852,7 @@ mod tests {
             assert!(sent["error"].is_null(), "{sent}");
             let mut step = 0;
             let mut final_state = Value::Null;
+            let mut approved = false;
             for _ in 0..120 {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 let batch = call(
@@ -908,6 +909,23 @@ mod tests {
                     call(&host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
                 }
                 final_state = call(&host, &project, Value::Null).await;
+                if final_state["task"]["status"] == "waiting_input" {
+                    assert!(!approved, "unexpected second prompt {final_state}");
+                    assert_eq!(step, 0);
+                    let prompt = final_state["events"].as_array().unwrap().iter().rev()
+                        .find(|event| event["type"] == "task.waiting_input").unwrap();
+                    assert_eq!(prompt["taskId"], final_state["task"]["taskId"]);
+                    assert_eq!(prompt["data"]["upgrade"], "modify");
+                    assert_eq!(prompt["data"]["fileVersion"], 1);
+                    let resume = host.request(json!({
+                        "assistant":"main","url":format!("{project}/messages"),"method":"POST",
+                        "modelRouteId":chosen["modelRouteId"],"fileVersion":1,
+                        "body":{"clientMessageId":"patch-resume","projectMode":"modify","text":"继续",
+                            "modePromptSeq":prompt["data"]["modePromptSeq"]}
+                    })).await.unwrap();
+                    assert!(resume["error"].is_null(), "{resume}");
+                    approved = true;
+                }
                 if matches!(
                     final_state["task"]["status"].as_str(),
                     Some("completed" | "failed")
@@ -919,6 +937,7 @@ mod tests {
                 final_state["task"]["status"], "completed",
                 "{step} {final_state}"
             );
+            assert!(approved);
             assert_eq!(final_state["project"]["commands"][0]["result"], "退出码 0");
             let check = &final_state["project"]["lastCheck"];
             assert_eq!(check["exitCode"], 0);

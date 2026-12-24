@@ -9,6 +9,7 @@
   "scripts": {
     "test": "pnpm -r test",
     "lint": "biome lint",
+    "eval:projects": "node packages/assistant-core/evaluation/projects.mjs",
     "eval:tasks": "node --test packages/assistant-core/evaluation/baseline.test.mjs && pnpm --filter @aria/assistant-core... build && node packages/assistant-core/evaluation/tasks.mjs",
     "eval:memory": "node apps/desktop/evaluation/run.mjs",
     "benchmark:memory": "pnpm --filter @aria/desktop... build && node apps/desktop/benchmark-memory.mjs",

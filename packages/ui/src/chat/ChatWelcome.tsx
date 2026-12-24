@@ -14,14 +14,21 @@ const prompts = [
 ]
 
 const scenarios = [
-  { id: 'files', icon: FolderOpen, title: '读文件', text: '读一下授权目录里的周报，把待办整理出来' },
+  {
+    id: 'files',
+    icon: FolderOpen,
+    title: '读文件',
+    hint: '从周报里整理待办',
+    text: '读一下授权目录里的周报，把待办整理出来',
+  },
   {
     id: 'calendar',
     icon: CalendarClock,
     title: '建日程',
+    hint: '找半小时复盘周报',
     text: '明天下午两点到五点找 30 分钟，安排周报复盘',
   },
-  { id: 'memory', icon: Bookmark, title: '记住偏好', text: '我习惯先看结论，再看具体细节。' },
+  { id: 'memory', icon: Bookmark, title: '记住偏好', hint: '让回答先给结论', text: '我习惯先看结论，再看具体细节。' },
 ] as const
 
 export type ScenarioId = (typeof scenarios)[number]['id']
@@ -77,7 +84,14 @@ export function ScenarioPrompts({
       </dialog>
       <div className="prompts scenarios">
         {list.map((s) => (
-          <button key={s.id} title={s.text} disabled={disabled} onClick={() => select(s.text, s.id === 'files')}>
+          <button
+            key={s.id}
+            title={s.text}
+            aria-label={s.title}
+            aria-description={s.hint}
+            disabled={disabled}
+            onClick={() => select(s.text, s.id === 'files')}
+          >
             <s.icon />
             {s.title}
           </button>
@@ -213,13 +227,20 @@ export function ChatWelcome({
           {prompts
             .filter((p) => (clock || p.icon !== Clock3) && (writing || p.icon !== Mail))
             .map((p) => (
-              <button key={p.title} title={p.text} disabled={sending} onClick={() => void send(p.text)}>
+              <button
+                key={p.title}
+                title={p.text}
+                aria-label={p.title}
+                aria-description={p.text}
+                disabled={sending}
+                onClick={() => void send(p.text)}
+              >
                 <p.icon />
                 {p.title}
               </button>
             ))}
           {demo && (
-            <button disabled={sending} onClick={() => void send('演示 Markdown')}>
+            <button className="markdown-example" disabled={sending} onClick={() => void send('演示 Markdown')}>
               <Code2 />
               预览 Markdown 回复
             </button>

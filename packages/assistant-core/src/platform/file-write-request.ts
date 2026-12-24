@@ -1,7 +1,7 @@
 // Only inspect the user's request. A tool result or model proposal cannot authorize a write.
 export function asksWritePreview(query: string) {
-  return /(?:写入前先确认|先(?:让我|给我)?(?:预览|确认)|(?:确认|同意)后再(?:写|改|保存)|\b(?:ask before writing|preview first)\b)/iu.test(
-    query.split(/[：:\n]/u, 1)[0]!,
+  return /(?:(?:写入|修改|保存)前(?:请)?(?:先)?(?:让我)?确认|先(?:让我|给我)?(?:预览|确认)|(?:确认|同意)后再(?:写|改|保存)|\b(?:ask before writing|preview first)\b)/iu.test(
+    query.normalize('NFKC').replace(/\s+/gu, ' '),
   )
 }
 
@@ -46,7 +46,7 @@ export function projectRequest(
   )
 }
 
-export function projectConstraints(query: string, selected: import('@aria/contracts').ProjectMode = 'auto') {
+export function projectIntent(query: string, selected: import('@aria/contracts').ProjectMode = 'auto') {
   if (selected === 'explain' || selected === 'plan') return { mode: selected, write: false, run: false }
 
   const text = query.normalize('NFKC').replace(/\s+/gu, ' ').trim()
@@ -54,8 +54,11 @@ export function projectConstraints(query: string, selected: import('@aria/contra
     /(?:只|仅|先)(?:要|需|做|给我|给出|列出)?(?:规划|计划|方案)|(?:给出|列出|制定|给我).{0,36}(?:计划|方案)|等我(?:确认|同意)|\b(?:plan only|only plan|wait for (?:my )?(?:approval|confirmation))\b/iu
   if (plan.test(text)) return { mode: 'plan', write: false, run: false } as const
   const explain =
-    /(?:只|仅)(?:需|要)?(?:看|读|分析|解释|讨论|说明|回答|预览)|(?:请|帮我|先)解释|(?:说明|解释).{0,24}(?:用法|含义|作用|原因)|^(?:请|帮我|请帮我)?(?:解释|分析一下|说明一下|如何|怎么|为什么)|(?:是什么意思|是做什么的|有什么作用|怎么用|为什么失败|有什么用|会做什么|是干什么的)[?。!]*$|\b(?:explain|what does|how to|how do i|read[ -]?only)\b/iu
-  if (explain.test(text)) return { mode: 'explain', write: false, run: false } as const
+    /(?:只|仅)(?:需|要)?(?:看|读|分析|解释|讨论|说明|回答|预览)|(?:请|帮我|先)解释|(?:说明|解释).{0,24}(?:用法|含义|作用|原因)|^(?:请|帮我|请帮我)?(?:解释|分析一下|说明一下|如何|怎么|为什么)|(?:工作原理|是否提到|评估.{0,50}风险)|(?:是什么意思|是做什么的|有什么作用|怎么用|为什么失败|有什么用|会做什么|是干什么的)[?。!]*$|\b(?:explain|what does|how to|how do i|read[ -]?only)\b/iu
+  // A request to report a result after a test is still a verification request.
+  const reportAfterTest =
+    /^(?:请)?(?:只|仅)(?:运行|执行|跑|编译|构建|测试)[^,。;]{0,80}[,。;]\s*(?:说明|解释)(?:失败)?原因/u.test(text)
+  if (explain.test(text) && !reportAfterTest) return { mode: 'explain', write: false, run: false } as const
 
   const verifyOnly =
     /(?:只|仅)(?:需|要)?(?:运行|执行|跑|编译|构建|测试|验证)|\b(?:(?:run )?(?:tests?|build) only|only (?:run|test|build))\b/iu.test(
@@ -70,15 +73,22 @@ export function projectConstraints(query: string, selected: import('@aria/contra
       text,
     )
   // Verification must never inherit the implicit test run of a development request.
-  const write = selected !== 'verify' && !verifyOnly && !noWrite && asksWrite(text)
+  const explicitEdit = /(?:把|将)\s*[^,。;]{1,80}\.[a-z0-9]{1,12}\s*(?:修改|替换|更新)为/iu.test(text)
+  const write = selected !== 'verify' && !verifyOnly && !noWrite && (asksWrite(text) || explicitEdit)
   const run =
     !noRun &&
     asksRun(text, (write && development(text)) || (verifyOnly && /测试|编译|构建|\b(?:tests?|build)\b/iu.test(text)))
   return { mode: write ? 'modify' : run ? 'verify' : 'explain', write, run } as const
 }
 
+// Text can suggest a mode, but only an explicit task choice can grant it.
+export function projectConstraints(query: string, selected: import('@aria/contracts').ProjectMode = 'auto') {
+  if (selected === 'auto') return { mode: 'explain', write: false, run: false } as const
+  return projectIntent(query, selected)
+}
+
 export function requestsFileWrite(query: string) {
-  return projectConstraints(query).write
+  return projectIntent(query).write
 }
 
 // Only treat independent positive directives as conflicting. A command mentioned in
@@ -87,7 +97,7 @@ export function conflictingProjectActions(query: string) {
   const text = query.normalize('NFKC')
   const clauses = text.split(/[,。;!\n]|然后|接着|并且|同时|但是|但要|失败后|失败就|并(?=运行|执行|修改|修复)/u)
   if (clauses.length < 2) return false
-  const { write, run } = projectConstraints(text)
+  const { write, run } = projectIntent(text)
   if (
     !/(?:只|仅|别|禁止|不(?:要|许|得|必|运行|执行|修改|改动|写入|允许)|等我确认|无需|不用|only|do not|never|don't)/iu.test(
       text,

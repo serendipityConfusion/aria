@@ -13,10 +13,11 @@ test('authorized projects enforce the current user boundary through restart, ret
   const writable = vi.spyOn(Gateway.prototype, 'supportsFileWrite').mockReturnValue(true)
   const offers: string[][] = []
   let propose = ''
+  let newTask = false
   const provider: Provider = {
     ...demoProvider,
     async request(purpose, ...rest) {
-      if (purpose === 'intent') return { kind: 'intent', keywords: [], relation: 'continue' }
+      if (purpose === 'intent') return { kind: 'intent', keywords: [], relation: newTask ? 'new' : 'continue' }
       offers.push((rest[3] ?? []).map((t) => t.id))
       if (!propose) return { kind: 'ask', text: '下一步？' }
       const toolId = propose
@@ -65,9 +66,18 @@ test('authorized projects enforce the current user boundary through restart, ret
       VALUES($1,$2,$3,1,'mac','root',$4)`,
       [scope.conversationId, scope.userId, scope.assistantId, JSON.stringify({ identity: 'id', path: '' })],
     )
-    const send = async (text: string, tool = '') => {
+    const send = async (text: string, tool = '', projectMode?: 'verify' | 'modify') => {
       propose = tool
-      await runtime.commands.submit(scope, randomUUID(), text, undefined, 1)
+      await runtime.commands.submit(
+        scope,
+        randomUUID(),
+        text,
+        undefined,
+        1,
+        undefined,
+        undefined,
+        projectMode ? { projectMode } : {},
+      )
       await runtime.idle()
       return runtime.queries.snapshot(scope)
     }
@@ -105,7 +115,29 @@ test('authorized projects enforce the current user boundary through restart, ret
     await runtime.idle()
     expect(mutations()).toEqual([])
     expect((await send('/stop')).task?.projectMode).toBeUndefined()
-    await send('帮我修复项目测试失败')
+    const auto = await send('帮我修复项目测试失败')
+    expect(auto.events.findLast((e) => e.type === 'task.waiting_input')?.data).toMatchObject({
+      reason: 'PROJECT_MODE',
+      upgrade: 'modify',
+    })
+    expect(mutations()).toEqual([])
+    await runtime.stop()
+    runtime = await boot()
+    const resume = (modePromptSeq: number) =>
+      runtime.commands.submit(scope, randomUUID(), '继续', undefined, 1, undefined, undefined, {
+        projectMode: 'modify',
+        modePromptSeq,
+      })
+    const promptSeq = auto.messages.at(-1)!.seq
+    expect(auto.events.findLast((e) => e.type === 'task.waiting_input')).toMatchObject({
+      taskId: auto.task?.taskId,
+      data: { fileVersion: 1, modePromptSeq: promptSeq },
+    })
+    await expect(resume(promptSeq + 1)).rejects.toThrow('STALE_REVISION')
+    await resume(promptSeq)
+    await runtime.idle()
+    expect((await runtime.queries.snapshot(scope)).task?.taskId).toBe(auto.task?.taskId)
+    await expect(resume(promptSeq)).rejects.toThrow('STALE_REVISION')
     expect(mutations()).toEqual(['files.patch', 'files.write', 'project.shell'])
     await send('只规划修改文件和运行 make test 的步骤')
     expect(mutations()).toEqual([])
@@ -157,7 +189,10 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(offers).toHaveLength(before)
     expect(bridge).toHaveBeenCalledTimes(1)
     bridge.mockRejectedValueOnce(Error('lost receipt'))
-    const lost = await send('运行 make test', 'project.shell')
+    const pending = await send('运行 make test')
+    expect(pending.events.findLast((e) => e.type === 'task.waiting_input')?.data).toMatchObject({ upgrade: 'verify' })
+    expect(bridge).toHaveBeenCalledTimes(1)
+    const lost = await send('继续', 'project.shell', 'verify')
     expect(lost.messages.at(-1)?.content).toContain('结果未知')
     expect(lost.task?.status).toBe('waiting_input')
     expect(lost.project?.commands[0]?.result).toContain('结果未知')
@@ -180,13 +215,19 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(resumed.messages.at(-1)?.content).toContain('结果未知')
     expect(bridge).toHaveBeenCalledTimes(2)
     await send('/stop')
-    await send('运行 make test', 'project.shell')
+    await send('运行 make test', 'project.shell', 'verify')
     expect(bridge).toHaveBeenCalledTimes(3)
     await send('/stop')
     bridge.mockResolvedValueOnce('已取消，命令未执行')
-    const cancelled = await send('运行 make test', 'project.shell')
+    const cancelled = await send('运行 make test', 'project.shell', 'verify')
     expect(cancelled.messages.at(-1)?.content).toContain('已取消，命令未执行')
     await send('继续', 'project.shell')
+    expect(bridge).toHaveBeenCalledTimes(4)
+    newTask = true
+    const next = await send('运行 make test', 'project.shell')
+    expect(next.task?.taskId).not.toBe(cancelled.task?.taskId)
+    expect(next.task?.projectMode).toBeUndefined()
+    expect(next.events.findLast((e) => e.type === 'task.waiting_input')?.data.upgrade).toBe('verify')
     expect(bridge).toHaveBeenCalledTimes(4)
   } finally {
     writable.mockRestore()

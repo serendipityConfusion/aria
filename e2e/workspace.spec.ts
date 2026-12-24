@@ -8,6 +8,41 @@ import type { WorkspaceRequest } from '../packages/contracts/index.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { localHost } from './local-host.js'
+
+test('窄窗下个人空间导航文字保持完整，返回对话可看全项目模式说明', async ({ page }) => {
+  const host = await localHost(page)
+  try {
+    await page.goto('http://localhost/?page=plugins')
+    const links = page.getByRole('navigation', { name: '个人空间' }).getByRole('link')
+    await expect(links).toHaveCount(5)
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 520 })
+      const clipped = await links.evaluateAll((items) =>
+        items
+          .filter((item) => {
+            const range = document.createRange()
+            range.selectNodeContents(item.lastChild!)
+            const rect = item.getBoundingClientRect()
+            return (
+              range.getClientRects().length !== 1 ||
+              item.scrollWidth > item.clientWidth ||
+              rect.left < 0 ||
+              rect.right > innerWidth
+            )
+          })
+          .map((item) => item.textContent),
+      )
+      expect(clipped).toEqual([])
+    }
+    await page.getByRole('button', { name: '返回对话' }).click()
+    await page.getByRole('button', { name: '项目任务模式，自动' }).click()
+    const dialog = page.getByRole('dialog', { name: '项目任务模式' })
+    await expect(dialog.getByRole('button', { name: /^允许修改/ })).toBeInViewport({ ratio: 1 })
+  } finally {
+    await host.close()
+  }
+})
 
 test('Mac 可清除损坏的服务器登录并直接使用本机，主动登录才填写账号', async ({ page }) => {
   const modulePath = '../apps/desktop/dist/host.js'

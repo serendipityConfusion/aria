@@ -31,7 +31,7 @@ Codex 会话由 CLI 推进原生回合。Aria 工具仍由宿主校验。切换�
 
 ## 项目任务约束
 
-直连会话用[文本规则](../../packages/assistant-core/src/platform/file-write-request.ts)分别判断是否允许提供写入和命令工具。宿主在[组装工具与派发请求](../../packages/assistant-core/src/modules/agent/internal/agent.ts)时核对范围，回放历史写入结果不会授权新的写入。Mac 本机直连的[项目任务模式选择器](../user-guide/projects.md#限定本轮操作)默认自动判断。明确选择的模式与文本识别结果取交集。模式随任务队列保存并纳入消息幂等校验，控制命令不能改写模式。
+Mac 直连会话默认只读。[文本规则](../../packages/assistant-core/src/platform/file-write-request.ts)识别项目操作意图，自动模式下只能触发模式选择提示。宿主在[组装工具与派发请求](../../packages/assistant-core/src/modules/agent/internal/agent.ts)时核对范围，回放历史写入结果不会授权新的写入。Mac 本机直连的[项目任务模式选择器](../user-guide/projects.md#限定本轮操作)允许预先选择模式。明确选择的模式与文本识别结果取交集。宿主发出的提示绑定任务、消息序号和目录版本，旧卡片不能在后续请求中复用。等待中切换到新任务时，只有随新消息明确选择的模式才会生效。模式随任务队列保存并纳入消息幂等校验，控制命令不能改写模式。
 
 | 模式 | 用户目标 | 允许的动作 |
 | --- | --- | --- |

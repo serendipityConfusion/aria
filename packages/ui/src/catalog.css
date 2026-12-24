@@ -1,10 +1,10 @@
 .model-catalog {
   margin: 12px 0;
-  padding: 10px 12px;
-  background: var(--surface);
+  padding: 8px 12px;
+  background: var(--soft);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  font-size: 13px;
+  border-radius: var(--r-m);
+  font-size: var(--fs-sm);
   min-width: 0;
 }
 .catalog-heading,
@@ -12,7 +12,7 @@
 .catalog-input {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px 8px;
 }
 .catalog-heading,
 .catalog-edit {
@@ -20,52 +20,41 @@
 }
 .catalog-heading strong {
   margin-right: auto;
-  font-weight: 550;
+  font-weight: 600;
 }
 .model-catalog button {
-  display: inline-flex;
-  align-items: center;
   gap: 4px;
-  padding: 6px;
-  font-size: 13px;
+  padding: 6px 8px;
   color: var(--accent);
   white-space: nowrap;
 }
-.model-catalog button:disabled {
-  opacity: 0.55;
-}
 .model-catalog svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
-.model-catalog :is(input, select) {
-  display: block;
-  font: inherit;
-  color: inherit;
-  background: var(--canvas);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
-  padding: 0 8px;
-  width: 100%;
-  min-width: 0;
-  height: 36px;
-  margin: 6px 0;
-  text-overflow: ellipsis;
+.model-manager .model-catalog :is(input, select) {
+  background: var(--surface);
 }
 .catalog-input input {
   flex: 1;
 }
 .catalog-input button {
-  padding: 7px 10px;
+  padding-inline: 12px;
   background: var(--accent);
   color: var(--on-accent);
 }
-.model-picker .model-catalog p,
-.model-manager .model-editor .model-catalog p {
-  margin: 4px 0 0;
-  font-size: 12px;
-  font-weight: 400;
+.catalog-input button:hover:enabled {
+  background: var(--accent-hover);
 }
-.model-picker .model-catalog [role='status'] {
+.model-manager .model-catalog p {
+  margin: 4px 0;
+  font-size: var(--fs-xs);
+}
+.model-catalog [role='status'] {
   color: var(--success);
+}
+@media (max-width: 480px) {
+  .catalog-heading strong {
+    flex-basis: 100%;
+  }
 }

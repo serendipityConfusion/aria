@@ -313,11 +313,15 @@ export function ModelPicker({
       dialog.current?.querySelector('#codex-effort-hint')?.scrollIntoView({ block: 'nearest' })
   }, [effort, codex])
   useLayoutEffect(() => {
-    if (!list.current) return
-    if (!candidate) list.current.scrollTop = 0
-    if (!query || candidate)
-      list.current.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [query, panel, catalogs, candidate, source])
+    const container = list.current
+    if (!container) return
+    if (!candidate) container.scrollTop = 0
+    if (query && !candidate) return
+    const reveal = () => container.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+    reveal()
+    window.addEventListener('resize', reveal)
+    return () => window.removeEventListener('resize', reveal)
+  }, [open, query, panel, catalogs, candidate, source])
   function edit(next: ModelPrefs) {
     try {
       modelPreferences().update(next)

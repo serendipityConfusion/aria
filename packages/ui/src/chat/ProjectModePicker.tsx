@@ -2,8 +2,8 @@ import { useRef } from 'react'
 import { Check, SlidersHorizontal, X } from 'lucide-react'
 import type { ProjectMode } from '@aria/contracts'
 
-const modes = {
-  auto: ['自动', '根据消息判断能否修改文件或运行命令'],
+export const modes = {
+  auto: ['自动', '默认只读，修改或运行前先选择本任务模式'],
   explain: ['解释', '只读分析，回答问题，不运行命令'],
   plan: ['规划', '只读分析，列出实施步骤，不运行命令'],
   verify: ['只测试', '按要求在临时副本编译或测试，不修改源项目'],

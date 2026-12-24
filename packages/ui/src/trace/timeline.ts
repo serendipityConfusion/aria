@@ -1,22 +1,69 @@
 import { blockedPermission } from './codex-chat.js'
+import { splitToolTime } from './tool-timing.js'
 import type { TraceEvent } from './types.js'
 
 export type Interval = { start: number; end: number }
 export type Span = Interval & { event: TraceEvent }
+export type ToolTiming = NonNullable<ReturnType<typeof splitToolTime>> & { label: string | undefined }
 
 export function formatDuration(duration?: number) {
-  if (duration == null) return '未记录'
+  if (duration == null || !Number.isFinite(duration) || duration < 0) return '未记录'
   return duration < 1000 ? duration + ' ms' : (duration / 1000).toFixed(2) + ' s'
+}
+
+export function retryPlan(delay: unknown) {
+  return typeof delay === 'number' && Number.isFinite(delay) && delay >= 0
+    ? '计划等待 ' + formatDuration(delay) + ' 后重试'
+    : '计划重试'
+}
+
+function measured(event: TraceEvent): Span | undefined {
+  const { start, duration } = event
+  if (start == null || duration == null || !Number.isFinite(start + duration) || duration < 0) return
+  return { event, start, end: start + duration }
 }
 
 export function timedSpans(events: TraceEvent[]): Span[] {
   return events
-    .flatMap((event) => {
-      const { start, duration } = event
-      if (start == null || duration == null || !Number.isFinite(start + duration) || duration < 0) return []
-      return [{ event, start, end: start + duration }]
-    })
+    .map(measured)
+    .filter((span) => span !== undefined)
     .sort((a, b) => a.start - b.start)
+}
+
+// Only an explicit edge establishes direction. An interval may include other work or approval.
+export function relationTiming(upstream: TraceEvent, downstream: TraceEvent) {
+  if (!downstream.refs?.includes(upstream.id)) return
+  const from = measured(upstream)
+  const to = measured(downstream)
+  if (!from || !to) return
+  const gap = to.start - from.end
+  if (gap >= 0) return { ms: gap, label: '间隔 ' + formatDuration(gap) }
+  const overlap = Math.min(from.end, to.end) - Math.max(from.start, to.start)
+  if (overlap > 0) return { ms: overlap, label: '重叠 ' + formatDuration(overlap) }
+}
+
+// Keep the scale and reference event stable when a filter hides part of the trace.
+export function compareTimings(records: ReadonlyMap<string, TraceEvent>) {
+  let longest = 0
+  const deltas = new Map<string, string>()
+  const splits = new Map<string, ToolTiming>()
+  for (const event of records.values()) {
+    if (event.duration != null && Number.isFinite(event.duration)) longest = Math.max(longest, event.duration)
+    const split = splitToolTime(event)
+    if (split) {
+      const label = split.simple
+        ? undefined
+        : Array.from(split.totals, ([phase, ms]) => phase + ' ' + formatDuration(ms)).join(' · ')
+      splits.set(event.id, { ...split, label })
+    }
+    // Multiple upstream links have separate intervals in the detail pane.
+    if (event.refs?.length !== 1) continue
+    const upstream = records.get(event.refs[0]!)
+    if (!upstream) continue
+    const delta = relationTiming(upstream, event)
+    if (delta?.ms) deltas.set(event.id, delta.label)
+  }
+  return { longest, deltas, splits }
 }
 
 // 时间线保留轮次间空闲。汇总只计算执行区间并集，避免并行调用重复计时。
@@ -75,12 +122,12 @@ export function chart(events: TraceEvent[], timed: boolean) {
   const spans = timed ? timedSpans(events) : events.map((event, i) => ({ event, start: i, end: i + 1 }))
   const start = spans[0]?.start ?? 0
   const end = spans.reduce((max, span) => Math.max(max, span.end), start)
-  const width = end - start || 1
-  const percent = (position: number) => ((position - start) / width) * 100 + '%'
+  const width = end - start
+  const percent = (position: number) => ((position - start) / (width || 1)) * 100 + '%'
   const lanes = ['模型', '工具', '授权', '其他'].filter((name) => spans.some(({ event }) => lane(event) === name))
   const boundaries = new Map<string, number>()
   for (const span of spans) if (!boundaries.has(span.event.turn)) boundaries.set(span.event.turn, span.start)
-  return { spans, lanes, boundaries, percent, start, width }
+  return { spans, lanes, boundaries, percent, start, width, timed }
 }
 
 export function accepts(event: TraceEvent, categoryName: string) {

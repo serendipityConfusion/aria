@@ -45,6 +45,8 @@ pnpm desktop:build
 
 ## 项目执行联调
 
+运行 `node --test packages/assistant-core/evaluation/projects.test.mjs` 验证固定项目题集、模式约束和计分。CI 只跑离线自检。[真实项目验收](../evaluation/README.md#真实项目验收)另行执行。
+
 在已配置开发环境的 Mac 上从仓库根目录运行。打包脚本会清理生成的运行时，请在打包前验证或重新准备。
 
 ```sh
@@ -55,9 +57,9 @@ pnpm --filter @aria/assistant-core exec vitest run src/modules/access/internal/p
 pnpm exec playwright test e2e/project.spec.ts e2e/handoff.spec.ts
 ```
 
-- 核心测试模拟检查期间重新授权、跨接收方未知命令与上下文隔离。
+- 核心测试覆盖自动模式只读、任务授权与重启、过期提示和新任务权限重置，同时模拟检查期间重新授权、跨接收方未知命令与上下文隔离。
 - [本机目录列表](../../apps/desktop/src-tauri/src/client.rs)和[目录路径](../../apps/desktop/src-tauri/src/folder.rs)单测覆盖批量移除、持久化、目录仍存在但设备号变化后的持久化撤权、挂载点判断、同名重建、普通文件替换、符号链接和排除项。单独运行默认跳过的[独立宿主](../../apps/desktop/src-tauri/src/assistant.rs)，核对同根兄弟目录保留、重启撤权、命令执行与撤销。
-- [项目界面](../../e2e/project.spec.ts)覆盖计划、差异、撤销冲突、未知回执、直连清理后保留草稿、Codex 子目录刷新和浏览中目录失效后返回列表。直连和 Codex 还验证新对话只选目录不创建会话，刷新、另开新对话会丢弃选择，首次发送才应用授权。仅跑清理用例可用 `pnpm exec playwright test e2e/project.spec.ts -g 授权目录清理`。完整专项还包括[交接用例](../../e2e/handoff.spec.ts)。
+- [项目界面](../../e2e/project.spec.ts)覆盖任务模式授权、草稿保留、边界摘要、计划、差异、撤销冲突、未知回执、直连清理后保留草稿、Codex 子目录刷新和浏览中目录失效后返回列表。直连和 Codex 还验证新对话只选目录不创建会话，刷新、另开新对话会丢弃选择，首次发送才应用授权。仅跑清理用例可用 `pnpm exec playwright test e2e/project.spec.ts -g 授权目录清理`。完整专项还包括[交接用例](../../e2e/handoff.spec.ts)。
 
 桌面 CI 冒烟覆盖项目界面和部分交接用例，独立宿主联调需单独运行。Playwright 默认使用 Chrome，也可安装 Chromium 并设置 `ARIA_TEST_BROWSER=chromium`。
 

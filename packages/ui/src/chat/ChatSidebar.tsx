@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Archive, Ellipsis, MessageCircle, PanelLeft, Plus, Settings2 } from 'lucide-react'
 import type { CodexSummary, ConversationItem } from '@aria/contracts'
 import { AgentButton, working } from '../CodexAgent'
@@ -6,6 +6,10 @@ import { QuickMenu } from '../QuickMenu'
 import { HistoryActions, type HistoryControls } from './HistoryActions'
 import { Appearance } from '../Appearance'
 import { Brand } from '../Brand'
+
+function localMidnight() {
+  return new Date().setHours(0, 0, 0, 0)
+}
 
 export function ChatSidebar({
   side,
@@ -47,7 +51,15 @@ export function ChatSidebar({
   openDevices: () => void
 }) {
   const [archived, setArchived] = useState(false)
+  const [today, setToday] = useState(localMidnight)
+  useEffect(() => {
+    const next = new Date(today).setHours(24)
+    const timer = window.setTimeout(() => setToday(localMidnight()), next - Date.now())
+    return () => window.clearTimeout(timer)
+  }, [today])
   if (!side) return null
+  const yesterday = new Date(today).setHours(-24)
+  const period = (updated = 0) => (updated >= today ? '今天' : updated >= yesterday ? '昨天' : '更早')
   const rows = [...items, ...agents.items]
   const sources = new Set<string>()
   for (const row of rows) {
@@ -98,13 +110,16 @@ export function ChatSidebar({
         </div>
         <nav aria-label={archived ? '已归档' : '最近对话'}>
           {agents.error && <small role="alert">{agents.error}</small>}
-          {historyRows.map((item) => {
+          {historyRows.map((item, index) => {
+            const day = period(item.updated)
+            const first = index === 0 || period(historyRows[index - 1]?.updated) !== day
             const agent = 'id' in item
             const selected = agent ? agentId === item.id : currentId === item.conversationId
             const pending = agent ? working(item) : selected && locked
             return (
               <div
                 className={'conversation-row' + (agent ? ' codex-row' : '') + (selected ? ' selected' : '')}
+                data-day={first ? day : undefined}
                 key={agent ? 'agent:' + item.id : item.conversationId}
               >
                 {agent ? (

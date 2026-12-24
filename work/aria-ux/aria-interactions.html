@@ -1,0 +1,617 @@
+<div id="aria-sample" lang="zh-CN" aria-label="Aria 交互提案">
+<style>
+#aria-sample {
+  --paper:light-dark(#fff,#182436);--canvas:light-dark(#fcfdff,#101925);--side:light-dark(#f4f6fa,#141f2e);
+  --ink:light-dark(#17253c,#ecf2fd);--text:light-dark(#394963,#d5e3f5);--dim:light-dark(#607089,#aabbd2);
+  --line:light-dark(#e0e6ef,#31435b);--edge:light-dark(#cbd6e5,#526782);--tint:light-dark(#e4eeff,#233e63);
+  --mist:light-dark(#f1f6ff,#1c304e);--blue:light-dark(#295fce,#97c0ff);--onblue:light-dark(#fff,#10274b);
+  --green:light-dark(#167555,#8ce0bf);--mint:light-dark(#e7f7f0,#153b35);--red:light-dark(#ad3447,#ff9faa);
+  --rose:light-dark(#fff0ef,#432731);--gold:light-dark(#925214,#efbf7e);--sand:light-dark(#fff3dd,#3a2f24);
+  --drop:light-dark(#17346112,#03091544);--veil:light-dark(#162c4f40,#03091585);
+  --s:6px;--m:10px;--l:14px;--xl:18px;--family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  font:400 14px/1.55 var(--family);color:var(--ink);max-width:1160px;margin:auto;
+  text-align:left;letter-spacing:normal;container:walk / inline-size;
+}
+#aria-sample * {box-sizing:border-box}
+#aria-sample [hidden]{display:none!important}
+#aria-sample :is(h1,h2,h3,p,ul,figure){padding:0;margin:0}
+#aria-sample :is(h1,h2,h3,b,strong){color:var(--ink);font-weight:600}
+#aria-sample h1{font-size:24px;line-height:1.35;letter-spacing:-.5px}
+#aria-sample h2{font-size:20px;line-height:1.4}
+#aria-sample h3{font-size:16px;line-height:1.5}
+#aria-sample small,#aria-sample .sub{font-size:12px;color:var(--dim);line-height:1.6;overflow-wrap:anywhere}
+#aria-sample button,#aria-sample input,#aria-sample select,#aria-sample textarea{font:inherit;color:inherit;margin:0;letter-spacing:inherit}
+#aria-sample button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid transparent;border-radius:var(--m);background:transparent;padding:6px 10px;min-height:33px;line-height:1.45;color:var(--text);transition:background .15s,color .15s,border-color .15s;user-select:none}
+#aria-sample button:enabled,#aria-sample select:enabled,#aria-sample label:has(input[type=checkbox]),#aria-sample summary{cursor:pointer}
+#aria-sample :is(button,input,textarea,select,summary):focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#aria-sample button:enabled:hover{background:var(--tint);color:var(--blue)}
+#aria-sample button:disabled,#aria-sample select:disabled{cursor:default;color:var(--dim);background:var(--side);border-color:var(--line);opacity:.8}
+#aria-sample .i{width:16px;height:16px;flex:none;stroke-width:1.75;vertical-align:middle}
+#aria-sample .tiny .i{width:14px;height:14px}
+#aria-sample .big .i{width:20px;height:20px}
+#aria-sample .line{display:flex;align-items:center;gap:8px;min-width:0}
+#aria-sample .wrap{flex-wrap:wrap}
+#aria-sample .fill{flex:1;min-width:0}
+#aria-sample .push{margin-left:auto}
+#aria-sample .strong{font-weight:600}
+#aria-sample .muted{color:var(--dim)}
+#aria-sample .success{color:var(--green)}
+#aria-sample .danger{color:var(--red)}
+#aria-sample .accent{color:var(--blue)}
+#aria-sample button.filled:enabled{background:var(--blue);color:var(--onblue);font-weight:550}
+#aria-sample button.permanent:enabled{background:var(--red);color:var(--paper)}
+#aria-sample button:is(.filled,.permanent):enabled:hover{filter:brightness(.92)}
+#aria-sample .outline{border-color:var(--line);background:var(--paper)}
+#aria-sample .icon{min-width:32px;min-height:32px;padding:6px}
+#aria-sample .light{font-size:12px;min-height:28px;padding:4px 6px}
+#aria-sample .bar{display:flex;align-items:center;gap:3px;padding:1px 0 11px;flex-wrap:wrap}
+#aria-sample .bar button{color:color-mix(in srgb,var(--foreground,var(--ink)) 80%,var(--background,var(--paper)));font-size:12px;min-height:30px;padding:5px 9px;border-radius:var(--m)}
+#aria-sample .bar button[aria-pressed=true]{background:var(--secondary,var(--side));color:var(--foreground,var(--ink));font-weight:650;box-shadow:inset 0 0 0 1px var(--border,var(--line))}
+#aria-sample .bar button.phone{margin-left:auto;gap:5px}
+#aria-sample .stage{container:stage / inline-size;margin:0 auto;position:relative}
+#aria-sample .stage.narrow{max-width:374px}
+#aria-sample .window{display:flex;position:relative;isolation:isolate;min-height:608px;background:var(--paper);border-radius:var(--xl);border:1px solid var(--edge);box-shadow:0 3px 8px var(--drop);overflow:clip;overflow-wrap:anywhere}
+#aria-sample .sidebar{display:flex;flex-direction:column;flex:none;width:clamp(182px,23cqw,250px);padding:14px 10px 10px;gap:5px;background:var(--side);border-right:1px solid var(--line)}
+#aria-sample .brand{padding:0 2px 0 6px;margin-bottom:9px;display:flex;align-items:center;gap:6px;font-size:20px;font-weight:680;letter-spacing:-.65px}
+#aria-sample .mark{width:27px;height:27px;flex:none;display:inline-flex;align-items:center;justify-content:center}
+#aria-sample .mark svg{width:100%;height:100%}
+#aria-sample .brand button{margin-left:auto;color:var(--dim)}
+#aria-sample .new{box-shadow:0 1px 3px var(--drop);width:100%;font-weight:550;min-height:37px;margin:1px 0 6px}
+#aria-sample .sidegroup{font-size:12px;font-weight:500;color:var(--dim);padding:12px 9px 5px}
+#aria-sample .navrow{justify-content:flex-start;text-align:left;width:100%;min-height:38px;padding:8px;gap:8px;font-size:14px}
+#aria-sample .navrow[aria-current=page]{color:var(--blue);background:var(--tint);font-weight:550}
+#aria-sample .navrow .i{width:16px}
+#aria-sample .pic{width:100%;display:block;height:auto}
+#aria-sample .footpic{margin:12px -13px 4px;opacity:.88}
+#aria-sample .account{border-top:1px solid var(--line);padding:11px 6px 3px;display:flex;gap:8px;align-items:center;color:var(--text);line-height:1.4}
+#aria-sample .account small{display:block}
+#aria-sample .square{display:grid;place-items:center;width:32px;height:32px;flex:none;color:var(--blue);background:var(--tint);border-radius:var(--m)}
+#aria-sample .main{flex:1;display:flex;flex-direction:column;min-width:0;container:main / inline-size}
+#aria-sample .toolbar{min-height:58px;border-bottom:1px solid var(--line);padding:10px clamp(14px,3cqw,26px);gap:7px;display:flex;align-items:center;flex-wrap:wrap}
+#aria-sample .toolbar .subject{flex:1;font-size:16px;font-weight:600;min-width:100px}
+#aria-sample .toolbar .trail{font-size:12px;color:var(--dim);padding:5px 6px}
+#aria-sample .showSide{display:none}
+#aria-sample .collapsed .showSide{display:inline-flex}
+#aria-sample .collapsed .sidebar{display:none}
+#aria-sample .badge{font-size:12px;color:var(--gold);background:var(--sand);min-height:26px;border-radius:var(--s);padding:4px 7px;display:inline-flex;align-items:center;gap:5px}
+#aria-sample .body{flex:1;width:100%;max-width:794px;margin:0 auto;display:flex;flex-direction:column;padding:22px clamp(16px,4.8cqw,36px) 14px;gap:17px}
+#aria-sample .question{align-self:flex-end;max-width:92%;padding:10px 15px;border-radius:var(--l);background:var(--mist);color:var(--ink);line-height:1.7}
+#aria-sample .assistant{display:flex;flex-direction:column;gap:9px;line-height:1.75;color:var(--text)}
+#aria-sample .by{display:flex;align-items:center;gap:6px;color:var(--ink);font-weight:600}
+#aria-sample .by .mark{width:21px;height:21px}
+#aria-sample .by small{font-weight:400;margin-left:3px}
+#aria-sample .review{border:1px solid var(--edge);border-radius:var(--l);overflow:clip;background:var(--paper)}
+#aria-sample .review.focused{outline:2px solid var(--blue);outline-offset:3px}
+#aria-sample .rhead{padding:13px 14px;gap:8px;flex-wrap:wrap}
+#aria-sample .diff{font:12px/1.85 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;border-block:1px solid var(--line)}
+#aria-sample .filename{padding:7px 12px;background:var(--side);color:var(--text)}
+#aria-sample .diffline{display:flex;gap:10px;align-items:baseline;padding:4px 12px}
+#aria-sample .diffline i{opacity:.8;font-style:normal}
+#aria-sample .del{background:var(--rose);color:var(--red)}
+#aria-sample .add{background:var(--mint);color:var(--green)}
+#aria-sample .rfoot{display:flex;justify-content:flex-end;align-items:center;gap:7px;padding:12px 13px;flex-wrap:wrap}
+#aria-sample .rfoot small{margin-right:auto}
+#aria-sample .dock{margin-top:auto;display:grid;gap:7px}
+#aria-sample .taskline{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--dim);font-size:12px}
+#aria-sample .taskline button{color:var(--dim);padding:4px;min-height:28px}
+#aria-sample .taskline .hi{color:var(--blue);font-weight:500}
+#aria-sample .compose{background:var(--paper);border:1px solid var(--edge);border-radius:var(--xl);padding:12px 12px 10px;box-shadow:0 4px 16px var(--drop)}
+#aria-sample .compose:focus-within{border-color:var(--blue)}
+#aria-sample textarea{height:50px;width:100%;padding:0 3px;border:0;resize:vertical;background:none;display:block;line-height:1.55;min-height:42px}
+#aria-sample textarea::placeholder{color:var(--dim)}
+#aria-sample .bottom{gap:5px;display:flex;align-items:center;flex-wrap:wrap}
+#aria-sample .pick{font-weight:500;padding:5px 7px;gap:6px;min-width:0;max-width:100%;font-size:14px}
+#aria-sample .pick .i:last-child{width:13px;color:var(--dim)}
+#aria-sample .pick .i:first-child{color:var(--blue)}
+#aria-sample .send{border-radius:var(--m);width:34px;height:34px;padding:0;margin-left:auto}
+#aria-sample .send .i{width:19px;height:19px}
+#aria-sample .note{display:flex;gap:6px;align-items:center;justify-content:center;color:var(--dim);font-size:12px;text-align:center}
+#aria-sample .note .i{width:13px;height:13px}
+#aria-sample .callout{padding:13px 15px;border-radius:var(--l);background:var(--mist);display:grid;gap:7px;color:var(--text)}
+#aria-sample .callout.warn{background:var(--sand)}
+#aria-sample .callout.done{background:var(--mint)}
+#aria-sample .callout small{color:var(--text)}
+#aria-sample .splash{margin:auto;display:grid;justify-items:center;gap:12px;text-align:center;padding:15px 0}
+#aria-sample .splash .pic{width:min(310px,84%);margin:0 auto 5px}
+#aria-sample .split{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+#aria-sample .tree{display:grid;gap:2px}
+#aria-sample .cell{padding:13px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#aria-sample .cell:last-child{border-bottom:none}
+#aria-sample .cell b,#aria-sample .cell small{display:block}
+#aria-sample .cell .fill{min-width:135px}
+#aria-sample .setting{gap:22px;padding-top:26px}
+#aria-sample .setting .panel{border-radius:var(--l);border:1px solid var(--line);padding:0 16px}
+#aria-sample .setting .heading{color:var(--dim);font-size:12px;margin:0 0 7px 3px}
+#aria-sample .shade{position:absolute;inset:0;z-index:4;background:var(--veil);display:flex;align-items:center;justify-content:center;padding:16px}
+#aria-sample .shade.float{align-items:flex-start;justify-content:flex-end;padding-top:52px;background:transparent}
+#aria-sample .shade.task{align-items:flex-end;justify-content:flex-end;padding-bottom:128px;background:transparent}
+#aria-sample .sheet{width:min(100%,428px);display:grid;min-width:0;gap:15px;padding:21px;background:var(--paper);border:1px solid var(--line);border-radius:var(--xl);box-shadow:0 16px 54px var(--veil),0 2px 8px var(--drop);color:var(--text);line-height:1.6}
+#aria-sample .sheet .line h3{flex:1}
+#aria-sample .sheet .icon{margin:-5px;color:var(--dim)}
+#aria-sample .float .sheet{width:min(100%,264px);padding:7px;gap:1px;border-radius:var(--l)}
+#aria-sample .task .sheet{width:min(100%,360px)}
+#aria-sample .divider{height:1px;background:var(--line);margin:5px}
+#aria-sample .actions{display:flex;gap:7px;align-items:center;justify-content:flex-end;flex-wrap:wrap;padding-top:3px}
+#aria-sample .block{display:grid;gap:6px}
+#aria-sample .summary{border-radius:var(--m);background:var(--side);padding:12px 14px;display:grid;gap:7px}
+#aria-sample .summary p{font-size:14px}
+#aria-sample .summary label{display:flex;align-items:flex-start;gap:9px;font-size:14px}
+#aria-sample input[type=checkbox]{flex:none;width:16px;height:16px;margin-top:3px;accent-color:var(--blue)}
+#aria-sample select,#aria-sample input:not([type=checkbox]){border:1px solid var(--edge);background:var(--paper);border-radius:var(--m);min-height:36px;max-width:100%;padding:6px 9px}
+#aria-sample .choice{width:100%;display:flex;align-items:center;justify-content:flex-start;text-align:left;padding:10px 12px;border:1px solid var(--line)}
+#aria-sample .choice small{display:block;margin-top:2px}
+#aria-sample .choice[aria-pressed=true]{border-color:var(--blue);background:var(--mist)}
+#aria-sample .choice .i:last-child{margin-left:auto}
+#aria-sample .notice{display:flex;align-items:center;gap:8px;background:var(--mint);border-radius:var(--m);color:var(--green);font-size:14px;padding:9px 12px;flex-wrap:wrap}
+#aria-sample .notice .light{color:var(--green);font-weight:600}
+#aria-sample .notice .fill{min-width:125px}
+#aria-sample details summary{font-size:12px;color:var(--dim)}
+#aria-sample details[open] summary{margin-bottom:5px}
+#aria-sample .case{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:0 0 9px}
+#aria-sample .case [aria-pressed=true]{color:var(--blue);background:var(--tint)}
+#aria-sample .caption{font-size:12px;display:flex;align-items:center;gap:6px;color:color-mix(in srgb,var(--foreground,var(--ink)) 80%,var(--background,var(--paper)));padding-top:10px;flex-wrap:wrap}
+#aria-sample .markline{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--green)}
+#aria-sample .sideveil{position:absolute;z-index:6;inset:0;background:var(--veil);display:flex}
+#aria-sample .sideveil .sidebar{display:flex;max-width:90%;width:243px}
+#aria-sample .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@container stage (max-width:625px){
+  #aria-sample .shellside{display:none}
+  #aria-sample .showSide{display:inline-flex}
+  #aria-sample .shade.task{padding-bottom:95px}
+  #aria-sample .shade{padding:10px}
+}
+@container main (max-width:455px){
+  #aria-sample .body{padding:16px 13px 12px;gap:14px}
+  #aria-sample .toolbar{gap:4px;min-height:54px;padding:9px 10px}
+  #aria-sample .toolbar .subject{font-size:14px;min-width:80px}
+  #aria-sample .trail span,#aria-sample .hideSmall{display:none}
+  #aria-sample .toolbar .icon{min-width:28px}
+  #aria-sample .rhead,#aria-sample .rfoot{padding:10px}
+  #aria-sample .rfoot small{flex-basis:100%}
+  #aria-sample .pick{font-size:12px;padding:5px 4px;gap:4px}
+  #aria-sample .pick .i:first-child{width:14px}
+  #aria-sample .bottom{gap:2px}
+  #aria-sample .compose{padding:11px 9px 9px}
+  #aria-sample .diffline{gap:6px;padding:4px 8px}
+  #aria-sample .taskline{gap:4px}
+  #aria-sample .question{max-width:97%}
+  #aria-sample .taskline .push{padding-right:0}
+}
+@container walk (max-width:560px){
+  #aria-sample .bar{gap:3px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+  #aria-sample .bar button{padding:4px 2px;width:100%}
+  #aria-sample .sheet{padding:16px;gap:12px}
+  #aria-sample .caption{font-size:12px}
+}
+@media (pointer:coarse){#aria-sample .window button:not(.send),#aria-sample .bar button{min-height:44px}#aria-sample textarea{font-size:16px}#aria-sample .window .send{width:44px;height:44px}}
+@media (prefers-reduced-motion:reduce){#aria-sample *{transition:none!important}}
+</style>
+<nav class="bar" aria-label="原型场景"></nav>
+<div class="case" aria-label="恢复情形" hidden></div>
+<div class="stage"><div class="window" aria-label="Aria 本机工作区"></div></div>
+<div class="caption"><span>交互原型 · 示例数据，操作仅在预览内生效</span><span class="push" id="aria-steps"></span></div>
+<div class="sr" aria-live="polite" id="aria-live"></div>
+<template id="aria-brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+<path d="M4 39C13 20 15 7 24 7C30 7 31 12 34 19L44 39H33L22 15C19 29 18 39 4 39Z" fill="#295fce"/>
+<path d="M4 39C11 27 23 26 31 31C22 30 19 45 4 39Z" fill="#61b9f4"/>
+</svg></template>
+<template id="aria-art"><svg style="display:block;width:100%;height:auto" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 132" fill="none">
+  <defs>
+    <radialGradient id="glow">
+      <stop stop-color="#acd9ff" stop-opacity=".72"/>
+      <stop offset="1" stop-color="#cceaff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#4a87ef"/><stop offset="1" stop-color="#9bdfff"/>
+    </linearGradient>
+    <linearGradient id="mist" x2="0" y2="1">
+      <stop stop-color="#9fbfe8"/><stop offset="1" stop-color="#dbeafe"/>
+    </linearGradient>
+    <linearGradient id="ridge" x2=".15" y2="1">
+      <stop stop-color="#467dcc"/><stop offset="1" stop-color="#9ad3fa"/>
+    </linearGradient>
+    <linearGradient id="shore" x2="0" y2="1">
+      <stop stop-color="#1e4d94"/><stop offset="1" stop-color="#4977b0"/>
+    </linearGradient>
+    <radialGradient id="fade" cx=".5" cy=".62" r=".5" gradientTransform="translate(0 .062) scale(1 .9)">
+      <stop offset=".45" stop-color="white"/>
+      <stop offset=".7" stop-color="white" stop-opacity=".9"/>
+      <stop offset=".92" stop-color="white" stop-opacity=".12"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="edges"><path fill="url(#fade)" d="M0 0h440v132H0z"/></mask>
+    <path id="pine" d="M0 0l-2 7 1-.5-2.5 5.5 1.6-.6-3.1 6.2 4.5-1V20h1v-3.4l4.6 1-3.2-6.2 1.8.6L1 6.5l1 .5z"/>
+  </defs>
+  <ellipse cx="220" cy="65" rx="181" ry="65" fill="url(#glow)"/>
+  <circle cx="220" cy="49" r="28" fill="url(#sun)"/>
+  <g mask="url(#edges)">
+    <path fill="url(#mist)" d="M0 56l52 17 30-3 40-18 11 3 27-13 11 6 7 1 19 13 13 4 15 8 42-16 9 1 31-12 30 7 17-3 86 11v37H0Z"/>
+    <path fill="#f2faff" opacity=".72" d="M106 69l28-6 26-21-3 9 4 2-11 8 6 1-9 4zm137 5 29-10 16-1 20-16-9 13 10-1-19 10z"/>
+    <path fill="#80afe7" d="M0 56l60 14 25 4 31-5 16 1 29-9 10 2 21 11 23 4 19 8H0Z"/>
+    <path fill="url(#ridge)" d="M440 55l-32 5-17-1-46 13-23-7-5 1-23-6-19 7-9 6-14 3-9 5-21 3-15 5 233 3Z"/>
+    <path fill="url(#ridge)" d="M0 44l62 6 23 8 14 1 25 12 15 2 11 4 20 1 29 9 21 3H0Z"/>
+    <path fill="#e1f6ff" d="M0 90h440v19H0z"/>
+    <path fill="#4375b6" d="M440 60l-29-4-23 9-27 3-17 7-25 2-23 9-31 4h175Z"/>
+    <g fill="url(#shore)">
+      <path d="M0 66l56 9 29 1 17 5 25 3 16 6 37 6-32 1 48 3H0Z"/>
+      <path d="M440 79l-65 4-11 5-27 3-26 8-36 3 38 1-26 3h153Z"/>
+    </g>
+    <g fill="#2a568a">
+      <use href="#pine" transform="translate(81 56) scale(1.2)"/><use href="#pine" transform="translate(87 64) scale(.84)"/>
+      <use href="#pine" transform="translate(74 65) scale(.68)"/><use href="#pine" transform="translate(99 70) scale(.65)"/>
+      <use href="#pine" transform="translate(121 77) scale(.5)"/><use href="#pine" transform="translate(138 83) scale(.44)"/>
+      <use href="#pine" transform="translate(340 81) scale(.64)"/><use href="#pine" transform="translate(350 76) scale(.88)"/>
+      <use href="#pine" transform="translate(360 63) scale(1.42)"/><use href="#pine" transform="translate(368 70) scale(.95)"/>
+      <use href="#pine" transform="translate(385 73) scale(.6)"/>
+    </g>
+    <path stroke="#88b9e6" stroke-linecap="round" d="M14 103h140m-87 4h62m-29 4h35m7-5h31m-21 9h40m-27-5h36m44-15h64m-39 14h100m-72 4h32m-76 6h26m-96 1h10"/>
+    <path stroke="#65b5f6" stroke-width="1.6" stroke-linecap="round" d="M195 92h49m-40 4h26m-10 4h22m-38 3h23m-13 4h20m-30 4h19m-5 4h12m-21 5h12m0 5h4"/>
+  </g>
+  <path stroke="#345993" stroke-width="1.6" stroke-linecap="round" d="M263 32q6-1 10 4 1-6 8-8m-32-6q4 0 6 3 2-5 6-5m27 4q3-1 5 2 1-4 5-5"/>
+</svg></template>
+<script>
+(()=>{
+const root=document.getElementById("aria-sample")
+const q=s=>root.querySelector(s), win=q(".window"), stage=q(".stage")
+/*
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2023 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2025.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The MIT License (MIT) (for portions derived from Feather)
+
+Copyright (c) 2013-2023 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const icons={"activity":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2'></path></svg>","archive":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><rect width='20' height='5' x='2' y='3' rx='1'></rect><path d='M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8'></path><path d='M10 12h4'></path></svg>","archive-restore":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><rect width='20' height='5' x='2' y='3' rx='1'></rect><path d='M4 8v11a2 2 0 0 0 2 2h2'></path><path d='M20 8v11a2 2 0 0 1-2 2h-2'></path><path d='m9 15 3-3 3 3'></path><path d='M12 12v9'></path></svg>","arrow-left":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m12 19-7-7 7-7'></path><path d='M19 12H5'></path></svg>","arrow-right":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M5 12h14'></path><path d='m12 5 7 7-7 7'></path></svg>","arrow-up":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m5 12 7-7 7 7'></path><path d='M12 19V5'></path></svg>","arrow-up-right":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M7 7h10v10'></path><path d='M7 17 17 7'></path></svg>","bookmark":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z'></path></svg>","boxes":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z'></path><path d='m7 16.5-4.74-2.85'></path><path d='m7 16.5 5-3'></path><path d='M7 16.5v5.17'></path><path d='M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z'></path><path d='m17 16.5-5-3'></path><path d='m17 16.5 4.74-2.85'></path><path d='M17 16.5v5.17'></path><path d='M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z'></path><path d='M12 8 7.26 5.15'></path><path d='m12 8 4.74-2.85'></path><path d='M12 13.5V8'></path></svg>","calendar-days":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M8 2v4'></path><path d='M16 2v4'></path><rect width='18' height='18' x='3' y='4' rx='2'></rect><path d='M3 10h18'></path><path d='M8 14h.01'></path><path d='M12 14h.01'></path><path d='M16 14h.01'></path><path d='M8 18h.01'></path><path d='M12 18h.01'></path><path d='M16 18h.01'></path></svg>","chart-no-axes-column":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M5 21v-6'></path><path d='M12 21V3'></path><path d='M19 21V9'></path></svg>","check":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M20 6 9 17l-5-5'></path></svg>","chevron-down":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m6 9 6 6 6-6'></path></svg>","chevron-right":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m9 18 6-6-6-6'></path></svg>","circle-alert":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><circle cx='12' cy='12' r='10'></circle><line x1='12' x2='12' y1='8' y2='12'></line><line x1='12' x2='12.01' y1='16' y2='16'></line></svg>","circle-check":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><circle cx='12' cy='12' r='10'></circle><path d='m9 12 2 2 4-4'></path></svg>","circle-dot":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><circle cx='12' cy='12' r='10'></circle><circle cx='12' cy='12' r='1'></circle></svg>","ellipsis":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><circle cx='12' cy='12' r='1'></circle><circle cx='19' cy='12' r='1'></circle><circle cx='5' cy='12' r='1'></circle></svg>","file-code-2":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M4 12.15V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2h-3.35'></path><path d='M14 2v5a1 1 0 0 0 1 1h5'></path><path d='m5 16-3 3 3 3'></path><path d='m9 22 3-3-3-3'></path></svg>","file-pen-line":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m18.226 5.226-2.52-2.52A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-.351'></path><path d='M21.378 12.626a1 1 0 0 0-3.004-3.004l-4.01 4.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z'></path><path d='M8 18h1'></path></svg>","folder":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'></path></svg>","folder-lock":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><rect width='8' height='5' x='14' y='17' rx='1'></rect><path d='M10 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v2.5'></path><path d='M20 17v-2a2 2 0 1 0-4 0v2'></path></svg>","folder-open":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2'></path></svg>","info":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><circle cx='12' cy='12' r='10'></circle><path d='M12 16v-4'></path><path d='M12 8h.01'></path></svg>","list-checks":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M13 5h8'></path><path d='M13 12h8'></path><path d='M13 19h8'></path><path d='m3 17 2 2 4-4'></path><path d='m3 7 2 2 4-4'></path></svg>","message-circle":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719'></path></svg>","monitor":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><rect width='20' height='14' x='2' y='3' rx='2'></rect><line x1='8' x2='16' y1='21' y2='21'></line><line x1='12' x2='12' y1='17' y2='21'></line></svg>","panel-left":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><rect width='18' height='18' x='3' y='3' rx='2'></rect><path d='M9 3v18'></path></svg>","pause-circle":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><circle cx='12' cy='12' r='10'></circle><line x1='10' x2='10' y1='15' y2='9'></line><line x1='14' x2='14' y1='15' y2='9'></line></svg>","pencil":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'></path><path d='m15 5 4 4'></path></svg>","plus":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M5 12h14'></path><path d='M12 5v14'></path></svg>","puzzle":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z'></path></svg>","search":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='m21 21-4.34-4.34'></path><circle cx='11' cy='11' r='8'></circle></svg>","server":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><rect width='20' height='8' x='2' y='2' rx='2' ry='2'></rect><rect width='20' height='8' x='2' y='14' rx='2' ry='2'></rect><line x1='6' x2='6.01' y1='6' y2='6'></line><line x1='6' x2='6.01' y1='18' y2='18'></line></svg>","settings-2":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M14 17H5'></path><path d='M19 7h-9'></path><circle cx='17' cy='17' r='3'></circle><circle cx='7' cy='7' r='3'></circle></svg>","shield-check":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'></path><path d='m9 12 2 2 4-4'></path></svg>","sliders-horizontal":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M10 5H3'></path><path d='M12 19H3'></path><path d='M14 3v4'></path><path d='M16 17v4'></path><path d='M21 12h-9'></path><path d='M21 19h-5'></path><path d='M21 5h-7'></path><path d='M8 10v4'></path><path d='M8 12H3'></path></svg>","smartphone":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><rect width='14' height='20' x='5' y='2' rx='2' ry='2'></rect><path d='M12 18h.01'></path></svg>","terminal":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M12 19h8'></path><path d='m4 17 6-6-6-6'></path></svg>","trash-2":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M10 11v6'></path><path d='M14 11v6'></path><path d='M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6'></path><path d='M3 6h18'></path><path d='M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2'></path></svg>","x":"<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='i' aria-hidden='true'><path d='M18 6 6 18'></path><path d='m6 6 12 12'></path></svg>"}
+const I=name=>icons[name]||""
+const logo='<span class="mark" aria-hidden="true">'+q("#aria-brand").innerHTML+'</span>'
+const art=()=>'<div class="pic" aria-hidden="true">'+q("#aria-art").innerHTML+'</div>'
+const enc=s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;")
+const btn=(act,html,cls="",label="",attrs="")=>`<button type="button" data-do="${act}" class="${cls} cursor-interaction" ${label?'aria-label="'+enc(label)+'"':""} ${attrs}>${html}</button>`
+const sceneNames=["首次使用","授权目录","修复项目","模型交接","失败恢复","删除与撤销","设置"]
+const heads=["新对话","梳理项目结构","修复日期筛选","审查筛选逻辑","运行项目测试","整理周会纪要"]
+const secNames=["模型","目录与权限","插件","个人记忆","用量","账号与服务器"]
+const secIcons=["boxes","folder-lock","puzzle","bookmark","chart-no-axes-column","server"]
+const modeNames=["自动","解释","规划","只测试","允许修改"]
+const modelNames=["GPT-5.2","Claude Sonnet"], targets=["api.openai.com","api.anthropic.com"]
+const modes=["只读，修改或运行前需另选模式。","只读分析，回答问题。","只读分析，列出实施步骤。","在离线副本测试，不修改源文件。","按要求编辑授权文件，可运行支持的验证命令。"]
+const files=["Atlas","Design","Notes"]
+let expiresAt=0,scene=2, tab=0, narrow=false, hide=false, overlay="", origin="", model=0, def=0, mode=4, limit="auto", folder=0, candidate=0, connected=true, outcome="", fail=0, notice="", handed=false, archived=false, gone=false, tracing=false, draft="", last="", picked=0, savedChat=2, rename="", staged=0, step="auto", keep=[true,true], returnPoint="", busy=false, timer=0
+let smallText=""; const preset={0:"请帮我梳理这个项目的结构。",1:"请列出项目入口和测试目录。",3:"请再检查一下时区的处理。",4:"先检查构建日志。"}
+const active=()=>!outcome&&(scene===2||scene===4)
+const scope=()=>folder<0?"选择目录":files[folder]
+const steps=()=>limit==="auto"?(folder<0?8:32):Number(limit)
+const label=()=>rename||heads[scene]||"新对话"
+const emit=t=>{q("#aria-live").textContent=t}
+const remember=()=>{if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{scene:sceneNames[scene],narrow},privateContent:{scene,narrow,fail,tab}}).catch(()=>{})}
+function reset(n,open=true){
+  clearTimeout(timer);busy=false;expiresAt=Date.now()+5*60000
+  scene=n; savedChat=n; draft=preset[n]||""; rename=""; last=""; notice=""; outcome=""; tracing=false; handed=false; archived=false; gone=false; keep=[true,true]
+  connected=n!==0; model=n===0?def:0; mode=n===2?4:n===4?3:0; folder=[2,3,4].includes(n)?0:-1; candidate=0; picked=1-model
+  overlay=open?({1:"folder",3:"handoff",5:"delete"}[n]||""):""
+  origin=({1:"folder",3:"model",5:"menu"}[n]||"");fail=0
+}
+function previewControls(){
+  q(".bar").innerHTML=sceneNames.map((s,i)=>btn("scene"+i,s,"",s,'aria-pressed="'+(scene===i)+'"')).join("")+btn("phone",I(narrow?"monitor":"smartphone")+'<span>'+(narrow?"桌面":"窄屏")+'</span>',"phone tiny","切换窄屏预览",'aria-pressed="'+narrow+'"')
+  const extra=q(".case");extra.hidden=scene!==4
+  extra.innerHTML='<small>恢复情形</small>'+["结果未知","可重试","步数暂停"].map((s,i)=>btn("case"+i,s,"light",s,'aria-pressed="'+(fail===i)+'"')).join("")
+  stage.classList.toggle("narrow",narrow)
+  q("#aria-steps").textContent=scene===6?"设置 / "+secNames[tab]:"本机 · 工作助手"
+}
+function sidebar(){
+  const settings=scene===6
+  const nav=settings?secNames.map((s,i)=>(i===0?'<div class="sidegroup">工作区</div>':i===2?'<div class="sidegroup">工作助手</div>':i===5?'<div class="sidegroup">连接</div>':"")+btn("tab"+i,I(secIcons[i])+s,"navrow",s,tab===i?'aria-current="page"':"")).join(""):
+  scene===0&&!connected?'<div class="sidegroup">最近对话</div><small style="padding:5px 9px">开始对话后，记录会出现在这里。</small>':
+  '<div class="sidegroup">最近对话</div>'+[2,3,4,1,5].filter(n=>!(n===scene&&(archived||gone))).map(n=>btn("chat"+n,I("message-circle")+'<span class="fill">'+enc(n===scene?label():heads[n])+'</span>',"navrow","",scene===n?'aria-current="page"':"")).join("")+
+  (archived?'<div class="sidegroup">已归档</div>'+btn("restore",I("archive-restore")+"取消归档","navrow"):"")
+  return `<div class="brand">${logo}Aria${btn("collapse",I("panel-left"),"icon","收起侧栏")}</div>${settings?"":btn("new",I("plus")+"新对话","new outline")}<div class="tree">${nav}</div><div class="fill"></div>${!settings&&scene!==0?'<div class="footpic">'+art()+'</div>':""}${settings?"":btn("settings",I("settings-2")+"设置","navrow")}<div class="account"><span class="square">${I("monitor")}</span><div><b>本机工作区</b><small>工作助手</small></div></div>`
+}
+function frame(){
+  const op=btn("expand",I("panel-left"),"icon showSide","展开侧栏")
+  if(scene===6)return `<div class="toolbar">${op}<div class="subject">设置</div>${btn("back",I("arrow-left")+"返回对话","trail","返回对话")}</div>${settingsPage()}`
+  return `<div class="toolbar">${op}<div class="subject">${enc(gone?"新对话":label())}</div>
+    ${active()?btn("pending",I("circle-dot")+"待处理 1","badge tiny","本对话待处理 1 项"):""}
+    ${!gone&&scene!==0?btn("trace",I(tracing?"message-circle":"activity")+"<span>"+(tracing?"返回对话":"调用链路")+"</span>","trail",tracing?"返回对话":"调用链路")+btn("menu",I("ellipsis"),"icon","对话操作"):""}</div>
+    <div class="body">${tracing?tracePage():dialogue()+dock()}</div>`
+}
+const pair=(user,reply,meta="")=>`<div class="question">${user}</div><div class="assistant"><div class="by">${logo}Aria <small>${meta}</small></div><p>${reply}</p></div>`
+const diff=()=>`<div class="diff"><div class="filename line">${I("file-code-2")}src/dateRange.ts<span class="push success">+1</span><span class="danger">−1</span></div><div class="diffline del"><i>24</i><span>−</span><span>return day &lt; end</span></div><div class="diffline add"><i>24</i><span>+</span><span>return day &lt;= end</span></div></div>`
+const showNotice=()=>notice?`<div role="status" class="notice">${I("circle-check")}<span class="fill">${enc(notice)}</span>${archived?btn("restore","撤销归档","light"):""}${btn("dismiss",I("x"),"icon light","关闭提示")}</div>`:""
+const taskTitle=()=>scene===2?"确认写入文件":["测试结果待核对","文件检索失败","任务已暂停"][fail]
+function dialogue(){
+  if(last)return pair(enc(last),"已在原型中模拟发送。没有向外部服务传输消息，也没有读写本机文件。",modelNames[model])
+  if(scene===0||gone||scene===1)return `<div class="splash">${art()}<h1>今天想完成什么？</h1><div class="muted">${!connected?"连接一个模型，草稿会保留在这里。":scene===1&&folder<0?"选择目录后，可以请 Aria 梳理项目结构。":"用自己的模型处理文件、安排日程或修改项目。"}</div>${!connected?btn("model",I("plus")+"连接模型","filled"):scene===1&&folder<0?btn("folder",I("folder-open")+"选择目录","outline"):""}</div>`
+  if(scene===2){
+    const msg=pair("修复结束日期被漏掉的问题，写入前先让我确认。","筛选条件漏掉了最后一天。改成「小于等于」就能包含结束当天。","已检查 2 个文件")
+    if(!outcome)return msg+`<section class="review" aria-label="写入预览"><div class="line rhead"><span class="accent">${I("file-pen-line")}</span><b>确认写入文件</b><small class="push">仅本次 · ${timeLabel()} 前有效</small></div>${diff()}<div class="rfoot"><small>写入本机 · Atlas</small>${btn("reject","拒绝","outline","",busy?"disabled":"")}${btn("approve",busy?"正在写入…":"确认写入","filled","",""+(busy?"disabled":""))}</div></section>`
+    if(outcome==="written")return msg+`<section class="review"><div class="rhead line success">${I("circle-check")}已写入 · 尚未验证</div>${diff()}<div class="rfoot">${btn("undo","撤销此次修改","outline")}${btn("test","在离线副本测试","filled")}</div></section>`
+    if(outcome==="tested")return msg+`<div class="callout done"><div class="line success">${I("circle-check")}测试通过 · 退出码 0</div><small>make test · 12 项通过 · 离线副本</small><details><summary>查看 1 处修改</summary>${diff()}${btn("undo","撤销此次修改","outline")}</details></div>`
+    if(outcome==="undone")return msg+'<div class="callout">已恢复原文件，请重新验证。</div>'
+    return msg+'<div class="callout">已取消写入，文件保持原样。</div>'
+  }
+  if(scene===3)return pair("帮我检查日期筛选逻辑，接下来交给另一个模型复核。","已找到结束日期的边界问题。可以把修复建议和测试范围整理成摘要，交给下一个模型。","已完成分析")+(!handed?'<div class="line">'+btn("model",I("boxes")+"选择接收方","outline")+'</div>':'<div class="callout"><b>交接已准备好 · 尚未发送</b><small>下一条消息会附带所选摘要，首轮暂停自动记忆。目录授权继续有效。</small><div>'+btn("model","更换接收方","light accent")+'</div></div>')
+  if(scene===4){
+    let msg=pair(fail===1?"查找项目中的测试文件。":"运行 make test，检查日期筛选测试。",["没有收到命令的可靠回执，暂时无法判断测试是否通过。","检索测试文件时连接中断，已完成的目录检查会保留。","已定位测试入口，下一步将在离线副本中运行测试。"][fail],"Atlas")
+    if(outcome)return msg+'<div class="callout '+(outcome==="stopped"?"":"done")+'">'+({stopped:"任务已结束，草稿已保留。",retried:"检索完成，找到了 3 个测试文件。",continued:"已继续执行，12 项测试通过。"}[outcome]||"已处理。")+'</div>'
+    return msg+`<div class="review"><div class="rhead line">${I(fail===1?"search":"terminal")}<b>${fail===1?"查找测试文件":"make test"}</b><span class="badge push">${["结果未知","连接中断","待执行"][fail]}</span></div></div><div class="callout warn"><div class="line">${I(fail===2?"pause-circle":"circle-alert")}<b>${fail===2?"已达 8 步上限，任务暂停":taskTitle()}</b></div><small>${["请先检查构建日志。Aria 不会自动重跑这条命令。","仅重试检索步骤。不会重复已完成的检查。","继续后最多再执行 "+steps()+" 步。发送新消息会结束暂停的任务。"][fail]}</small><div class="actions">${btn("stop","结束任务","outline")}${fail?btn("recover",fail===1?(mode===3?"重试当前步骤":"恢复原模式以重试"):"继续执行","filled"):""}</div></div>`
+  }
+  return pair("把周会纪要整理成三个行动项。","已整理好。先补齐日期筛选的测试，再完成代码复核，最后更新发布说明。","整理完成")+`<div class="line wrap">${btn(archived?"restore":"archive",I("archive")+(archived?"取消归档":"归档对话"),"outline")}${btn("delete",I("trash-2")+"删除对话","danger")}</div>`
+}
+function dock(){
+  let lock=active(), state=mode===0?"自动 · 只读":modeNames[mode]
+  const reason=lock&&scene===2?"发送新消息会取消本次写入申请":!connected?"请先连接模型，草稿已保留":!draft.trim()?"输入消息后可发送":handed?"下条消息附带已选摘要":active()&&scene===4&&fail===2?"发送新消息会结束暂停的任务":""
+  const meta=lock&&scene===2?`<div class="sub">${reason}。</div>`:""
+  return `<div class="dock">${showNotice()}<div class="taskline">${I("shield-check")}<span>${state}${limit!=="auto"?" · "+limit+" 步":""}</span>${btn("task",I("sliders-horizontal")+"任务设置","push tiny","任务设置")}</div>${meta}
+      <div class="compose"><textarea placeholder="输入消息…" aria-label="消息草稿" rows="2" maxlength="1200">${enc(draft)}</textarea><div class="bottom">
+      ${btn("model",I("boxes")+(connected?modelNames[model]:"选择模型")+I("chevron-down"),"pick","本对话模型")}
+      ${btn("folder",I("folder")+scope()+I("chevron-down"),"pick","本对话目录")}
+      ${btn("send",I("arrow-up"),"filled send","发送",(!connected||!draft.trim()||busy?"disabled ":"")+'aria-describedby="aria-why"')}</div></div>
+      <div class="note" id="aria-why">${connected?I("arrow-up-right")+"<span>消息与摘要发往 "+targets[model]+'</span><span class="sr">'+reason+"</span>":I("info")+reason}</div></div>`
+}
+const row=(ic,name,desc,action="")=>`<div class="cell"><span class="square">${I(ic)}</span><div class="fill"><b>${name}</b><small>${desc}</small></div>${action}</div>`
+const group=(name,items)=>`<div><div class="heading">${name}</div><div class="panel">${items}</div></div>`
+function settingsPage(){
+ const content=[
+   group("默认选择",row("message-circle","新对话默认模型","仅本机 · 工作助手 · 已有对话保持原选择",btn("default",modelNames[def]+I("chevron-down"),"outline")))+group("模型连接",modelNames.map((m,i)=>row("boxes",m,targets[i],'<small class="success">已连接</small>')).join(""))+`<div class="callout"><b>当前对话 · ${connected?modelNames[model]:"未选择"}</b><small>在输入框左下角可为这段对话单独选择模型。</small></div>`,
+   group("本机可选目录",files.map((f,i)=>row("folder",f,folder===i?"当前对话已选择 · 未全局绑定":"已添加 · 未全局绑定")).join(""))+'<div class="callout"><b>全局绑定</b><small>会影响使用默认范围的其他对话。解除绑定也会撤销该目录下的会话授权。只给一个对话使用时，从输入框选择目录。</small></div>',
+   group("已安装",row("folder","文件","已启用 · 读取、搜索和按权限写入")+row("calendar-days","日历","已启用 · 创建日程仍需确认"))+group("资源",row("puzzle","技能与工具","管理已安装的技能、工具和执行权限")),
+   group("工作助手",row("bookmark","自动记忆","已关闭 · 个人记忆在本机加密保存")+row("list-checks","个人待办","与对话中的审批分开管理")),
+   group("本机使用统计",row("chart-no-axes-column","本周用量","示例工作区没有计费用量记录。")),
+   group("当前工作区",row("monitor","本机工作区","会话和模型配置保存在这台 Mac。")+row("server","远端工作区","登录后使用独立的远端会话。切换工作区将清空未发送的草稿。"))
+ ][tab]
+ return `<div class="body setting"><h2>${secNames[tab]}</h2>${showNotice()}${content}</div>`
+}
+function tracePage(){
+ return `<h3>调用链路</h3>${active()?btn("locate",I("arrow-left")+taskTitle()+" · 返回对话处理","outline accent"):""}<div>${row("message-circle","收到请求",enc(label()))}${row("boxes","模型请求",modelNames[model]+" · "+targets[model])}${scene===2?row("file-code-2","src/dateRange.ts",outcome?({written:"已写入",tested:"测试通过",undone:"已撤销",refused:"已取消"}[outcome]||"已处理"):"等待写入确认"):scene===4?row("terminal",fail===1?"文件检索":"make test",outcome?"任务已结束":taskTitle()):""}</div><small>这里只显示执行记录。需要操作时，返回对话核对原始请求。</small>`
+}
+function timeLabel(){return new Date(expiresAt).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false})}
+const closeBtn=()=>btn("close",I("x"),"icon","关闭")
+const controls=(action,name,danger=false,extra="")=>`<div class="actions">${btn("close","取消","outline")}${extra}${btn(action,name,danger?"permanent":"filled")}</div>`
+const chooser=(name,description,selected,act,icon)=>btn(act,I(icon)+'<div class="fill"><b>'+name+'</b><small>'+description+'</small></div>'+I(selected?"check":"chevron-right"),"choice",name,'aria-pressed="'+selected+'"')
+const opts=(names,sel)=>names.map((v,i)=>`<option value="${i}" ${i===sel?"selected":""}>${v}</option>`).join("")
+function layer(){
+ if(!overlay)return ""
+ if(overlay==="side")return `<div class="sideveil"><div class="sidebar" role="dialog" aria-label="侧栏" aria-modal="true">${sidebar()}</div></div>`
+ let title="",body="",kind=""
+ const target=modelNames[picked]+" · "+targets[picked]
+ const locked=active()&&!(scene===4&&fail===1)
+ const why=scene===2?"请先确认或拒绝写入，再更改":"先结束当前任务，再更改"
+ if(overlay==="task"){
+  title="任务设置";kind="task"
+  body=`<div class="block"><label for="aria-mode"><b>项目模式</b> · 仅本任务</label><select id="aria-mode" ${locked?"disabled":""}>${opts(modeNames,staged)}</select><small id="aria-help">${locked?why+"模式。":modes[staged]+" 任务结束后恢复自动。"}</small></div>
+    <div class="block"><label for="aria-limit"><b>步数上限</b> · 本机工作助手</label><select id="aria-limit">${["auto","8","16","32","64","128","custom"].map(v=>`<option value="${v}" ${v===step?"selected":""}>${v==="auto"?"自动 · "+(folder<0?8:32)+" 步":v==="custom"?"自定义":v+" 步"}</option>`).join("")}</select><input type="number" aria-label="自定义步数" id="aria-custom" min="1" max="128" step="1" value="${steps()}" ${step!=="custom"?"hidden":""}><small>下一轮或继续时生效，适用于此工作区的直连对话。</small></div>
+    <details><summary>本任务边界与接收方</summary><div class="summary sub"><b>${folder<0?"未选择目录":scope()+" · 读取、搜索"}</b><span>${folder<0?"尚未授权项目文件。":modes[mode]}</span><span>${connected?"接收方 · "+targets[model]+"。目录内容与命令输出可能发送给模型。":"尚未连接模型。"}</span><span>最近请求 · ${!connected||scene<2&&!last?"暂无":modelNames[model]+" · "+(active()?taskTitle():"已完成")}</span></div></details>${controls("saveTask","保存设置")}`
+ }else if(overlay==="folder"){
+  title="本对话目录"
+  body=active()?`<div class="callout"><b>${scope()}</b>${why}目录授权。</div>${btn("close","知道了","outline")}`:
+  `<label class="block">从本机已添加的目录中选择<select id="aria-folder">${opts(files,candidate)}</select></label>
+   <div class="summary"><b>仅授权本对话</b><p>自动模式只读。选择「允许修改」后，可按要求新建、追加或替换文本文件。</p><p>单目录下，选择「只测试」或「允许修改」后，可在离线副本运行支持的构建和测试。</p></div>
+   <div class="block"><b>${I("arrow-up-right")} ${connected?targets[model]:"选择模型后再发送"}</b><small>目录名和相对路径会发给模型。选读内容、命令输出也可能发给后续模型及压缩模型。绝对路径留在 Mac。请只授权可信目录。</small></div>
+   ${scene===1&&!last?"<small>首次发送时生效，尚未创建对话。</small>":""}${controls("grant","仅授权本对话",false,folder>=0?btn("removeFolder","移除授权","danger"):"")}`
+ }else if(overlay==="model"||overlay==="default"){
+  const changing=overlay==="default"
+  title=changing?"新对话默认模型":connected?handed?"更换接收方":"本对话模型":"连接模型"
+  body=active()&&!changing?`<div class="callout"><b>${modelNames[model]}</b>${why}模型。</div>${btn("close","知道了","outline")}`:
+   `<small>${changing?"适用于这台 Mac 上的工作助手。已有对话与草稿不变。":!connected?"使用示例连接体验首次配置，无需填写密钥。":handed?"首发前可改选，已选摘要和草稿保留。":"只影响当前对话。新对话默认模型保持不变。"}</small><div class="block">${modelNames.map((m,i)=>chooser(m,targets[i],connected&&i===(changing?def:model),"pick"+i,"boxes")).join("")}</div>${changing?"":btn("settings","管理模型连接"+I("arrow-right"),"accent light")}`
+ }else if(overlay==="handoff"){
+  title=handed?"更换接收方":"交接对话"
+  body=`<div class="block"><small>${modelNames[model]} → 新接收方</small><b>${target}</b></div>
+    <div class="block"><b>仅附带勾选的摘要</b><div class="summary">${["筛选条件遗漏了结束当天，需包含结束日期。","复核跨时区场景，并补充日期边界测试。"].map((s,i)=>`<label><input type="checkbox" data-keep="${i}" ${keep[i]?"checked":""} ${handed?"disabled":""}>${s}</label>`).join("")}</div></div>
+    <div class="sub">${folder>=0?"沿用 "+scope()+" 目录授权，后续读取的文件可能发给新接收方。":""}首轮暂停自动记忆。</div>
+    <div class="callout"><b>现在不发送</b><small>下次发送消息时才会附带摘要。${handed?"保留原来选择的内容。":"现有审批不会交接。"}</small></div>
+    <div class="actions">${btn("close","取消","outline")}${handed?"":btn("full","保留历史切换","accent")}${btn("hand",handed?"确认更换":"确认交接","filled","",""+(keep.some(Boolean)?"":"disabled"))}</div>`
+ }else if(overlay==="full"){
+   title="保留历史切换？"
+   body=`<b>${target}</b><p>后续请求可能将已有消息、摘要和读过的文件内容发送给新接收方。${folder>=0?"继续沿用 "+scope()+" 目录授权。":""}</p><div class="actions">${btn("handoff","返回摘要交接","outline")}${btn("switch","确认保留历史切换","filled")}</div>`
+ }else if(overlay==="pending"){
+  title="本对话待处理"
+  body=btn("locate",I(scene===2?"file-pen-line":"terminal")+'<div class="fill"><b>'+taskTitle()+'</b><small>'+(scene===2?"Atlas / src/dateRange.ts · "+timeLabel()+" 前有效":fail===1?"返回检索步骤":"make test")+'</small></div>'+I("arrow-right"),"choice")+'<small>返回对话核对原始内容，再决定如何处理。</small>'
+ }else if(overlay==="menu"){
+  title="对话操作";kind="float"
+  body=btn("rename",I("pencil")+"重命名","navrow")+btn(archived?"restore":"archive",I("archive")+(archived?"取消归档":"归档对话"),"navrow")+'<div class="divider"></div>'+btn("delete",I("trash-2")+"删除对话","navrow danger")
+ }else if(overlay==="rename"){
+  title="重命名对话";body=`<input id="aria-name" aria-label="对话名称" maxlength="45" value="${enc(label())}">${controls("saveName","保存")}`
+ }else if(overlay==="delete"){
+  title="永久删除这段对话？"
+  body=`<div class="summary"><b>${enc(label())}</b><small>本机工作区 · 工作助手</small></div><p>这会停止对话中的任务，永久删除消息、摘要和工具调用明细。保留脱敏审计记录，项目文件不受影响。</p><b class="danger">删除后无法撤销。${handed?"未发送的交接摘要也会丢弃。":""}</b>${controls("destroy","永久删除",true,archived?"":btn("archive","改为归档","accent"))}`
+ }else if(overlay==="interrupt"){
+  title=scene===2?"取消写入并发送新消息？":"结束暂停的任务并发送？";body=`<p>${scene===2?"当前写入申请将失效，文件不会被修改。":"当前任务将结束，后续无法从暂停处继续。"}</p>${controls("sendAnyway","发送新消息")}`
+ }else if(overlay==="test"){
+  title="只测试本次修改？";body=`<p>将在 Atlas 的离线副本运行 make test，输出会发送给 ${targets[model]}。测试不会修改源文件。</p>${controls("tested","只测试并继续")}`
+ }
+ return `<div class="shade ${kind}"><section role="dialog" aria-modal="true" aria-label="${title}" class="sheet">${kind==="float"?"":'<div class="line"><h3>'+title+'</h3>'+closeBtn()+'</div>'}${body}</section></div>`
+}
+function adjust(){
+ win.style.minHeight=""
+ const sheet=q(".sheet")
+ if(sheet)win.style.minHeight=Math.max(608,Math.ceil(sheet.getBoundingClientRect().height)+(overlay==="task"?155:38))+"px"
+}
+function focusAct(a){
+ const matches=root.querySelectorAll('[data-do="'+a+'"]')
+ const el=[...matches].find(node=>node.getClientRects().length&&!node.disabled)
+ if(el)el.focus({preventScroll:true})
+}
+function paint(focus=""){
+ previewControls()
+ win.classList.toggle("collapsed",hide)
+ win.innerHTML=`<aside class="sidebar shellside" ${overlay?"inert":""}>${sidebar()}</aside><section class="main" ${overlay?"inert":""}>${frame()}</section>${layer()}`
+ adjust()
+ if(busy)for(const el of root.querySelectorAll("button,textarea"))el.disabled=true
+ if(overlay){
+   const box=q('[role="dialog"]')
+   const initial=box?.querySelector('#aria-name,select:enabled')||box?.querySelector("button:enabled")
+   initial?.focus({preventScroll:true})
+ }else if(focus)focusAct(focus)
+ if(notice)emit(notice)
+}
+function setPage(t=0){
+ if(scene!==6){savedChat=scene;smallText=notice;returnPoint=overlay==="model"?"model":stage.clientWidth<=625?"expand":"settings"}
+ scene=6;tab=t;notice="";overlay=""
+}
+function complete(msg,kind){
+ outcome=kind;mode=0;notice=msg;overlay="";tracing=false
+}
+function close(){
+ overlay="";paint(origin)
+}
+function gotoScene(n,open=true){
+ if(n===6)setPage()
+ else reset(n,open)
+}
+function act(a){
+ let focus=a
+ if(busy)return
+ if(a==="close"){close();return}
+ if(a==="phone"){narrow=!narrow;hide=false;if(overlay==="side")overlay=""}
+ else if(a.startsWith("scene")){gotoScene(Number(a.slice(5)))}
+ else if(a.startsWith("chat")){gotoScene(Number(a.slice(4)),false);focus="menu"}
+ else if(a.startsWith("case")){reset(4,false);fail=Number(a.slice(4));if(fail===2)limit="8"}
+ else if(a.startsWith("tab")){tab=Number(a.slice(3));notice="";overlay=""}
+ else if(a==="new"){reset(0,false);connected=true;draft="";focus="model"}
+ else if(a==="collapse"){if(overlay==="side")overlay="";else hide=true;focus="expand"}
+ else if(a==="expand"){if(stage.clientWidth>625){hide=false;focus="collapse"}else{origin="expand";overlay="side"}}
+ else if(a==="settings"){setPage()}
+ else if(a==="back"){scene=savedChat;notice=smallText;overlay="";focus=returnPoint}
+ else if(a==="trace"){tracing=!tracing}
+ else if(a==="locate"){
+   overlay="";tracing=false;paint()
+   const p=q(".callout.warn")||q(".review")
+   p?.classList.add("focused");p?.querySelector("button")?.focus({preventScroll:true});emit(taskTitle());return
+ }
+ else if(["menu","rename","task","folder","model","pending","default","delete","test","full","handoff"].includes(a)){
+   if(!overlay)origin=a
+   if(a==="task"){staged=mode;step=["auto","8","16","32","64","128"].includes(limit)?limit:"custom"}
+   if(a==="folder")candidate=Math.max(folder,0)
+   overlay=a
+ }
+ else if(a==="saveName"){const value=q("#aria-name").value.trim();if(!value){q("#aria-name").focus();return}rename=value;overlay="";notice="对话已重命名";focus="menu"}
+ else if(a==="saveTask"){
+   const custom=q("#aria-custom"); if(step==="custom"&&(!custom.value||!custom.checkValidity())){custom.required=true;custom.reportValidity();return}
+   mode=staged;limit=step==="custom"?String(custom.valueAsNumber):step;overlay="";notice="已保存任务设置 · "+modeNames[mode]+" · "+steps()+" 步";focus="task"
+ }
+ else if(a==="grant"||a==="removeFolder"){
+   folder=a==="grant"?candidate:-1;overlay="";focus="folder";notice=folder===-1?"已移除本对话的目录授权":scope()+(scene===1&&!last?" 已选择 · 首次发送时生效":" 已授权给本对话")
+ }
+ else if(a.startsWith("pick")){
+   picked=Number(a.slice(4))
+   if(overlay==="default"){def=picked;notice="新对话默认使用 "+modelNames[picked]+"，本对话保持原选择";overlay="";focus="default"}
+   else if(connected&&model!==picked&&(last||scene>1)&&!gone){if(!handed)keep=[true,true];overlay="handoff"}
+   else {connected=true;model=picked;notice="本对话使用 "+modelNames[model]+"，草稿已保留";overlay="";focus="model"}
+ }
+ else if(a==="switch"||a==="hand"){
+   handed=a==="hand";model=picked;overlay="";notice=handed?"":"已保留历史并切换至 "+modelNames[model]+"，尚未发送";focus="model"
+ }
+ else if(a==="archive"){archived=true;overlay="";notice="已归档「"+label()+"」";focus="restore"}
+ else if(a==="restore"){archived=false;overlay="";notice="已取消归档，对话已回到最近列表";focus="menu"}
+ else if(a==="destroy"){const removed=label();gone=true;archived=false;last="";draft="";handed=false;tracing=false;mode=0;folder=-1;model=def;outcome="deleted";overlay="";notice="已永久删除「"+removed+"」";focus="model"}
+ else if(a==="dismiss"){notice="";focus="task"}
+ else if(a==="approve"){
+   if(Date.now()>=expiresAt){complete("写入申请已过期，请重新提交。","expired");paint("task");return}
+   busy=true;notice="";paint();emit("正在写入")
+   timer=setTimeout(()=>{busy=false;complete("","written");paint("test");emit("已写入，尚未验证")},540);return
+ }
+ else if(a==="reject"){complete("","refused");focus="task"}
+ else if(a==="undo"){complete("","undone");focus="task"}
+ else if(a==="tested"){complete("","tested");focus="task"}
+ else if(a==="stop"){complete("","stopped");focus="task"}
+ else if(a==="recover"){if(fail===1&&mode!==3){mode=3;notice="已恢复只测试模式，请再选择重试";focus="recover"}else if(fail){complete("",fail===2?"continued":"retried");focus="task"}}
+ else if(a==="send"||a==="sendAnyway"){
+  if(!connected||!draft.trim())return
+  if(a==="send"&&active()&&(scene===2||fail===2)){origin="send";overlay="interrupt"}
+  else {last=draft;draft="";complete(handed?"已模拟附带 "+keep.filter(Boolean).length+" 项摘要":"","sent");handed=false;focus="task"}
+ }
+ paint(focus);remember()
+}
+root.addEventListener("click",e=>{
+ const b=e.target.closest("[data-do]")
+ if(b&&!b.disabled)act(b.dataset.do)
+ else if(e.target.matches(".shade.float,.shade.task,.sideveil"))close()
+})
+root.addEventListener("input",e=>{
+ const f=e.target
+ if(f.matches("textarea")){
+   draft=f.value
+   const send=q('[data-do="send"]')
+   send.disabled=!connected||!draft.trim()||busy
+   const message=q("#aria-why .sr")
+   if(message)message.textContent=draft.trim()?"":"输入消息后可发送"
+ }
+ if(f.id==="aria-name")q('[data-do="saveName"]').disabled=!f.value.trim()
+})
+root.addEventListener("change",e=>{
+ const f=e.target
+ if(f.matches("[data-keep]")){
+   keep[Number(f.dataset.keep)]=f.checked;q('[data-do="hand"]').disabled=!keep.some(Boolean)
+ }
+ if(f.id==="aria-folder")candidate=Number(f.value)
+ if(f.id==="aria-mode"){staged=Number(f.value);q("#aria-help").textContent=modes[staged]+" 任务结束后恢复自动。"}
+ if(f.id==="aria-limit"){step=f.value;q("#aria-custom").hidden=step!=="custom";adjust()}
+})
+root.addEventListener("keydown",e=>{
+ if(e.isComposing||e.repeat)return
+ if(e.key==="Escape"&&(overlay||tracing||scene===6)){
+  e.preventDefault();e.stopPropagation()
+  if(overlay)close();else act(tracing?"trace":"back")
+ }else if(e.key==="Tab"&&overlay&&win.contains(e.target)){
+   const items=[...win.querySelectorAll('[role="dialog"] :is(button,select,input,summary)')].filter(x=>!x.disabled&&x.getClientRects().length)
+   if(!items.length)return
+   const first=items[0],last=items.at(-1)
+   if(e.shiftKey&&e.target===first){e.preventDefault();last.focus({preventScroll:true})}
+   if(!e.shiftKey&&e.target===last){e.preventDefault();first.focus({preventScroll:true})}
+ }else if(e.key==="Enter"&&!e.shiftKey&&e.target.matches("textarea")){e.preventDefault();act("send")}
+})
+function initialize(obj){
+ const s=obj?.privateContent
+ if(!s||!Number.isInteger(s.scene)||!sceneNames[s.scene]){reset(2);return}
+ reset(s.scene===6?2:s.scene)
+ if(s.scene===6)setPage(Number.isInteger(s.tab)&&secNames[s.tab]?s.tab:0)
+ narrow=s.narrow===true
+ if(scene===4&&[0,1,2].includes(s.fail)){fail=s.fail;if(fail===2)limit="8"}
+}
+initialize(window.openai?.widgetState)
+paint()
+window.addEventListener("openai:set_globals",e=>{const w=e.detail?.globals?.widgetState;if(w?.privateContent&&w.privateContent.scene!==scene){initialize(w);paint()}})
+const observer=new ResizeObserver(entries=>{for(const e of entries)if(e.contentRect.width!==previous){previous=e.contentRect.width;adjust()}})
+let previous=0
+observer.observe(stage)
+root.addEventListener("toggle",e=>{if(e.target.matches("details"))adjust()},true)
+if(globalThis.Tweak){
+ const prefs={narrow}
+ const tweak=new Tweak({container:root,onChange:()=>{narrow=prefs.narrow;paint()}})
+ tweak.addToggle(prefs,"narrow",{label:"窄屏布局"})
+}
+})()
+</script>
+</div>

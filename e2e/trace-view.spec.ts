@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { turnTitle } from '../packages/ui/src/trace/display.js'
 import { expect, test } from '@playwright/test'
-import { chart, elapsed, filterEvents, formatDuration } from '../packages/ui/src/trace/timeline.js'
+import { chart, elapsed, filterEvents, formatDuration, relationTiming } from '../packages/ui/src/trace/timeline.js'
 import type { TraceEvent } from '../packages/ui/src/trace/types.js'
 
 const tool: TraceEvent = {
@@ -40,12 +40,193 @@ test('链路汇总不重复计入并行耗时，明确区分未记录和零值',
   expect(formatDuration()).toBe('未记录')
   expect(formatDuration(1299)).toBe('1.30 s')
   const timed = chart(events, true)
+  const instant = chart([{ ...tool, start: 10, duration: 0 }], true)
+  expect(instant.width).toBe(0)
+  expect(instant.percent(10)).toBe('0%')
   expect(timed.spans).toHaveLength(3)
   expect(timed.width).toBe(3250)
   expect(timed.boundaries.get('2')).toBe(3000)
   const ordered = chart(events, false)
   expect(ordered.spans.map((span) => span.end - span.start)).toEqual([1, 1, 1, 1])
   expect(ordered.boundaries.get('2')).toBe(2)
+})
+
+test('仅比较有明确关联的完整区间，重叠时间按交集计算', () => {
+  const parent = { ...tool, start: 100, duration: 1000 }
+  const child = { ...tool, id: 'next', refs: [parent.id], start: 1200, duration: 200 }
+  expect(relationTiming(parent, child)?.label).toBe('间隔 100 ms')
+  expect(relationTiming(parent, { ...child, start: 1100, duration: 0 })?.label).toBe('间隔 0 ms')
+  expect(relationTiming(parent, { ...child, start: 1050 })?.label).toBe('重叠 50 ms')
+  expect(relationTiming(parent, { ...child, start: 200 })?.label).toBe('重叠 200 ms')
+  expect(relationTiming(parent, { ...child, refs: [] })).toBeUndefined()
+  expect(relationTiming(parent, { ...child, start: 0, duration: 20 })).toBeUndefined()
+  expect(relationTiming(parent, { ...child, duration: undefined })).toBeUndefined()
+  expect(relationTiming(parent, { ...child, start: NaN })).toBeUndefined()
+  expect(relationTiming({ ...parent, duration: -1 }, child)).toBeUndefined()
+})
+
+test('对话与调用链路区分工具耗时、授权间隔和时间跨度，筛选保留原比例', async ({ page }) => {
+  const id = '38c26430-e755-4834-b2f9-16b445bd1379'
+  const agent = {
+    id,
+    title: '检查项目',
+    path: '',
+    status: 'idle',
+    model: 'mock',
+    updated: 1000,
+    waiting: false,
+    revision: 1,
+    approvals: [],
+    entries: [
+      { id: 'user', kind: 'user', title: '', text: '检查项目' },
+      {
+        id: 'approval',
+        kind: 'approval',
+        title: '批准构建',
+        text: '',
+        toolEntryId: 'build',
+        status: '已允许',
+        startedAtMs: 0,
+        durationMs: 250,
+      },
+      {
+        id: 'build',
+        kind: 'command',
+        title: 'build',
+        text: 'ok',
+        status: '退出码 0',
+        startedAtMs: 400,
+        durationMs: 600,
+      },
+      { id: 'lint', kind: 'command', title: 'lint', text: 'ok', status: '退出码 0', startedAtMs: 700, durationMs: 300 },
+    ],
+  }
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: true, items: [agent] }
+    if (url === 'agent/poll') return agent
+    if (url === 'agent/models') return { provider: 'mock', models: [] }
+  })
+  try {
+    await page.goto('http://localhost/?agent=' + id)
+    const group = page.locator('article .tool-group')
+    await expect(group.locator(':scope > summary .tool-duration')).toHaveText('工具 600 ms')
+    await group.locator('summary').first().click()
+    await expect(group.locator('.tool-row .tool-duration')).toHaveText(['600 ms', '300 ms'])
+    await page.getByRole('tab', { name: '调用链路' }).click()
+    const panel = page.getByRole('tabpanel', { name: '调用链路' })
+    const button = (name: string) => panel.getByRole('button', { name, exact: true })
+    await expect(panel.locator('.trace-stats')).toContainText('耗时 850 ms')
+    await expect(panel.locator('.trace-scale')).toHaveCount(0)
+    await button('按耗时').click()
+    await expect(panel.locator('.trace-scale span').last()).toHaveText('1.00 s')
+    await expect(panel.locator('.trace-caption')).toContainText('未覆盖 150 ms')
+    const rails = panel.getByRole('toolbar', { name: /调用时间线/ })
+    const area = await rails.boundingBox()
+    if (!area) throw Error('NO_TIMELINE')
+    await page.mouse.move(area.x + area.width / 4, area.y + 8)
+    await page.mouse.down()
+    await page.mouse.move(area.x + area.width * 0.75, area.y + 8, { steps: 5 })
+    await page.mouse.up()
+    await expect(panel.locator('.trace-caption')).toContainText(/已选时长 (49[89]|50[012]) ms/)
+    await button('清除选区').click()
+    const search = panel.getByRole('searchbox')
+    await search.fill('lint')
+    await expect(panel.locator('.trace-row')).toHaveCount(1)
+    expect(await panel.locator('.trace-meter i').evaluate((el) => el.style.width)).toBe('50%')
+    await search.clear()
+    const row = panel.locator('.trace-row').filter({ hasText: 'build' })
+    await expect(row).toContainText('间隔 150 ms')
+    await row.click()
+    await button('计时').click()
+    await expect(panel.locator('.trace-inspector')).toContainText(/\.400/)
+    const split = panel.getByRole('region', { name: '耗时拆分' })
+    await expect(split).toContainText('原生耗时 600 ms')
+    await expect(split).toContainText(/授权等待.*250 ms/)
+    await expect(split).not.toContainText('重试等待')
+    const relation = panel.locator('.trace-relations button')
+    await expect(relation).toContainText('间隔 150 ms')
+    await relation.click()
+    await expect(relation).toContainText('build')
+    await expect(relation).toContainText('间隔 150 ms')
+  } finally {
+    await host.close()
+  }
+})
+
+test('设备工具的链路色条和详情按实测分段，授权另列，筛选不加载所有工具明细', async ({ page }) => {
+  const id = 'tool-timing'
+  const path = 'conversations/' + id
+  const title = '搜索文件'
+  const time = (ms: number) => new Date(ms).toISOString()
+  const call = { toolId: 'files.search', callId: 'search' }
+  const events = [
+    { time: time(0), type: 'turn.started', data: { through: 1 } },
+    { time: time(0), type: 'tool.call', data: call },
+    { time: time(0), type: 'permission.requested', data: call },
+    { time: time(450), type: 'permission.decided', data: { ...call, choice: 'once' } },
+    { time: time(500), type: 'tool.attempt', data: { ...call, attempt: 1 } },
+    { time: time(540), type: 'device.accepted', data: { ...call, attempt: 1 } },
+    { time: time(740), type: 'tool.retry', data: { ...call, attempt: 1, delayMs: 1000, code: 'TIMEOUT' } },
+    { time: time(1860), type: 'tool.attempt', data: { ...call, attempt: 2 } },
+    { time: time(1920), type: 'device.accepted', data: { ...call, attempt: 2 } },
+    { time: time(2140), type: 'tool.result', data: { ...call, attempt: 2, status: 'succeeded', code: 'OK' } },
+    { time: time(2140), type: 'step.completed', data: { action: 'call' } },
+  ].map((e, index) => ({ ...e, seq: index + 1, taskId: 'task', stepId: index ? 'step' : undefined }))
+  const messages = [{ seq: 1, role: 'user', content: title, time: time(0) }]
+  const host = await localHost(page, async ({ url }, forward) => {
+    if (url === 'conversations') return [{ conversationId: id, title }]
+    if (url === path) return { messages, events, lastEventSeq: events.length, task: null }
+    if (url === path + '/requests' || url === path + '/audit') return []
+    if (url.startsWith(path + '/poll')) {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      return { page: [], notices: [], preview: null, mark: 'ready' }
+    }
+    if (url === path + '/tools/search')
+      return {
+        ...call,
+        status: 'succeeded',
+        target: 'device',
+        policy: { maxRetries: 1, dispatchTimeoutMs: 5000, executionTimeoutMs: 30000 },
+        attempts: [
+          { attempt: 1, startedAt: time(500), durationMs: 240, code: 'TIMEOUT' },
+          { attempt: 2, startedAt: time(1860), durationMs: 280, code: 'OK' },
+        ],
+      }
+    return forward()
+  })
+  try {
+    await page.goto('http://localhost/?chat=' + id)
+    await page.getByRole('tab', { name: '调用链路' }).click()
+    const panel = page.getByRole('tabpanel', { name: '调用链路' })
+    const button = (name: string) => panel.getByRole('button', { name, exact: true })
+    await button('按耗时').click()
+    await button('工具').click()
+    const row = button('files.search 调用明细')
+    await expect(row).toContainText('1.64 s')
+    await expect(row).toHaveAccessibleDescription(/重试等待 1.12 s/)
+    await expect(panel.locator('.trace-stats')).toContainText('耗时 2.09 s')
+    await expect(panel.locator('.trace-rails [data-phase="重试等待"]')).toBeVisible()
+    await expect(row.locator('.trace-segments b')).toHaveCount(5)
+    const loads = () => host.calls.filter(({ url }) => url.includes('/tools/'))
+    expect(loads()).toHaveLength(0)
+    await row.click()
+    const split = panel.getByRole('region', { name: '耗时拆分' })
+    await expect(split).toContainText(/派发等待100 ms.*执行尝试420 ms.*重试等待1.12 s/)
+    await expect(split).toContainText(/授权等待.*450 ms/)
+    await page.setViewportSize({ width: 375, height: 812 })
+    await button('计时').click()
+    await expect(split).toBeInViewport({ ratio: 1 })
+    await expect(split).toContainText('重试等待 · 68%')
+    await expect(panel).toContainText('计划等待 1.00 s 后重试')
+    expect(loads()).toHaveLength(1)
+    await button('返回列表').click()
+    await button('步骤').click()
+    await panel.locator('.trace-row').click()
+    await expect(panel.locator('.progress > button')).toContainText('本机检索 · 已完成')
+    await expect(panel.locator('.progress')).toContainText('计划等待 1.00 s 后重试')
+  } finally {
+    await host.close()
+  }
 })
 
 test('拖选按相交范围匹配，组合类型、异常和搜索，不检索工具正文', () => {
@@ -145,6 +326,12 @@ test('调用链路与对话双向定位，支持拖选、组合筛选、键盘�
     await button('恢复筛选').click()
     await expect(rows).toHaveCount(0)
     await button('清除筛选').click()
+    await page.setViewportSize({ width: 560, height: 820 })
+    const stats = panel.locator('.trace-stats')
+    await expect(stats).toBeInViewport({ ratio: 1 })
+    expect(
+      await stats.evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight)),
+    ).toBeLessThanOrEqual(2)
     await page.setViewportSize({ width: 375, height: 667 })
     const tool = button('clock.now 调用明细')
     await tool.click()

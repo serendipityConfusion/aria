@@ -1,5 +1,6 @@
 import { localCore, remote } from './api'
 import { parallelReads } from './trace/parallel'
+import { retryPlan } from './trace/timeline'
 import { display } from './trace/display'
 import { withoutAutomaticSkips } from './compaction'
 import { setupMessage } from './Devices'
@@ -201,12 +202,12 @@ export function stepInfo(events: TimelineEvent[]) {
           ? failureTitle(events)
           : calendar
             ? result?.data.status === 'succeeded'
-              ? String(result.data.summary)
+              ? String(result.data.summary ?? '日历操作完成')
               : (writeEvents[last.type] ??
                 (last.type === 'tool.attempt' ? '正在创建日程' : '正在检查日历空档，首次使用请在 Mac 上允许访问'))
             : searching
               ? result?.data.status === 'succeeded'
-                ? (fileAction ?? '本机检索') + ' · ' + String(result.data.summary)
+                ? (fileAction ?? '本机检索') + ' · ' + String(result.data.summary ?? '已完成')
                 : fileAction
                   ? '正在' + fileAction
                   : '正在检索授权目录'
@@ -216,7 +217,7 @@ export function stepInfo(events: TimelineEvent[]) {
                   : '正在运行技能脚本'
                 : tool?.data.toolId === 'skill.reference'
                   ? result?.data.status === 'succeeded'
-                    ? String(result.data.summary)
+                    ? String(result.data.summary ?? '已读取技能参考资料')
                     : '正在读取技能参考资料'
                   : tool
                     ? String(
@@ -370,7 +371,7 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
                   : e.data.phase === 'execution'
                     ? '执行超时'
                     : String(e.data.code)}
-                ，{Number(e.data.delayMs) / 1000} 秒后重试
+                ，{retryPlan(e.data.delayMs)}
               </li>
             ) : null,
           )}

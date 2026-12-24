@@ -1,235 +1,51 @@
-.model-manager {
-  margin-top: 10px;
-  scroll-margin-top: 16px;
-  font-size: 13px;
+/* 本机管理在页头切换页面，正文保留提供方与账号分类。 */
+.model-space {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
-.model-manager button {
-  font-size: 13px;
-  padding: 6px 10px;
-  line-height: 1.6;
-}
-.model-manager button:disabled,
-.model-manager fieldset:disabled {
-  opacity: 0.52;
-}
-.model-list-heading button {
-  color: var(--accent);
-  background: var(--tint);
-  font-weight: 550;
-}
-.model-list-heading,
-.model-item,
-.model-actions {
+.model-space .space-side {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 12px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 8px max(16px, (100% - 900px) / 2 + 28px);
 }
-.model-list-heading,
-.model-item {
+.model-space .space-heading {
+  display: flex;
+  align-items: center;
+  flex: 1;
   justify-content: space-between;
 }
-.model-list-heading {
-  margin: 20px 0 3px;
-  font-size: 14px;
+.model-space .space-identity {
+  font-size: var(--fs-base);
+  gap: 8px;
+  margin: 0 12px;
 }
-.model-item {
-  border-bottom: 1px solid var(--line);
-  padding: 14px 0;
-  flex-wrap: wrap;
+.model-space .space-identity .avatar {
+  width: 28px;
+  height: 28px;
 }
-.model-item strong {
-  font-size: 14px;
+.model-space .space-side:has(.device-shortcut) .space-identity {
+  display: none;
 }
-.model-item > div:first-child {
-  min-width: 0;
-  flex: 1 1 240px;
-}
-.model-item > div + div {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-left: auto;
-}
-.model-item button {
-  padding: 8px;
-  gap: 4px;
-}
-.model-item span {
-  color: var(--success);
-  margin-left: 7px;
-  font-size: 12px;
-}
-.model-item svg {
-  width: 16px;
-  height: 16px;
-}
-.model-item span svg {
-  width: 13px;
-  height: 13px;
-  vertical-align: middle;
-}
-.model-manager .model-item + p,
-.model-manager details {
-  margin-top: 10px;
-}
-.model-manager summary {
-  cursor: pointer;
-}
-.model-manager :is(fieldset, .model-confirm) {
-  margin: 16px 0 10px;
-  border: 1px solid var(--line);
-  padding: 10px 14px 14px;
-  border-radius: 14px;
-  min-width: 0;
-  background: var(--soft);
-}
-.model-manager legend {
-  font-size: 14px;
-  font-weight: 600;
-  padding: 0 6px;
-}
-.model-manager label {
-  display: block;
-  font-size: 13px;
-  min-width: 0;
-  flex: 1;
-  margin-top: 6px;
-}
-.model-manager :is(input, select) {
-  font: inherit;
-  font-weight: 400;
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  width: 100%;
-  border: 1px solid var(--edge);
-  border-radius: 9px;
-  padding: 0 10px;
-  background: var(--surface);
-  height: 39px;
-  margin: 4px 0 8px;
-  text-overflow: ellipsis;
-  color: inherit;
-}
-.model-manager .model-editor p {
-  margin: 0 0 12px;
-}
-.model-manager .model-confirm p {
-  margin-top: 6px;
-}
-.model-manager form {
-  width: 100%;
-  min-width: 0;
-}
-.model-manager .model-limits {
-  display: flex;
-  gap: 12px;
-}
-.model-manager .model-actions {
-  margin-top: 12px;
-  flex-wrap: wrap;
-}
-.model-manager .model-actions button {
-  background: var(--hover);
-}
-.model-manager .model-actions button:first-child {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.model-manager .model-actions button:first-child:enabled:hover {
-  background: var(--accent-hover);
-}
-.model-manager [role='alert'],
-.model-manager [role='status'] {
-  margin-top: 10px;
-  font-weight: 500;
-  color: var(--success);
-}
-.model-manager [role='alert'] {
-  color: var(--danger);
-}
-@media (min-width: 650px) {
-  .model-manager .routing {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 14px;
-  }
-  .model-manager .routing .model-actions {
-    grid-column: 1 / -1;
-    margin-top: 6px;
-  }
-}
-@media (max-width: 500px) {
-  .model-item > div + div {
-    gap: 1px;
-  }
-  .model-manager fieldset {
-    padding: 7px 10px 12px;
-  }
-  .model-manager .model-actions button {
-    padding: 7px 8px;
-  }
-}
-
-.model-manager .publish-model {
-  color: var(--accent);
-  padding: 6px 8px;
-}
-.model-manager .local-draft span {
-  background: var(--caution);
-  color: var(--accent);
-  border-radius: 6px;
-  display: inline-block;
-  padding: 0 5px;
-}
-.model-item .remove-model {
-  color: var(--danger);
-}
-.model-manager .model-actions .model-save.danger {
-  background: var(--danger);
-  color: var(--on-accent);
-}
-.model-confirm select {
-  margin-top: 6px;
-}
-.model-overview {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  padding: 17px 20px;
-  background: var(--soft);
-  border-radius: 14px;
-}
-.model-overview > div + div {
-  padding-left: 20px;
-  border-left: 1px solid var(--line);
-}
-.model-overview small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-}
-.model-overview strong {
-  display: block;
-  font-weight: 550;
-  font-size: 16px;
-  line-height: 1.45;
-  margin-top: 5px;
+.model-space .device-shortcut {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  padding: 10px 12px;
 }
 :is(.model-tabs, .plugin-tabs) {
   display: flex;
-  gap: 18px;
-  margin: 22px 0;
+  gap: 16px;
+  margin: 16px 0;
   border-bottom: 1px solid var(--line);
 }
 :is(.model-tabs, .plugin-tabs) button {
-  gap: 7px;
+  gap: 8px;
   color: var(--muted);
-  padding: 10px 4px;
+  padding: 8px 4px;
   border-radius: 0;
-  font-size: 14px;
+  font-size: var(--fs-base);
   border-bottom: 2px solid transparent;
 }
 :is(.model-tabs, .plugin-tabs) button[aria-current] {
@@ -241,156 +57,65 @@
   background: transparent;
   color: var(--accent);
 }
-:is(.model-tabs, .plugin-tabs) svg {
+:is(.model-tabs, .plugin-tabs) svg,
+.model-manager svg {
   width: 16px;
   height: 16px;
 }
+.model-manager {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+:where(.model-manager) button {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+.model-manager button:disabled,
+.model-manager fieldset:disabled {
+  opacity: 0.55;
+}
+.model-manager fieldset:disabled button {
+  opacity: 1;
+}
+.model-manager :is(fieldset, .model-confirm),
+.model-overview,
 .model-empty {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  padding: var(--panel-padding);
+  box-shadow: var(--shadow-1);
+  min-width: 0;
+}
+.model-overview {
   display: grid;
-  justify-items: center;
-  gap: 8px;
-  margin: 24px 0 10px;
-  padding: 36px 14px;
-  border-radius: 14px;
-  border: 1px dashed var(--edge);
-  text-align: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
-.model-empty svg {
-  color: var(--accent);
-  width: 30px;
-  height: 30px;
+.model-overview > :only-child {
+  grid-column: 1 / -1;
 }
-.model-empty strong {
-  font-size: 15px;
+.model-overview > div + div {
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
 }
-.model-item .use-model {
-  background: var(--tint);
-  color: var(--accent);
-  font-weight: 550;
-}
-.model-item .use-model:hover:enabled {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.model-manager .model-advanced {
-  margin: 14px 0 8px;
-  padding: 8px 0;
-}
-.model-advanced summary {
-  color: var(--text);
-  font-weight: 500;
-}
-.model-manager .model-editor .model-actions {
-  margin-top: 18px;
-}
-.model-manager .model-list-heading {
-  margin-bottom: 7px;
-}
-.model-manager .defaults-tip {
-  margin: 16px 0;
-}
-.model-manager .model-item {
-  padding: 18px 0;
-}
-.model-manager .model-list-heading strong {
-  font-size: 15px;
-}
-@media (max-width: 560px) {
-  :is(.model-tabs, .plugin-tabs) {
-    justify-content: space-between;
-    gap: 2px;
-  }
-  :is(.model-tabs, .plugin-tabs) button {
-    font-size: 13px;
-    padding-inline: 2px;
-    gap: 4px;
-  }
-  .model-overview {
-    padding: 14px;
-    gap: 12px;
-  }
-  .model-overview > div + div {
-    padding-left: 12px;
-  }
-  .model-overview strong {
-    font-size: 14px;
-  }
-  .model-item > div + div {
-    justify-content: flex-start;
-    margin-left: 0;
-  }
-}
-@media (max-width: 380px) {
-  :is(.model-tabs, .plugin-tabs) svg {
-    display: none;
-  }
-}
-
-/* 本机管理只有一个页面，把分类放在正文里，避免再占用一整栏。 */
-.model-space {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-}
-.model-space .space-side {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  border: none;
-  border-bottom: 1px solid var(--line);
-  padding: 9px max(14px, calc((100vw - 840px) / 2));
-}
-.model-space .space-heading {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  justify-content: space-between;
-}
-.model-space .space-identity {
-  font-size: 14px;
-  gap: 8px;
-  margin: 0 10px;
-}
-.model-space .space-identity .avatar {
-  width: 26px;
-  height: 26px;
-}
-.model-space .space-side:has(.device-shortcut) .space-identity {
-  display: none;
-}
-.model-space .device-shortcut {
-  font-size: 14px;
-  color: var(--text);
-  padding: 10px;
-  gap: 8px;
-}
-.model-space .settings {
-  padding-top: clamp(22px, 4vh, 40px);
-}
-.model-item span {
-  display: inline-block;
+.model-overview small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 .model-overview strong {
+  display: block;
+  font-weight: 600;
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  margin-top: 4px;
   overflow-wrap: anywhere;
-}
-@media (max-width: 560px) {
-  .model-space .space-side {
-    padding: 5px 6px;
-  }
-  .model-space .space-heading button,
-  .model-space .device-shortcut {
-    padding: 9px;
-    gap: 6px;
-    font-size: 13px;
-  }
-  .model-item > div:first-child {
-    flex-basis: 100%;
-  }
 }
 .model-manager .new-chat-setting {
   display: flex;
   width: 100%;
-  gap: 7px;
-  align-items: center;
+  gap: 8px;
   margin-top: 8px;
   color: var(--accent);
   white-space: nowrap;
@@ -402,85 +127,355 @@
   text-overflow: ellipsis;
   color: var(--muted);
 }
-.new-chat-setting svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
+.new-chat-setting[aria-expanded='true'] {
+  background: var(--tint);
+}
+.model-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  padding-block: 24px;
+  text-align: center;
+}
+.model-empty > svg {
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  border-radius: var(--r-m);
+  color: var(--accent);
+  background: var(--tint);
+}
+.model-empty strong,
+.model-list-heading strong,
+.model-item strong,
+.model-manager legend,
+.model-confirm > strong {
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+.model-list-heading,
+.local-model-actions,
+.model-item,
+.model-item > div + div,
+.model-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.model-list-heading,
+.model-item {
+  justify-content: space-between;
+}
+.model-list-heading {
+  margin: 16px 0 8px;
+}
+.model-list-heading button,
+.model-item .use-model {
+  color: var(--accent);
+  background: var(--tint);
+  font-weight: 500;
+}
+.model-list-heading button:hover:enabled,
+.model-item .use-model:hover:enabled {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.model-item {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+.model-item > div:first-child {
+  min-width: 0;
+  flex: 1 1 224px;
+}
+.model-item > div + div {
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+}
+.model-item button {
+  padding: 8px;
+  gap: 4px;
+}
+.model-item span {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: var(--r-s);
+  background: var(--positive);
+  color: var(--success);
+  font-size: var(--fs-xs);
+}
+.model-item span svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+.model-manager .local-draft span {
+  color: var(--text);
+  background: var(--soft);
+}
+.model-item .publish-model {
+  color: var(--accent);
+}
+.model-item .remove-model {
+  color: var(--danger);
+}
+.model-item .remove-model:hover:enabled {
+  background: var(--negative);
+}
+.model-item + p {
+  margin-top: 8px;
+}
+.model-manager .defaults-tip {
+  margin: 16px 0;
+}
+.model-manager summary {
+  cursor: pointer;
+}
+.model-manager :is(fieldset, .model-confirm) {
+  margin: 16px 0;
+}
+.model-manager legend {
+  padding-inline: 4px;
+}
+.model-manager label {
+  display: block;
+  font-size: var(--fs-sm);
+  min-width: 0;
+  flex: 1;
+  margin-top: 8px;
+}
+.model-manager :is(input, select) {
+  display: block;
+  font: inherit;
+  font-weight: 400;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  height: 40px;
+  margin: 4px 0 8px;
+  padding: 0 12px;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--canvas);
+  transition: border-color var(--motion);
+}
+.model-manager :is(input, select, textarea):focus {
+  border-color: var(--focus);
+}
+.model-manager .model-editor p {
+  margin: 0 0 8px;
+  line-height: 1.6;
+}
+.model-confirm p:not([role]) {
+  margin-top: 8px;
+  color: var(--text);
+}
+.model-manager .model-limits {
+  display: flex;
+  gap: 12px;
+}
+.model-manager .model-editor .model-advanced {
+  margin: 12px 0 8px;
+  padding: 8px 0 0;
+}
+.model-advanced summary {
+  color: var(--text);
+  font-weight: 500;
+  padding: 4px 0;
+}
+.model-actions {
+  margin-top: 12px;
+}
+.model-actions button {
+  background: var(--soft);
+  font-weight: 500;
+  padding: 8px 16px;
+}
+.model-actions button:hover:enabled {
+  background: var(--hover);
+}
+.model-empty .local-model-actions button:first-child,
+.model-actions .model-save,
+:is(.routing, .model-transfer) .model-actions button:first-child {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.model-empty .local-model-actions button:first-child:hover:enabled,
+.model-actions .model-save:hover:enabled,
+:is(.routing, .model-transfer) .model-actions button:first-child:hover:enabled {
+  background: var(--accent-hover);
+}
+.model-actions .model-save.danger {
+  background: var(--danger);
+}
+.model-actions .model-save.danger:hover:enabled {
+  background: color-mix(in srgb, var(--danger) 90%, var(--ink));
+}
+.model-empty .local-model-actions button:first-child {
+  padding: 10px 16px;
+  font-weight: 500;
+}
+.model-manager :is([role='status'], [role='alert']) {
+  margin-top: 8px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.model-manager [role='alert'] {
+  color: var(--danger);
+}
+.model-manager > :is([role='status'], [role='alert']) {
+  padding: 8px 12px;
+  background: var(--tint);
+  border-radius: var(--r-m);
+}
+.model-manager > [role='alert'] {
+  background: var(--negative);
 }
 .model-editor .protocol-guide {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   overflow-wrap: anywhere;
 }
 .model-editor .protocol-guide button {
   color: var(--accent);
-  padding: 3px 6px;
-  font-size: inherit;
+  padding: 4px 8px;
+  min-height: 32px;
   text-align: left;
   overflow-wrap: anywhere;
 }
-
-.local-model-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.model-empty .local-model-actions button:first-child {
-  background: var(--accent);
-  color: var(--on-accent);
-  padding: 10px 16px;
-}
-.model-empty .local-model-actions svg {
-  color: inherit;
-  width: 16px;
-  height: 16px;
-}
-
 .default-model-input {
   position: relative;
 }
 .model-manager .default-model-input input {
-  padding-right: 40px;
+  padding-right: 44px;
 }
 .default-model-input > button {
   position: absolute;
   right: 2px;
   top: 2px;
   width: 36px;
-  height: 35px;
+  padding: 0;
   color: var(--muted);
+}
+.default-model-input > button[aria-expanded='true'] {
+  background: var(--tint);
+  color: var(--accent);
 }
 .default-model-options {
   position: absolute;
   top: calc(100% + 4px);
   inset-inline: 0;
   z-index: 3;
-  max-height: min(228px, 32vh);
+  max-height: min(228px, 32dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--edge);
-  border-radius: 10px;
-  box-shadow: 0 6px 20px var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  box-shadow: var(--shadow-2);
   background: var(--surface);
   padding: 4px;
-  font-size: 14px;
   overflow-wrap: anywhere;
 }
 .default-model-options > * {
   display: block;
-  padding: 9px 10px;
-  border-radius: 7px;
+  padding: 8px 12px;
+  border-radius: var(--r-m);
 }
 .default-model-options [role='option'] {
   cursor: pointer;
+  transition:
+    background-color var(--motion),
+    color var(--motion);
 }
-.default-model-options [role='option']:hover,
+.default-model-options [role='option']:hover {
+  background: var(--hover);
+}
 .default-model-options [aria-selected='true'] {
   color: var(--accent);
   background: var(--tint);
+  font-weight: 500;
+}
+@media (min-width: 761px) {
+  .model-manager .routing,
+  .model-editor fieldset {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 16px;
+  }
+  /* 仅服务和提供方名称并排，地址、密钥及模型列表占满整行。 */
+  .model-editor fieldset > :not(label),
+  .model-editor fieldset > label:nth-of-type(n + 3),
+  .routing .model-actions {
+    grid-column: 1 / -1;
+  }
+  .model-editor fieldset > button {
+    justify-self: start;
+  }
+  .model-editor fieldset > label,
+  .model-editor .default-model-field label {
+    margin-top: 4px;
+  }
+  .model-editor .model-catalog {
+    margin-block: 4px;
+  }
+}
+@media (max-width: 560px) {
+  .model-space .space-side {
+    padding: 4px 8px;
+  }
+  .model-space .space-heading button,
+  .model-space .device-shortcut {
+    padding: 8px;
+  }
+  :is(.model-tabs, .plugin-tabs) {
+    justify-content: space-between;
+    gap: 4px;
+  }
+  :is(.model-tabs, .plugin-tabs) button {
+    font-size: var(--fs-sm);
+    gap: 4px;
+  }
+  .model-overview {
+    gap: 12px;
+  }
+  .model-overview > div + div {
+    padding-left: 12px;
+  }
+  .model-overview strong {
+    font-size: var(--fs-base);
+  }
+  .model-item > div:first-child {
+    flex-basis: 100%;
+  }
+  .model-item > div + div {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+}
+@media (max-width: 480px) {
+  .model-tabs:has(:nth-child(3)) svg {
+    display: none;
+  }
+  .model-actions button {
+    padding-inline: 12px;
+  }
+  .model-item > div + div:has(button:nth-child(5)) {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .model-item button {
+    padding-inline: 6px;
+  }
 }

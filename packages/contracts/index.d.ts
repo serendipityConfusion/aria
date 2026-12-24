@@ -79,7 +79,7 @@ export type ConversationFiles = {
 }
 export type FileReceipt = { callId: string; name: string; bytes: number }
 export type ProjectMode = 'auto' | 'explain' | 'plan' | 'verify' | 'modify'
-export type StepOptions = { projectMode?: ProjectMode; stepLimit?: number; continueId?: string }
+export type StepOptions = { modePromptSeq?: number; projectMode?: ProjectMode; stepLimit?: number; continueId?: string }
 export type StepBudget = { used: number; limit: number; continueId?: string }
 export type ProjectCommand = {
   id: string

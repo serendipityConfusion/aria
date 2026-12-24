@@ -1,8 +1,20 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { ArrowLeft, ChevronRight, CircleAlert, CornerDownRight, Search, X } from 'lucide-react'
 import type { TraceEvent, TraceViewProps } from './types'
-import { category, chart, elapsed, formatDuration, lane, accepts, filterEvents, type Interval } from './timeline'
+import {
+  category,
+  chart,
+  compareTimings,
+  elapsed,
+  formatDuration,
+  lane,
+  accepts,
+  filterEvents,
+  relationTiming,
+  type Interval,
+} from './timeline'
 import { turnTitle } from './display'
+import { TimingBar, TimingBreakdown } from './TimingBreakdown'
 import './trace-view.css'
 
 function name(event: TraceEvent) {
@@ -11,6 +23,7 @@ function name(event: TraceEvent) {
 
 function Timeline({
   data,
+  splits,
   selected,
   highlight,
   hover,
@@ -20,6 +33,7 @@ function Timeline({
   setRange,
 }: {
   data: ReturnType<typeof chart>
+  splits: ReturnType<typeof compareTimings>['splits']
   selected: string | undefined
   highlight: string
   hover: (id: string) => void
@@ -29,7 +43,7 @@ function Timeline({
   setRange: (range: Interval | null) => void
 }) {
   const drag = useRef<{ id: number; x: number; start: number; moved: boolean } | null>(null)
-  const { spans, lanes, boundaries, start, width, percent } = data
+  const { spans, lanes, boundaries, start, width, percent, timed } = data
   const [cursor, setCursor] = useState(0)
   const position = (event: PointerEvent) => {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -78,7 +92,17 @@ function Timeline({
             <i key={id} style={{ left: percent(x) }} />
           ))}
         {spans.map(({ event, start: x, end }, index) => {
-          const label = [category(event), name(event), event.status, formatDuration(event.duration)].join(' · ')
+          const split = splits.get(event.id)
+          const label = [
+            category(event),
+            name(event),
+            event.status,
+            timed && '+' + formatDuration(x - start) + ' → +' + formatDuration(end - start),
+            '耗时 ' + formatDuration(event.duration),
+            split?.label,
+          ]
+            .filter(Boolean)
+            .join(' · ')
           return (
             <button
               key={event.id}
@@ -87,10 +111,15 @@ function Timeline({
               title={label}
               data-lane={lane(event)}
               data-issue={event.issue}
+              data-state={event.state}
               data-dim={!visible.has(event.id)}
               data-highlight={event.id === highlight}
               aria-pressed={event.id === selected}
-              style={{ left: percent(x), width: ((end - x) / width) * 100 + '%', top: lanes.indexOf(lane(event)) * 21 }}
+              style={{
+                left: 'min(' + percent(x) + ', 100% - 3px)',
+                width: ((end - x) / (width || 1)) * 100 + '%',
+                top: lanes.indexOf(lane(event)) * 21,
+              }}
               onMouseEnter={() => hover(event.id)}
               onMouseLeave={() => hover('')}
               onFocus={() => {
@@ -99,11 +128,22 @@ function Timeline({
               }}
               onBlur={() => hover('')}
               onClick={() => select(event)}
-            />
+            >
+              {timed && <TimingBar split={split} />}
+            </button>
           )
         })}
         {range && <span style={{ left: percent(range.start), right: 'calc(100% - ' + percent(range.end) + ')' }} />}
       </div>
+      {timed && (
+        <div className="trace-scale" role="group" aria-label="从首条完整计时开始">
+          {(width === 0 ? [0] : width < 4 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1]).map((fraction) => (
+            <span key={fraction} style={{ left: fraction * 100 + '%' }}>
+              {formatDuration(Math.round(width * fraction))}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -161,6 +201,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
   const recent = groups.findLast((group) => group.key) ?? groups.at(-1)
 
   const total = useMemo(() => elapsed(events), [events])
+  const { longest, deltas, splits } = useMemo(() => compareTimings(records), [records])
   const timed = timing && total !== undefined
   const data = useMemo(() => chart(events, timed), [events, timed])
   const visible = useMemo(
@@ -247,6 +288,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
   const permissions = events.filter((event) => event.kind === 'permission').length
   const selectedGroup = groups.find((group) => group.key === chosen?.turn)
   const skipped = events.length - data.spans.length
+  const uncovered = timed ? data.width - total : 0
   return (
     <div className="trace-view" data-detail={!!chosen}>
       <div className="trace-overview">
@@ -268,11 +310,13 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
               </button>
             ))}
           </div>
-          <div className="trace-stats" aria-label="全会话统计">
-            {turns.size} 轮 · {tools} 次工具调用
+          <div className="trace-stats" aria-label="全会话统计" title="仅统计已记录的区间，重叠部分只计一次">
+            <span>
+              {turns.size} 轮 · {tools} 次工具调用
+            </span>
             {!!models && <span> · {models} 次模型请求</span>}
             {!!permissions && <span> · {permissions} 次授权</span>}
-            {' · 耗时 ' + formatDuration(total)}
+            <span> · 耗时 {formatDuration(total)}</span>
           </div>
           <label className="trace-search">
             <Search />
@@ -303,6 +347,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
           <>
             <Timeline
               data={data}
+              splits={splits}
               selected={chosen?.id}
               highlight={highlight}
               hover={hover}
@@ -315,11 +360,24 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
               }}
             />
             <div className="trace-caption">
-              {timed
-                ? '保留轮次间空闲' + (skipped ? ' · ' + skipped + ' 条缺少计时，未绘制' : '')
-                : total === undefined
-                  ? '缺少可靠计时，按顺序展示'
-                  : '等宽显示执行顺序'}
+              {timed && range ? (
+                <span>已选时长 {formatDuration(Math.round(range.end - range.start))}</span>
+              ) : timed ? (
+                <span>
+                  保留轮次间空闲
+                  {uncovered > 0 && (
+                    <span title="时间跨度中没有计时记录覆盖的部分，可能包含轮次间空闲">
+                      {' '}
+                      · 未覆盖 {formatDuration(uncovered)}
+                    </span>
+                  )}
+                  {skipped > 0 && <span title="缺少完整计时的记录只在列表中展示"> · {skipped} 条未绘制</span>}
+                </span>
+              ) : total === undefined ? (
+                '缺少可靠计时，按顺序展示'
+              ) : (
+                '等宽显示执行顺序'
+              )}
               {range ? (
                 <button
                   onClick={() => {
@@ -330,7 +388,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
                   清除选区 <X />
                 </button>
               ) : (
-                <span>横向拖选范围</span>
+                <span className="trace-drag-hint">横向拖选范围</span>
               )}
             </div>
             <div className="trace-filters" role="group" aria-label="筛选记录类型">
@@ -399,12 +457,25 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
                       className="trace-row"
                       key={event.id}
                       aria-label={event.isTool && event.toolId ? event.toolId + ' 调用明细' : undefined}
-                      title={name(event) + ' · ' + event.status}
+                      title={[name(event), event.status, splits.get(event.id)?.label].filter(Boolean).join(' · ')}
                       aria-pressed={event === chosen}
                       data-return={lastRow === event.id}
-                      aria-description={event.isTool && event.toolId ? name(event) + ' · ' + event.status : undefined}
+                      aria-description={
+                        event.isTool && event.toolId
+                          ? [
+                              name(event),
+                              event.status,
+                              deltas.get(event.id),
+                              '耗时 ' + formatDuration(event.duration),
+                              splits.get(event.id)?.label,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : undefined
+                      }
                       data-highlight={highlight === event.id}
                       data-issue={event.issue}
+                      data-state={event.state}
                       data-lane={lane(event)}
                       onMouseEnter={() => hover(event.id)}
                       onMouseLeave={() => hover('')}
@@ -417,6 +488,11 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
                         {event.refs?.some((id) => records.get(id)?.turn === event.turn) && <CornerDownRight />}
                         {name(event)}
                       </span>
+                      {deltas.has(event.id) && (
+                        <span className="trace-delta" title="与关联上游事件的时间差">
+                          {deltas.get(event.id)}
+                        </span>
+                      )}
                       <span className="trace-state">{event.status}</span>
                       {!chosen && (
                         <span className="trace-tokens">
@@ -427,7 +503,22 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
                           )}
                         </span>
                       )}
-                      <small>{formatDuration(event.duration)}</small>
+                      <small
+                        className="trace-duration"
+                        title={
+                          splits.get(event.id)?.label ??
+                          (event.duration == null ? undefined : '按本次对话最长单次耗时对比')
+                        }
+                      >
+                        {event.duration != null && event.duration >= 0 && longest > 0 && (
+                          <span className="trace-meter" aria-hidden="true">
+                            <i style={{ width: (event.duration / longest) * 100 + '%' }}>
+                              <TimingBar split={splits.get(event.id)} />
+                            </i>
+                          </span>
+                        )}
+                        {formatDuration(event.duration)}
+                      </small>
                     </button>
                   ))}
               </div>
@@ -458,6 +549,14 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
             </div>
             <div className="trace-inspector">
               {tab === '计时' && <Timing event={chosen} />}
+              {chosen.isTool && (tab === '概览' || tab === '计时') && (
+                <TimingBreakdown
+                  event={chosen}
+                  records={records}
+                  split={splits.get(chosen.id)}
+                  overview={tab === '概览'}
+                />
+              )}
               {chosen.model ? tab === '概览' && <ModelDetail request={chosen.model} /> : renderDetail(chosen, tab)}
             </div>
             <Relations chosen={chosen} records={records} select={(event) => select(event, 'detail')} />
@@ -487,8 +586,12 @@ function tabs(event: TraceEvent) {
 
 function Timing({ event }: { event: TraceEvent }) {
   const { start, duration } = event
-  const date = (ms: number | undefined) =>
-    ms == null ? '未记录' : new Date(ms).toLocaleString('zh-CN', { hour12: false })
+  const date = (ms: number | undefined) => {
+    if (ms == null) return '未记录'
+    const time = new Date(ms)
+    if (!Number.isFinite(time.getTime())) return '未记录'
+    return time.toLocaleString('zh-CN', { hour12: false }) + '.' + String(time.getMilliseconds()).padStart(3, '0')
+  }
   return (
     <dl>
       <dt>开始</dt>
@@ -600,9 +703,14 @@ function Relations({
   const downstream = Array.from(records.values()).filter((event) => event.refs?.includes(chosen.id))
   if (!upstream.length && !downstream.length) return null
   function link(event: TraceEvent, relation: string) {
+    const delta = upstream.includes(event.id) ? relationTiming(event, chosen) : relationTiming(chosen, event)
     return (
       <button key={event.id} onClick={() => select(event)}>
-        {relation} · {name(event)}
+        <span>
+          {relation !== event.title && relation + ' · '}
+          {name(event)}
+        </span>
+        <small>{delta?.label ?? '间隔未记录'}</small>
         <ChevronRight />
       </button>
     )

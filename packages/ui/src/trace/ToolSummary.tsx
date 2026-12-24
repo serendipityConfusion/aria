@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { RecordDetail } from './RecordDetail'
 import { describeTools } from './summary'
+import { elapsed, formatDuration } from './timeline'
 import type { TraceEvent } from './types'
 
 type Navigation = { id: string; inspect: (event: TraceEvent) => void }
@@ -38,6 +39,7 @@ function ToolRow({ id, record, inspect }: Navigation & { record: TraceEvent }) {
         <strong>{record.title}</strong>
         <span title={record.subject}>{[record.subject, record.summary].filter(Boolean).join(' · ')}</span>
         <small data-state={record.state}>{record.status}</small>
+        {record.duration != null && <small className="tool-duration">{formatDuration(record.duration)}</small>}
         <ChevronRight />
       </summary>
       {open && (
@@ -56,6 +58,7 @@ export function ToolSummary({ id, records, inspect }: Navigation & { records: Tr
   const summary = describeTools(records)
   const first = records[0]
   if (!summary || !first) return null
+  const duration = records.every((r) => r.start != null && r.duration != null) ? elapsed(records) : undefined
   const Icon =
     summary.tone === 'done'
       ? CheckCircle2
@@ -72,6 +75,11 @@ export function ToolSummary({ id, records, inspect }: Navigation & { records: Tr
         <Icon className={summary.tone === 'running' ? 'spin' : ''} />
         <strong>{summary.title}</strong>
         <span>{summary.brief && '· ' + summary.brief}</span>
+        {duration != null && (
+          <small className="tool-duration" title="仅统计工具调用，重叠部分只计一次">
+            工具 {formatDuration(duration)}
+          </small>
+        )}
         <small className="expand">展开</small>
         <small className="collapse">收起</small>
         <ChevronRight />

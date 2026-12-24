@@ -9,6 +9,7 @@ import type {
 } from '../packages/contracts/index.js'
 import { parallelReads } from '../packages/ui/src/trace/parallel.js'
 import { projectDirect, projectCodex, projectHandoff } from '../packages/ui/src/trace/project.js'
+import { splitToolTime } from '../packages/ui/src/trace/tool-timing.js'
 
 const time = (ms: number) => new Date(ms).toISOString()
 const event = (seq: number, type: string, data: TimelineEvent['data'], ms = seq, stepId = 'first'): TimelineEvent => ({
@@ -81,11 +82,76 @@ test('合并乱序回执、重试和审计，保留原调用与实际请求关�
   const tools = records.filter((e) => e.isTool)
   expect(tools).toHaveLength(1)
   expect(tools[0]).toMatchObject({ turn: '1', duration: 1299, issue: true, retries: 1, state: 'succeeded' })
+  expect(splitToolTime(tools[0]!)?.parts).toEqual([
+    { phase: '执行尝试', ms: 241 },
+    { phase: '重试等待', ms: 1000 },
+    { phase: '执行尝试', ms: 58 },
+  ])
   const models = records.filter((e) => e.kind === 'model')
   expect(models[0]).toMatchObject({ duration: 0, turn: '1' })
   expect(tools[0]?.refs).toContain(models[0]?.id)
   expect(models[1]).toMatchObject({ turn: '3' })
   expect(models[1]?.refs).toContain(tools[0]?.id)
+})
+
+test('拆分按同一调用的派发、设备接收与连续尝试计时，保留零毫秒和多次重试', () => {
+  const attempt = (n: number) => ({ ...call, attempt: n })
+  const trace = projectDirect(
+    direct(
+      start,
+      event(2, 'tool.call', call, 5),
+      event(3, 'permission.requested', call, 10),
+      event(4, 'permission.decided', { ...call, choice: 'once' }, 60),
+      event(5, 'tool.attempt', attempt(1), 100),
+      event(6, 'tool.retry', { ...attempt(1), phase: 'dispatch', delayMs: 20 }, 120),
+      event(7, 'tool.attempt', attempt(2), 200),
+      event(8, 'device.accepted', { callId: 'other', attempt: 2 }, 210),
+      event(9, 'device.accepted', attempt(2), 225),
+      event(10, 'tool.retry', { ...attempt(2), phase: 'execution', delayMs: 1 }, 260),
+      event(11, 'tool.attempt', attempt(3), 300),
+      event(12, 'device.accepted', attempt(3), 300),
+      event(13, 'tool.result', { ...attempt(3), status: 'succeeded' }, 330),
+      event(14, 'device.accepted', attempt(3), 355),
+    ),
+  )
+  const tool = trace.find((row) => row.callId === call.callId && row.isTool)!
+  const split = splitToolTime(tool)!
+  expect(trace.find((row) => row.kind === 'permission')?.duration).toBe(50)
+  expect(split.parts).toContainEqual({ phase: '派发等待', ms: 0 })
+  expect(Object.fromEntries(split.totals)).toEqual({ 派发等待: 45, 执行尝试: 65, 重试等待: 120 })
+  expect(split.parts.reduce((sum, part) => sum + part.ms, 0)).toBe(tool.duration)
+})
+
+test('重试被取消、尝试缺失或时间倒序时不把计划延迟当等待时长', () => {
+  const first = { ...call, attempt: 1 }
+  const dispatch = event(3, 'tool.attempt', first, 100)
+  const retry = event(4, 'tool.retry', { ...first, delayMs: 1000 }, 120)
+  const split = (...rest: TimelineEvent[]) =>
+    splitToolTime(
+      projectDirect(direct(start, event(2, 'tool.call', call), dispatch, ...rest)).find((row) => row.isTool)!,
+    )
+  expect(split(retry)).toBeUndefined()
+  expect(split(retry, event(5, 'tool.result', { ...first, status: 'cancelled' }, 180))?.parts).toEqual([
+    { phase: '执行尝试', ms: 20 },
+    { phase: '未分段', ms: 60 },
+  ])
+  const result = event(6, 'tool.result', { ...call, attempt: 3, status: 'succeeded' }, 220)
+  expect(split(retry, event(5, 'tool.attempt', { ...call, attempt: 3 }, 190), result)?.totals.get('未分段')).toBe(70)
+  expect(split(retry, event(5, 'tool.attempt', { ...call, attempt: 2 }, 110), result)).toBeUndefined()
+  expect(split({ ...retry, time: 'invalid' }, result)).toBeUndefined()
+  expect(split(event(4, 'tool.result', { ...call, status: 'succeeded' }, 120))?.totals.get('未分段')).toBe(20)
+  const auditOnly = projectDirect(
+    direct(
+      start,
+      event(2, 'tool.call', call),
+      dispatch,
+      event(4, 'tool.result', { ...first, status: 'cancelled' }, 220),
+    ),
+    [],
+    [{ ...audit, event: 'tool.retry', attempt: 1 }],
+  ).find((row) => row.isTool)!
+  expect(splitToolTime(auditOnly)).toBeUndefined()
+  expect(split(event(4, 'tool.result', { ...first, status: 'succeeded' }, 100))?.totals.get('执行尝试')).toBe(0)
 })
 
 test('两轮周报按 1 + 5 步统计，写入等待确认不算执行耗时', () => {
@@ -435,6 +501,7 @@ test('设备接受调用与稍晚到达的进度不能使原终态倒退，审�
   expect(tool).toMatchObject({ state: 'succeeded', status: '已核对结果' })
   expect(tool?.events?.some((e) => e.type === 'device.accepted')).toBe(true)
   expect(tool?.duration).toBeUndefined()
+  expect(splitToolTime(tool!)).toBeUndefined()
 })
 
 test('日历查空档无重试，无计时信息时保留空缺', () => {

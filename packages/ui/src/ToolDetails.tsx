@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ToolCallDetail, TimelineEvent } from '@aria/contracts'
 import { display } from './trace/display'
+import { retryPlan } from './trace/timeline'
 import { api, message, localCore, remote } from './api'
 
 const states = {
@@ -70,7 +71,7 @@ function Content({ detail, events, tab }: { detail: ToolCallDetail; events: Time
                 {a.durationMs === null ? '执行中' : a.durationMs + ' ms'}
                 {a.phase === 'dispatch' ? ' · 派发' : a.phase === 'execution' ? ' · 执行' : ''}
                 {a.code && ' · ' + (a.code === 'OK' ? '成功' : a.code)}
-                {retry && ' · ' + Number(retry.data.delayMs) / 1000 + ' 秒后重试'}
+                {retry && ' · ' + retryPlan(retry.data.delayMs)}
               </p>
             )
           })}

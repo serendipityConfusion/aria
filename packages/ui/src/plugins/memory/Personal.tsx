@@ -431,7 +431,7 @@ export function PersonalPage({ personal: p, back }: { personal: Personal; back: 
       <p>记忆加密保存在这台 Mac，与{assistant === 'life' ? '工作' : '生活'}助手分开。</p>
       <div className="memory-auto">
         <div>
-          <strong>自动记忆</strong>
+          <strong>自动记忆 · 实验功能</strong>
           <p>
             {p.policy.enabled
               ? '从新消息中记住长期偏好和个人资料，后续对话自动附带。关闭后，自动记住的内容停止随消息附带，仍保留在本机。'

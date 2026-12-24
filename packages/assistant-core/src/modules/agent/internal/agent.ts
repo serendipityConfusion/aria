@@ -14,6 +14,7 @@ import {
   isProjectContinuation,
   development,
   projectConstraints,
+  projectIntent,
   projectRequest,
 } from '../../../platform/file-write-request.js'
 import { historyChange } from '@aria/contracts/history'
@@ -81,6 +82,8 @@ export interface HandoffContext {
   clear(scope: Scope): Promise<void>
 }
 
+type ModePrompt = { upgrade: 'modify' | 'verify'; fileVersion: number }
+
 export class Agent implements AgentCommands, AgentQueries {
   private readonly previews = new Previews()
   // 同一次 worker 执行共用一个 signal。摘要失败后，后续工具步骤不再为同一条输入重试。
@@ -104,6 +107,7 @@ export class Agent implements AgentCommands, AgentQueries {
     private conversationPlugin?: ConversationPlugin,
     private handoff?: HandoffContext,
     private project?: ProjectLog,
+    private desktopModes = false,
   ) {
     this.queue = new Queue(db)
     this.worker = new Worker(this.queue, (scope, token, signal) => this.step(scope, token, signal))
@@ -629,7 +633,7 @@ export class Agent implements AgentCommands, AgentQueries {
     fileVersion = 0,
     reasoningEffort?: ReasoningEffort,
     selection?: unknown,
-    { stepLimit, continueId, projectMode }: StepOptions = {},
+    { stepLimit, continueId, projectMode, modePromptSeq }: StepOptions = {},
   ): Promise<Submission> {
     if (!isId(id) || typeof text !== 'string' || !text.trim() || text.length > 32000 || text.includes('\0'))
       throw new Error('INVALID_MESSAGE')
@@ -637,6 +641,11 @@ export class Agent implements AgentCommands, AgentQueries {
       text.trim(),
     )?.[1]
     if (
+      (modePromptSeq !== undefined &&
+        (!Number.isSafeInteger(modePromptSeq) ||
+          modePromptSeq < 1 ||
+          text !== '继续' ||
+          (projectMode !== 'modify' && projectMode !== 'verify'))) ||
       (projectMode !== undefined &&
         (command || !['auto', 'explain', 'plan', 'verify', 'modify'].includes(projectMode))) ||
       (stepLimit !== undefined && (!validStepLimit(stepLimit) || (command && command !== 'continue'))) ||
@@ -656,7 +665,7 @@ export class Agent implements AgentCommands, AgentQueries {
     const digest = fingerprint(
       stepLimit === undefined && continueId === undefined && projectMode === undefined
         ? payload
-        : { payload, stepLimit, continueId, projectMode },
+        : { payload, stepLimit, continueId, projectMode, modePromptSeq },
     )
     let interrupt = false
     let superseded: string | null = null
@@ -709,6 +718,11 @@ export class Agent implements AgentCommands, AgentQueries {
         throw Error('DIRECTORY_CHANGED')
       if (command !== 'compact') superseded = state.step_id
       let task = await this.tasks.current(scope)
+      if (
+        modePromptSeq !== undefined &&
+        (task?.status !== 'waiting_input' || state.pending_seq || state.through_seq !== modePromptSeq)
+      )
+        throw Error('STALE_REVISION')
       let messageSeq = null
       if (state.step_pause && command?.startsWith('skill')) throw Error('RETRY_UNAVAILABLE')
       if (command === 'continue') {
@@ -832,6 +846,7 @@ export class Agent implements AgentCommands, AgentQueries {
         if (!state.steps) state.step_limit = stepLimit ?? null
         const m = await this.conversations.append({ scope, clientMessageId: id, role: 'user', content: text })
         if (!m.ok) throw new Error(m.code)
+        if (projectMode !== undefined || !task) state.project_mode_seq = m.seq
         messageSeq = m.seq
         const confirmedEffort = await this.handoff?.bind(scope, m.seq, id, this.models.profile(scope).recipient)
         state.reasoning_effort = confirmedEffort ?? reasoningEffort ?? null
@@ -1509,6 +1524,7 @@ export class Agent implements AgentCommands, AgentQueries {
             goal: query.trim().slice(0, 4000),
             messageSeq: f.seq,
           })
+          if (s.project_mode_seq !== f.seq) s.project_mode = f.projectMode = null
           s.task_id = f.task.taskId
           await this.queue.reassign(scope, f.seq, f.task.taskId)
         } else if (f.task.status === 'waiting_input') f.task = await this.transition(f.task, { kind: 'resume' })
@@ -1551,18 +1567,47 @@ export class Agent implements AgentCommands, AgentQueries {
           t.implementation?.kind === 'https',
       )
     const writeRequest = projectRequest(query, history.messages, f.task.originMessageSeq, f.seq)
-    const { write: writeRequested, run, mode } = projectConstraints(writeRequest, f.projectMode ?? undefined)
+    const automatic = !f.projectMode || f.projectMode === 'auto'
+    const intentOnly = this.desktopModes && automatic
+    const {
+      write: writeRequested,
+      run,
+      mode,
+    } = this.desktopModes || f.projectMode
+      ? projectConstraints(writeRequest, f.projectMode ?? undefined)
+      : projectIntent(writeRequest)
     if (sessionFiles && conflictingProjectActions(writeRequest)) {
       return this.finish(f, {
         kind: 'ask',
         text: '这条请求包含相互冲突的操作要求。请明确本轮只提供说明或方案、只运行测试，还是允许修改文件。尚未执行新的项目操作。',
       })
     }
-    const fileTools = sessionFiles
-      ? (await this.tools.sessionFiles(scope, writeRequest)).filter(
-          (t) => t.id !== 'files.write' || writeRequested || results.some((r) => r.toolId === 'files.write'),
+    const availableFiles = sessionFiles ? await this.tools.sessionFiles(scope, writeRequest) : []
+    if (intentOnly && sessionFiles && selection && !results.length && !f.forced) {
+      const requested = projectIntent(writeRequest)
+      const modify = requested.write && availableFiles.some((t) => t.id === 'files.write')
+      const verify =
+        requested.run &&
+        this.project &&
+        projectDirectory(selection) &&
+        availableFiles.some((t) => t.id === 'files.read')
+      if (modify || verify) {
+        const upgrade = modify ? 'modify' : 'verify'
+        return this.finish(
+          f,
+          {
+            kind: 'ask',
+            text: modify
+              ? '自动模式只读。选择「允许修改」后可按本任务要求写入授权目录，并在单目录项目中进行离线验证。'
+              : '自动模式只读。选择「只测试」后可在离线副本中运行验证命令，输出会发给当前模型。',
+          },
+          { upgrade, fileVersion: selection.version },
         )
-      : []
+      }
+    }
+    const fileTools = availableFiles.filter(
+      (t) => t.id !== 'files.write' || writeRequested || results.some((r) => r.toolId === 'files.write'),
+    )
     if (results.some((r) => r.sessionFile && !fileTools.some((t) => t.id === r.toolId)))
       throw Error('PERMISSION_DENIED')
     let readRoots: ReadonlyMap<string, string> | undefined
@@ -1638,7 +1683,11 @@ export class Agent implements AgentCommands, AgentQueries {
           JSON.stringify(results.slice(-48, -20).map((r) => [r.toolId, String(r.params.relativePath ?? '').slice(-80)]))
     }
     const explicitMode = f.projectMode && f.projectMode !== 'auto'
-    if (explicitMode || (directory && sessionFiles && (mode === 'plan' || mode === 'verify'))) {
+    if (
+      (intentOnly && sessionFiles) ||
+      explicitMode ||
+      (directory && sessionFiles && (mode === 'plan' || mode === 'verify'))
+    ) {
       const boundary = {
         explain: '本轮只解释或分析，按需读取授权资料，不修改文件或运行命令。',
         plan: '本轮只提供方案，不修改文件或运行命令。',
@@ -1961,12 +2010,12 @@ export class Agent implements AgentCommands, AgentQueries {
       })
     await this.finish(f, decision)
   }
-  private async finish(f: Frame, decision: Exclude<Decision, { kind: 'call' }>) {
+  private async finish(f: Frame, decision: Exclude<Decision, { kind: 'call' }>, prompt?: ModePrompt) {
     const { scope, stepId, task } = f
     const text = f.replyHook?.visible(decision.text) ?? decision.text
     if (!text.trim()) throw Error('INVALID_RESPONSE')
     const committed = await this.checkpoint(f, (s) =>
-      this.saveAnswer(scope, s, task, stepId, { ...decision, text }, !!f.excerpted),
+      this.saveAnswer(scope, s, task, stepId, { ...decision, text }, !!f.excerpted, prompt),
     )
     // Only run the hook after a successful commit. The optional
     // follow-up must not roll back the answer if the plugin fails.
@@ -1979,6 +2028,7 @@ export class Agent implements AgentCommands, AgentQueries {
     stepId: string,
     decision: Exclude<Decision, { kind: 'call' }>,
     excerpted = false,
+    prompt?: ModePrompt,
   ) {
     const msg = await this.conversations.append({
       scope,
@@ -1994,7 +2044,12 @@ export class Agent implements AgentCommands, AgentQueries {
     )
     await this.event(scope, 'step.completed', { action: decision.kind }, s.task_id, stepId)
     await this.event(scope, 'message.created', { messageSeq: msg.seq, role: 'assistant' }, s.task_id)
-    await this.event(scope, asking ? 'task.waiting_input' : 'task.completed', {}, s.task_id)
+    await this.event(
+      scope,
+      asking ? 'task.waiting_input' : 'task.completed',
+      prompt ? { reason: 'PROJECT_MODE', ...prompt, modePromptSeq: msg.seq } : {},
+      s.task_id,
+    )
     await this.event(scope, 'turn.ended', {}, s.task_id)
     s.steps = 0
     s.through_seq = msg.seq

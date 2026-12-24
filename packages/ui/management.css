@@ -1,8 +1,8 @@
 .management-head {
   flex: none;
-  background: var(--soft);
+  background: var(--sidebar);
   border-bottom: 1px solid var(--line);
-  padding: 8px clamp(12px, 3vw, 30px);
+  padding-block: 8px;
 }
 .management-bar {
   display: grid;
@@ -10,20 +10,21 @@
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  max-width: 940px;
-  margin: 0 auto 5px;
+  max-width: 900px;
+  margin: 0 auto 8px;
+  padding-inline: 32px;
 }
 .management-back {
   justify-self: start;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text);
 }
 .management-identity {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 14px;
+  gap: 8px;
+  font-size: var(--fs-base);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -33,31 +34,47 @@
 }
 .management-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(max-content, 1fr));
   gap: 4px;
-  max-width: 500px;
+  width: min(520px, calc(100% - 24px));
   margin: 0 auto;
+  padding: 4px;
+  border-radius: var(--r-l);
+  background: var(--hover);
 }
 .management-tabs button {
   min-width: 0;
   min-height: 36px;
   padding: 6px 4px;
-  gap: 5px;
+  gap: 6px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   white-space: nowrap;
+  outline-offset: -2px;
+}
+.management-tabs button:hover:enabled:not([aria-current]) {
+  background: var(--soft);
+  color: var(--accent);
 }
 .management-tabs button[aria-current='page'] {
   background: var(--surface);
   color: var(--accent);
-  box-shadow: 0 1px 3px #142c5015;
+  box-shadow: var(--shadow-1);
   font-weight: 600;
 }
 .management-head svg {
   width: 16px;
   height: 16px;
 }
-@media (max-width: 365px) {
+@media (max-width: 760px) {
+  .management-bar {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 480px) {
+  .management-bar {
+    padding-inline: 8px;
+  }
   .management-tabs svg {
     display: none;
   }

@@ -703,7 +703,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     !['/stop', '/new'].includes(input.trim()) &&
     !(profile === 'unconfigured' && !remote && countExtension(input) !== null)
   const regular = (value: string) => !value.trim().startsWith('/') && !choices && countExtension(value.trim()) === null
-  const send = async (value: string) => {
+  const send = async (value: string, upgrade?: 'modify' | 'verify') => {
     if (
       locked ||
       (transfer.frozen && !(transfer.status?.status === 'pending' && value === '/stop')) ||
@@ -780,10 +780,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         )
         localTurns.current.set(conversation, turn)
       }
-      const references = regular(content) ? personal.references : {}
+      const references = !upgrade && regular(content) ? personal.references : {}
       const command = /^\/(?:new|stop|compact|retry|continue|choose|skill)(?:\s|$)/.test(content)
       const steps = {
-        ...(!command && onMac && (projectMode !== 'auto' || activeMode) ? { projectMode } : {}),
+        ...(upgrade ? { modePromptSeq: snapshot?.messages.at(-1)?.seq ?? 0 } : {}),
+        ...(!command && onMac && (upgrade || modeDraft?.id === id) ? { projectMode: upgrade ?? projectMode } : {}),
         ...(continueId ? { continueId } : {}),
         ...(stepLimit !== undefined && (!command || continueId) ? { stepLimit } : {}),
       }
@@ -813,8 +814,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       if (regular(content) && !id && preference.choice && preference.choice.providerId !== 'legacy')
         modelPreferences().recent(preference.choice)
       retry.current = null
-      if (regular(content)) personal.reset()
-      if (content === text.trim()) setText('')
+      if (!upgrade && regular(content)) personal.reset()
+      if (!upgrade && content === text.trim()) setText('')
       void refreshList()
     } catch (e) {
       personal.changed(e)
@@ -1150,6 +1151,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                     />
                   )
                 }
+                requests={requests}
                 projectMode={projectMode}
                 changeMode={(mode) => setModeDraft({ id, mode })}
                 stepLimit={stepLimit}

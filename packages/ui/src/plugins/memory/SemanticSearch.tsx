@@ -64,7 +64,7 @@ export function SemanticSearch({
             setError('')
           }}
         />
-        同时查找意思相近的内容
+        同时查找意思相近的内容 · 实验功能
       </label>
       {enabled && (
         <>

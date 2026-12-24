@@ -46,13 +46,15 @@ test('外观即时切换并跨标签页保留，精简首页不影响草稿和�
     const input = page.getByLabel('发送消息')
     const other = await context.newPage()
     await page.goto(origin)
+    await expect(button('世界时钟')).toHaveAccessibleDescription('伦敦现在几点？')
+    await expect(root).toHaveCSS('background-color', 'rgb(250, 249, 246)')
     await other.goto(origin + '/?page=plugins')
     await expect(other.getByRole('heading', { level: 1, name: '插件管理' })).toBeVisible()
     await input.fill('尚未发送')
     await button('外观').click()
-    await expect(radio('冰川蓝')).toBeChecked()
+    await expect(radio('暖纸墨蓝')).toBeChecked()
     const colors = new Set<string>()
-    for (const name of ['冰川蓝', '松石青', '雾光紫', '深海夜色']) {
+    for (const name of ['暖纸墨蓝', '松石青', '雾光紫', '深海夜色']) {
       await radio(name).check()
       colors.add(await root.evaluate((el) => getComputedStyle(el).getPropertyValue('--accent')))
     }
@@ -68,13 +70,15 @@ test('外观即时切换并跨标签页保留，精简首页不影响草稿和�
     await expect(root).toHaveCSS('color-scheme', 'dark')
     await expect(page.locator('.prompts')).toBeHidden()
     await page.setViewportSize({ width: 320, height: 520 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await button('展开侧栏').click()
     await button('外观').click()
     await expect(page.getByRole('dialog', { name: '外观' })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('dialog', { name: '外观' })).toHaveCSS('animation-name', 'none')
     await expect(simple).toBeChecked()
     await simple.uncheck()
     await radio('深海夜色').press('ArrowRight')
-    await expect(radio('冰川蓝')).toBeChecked()
+    await expect(radio('暖纸墨蓝')).toBeChecked()
     await button('完成').click()
     await button('收起侧栏').click()
     await expect(page.locator('.prompts')).toBeVisible()
@@ -90,21 +94,113 @@ test('外观即时切换并跨标签页保留，精简首页不影响草稿和�
   })
 })
 
+test('对话字号与左右留白可独立调整和恢复，跨标签页同步并在刷新后保留', async ({ page, context }) => {
+  await run(async (origin) => {
+    await page.goto(origin)
+    await page.getByRole('button', { name: '世界时钟', exact: true }).click()
+    const user = page.locator('.user p')
+    const answer = page.locator('.answer .markdown p').first()
+    const input = page.locator('.composer textarea')
+    const appearance = page.getByRole('button', { name: '外观' })
+    const size = page.getByRole('slider', { name: '对话字号' })
+    const margin = page.getByRole('slider', { name: '左右留白' })
+    const widths = (tab = page) =>
+      tab.evaluate(() => ({
+        messages: document.querySelector('.dialog > article')!.clientWidth,
+        composer: document.querySelector('.composer')!.clientWidth,
+      }))
+    await expect(answer).toContainText('伦敦当地时间为')
+    const original = await widths()
+    const other = await context.newPage()
+    await other.goto(page.url())
+    const synced = other.locator('.answer .markdown p').first()
+    await expect(synced).toHaveCSS('font-size', '14px')
+    await appearance.click()
+    await expect(size).toHaveValue('14')
+    await expect(margin).toHaveAttribute('aria-valuetext', '较窄')
+    await size.press('ArrowRight')
+    await expect(user).toHaveCSS('font-size', '15px')
+    await expect(answer).toHaveCSS('font-size', '15px')
+    await expect(input).toHaveCSS('font-size', '16px')
+    await expect(margin).toHaveValue('1')
+    expect(await widths()).toEqual(original)
+    await margin.press('ArrowRight')
+    await expect(margin).toHaveAttribute('aria-valuetext', '标准')
+    await expect(size).toHaveValue('15')
+    const narrower = await widths()
+    expect(narrower.messages).toBeLessThan(original.messages)
+    expect(narrower.composer).toBeLessThan(original.composer)
+    await expect(synced).toHaveCSS('font-size', '15px')
+    await expect.poll(() => widths(other)).toEqual(narrower)
+    await page.reload()
+    await expect(answer).toHaveCSS('font-size', '15px')
+    expect(await widths()).toEqual(narrower)
+    await appearance.click()
+    await page.getByRole('button', { name: '恢复默认字号' }).click()
+    await expect(size).toHaveValue('14')
+    await expect(user).toHaveCSS('font-size', '14px')
+    await expect(margin).toHaveValue('2')
+    await page.getByRole('button', { name: '恢复默认留白' }).click()
+    await expect(margin).toHaveAttribute('aria-valuetext', '较窄')
+    expect(await widths()).toEqual(original)
+    await expect(synced).toHaveCSS('font-size', '14px')
+    await expect.poll(() => widths(other)).toEqual(original)
+    await other.close()
+  })
+})
+
+test('侧栏按本地日期分组，跨午夜和切到归档后更新分组', async ({ page }) => {
+  await run(async (origin) => {
+    const midnight = await page.evaluate(() => new Date(2026, 0, 2).getTime())
+    await page.clock.install({ time: midnight - 30_000 })
+    await page.route('**/api/conversations', (route) =>
+      route.fulfill({
+        json: [
+          { conversationId: 'a', title: '昨晚', updated: midnight - 86_400_001 },
+          { conversationId: 'b', title: '今早', updated: midnight - 86_400_000 },
+          { conversationId: 'c', title: '今晚', updated: midnight - 60_000 },
+          { conversationId: 'd', title: '已结束', updated: midnight - 90_000, archived: true },
+        ],
+      }),
+    )
+    await page.goto(origin)
+    const groups = page.locator('nav .conversation-row[data-day]')
+    await expect(groups).toHaveText(['今晚', '昨晚'])
+    await expect(groups.first()).toHaveAttribute('data-day', '今天')
+    await expect(groups.last()).toHaveAttribute('data-day', '昨天')
+    await page.clock.fastForward(31_000)
+    await expect(groups.first()).toHaveAttribute('data-day', '昨天')
+    await expect(groups.last()).toHaveAttribute('data-day', '更早')
+    await page.getByRole('button', { name: /已归档/ }).click()
+    await expect(groups).toHaveText(['已结束'])
+    await expect(groups).toHaveAttribute('data-day', '昨天')
+  })
+})
+
 test('外观偏好损坏或存储不可写时仍可在当前页面切换', async ({ page }) => {
   await run(async (origin) => {
     await page.addInitScript(() => {
       localStorage.setItem('aria.theme', 'unknown')
       localStorage.setItem('aria.simple', 'no')
+      localStorage.setItem('aria.messageSize', '21')
+      localStorage.setItem('aria.messageMargin', '-1')
       const save = Storage.prototype.setItem
       Storage.prototype.setItem = function (key, value) {
-        if (key === 'aria.theme') throw new DOMException('Unavailable', 'QuotaExceededError')
+        if (key === 'aria.theme' || key === 'aria.messageSize')
+          throw new DOMException('Unavailable', 'QuotaExceededError')
         save.call(this, key, value)
       }
     })
     await page.goto(origin)
     await expect(page.locator('.prompts')).toBeVisible()
     await page.getByRole('button', { name: '外观' }).click()
-    await expect(page.getByRole('radio', { name: '冰川蓝' })).toBeChecked()
+    await expect(page.getByRole('radio', { name: '暖纸墨蓝' })).toBeChecked()
+    const size = page.getByRole('slider', { name: '对话字号' })
+    await expect(size).toHaveValue('14')
+    await expect(page.getByRole('slider', { name: '左右留白' })).toHaveAttribute('aria-valuetext', '较窄')
+    await size.press('Home')
+    await expect(size).toHaveValue('13')
+    await expect(page.getByText(/无法保存到本机/)).toBeVisible()
     await page.getByRole('radio', { name: '深海夜色' }).check()
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
     await expect(page.getByText(/无法保存到本机/)).toBeVisible()

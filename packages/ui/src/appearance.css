@@ -1,31 +1,38 @@
-footer .appearance-trigger {
+.appearance-trigger {
   flex: none;
-  margin: 0;
 }
-.appearance-trigger[aria-expanded='true'] {
+.workspace > aside > footer .appearance-trigger[aria-expanded='true'] {
   background: var(--tint);
   color: var(--accent);
 }
+.quick-menu:has(.appearance-options) {
+  width: min(304px, calc(100vw - 20px));
+}
 .appearance-options {
-  padding: 6px 10px 10px;
+  padding: 4px 12px 12px;
 }
 .appearance-heading,
 .simple-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-weight: 550;
+  font-weight: 500;
+}
+.appearance-heading {
+  font-weight: 600;
+  font-size: var(--fs-lg);
 }
 .appearance-heading button {
   color: var(--accent);
-  font-size: 13px;
-  margin-right: -6px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  padding-inline: 8px 0;
 }
 .theme-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin: 10px 0 16px;
+  margin: 12px 0 16px;
 }
 .theme-grid label {
   position: relative;
@@ -33,9 +40,10 @@ footer .appearance-trigger {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text);
   cursor: pointer;
+  transition: color var(--motion);
 }
 .theme-grid input {
   position: absolute;
@@ -48,18 +56,22 @@ footer .appearance-trigger {
 }
 .theme-sample {
   flex-basis: 100%;
-  height: 58px;
-  border-radius: 9px;
-  border: 1px solid var(--edge);
+  height: 56px;
+  border-radius: var(--r-m);
+  border: 1px solid var(--line);
   background:
     linear-gradient(var(--accent) 0 0) 10% 25% / 18% 10%,
-    linear-gradient(var(--edge) 0 0) 10% 48% / 18% 5%,
-    linear-gradient(var(--edge) 0 0) 9% 65% / 12% 5%,
+    linear-gradient(var(--line) 0 0) 10% 48% / 18% 5%,
+    linear-gradient(var(--line) 0 0) 9% 65% / 12% 5%,
     linear-gradient(var(--tint) 0 0) 89% 24% / 30% 18%,
     linear-gradient(var(--muted) 0 0) 63% 54% / 39% 5%,
-    linear-gradient(var(--edge) 0 0) 51% 68% / 25% 5%,
+    linear-gradient(var(--line) 0 0) 51% 68% / 25% 5%,
     linear-gradient(90deg, var(--sidebar) 33%, var(--canvas) 33%);
   background-repeat: no-repeat;
+  transition: border-color var(--motion);
+}
+.theme-grid label:hover .theme-sample {
+  border-color: var(--accent);
 }
 .theme-grid :checked + span {
   outline: 2px solid var(--accent);
@@ -73,41 +85,92 @@ footer .appearance-trigger {
 .theme-grid label:has(:checked) {
   color: var(--accent);
 }
-.theme-grid svg {
+.quick-menu .theme-grid svg {
   margin-left: auto;
-  width: 15px;
+  color: var(--accent);
   stroke-width: 2.4;
+}
+.reading-option {
+  display: grid;
+  grid-template-columns: minmax(4em, max-content) 1fr auto;
+  gap: 0 8px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+.reading-option label[for='messageSize'] {
+  font-size: var(--fs-message);
+}
+.reading-option span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.reading-option button {
+  padding-inline: 8px 0;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+.reading-option button:disabled {
+  color: var(--muted);
+}
+.appearance-options button:enabled:hover {
+  background: transparent;
+  color: var(--accent-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.reading-option input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  border-radius: var(--r-s);
+  outline-offset: 0;
+  cursor: pointer;
 }
 .simple-option {
   border-top: 1px solid var(--line);
-  padding: 14px 0 5px;
+  padding: 12px 0 6px;
   cursor: pointer;
 }
 .simple-option input {
   appearance: none;
-  width: 34px;
-  height: 20px;
+  width: 38px;
+  height: 22px;
   margin: 0;
   padding: 3px;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--r-l);
   background: var(--switch);
+  transition: background-color var(--motion);
   cursor: pointer;
 }
 .simple-option input::before {
   display: block;
   content: '';
-  width: 14px;
-  height: 14px;
-  background: white;
+  width: 16px;
+  height: 16px;
+  background: var(--switch-knob);
   border-radius: 50%;
+  transition:
+    transform var(--motion),
+    background-color var(--motion);
 }
 .simple-option input:checked {
   background: var(--accent);
 }
 .simple-option input:checked::before {
   background: var(--on-accent);
-  transform: translateX(14px);
+  transform: translateX(16px);
+}
+@media (max-height: 560px) {
+  .theme-sample {
+    height: 40px;
+  }
+  .theme-grid {
+    margin-block: 8px 12px;
+  }
 }
 [data-simple] .welcome :is(img, .prompts, .workflow-templates) {
   display: none;

@@ -1,22 +1,27 @@
 .model-transfer textarea {
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  color: inherit;
-  border-radius: 9px;
+  background: var(--code-surface);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  border-radius: var(--r-m);
   margin-top: 12px;
-  padding: 10px;
+  padding: 12px;
   font:
-    13px/1.5 ui-monospace,
+    var(--fs-sm)/1.6 ui-monospace,
+    Menlo,
     monospace;
-  min-height: 110px;
-  max-height: 40vh;
+  min-height: 112px;
+  max-height: 40dvh;
+  resize: vertical;
+  overflow-wrap: anywhere;
 }
 .model-transfer textarea:focus-visible {
-  outline: 2px solid var(--accent);
-}
-.model-manager .model-list-heading:has(.transfer-action) {
-  flex-wrap: wrap;
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }
 .model-list-heading .transfer-action {
   background: transparent;
+}
+.model-list-heading .transfer-action:hover:enabled {
+  color: var(--accent);
+  background: var(--tint);
 }

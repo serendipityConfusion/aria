@@ -1,5 +1,7 @@
 import {
   conflictingProjectActions,
+  projectIntent,
+  asksWritePreview,
   requestsFileWrite,
   projectConstraints,
   projectRequest,
@@ -43,9 +45,9 @@ test('development verbs respect read-only and separate verification restrictions
   expect(requestsFileWrite('只分析，不要修复项目问题')).toBe(false)
   expect(requestsFileWrite('如何修复报错')).toBe(false)
   for (const command of ['请运行 make test', 'pnpm -r test', 'mvn compile', './gradlew test', 'cargo test --locked'])
-    expect(projectConstraints(command).run).toBe(true)
-  expect(projectConstraints('帮我写一份周报').run).toBe(false)
-  expect(projectConstraints('修复代码，不要运行测试').run).toBe(false)
+    expect(projectIntent(command).run).toBe(true)
+  expect(projectIntent('帮我写一份周报').run).toBe(false)
+  expect(projectIntent('修复代码，不要运行测试').run).toBe(false)
 })
 
 test.each([
@@ -61,7 +63,7 @@ test.each([
   '不要修改代码，也不要运行命令',
 ])('analysis or planning cannot grant writes or commands: %s', (text) => {
   expect(requestsFileWrite(text)).toBe(false)
-  expect(projectConstraints(text).run).toBe(false)
+  expect(projectIntent(text).run).toBe(false)
 })
 
 test.each([
@@ -72,7 +74,7 @@ test.each([
   'Run tests only, do not edit app.ts',
 ])('verification does not authorize repair: %s', (text) => {
   expect(requestsFileWrite(text)).toBe(false)
-  expect(projectConstraints(text).run).toBe(true)
+  expect(projectIntent(text).run).toBe(true)
 })
 
 test('continuation respects a narrower instruction and never inherits another task or model output', () => {
@@ -96,7 +98,7 @@ test.each([
   ['修改 app.ts，但不要运行测试', 'modify', true, false],
   ['写入前先确认，修改文件 说明.md：新正文', 'modify', true, false],
 ])('separates task intent from authority: %s', (text, mode, write, run) => {
-  expect(projectConstraints(text)).toEqual({ mode, write, run })
+  expect(projectIntent(text)).toEqual({ mode, write, run })
 })
 
 test.each([
@@ -172,5 +174,33 @@ test('explicit mode caps user intent without granting additional project actions
   expect(projectConstraints('不要运行测试，修复项目代码', 'modify')).toMatchObject({ write: true, run: false })
   expect(projectConstraints('只解释 make test', 'modify')).toMatchObject({ write: false, run: false })
   expect(projectConstraints('继续', 'modify')).toMatchObject({ write: false, run: false })
-  expect(projectConstraints(request, 'auto')).toEqual(projectConstraints(request))
+  expect(projectConstraints(request, 'auto')).toMatchObject({ write: false, run: false })
+})
+
+test.each([
+  '修改文件 说明.md：写入前先确认',
+  '修改文件 a.ts: 先让我确认',
+  '修改文件 a.ts\n先给我预览',
+  'edit a.ts: preview first',
+])('preview covers the whole request: %s', (text) => {
+  expect(asksWritePreview(text)).toBe(true)
+  expect(projectConstraints(text)).toMatchObject({ write: false, run: false })
+})
+test.each(['能否告诉我 make test 的工作原理？', '仅检查代码里是否提到 npm test', '评估修复这个 bug 的风险'])(
+  'questions never offer execution: %s',
+  (text) => {
+    expect(projectIntent(text)).toMatchObject({ write: false, run: false })
+    expect(projectConstraints(text, 'modify')).toMatchObject({ write: false, run: false })
+  },
+)
+
+test('explicit modes support editing a named target and explaining a test result', () => {
+  expect(projectConstraints('把 app.txt 修改为单行 port=8080，保留末尾换行，不要运行命令', 'modify')).toMatchObject({
+    write: true,
+    run: false,
+  })
+  expect(projectConstraints('只运行 make test，说明失败原因，不修改代码', 'verify')).toMatchObject({
+    write: false,
+    run: true,
+  })
 })

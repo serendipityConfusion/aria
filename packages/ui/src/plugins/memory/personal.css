@@ -371,11 +371,11 @@ button.memory-primary:hover:not(:disabled) {
 .memory-auto {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 12px;
   border: 1px solid var(--line);
   background: var(--surface);
-  border-radius: 14px;
-  padding: 15px 18px;
+  border-radius: var(--r-l);
+  padding: var(--panel-padding);
   margin: 15px 0;
 }
 .memory-auto strong {

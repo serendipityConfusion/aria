@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 132" fill="none">
   <defs>
     <radialGradient id="glow">
-      <stop stop-color="#acd9ff" stop-opacity=".72"/>
-      <stop offset="1" stop-color="#cceaff" stop-opacity="0"/>
+      <stop stop-color="#eadcc6" stop-opacity=".78"/>
+      <stop offset="1" stop-color="#faf9f6" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="sun" x2="0" y2="1">
-      <stop stop-color="#4a87ef"/><stop offset="1" stop-color="#9bdfff"/>
+      <stop stop-color="#d07a3f"/><stop offset="1" stop-color="#f4ce98"/>
     </linearGradient>
     <linearGradient id="mist" x2="0" y2="1">
-      <stop stop-color="#9fbfe8"/><stop offset="1" stop-color="#dbeafe"/>
+      <stop stop-color="#a5b4c3"/><stop offset="1" stop-color="#e7e2d8"/>
     </linearGradient>
     <linearGradient id="ridge" x2=".15" y2="1">
-      <stop stop-color="#467dcc"/><stop offset="1" stop-color="#9ad3fa"/>
+      <stop stop-color="#527194"/><stop offset="1" stop-color="#adc1cf"/>
     </linearGradient>
     <linearGradient id="shore" x2="0" y2="1">
-      <stop stop-color="#1e4d94"/><stop offset="1" stop-color="#4977b0"/>
+      <stop stop-color="#263f60"/><stop offset="1" stop-color="#506a83"/>
     </linearGradient>
     <radialGradient id="fade" cx=".5" cy=".62" r=".5" gradientTransform="translate(0 .062) scale(1 .9)">
       <stop offset=".45" stop-color="white"/>
@@ -29,17 +29,17 @@
   <circle cx="220" cy="49" r="28" fill="url(#sun)"/>
   <g mask="url(#edges)">
     <path fill="url(#mist)" d="M0 56l52 17 30-3 40-18 11 3 27-13 11 6 7 1 19 13 13 4 15 8 42-16 9 1 31-12 30 7 17-3 86 11v37H0Z"/>
-    <path fill="#f2faff" opacity=".72" d="M106 69l28-6 26-21-3 9 4 2-11 8 6 1-9 4zm137 5 29-10 16-1 20-16-9 13 10-1-19 10z"/>
-    <path fill="#80afe7" d="M0 56l60 14 25 4 31-5 16 1 29-9 10 2 21 11 23 4 19 8H0Z"/>
+    <path fill="#faf9f6" opacity=".8" d="M106 69l28-6 26-21-3 9 4 2-11 8 6 1-9 4zm137 5 29-10 16-1 20-16-9 13 10-1-19 10z"/>
+    <path fill="#8aa1b8" d="M0 56l60 14 25 4 31-5 16 1 29-9 10 2 21 11 23 4 19 8H0Z"/>
     <path fill="url(#ridge)" d="M440 55l-32 5-17-1-46 13-23-7-5 1-23-6-19 7-9 6-14 3-9 5-21 3-15 5 233 3Z"/>
     <path fill="url(#ridge)" d="M0 44l62 6 23 8 14 1 25 12 15 2 11 4 20 1 29 9 21 3H0Z"/>
-    <path fill="#e1f6ff" d="M0 90h440v19H0z"/>
-    <path fill="#4375b6" d="M440 60l-29-4-23 9-27 3-17 7-25 2-23 9-31 4h175Z"/>
+    <path fill="#e3e8e9" d="M0 90h440v19H0z"/>
+    <path fill="#48678a" d="M440 60l-29-4-23 9-27 3-17 7-25 2-23 9-31 4h175Z"/>
     <g fill="url(#shore)">
       <path d="M0 66l56 9 29 1 17 5 25 3 16 6 37 6-32 1 48 3H0Z"/>
       <path d="M440 79l-65 4-11 5-27 3-26 8-36 3 38 1-26 3h153Z"/>
     </g>
-    <g fill="#2a568a">
+    <g fill="#304d6f">
       <use href="#pine" transform="translate(81 56) scale(1.2)"/><use href="#pine" transform="translate(87 64) scale(.84)"/>
       <use href="#pine" transform="translate(74 65) scale(.68)"/><use href="#pine" transform="translate(99 70) scale(.65)"/>
       <use href="#pine" transform="translate(121 77) scale(.5)"/><use href="#pine" transform="translate(138 83) scale(.44)"/>
@@ -47,8 +47,8 @@
       <use href="#pine" transform="translate(360 63) scale(1.42)"/><use href="#pine" transform="translate(368 70) scale(.95)"/>
       <use href="#pine" transform="translate(385 73) scale(.6)"/>
     </g>
-    <path stroke="#88b9e6" stroke-linecap="round" d="M14 103h140m-87 4h62m-29 4h35m7-5h31m-21 9h40m-27-5h36m44-15h64m-39 14h100m-72 4h32m-76 6h26m-96 1h10"/>
-    <path stroke="#65b5f6" stroke-width="1.6" stroke-linecap="round" d="M195 92h49m-40 4h26m-10 4h22m-38 3h23m-13 4h20m-30 4h19m-5 4h12m-21 5h12m0 5h4"/>
+    <path stroke="#8da6bc" stroke-linecap="round" d="M14 103h140m-87 4h62m-29 4h35m7-5h31m-21 9h40m-27-5h36m44-15h64m-39 14h100m-72 4h32m-76 6h26m-96 1h10"/>
+    <path stroke="#d07a3f" stroke-opacity=".68" stroke-width="1.6" stroke-linecap="round" d="M195 92h49m-40 4h26m-10 4h22m-38 3h23m-13 4h20m-30 4h19m-5 4h12m-21 5h12m0 5h4"/>
   </g>
-  <path stroke="#345993" stroke-width="1.6" stroke-linecap="round" d="M263 32q6-1 10 4 1-6 8-8m-32-6q4 0 6 3 2-5 6-5m27 4q3-1 5 2 1-4 5-5"/>
+  <path stroke="#465e76" stroke-width="1.6" stroke-linecap="round" d="M263 32q6-1 10 4 1-6 8-8m-32-6q4 0 6 3 2-5 6-5m27 4q3-1 5 2 1-4 5-5"/>
 </svg>
