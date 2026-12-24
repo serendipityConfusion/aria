@@ -557,6 +557,24 @@ function ModelDetail({ request: r }: { request: NonNullable<TraceEvent['model']>
         <>
           <dt>错误码</dt>
           <dd>{r.errorCode}</dd>
+          {r.errorCode === 'TIMEOUT' && (
+            <>
+              <dt>原因</dt>
+              <dd>等待模型响应超时，可在提供方高级设置中调整时限。</dd>
+            </>
+          )}
+          {r.errorCode === 'MODEL_NETWORK' && (
+            <>
+              <dt>原因</dt>
+              <dd>模型网络连接失败或响应中断。</dd>
+            </>
+          )}
+          {r.errorCode === 'UNAVAILABLE' && (
+            <>
+              <dt>原因</dt>
+              <dd>模型服务或本机调用通道暂时不可用。</dd>
+            </>
+          )}
           {r.responseIssue && responseIssues.has(r.responseIssue) && (
             <>
               <dt>解析原因</dt>

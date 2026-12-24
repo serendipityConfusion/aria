@@ -1,3 +1,4 @@
+import { defaultTimeoutSeconds, validTimeout } from '@aria/contracts/model-timeout'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import type { LocalModelNotice, LocalModelBudget, LocalModelChunk } from '@aria/contracts'
@@ -16,6 +17,7 @@ type Pending = {
   seq: number
   size: number
   write: (chunk: LocalModelChunk) => void
+  arm: (seconds: number) => void
   cancel: () => void
 }
 
@@ -78,23 +80,42 @@ export class ClientModels implements LocalModels {
         clearTimeout(timer)
         signal?.removeEventListener('abort', cancel)
       }
-      const cancel = () => {
+      const fail = (error: Error) => {
         if (!this.pending.has(requestId)) return
         finish()
         this.events.emit(channel(scope), { ...notice, cancelled: true })
-        const error = Error('UNAVAILABLE')
         writer?.error(error)
         reject(error)
       }
-      const timer = setTimeout(cancel, 45000)
+      const cancel = () => fail(Error('UNAVAILABLE'))
+      let timer: ReturnType<typeof setTimeout>
+      const arm = (seconds: number) => {
+        clearTimeout(timer)
+        timer = setTimeout(() => fail(new DOMException('TIMEOUT', 'TimeoutError')), seconds * 1000)
+      }
+      arm(defaultTimeoutSeconds)
       this.pending.set(requestId, {
         scope,
         notice,
         body,
         seq: 0,
         size: 0,
+        arm,
         cancel,
         write: (chunk) => {
+          if (chunk.status !== 200 && writer) {
+            fail(
+              Error(
+                chunk.status === 504 || chunk.status === 408
+                  ? 'TIMEOUT'
+                  : chunk.status === 599
+                    ? 'MODEL_NETWORK'
+                    : 'UNAVAILABLE',
+              ),
+            )
+            return
+          }
+          if (chunk.stream && !chunk.done) timer.refresh()
           if (!writer) {
             if (chunk.status !== 200) {
               finish()
@@ -137,9 +158,11 @@ export class ClientModels implements LocalModels {
       this.events.off(channel(scope), notify)
     }
   }
-  claim(scope: Scope, requestId: string, routeId: string) {
+  claim(scope: Scope, requestId: string, routeId: string, timeoutSeconds: unknown = defaultTimeoutSeconds) {
+    if (!validTimeout(timeoutSeconds)) throw Error('INVALID_MESSAGE')
     const job = this.pending.get(requestId)
     if (!job || !sameScope(scope, job.scope) || job.notice.routeId !== routeId || job.ticket) return null
+    job.arm(timeoutSeconds)
     job.ticket = randomUUID()
     return { ticket: job.ticket, body: job.body }
   }
@@ -173,8 +196,8 @@ export class ClientModels implements LocalModels {
     }
     job.size += Buffer.byteLength(chunk.data)
     job.stream = chunk.stream
-    if (job.seq++ > 0 && chunk.status !== 200) job.cancel()
-    else job.write(chunk)
+    job.seq++
+    job.write(chunk)
   }
   close() {
     for (const job of this.pending.values()) job.cancel()

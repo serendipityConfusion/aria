@@ -174,6 +174,7 @@ export function saveDraft(
         previous.published &&
         previous.profile.id === profile.id &&
         previous.profile.model === profile.model &&
+        previous.profile.timeoutSeconds === profile.timeoutSeconds &&
         previous.profile.reasoningEffort === profile.reasoningEffort &&
         previous.profile.name === profile.name
       )

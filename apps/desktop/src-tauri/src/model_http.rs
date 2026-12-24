@@ -83,6 +83,8 @@ fn origin_pair(home: &Url, target: &Url) -> (String, String) {
 pub struct Profile {
     #[serde(default)]
     operation: Operation,
+    #[serde(rename = "timeoutSeconds")]
+    timeout_seconds: Option<u64>,
     #[serde(rename = "baseUrl")]
     base_url: String,
     format: Format,
@@ -220,6 +222,10 @@ pub async fn model_http(
         return Err("destination");
     }
     let url = model_url(&profile, &home)?;
+    let timeout = match profile.operation {
+        Operation::List => Duration::from_secs(15),
+        Operation::Chat => chat_timeout(profile.timeout_seconds)?,
+    };
     let client = if let Some(client) = state.client.get() {
         client
     } else {
@@ -227,7 +233,6 @@ pub async fn model_http(
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(42))
             .build()
             .map_err(|_| "native-network")?;
         state.client.get_or_init(|| client)
@@ -293,7 +298,7 @@ pub async fn model_http(
         _ = cancelled => Err("cancelled"),
         result = async {
             approve(&app, &view, &state, &home, &url).await?;
-            send(request, output).await
+            send(request, output, timeout).await
         } => result,
     };
     state
@@ -388,12 +393,24 @@ async fn rejection(response: &mut reqwest::Response) -> Option<&'static str> {
     request_issue(&bytes)
 }
 
+fn chat_timeout(seconds: Option<u64>) -> Result<Duration, &'static str> {
+    match seconds.unwrap_or(180) {
+        n @ 1..=1800 => Ok(Duration::from_secs(n)),
+        _ => Err("destination"),
+    }
+}
+
 async fn send(
     request: reqwest::RequestBuilder,
     output: Channel<Event>,
+    timeout: Duration,
 ) -> Result<(), &'static str> {
     use base64::{engine::general_purpose::STANDARD, Engine};
-    let mut response = request.send().await.map_err(network)?;
+    let mut deadline = tokio::time::Instant::now() + timeout;
+    let mut response = tokio::time::timeout_at(deadline, request.send())
+        .await
+        .map_err(|_| "timeout")?
+        .map_err(network)?;
     let status = response.status();
     let stream = response
         .headers()
@@ -425,7 +442,14 @@ async fn send(
             return Err("size");
         }
         let mut total = 0;
-        while let Some(data) = response.chunk().await.map_err(network)? {
+        while let Some(data) = tokio::time::timeout_at(deadline, response.chunk())
+            .await
+            .map_err(|_| "timeout")?
+            .map_err(network)?
+        {
+            if stream && !data.is_empty() {
+                deadline = tokio::time::Instant::now() + timeout;
+            }
             total += data.len();
             if total > LIMIT {
                 return Err("size");
@@ -446,6 +470,14 @@ mod tests {
     use super::*;
     use crate::{client::Local, store::Store, windows::LOCAL_HOME};
     use serde_json::json;
+
+    #[test]
+    fn model_timeout_is_bounded_and_legacy_profiles_get_three_minutes() {
+        assert_eq!(chat_timeout(None).unwrap().as_secs(), 180);
+        assert_eq!(chat_timeout(Some(300)).unwrap().as_secs(), 300);
+        assert!(chat_timeout(Some(0)).is_err());
+        assert!(chat_timeout(Some(1801)).is_err());
+    }
 
     #[test]
     fn only_known_rejection_categories_cross_the_bridge() {

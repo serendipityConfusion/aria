@@ -6,6 +6,7 @@ import type {
   ModelDraft,
   ConversationModelChange,
 } from '@aria/contracts'
+import { validTimeout } from '@aria/contracts/model-timeout'
 import { effortFields } from '@aria/contracts/reasoning'
 import { api } from './api'
 import { listDrafts, checkDraft, modelBindings, type LocalDraft } from './model-drafts'
@@ -37,6 +38,7 @@ function connectionProblem(p: ModelDraft) {
 export function localProblem(p: ModelDraft) {
   const problem = connectionProblem(p)
   if (problem) return problem
+  if (p.timeoutSeconds !== undefined && !validTimeout(p.timeoutSeconds)) return '模型请求超时应为 1–1800 的整数秒。'
   if (
     !modelName(p.model) ||
     !Number.isSafeInteger(p.contextWindow) ||
@@ -157,7 +159,7 @@ function direct(
   return uiHost()
     .direct(profile, request, signal, consume)
     .catch((error: unknown) => {
-      if (error instanceof ModelResponseError) throw Error(failures[error.failure])
+      if (error instanceof ModelResponseError) throw Error(failures[error.failure], { cause: error })
       throw error
     })
 }
@@ -240,28 +242,37 @@ export function localListener(url: string, routeId: string, compact: boolean, on
     active.set(requestId, controller)
     const path = url + '/local/' + encodeURIComponent(requestId)
     try {
+      const item = await findLocal(target).catch(() => undefined)
       const job = await api<{ ticket?: string; draftVersion?: string; body: Record<string, unknown> }>(
         path + '/claim',
-        { routeId },
+        { routeId, timeoutSeconds: item?.profile.timeoutSeconds },
       )
       if (!job.ticket) return
       let seq = 0
       const post = (frame: Frame) => api<void>(path + '/result', { ...frame, ticket: job.ticket, seq: seq++ })
       try {
-        const item = await findLocal(target)
         if (!item || (job.draftVersion && job.draftVersion !== item.version))
           throw Error('本机模型已修改或移除，请重新选择。')
         const problem = localProblem(item.profile)
         if (problem) throw Error(problem)
         await direct(item.profile, { operation: 'chat', body: job.body }, controller.signal, async (frame) => {
           // A rejected decision may recover in the same step. Show the final step error only.
-          if (frame.status !== 200 && (frame.status !== 400 || compact)) onError(connectionError(frame.status))
+          if (![200, 408, 504].includes(frame.status) && (frame.status !== 400 || compact))
+            onError(connectionError(frame.status))
           await post(frame)
         })
       } catch (error) {
         if (!controller.signal.aborted) {
-          onError(error instanceof Error ? error.message : failures.network)
-          await post({ status: 503, stream: false, done: true, data: '' })
+          const cause = error instanceof Error ? error.cause : undefined
+          const kind = cause instanceof ModelResponseError ? cause.failure : undefined
+          const status =
+            kind === 'timeout'
+              ? 504
+              : kind && ['native-network', 'network', 'native-response'].includes(kind)
+                ? 599
+                : 503
+          if (status !== 504) onError(error instanceof Error ? error.message : failures.network)
+          await post({ status, stream: false, done: true, data: '' })
         }
       }
     } finally {

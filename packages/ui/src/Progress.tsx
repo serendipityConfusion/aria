@@ -44,6 +44,7 @@ export const reasons: Record<string, string> = {
   INVALID_OUTPUT: '工具返回的数据无效',
   VERSION_MISMATCH: '工具版本已变更',
   AUDIT_FAILED: '操作记录保存失败，已暂停',
+  MODEL_NETWORK: '模型网络连接失败，请检查网络或服务地址',
   PROXY_UNAVAILABLE: '模型代理无法连接',
   CONTEXT_TOO_LONG: '模型窗口不足，请压缩上下文或缩小输入',
   NETWORK: '工具网络异常',

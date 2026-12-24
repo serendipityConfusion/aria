@@ -68,6 +68,10 @@ test('桌面模型配置手动预览、取消、确认和导出，保留原绑�
     await button('取消编辑').click()
     expect(writes()).toEqual([])
     await preview(JSON.stringify(config))
+    await page.locator('.model-advanced summary').click()
+    const timeout = page.getByLabel('模型请求超时（秒）')
+    await expect(timeout).toHaveValue('180')
+    await timeout.fill('300')
     await page.getByLabel('API Key', { exact: true }).fill('must-stay-local')
     await button('保存到本地').click()
     await expect(page.locator('.local-draft')).toHaveCount(1)
@@ -96,6 +100,8 @@ test('桌面模型配置手动预览、取消、确认和导出，保留原绑�
     await host.restart()
     await page.reload()
     await expect(page.locator('.local-draft')).toHaveCount(2)
+    await button('编辑本机模型 测试模型').click()
+    await expect(timeout).toHaveValue('300')
   } finally {
     await host.close()
   }

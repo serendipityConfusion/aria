@@ -51,7 +51,14 @@ export type SummarizeResult =
   | Readonly<{ ok: true; text: string; outputTokens: number }>
   | Readonly<{
       ok: false
-      code: 'TIMEOUT' | 'UNAVAILABLE' | 'RATE_LIMITED' | 'AUTH_FAILED' | 'CONTEXT_TOO_LONG' | 'INVALID_RESPONSE'
+      code:
+        | 'TIMEOUT'
+        | 'MODEL_NETWORK'
+        | 'UNAVAILABLE'
+        | 'RATE_LIMITED'
+        | 'AUTH_FAILED'
+        | 'CONTEXT_TOO_LONG'
+        | 'INVALID_RESPONSE'
     }>
 
 /** 不带工具的摘要请求，避免压缩再次触发上下文组装。 */
@@ -114,6 +121,7 @@ export interface LocalModels {
     scope: ConversationScope,
     requestId: string,
     routeId: string,
+    timeoutSeconds?: unknown,
   ): { ticket: string; body: Record<string, unknown> } | null
   deliver(scope: ConversationScope, requestId: string, chunk: LocalModelChunk): void
 }

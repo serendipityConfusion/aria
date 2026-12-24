@@ -391,6 +391,7 @@ export type PluginPanel = {
 export type ModelFormat = 'openai' | 'openai-responses' | 'anthropic' | 'codex'
 export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type ModelDraft = {
+  timeoutSeconds?: number
   reasoningEffort?: ReasoningEffort
   id?: string
   name: string

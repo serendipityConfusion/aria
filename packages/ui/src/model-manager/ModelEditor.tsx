@@ -1,3 +1,4 @@
+import { defaultTimeoutSeconds, maxTimeoutSeconds } from '@aria/contracts/model-timeout'
 import type { ReactNode } from 'react'
 import type { ConversationModel, ModelDraft, ModelEntry, ModelPanel, ReasoningEffort } from '@aria/contracts'
 import { localCore } from '../api'
@@ -190,7 +191,7 @@ export function ModelEditor({
           makeDefault={makeDefault}
         />
         <details className="model-advanced" open={!!draft.proxy || undefined}>
-          <summary>{localCore ? '高级设置 · 上下文和输出' : '高级设置 · 上下文、输出和服务端代理'}</summary>
+          <summary>{localCore ? '高级设置 · 上下文、输出和超时' : '高级设置 · 上下文、输出、超时和服务端代理'}</summary>
           <div className="model-limits">
             <label>
               上下文窗口
@@ -214,6 +215,22 @@ export function ModelEditor({
               />
             </label>
           </div>
+          <label>
+            模型请求超时（秒）
+            <input
+              type="number"
+              required
+              min={1}
+              max={maxTimeoutSeconds}
+              step={1}
+              value={draft.timeoutSeconds === undefined ? defaultTimeoutSeconds : draft.timeoutSeconds || ''}
+              onChange={(e) => patch({ timeoutSeconds: Number(e.target.value) })}
+            />
+          </label>
+          <p>
+            默认 {defaultTimeoutSeconds} 秒，范围 1–{maxTimeoutSeconds}{' '}
+            秒。流式回复每次收到数据后重新计时。超时会自动重试一次。
+          </p>
           {!localCore && (
             <>
               <label>

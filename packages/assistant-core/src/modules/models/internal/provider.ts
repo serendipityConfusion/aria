@@ -1,3 +1,4 @@
+import { maxTimeoutSeconds, timedModelFetch } from '@aria/contracts/model-timeout'
 import type { ReasoningEffort } from '@aria/contracts'
 import { effortFields } from '@aria/contracts/reasoning'
 import { asksDirectoryScope } from '../../../platform/directory-scope.js'
@@ -7,6 +8,10 @@ import { demoCalendar } from './demo-calendar.js'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import type { ChatMessage, ContextManifest, Decision, Intent, ModelTool } from '../contract/index.js'
+
+// The selected transport enforces the actual deadline. Local settings arrive
+// at claim time, so the SDK must allow the full configurable range.
+const sdkTimeout = (maxTimeoutSeconds + 5) * 1000
 
 type Selection = { kind: 'selection'; indices: number[] }
 export type Reply = (Intent | Decision | Selection | { kind: 'compact'; text: string; outputTokens: number }) & {
@@ -19,6 +24,7 @@ export interface Provider {
   model: string
   destination?: string
   proxied?: boolean
+  timeoutSeconds?: number
   contextWindow?: number
   maxOutputTokens?: number
   recipient?: string
@@ -229,9 +235,9 @@ export function openAIProvider(
     logLevel: 'off',
     organization: null,
     project: null,
-    timeout: 45_000,
+    timeout: sdkTimeout,
     maxRetries: 0,
-    ...(transport ? { fetch: transport } : {}),
+    fetch: transport ?? timedModelFetch(fetch),
   })
   return {
     profileId: 'openai',
@@ -255,7 +261,6 @@ export function openAIProvider(
         })
         return { kind: 'call', ...batch[0]!, parallel: batch.slice(1) }
       }
-      const requestSignal = live ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : signal
       const request = client.chat.completions.create(
         {
           ...(live ? { stream: true as const, stream_options: { include_usage: true } } : {}),
@@ -274,11 +279,11 @@ export function openAIProvider(
                   parallel_tool_calls: purpose === 'decision' && tools.some((t) => fileQueries.has(t.id)),
                 }),
         },
-        { signal: requestSignal },
+        { signal },
       )
       const response = await request.asResponse()
       if (live && response.headers.get('content-type')?.includes('text/event-stream')) {
-        const call = await readDecision(response, 'openai', live, requestSignal)
+        const call = await readDecision(response, 'openai', live, signal)
         return { ...decode([call, ...call.parallel]), ...(call.usage ? { usage: call.usage } : {}) }
       }
       const result = (await response.json()) as OpenAI.ChatCompletion
@@ -326,16 +331,15 @@ export function responsesProvider(
     logLevel: 'off',
     organization: null,
     project: null,
-    timeout: 45000,
+    timeout: sdkTimeout,
     maxRetries: 0,
-    ...(transport ? { fetch: transport } : {}),
+    fetch: transport ?? timedModelFetch(fetch),
   })
   return {
     profileId: 'openai-responses',
     destination: new URL(baseURL).host,
     model,
     async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly) {
-      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(45000)])
       const instructions = messages
         .filter((m) => m.role === 'system')
         .map((m) => m.content)
@@ -375,11 +379,11 @@ export function responsesProvider(
                   parallel_tool_calls: false,
                 }),
           },
-          { signal: requestSignal },
+          { signal },
         )
         .asResponse()
       const result: OpenAI.Responses.Response = response.headers.get('content-type')?.includes('text/event-stream')
-        ? await readResponses(response, requestSignal, purpose === 'decision' ? preview : undefined)
+        ? await readResponses(response, signal, purpose === 'decision' ? preview : undefined)
         : ((await response.json()) as OpenAI.Responses.Response)
       if (result?.status !== 'completed' || !Array.isArray(result.output)) throw Error('INVALID_RESPONSE')
       const { input_tokens, output_tokens } = result.usage ?? {}
@@ -431,9 +435,9 @@ export function anthropicProvider(
     apiKey,
     baseURL,
     logLevel: 'off',
-    timeout: 45000,
+    timeout: sdkTimeout,
     maxRetries: 0,
-    ...(transport ? { fetch: transport } : {}),
+    fetch: transport ?? timedModelFetch(fetch),
   })
   return {
     profileId: 'anthropic',
@@ -441,7 +445,6 @@ export function anthropicProvider(
     destination: new URL(baseURL).host,
     async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly) {
       const live = purpose === 'decision' && preview
-      const requestSignal = live ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : signal
       const system = messages
         .filter((m) => m.role === 'system')
         .map((m) => m.content)
@@ -460,7 +463,7 @@ export function anthropicProvider(
       // SDK 的 messages.create 固定追加 /v1/messages。这里保留管理员配置的版本前缀。
       const response = await client
         .post<Anthropic.Message>('/messages', {
-          signal: requestSignal,
+          signal,
           headers: { 'anthropic-version': version, 'x-api-key': apiKey, authorization: null },
           body: {
             model,
@@ -483,7 +486,7 @@ export function anthropicProvider(
         })
         .asResponse()
       if (live && response.headers.get('content-type')?.includes('text/event-stream')) {
-        const call = await readDecision(response, 'anthropic', live, requestSignal)
+        const call = await readDecision(response, 'anthropic', live, signal)
         return { ...parse(call.name, call.args, purpose, tools, call.id), ...(call.usage ? { usage: call.usage } : {}) }
       }
       const result = (await response.json()) as Anthropic.Message

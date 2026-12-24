@@ -30,6 +30,7 @@ export const probeError = (code: string) =>
       AUTH_FAILED: '密钥校验失败',
       PROXY_UNAVAILABLE: '代理不可达',
       TIMEOUT: '连接超时',
+      MODEL_NETWORK: '模型网络连接失败',
       RATE_LIMITED: '请求受限',
       INVALID_RESPONSE: '响应格式不兼容',
     }) as Record<string, string>
@@ -57,6 +58,7 @@ export function draftOf(p?: ModelEntry): ModelDraft {
     proxy: p.proxy,
     contextWindow: p.contextWindow,
     maxOutputTokens: p.maxOutputTokens,
+    ...(p.timeoutSeconds && { timeoutSeconds: p.timeoutSeconds }),
     anthropicVersion: p.anthropicVersion ?? '2023-06-01',
   }
 }
@@ -72,6 +74,4 @@ export function usageText(entry: ModelEntry) {
 }
 
 export type PendingChange =
-  | Exclude<ModelChange, { kind: 'save' }>
-  | { kind: 'publish'; item: LocalDraft }
-  | { kind: 'discard'; item: LocalDraft }
+  Exclude<ModelChange, { kind: 'save' }> | { kind: 'publish'; item: LocalDraft } | { kind: 'discard'; item: LocalDraft }

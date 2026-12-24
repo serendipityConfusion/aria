@@ -1336,3 +1336,50 @@ directTest('项目任务模式随消息发送，取消选择保留草稿，完�
   expect(direct.requests.at(-1)?.text).toContain('本轮只提供方案')
   await expect(button('项目任务模式，自动')).toBeEnabled()
 })
+
+directTest('本机决策请求超时后重试一次，链路保留失败和成功记录', async ({ page, direct }) => {
+  const existing = page.url()
+  await page.goto('http://localhost/?page=models')
+  await direct.button('编辑本机模型 甲').click()
+  await page.locator('.model-advanced summary').click()
+  await page.getByLabel('模型请求超时（秒）').fill('2')
+  await direct.button('保存到本地').click()
+  await expect(page.getByLabel('模型请求超时（秒）')).toHaveCount(0)
+  await page.goto(existing)
+  await expect(page.locator('.answer').last()).toContainText('回复完成')
+  await page.evaluate(() => {
+    const core = Reflect.get(window, '__TAURI__').core
+    const original = core.invoke
+    let pending: { id: string; reject: (error: string) => void } | undefined
+    let failed = false
+    core.invoke = (
+      cmd: string,
+      args: { id: string; profile?: { timeoutSeconds?: number }; body?: { tools?: { function?: { name: string } }[] } },
+    ) => {
+      if (cmd === 'cancel_model_http' && pending && args.id === pending.id) {
+        pending.reject('cancelled')
+        return Promise.resolve()
+      }
+      if (cmd === 'model_http' && !failed && args.body?.tools?.some((t) => t.function?.name === 'aria_finish')) {
+        if (args.profile?.timeoutSeconds !== 2) throw Error('配置未传入原生请求')
+        failed = true
+        return new Promise((_, reject) => {
+          pending = { id: args.id, reject }
+        })
+      }
+      return original(cmd, args)
+    }
+  })
+  await direct.send('检查一次超时重试')
+  expect(direct.host.calls.filter((c) => c.url.endsWith('/claim')).at(-1)?.body).toMatchObject({ timeoutSeconds: 2 })
+  const id = new URL(page.url()).searchParams.get('chat')
+  const attempts = (await direct.host.request({
+    assistant: 'main',
+    method: 'GET',
+    url: 'conversations/' + id + '/requests',
+  })) as { status: string; errorCode: string; attempt: number; stepId: string }[]
+  const failed = attempts.find((a) => a.errorCode === 'TIMEOUT')
+  expect(failed).toMatchObject({ attempt: 1, status: 'failed' })
+  expect(attempts.at(-1)).toMatchObject({ stepId: failed?.stepId, attempt: 2, status: 'succeeded' })
+  await expect(page.getByRole('button', { name: '重试当前步骤' })).toHaveCount(0)
+})

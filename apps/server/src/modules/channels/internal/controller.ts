@@ -316,10 +316,15 @@ export class ChatController {
     @Req() req: FastifyRequest,
     @Param('id') id: string,
     @Param('requestId') requestId: string,
-    @Body() body: { routeId: string },
+    @Body() body: { routeId: string; timeoutSeconds?: unknown },
   ) {
-    if (!body || typeof body.routeId !== 'string' || Object.keys(body).length !== 1) throw Error('INVALID_MESSAGE')
-    return this.localModels.claim(this.scope(req, id), requestId, body.routeId) ?? {}
+    if (
+      !body ||
+      typeof body.routeId !== 'string' ||
+      Object.keys(body).some((key) => key !== 'routeId' && key !== 'timeoutSeconds')
+    )
+      throw Error('INVALID_MESSAGE')
+    return this.localModels.claim(this.scope(req, id), requestId, body.routeId, body.timeoutSeconds) ?? {}
   }
   @Post('conversations/:id/local/:requestId/result')
   @HttpCode(204)

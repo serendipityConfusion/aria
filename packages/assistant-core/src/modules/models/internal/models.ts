@@ -1,4 +1,9 @@
 import type { ModelAttempt } from '@aria/contracts'
+import { APIConnectionError as OpenAIConnectionError, APIConnectionTimeoutError as OpenAITimeout } from 'openai'
+import {
+  APIConnectionError as AnthropicConnectionError,
+  APIConnectionTimeoutError as AnthropicTimeout,
+} from '@anthropic-ai/sdk'
 import { randomUUID } from 'node:crypto'
 import type { Database } from '../../../platform/db.js'
 import type { Scope } from '../../../platform/scope.js'
@@ -50,8 +55,23 @@ function failure(error: unknown) {
     return 'CONTEXT_TOO_LONG'
   if (error instanceof Error && error.message === 'PROFILE_CHANGED') return 'PROFILE_CHANGED'
   if (error instanceof Error && error.message === 'INVALID_RESPONSE') return 'INVALID_RESPONSE'
-  if (error instanceof Error && error.name.includes('Timeout')) return 'TIMEOUT'
+  const cause = error instanceof Error ? error.cause : undefined
+  if (
+    error instanceof OpenAITimeout ||
+    error instanceof AnthropicTimeout ||
+    [error, cause].some((e) => e instanceof Error && (e.name.includes('Timeout') || e.message === 'TIMEOUT'))
+  )
+    return 'TIMEOUT'
   const status = (error as { status?: number })?.status
+  if (status === 408 || status === 504) return 'TIMEOUT'
+  if (cause instanceof Error && cause.message === 'UNAVAILABLE') return 'UNAVAILABLE'
+  if (
+    status === 599 ||
+    error instanceof OpenAIConnectionError ||
+    error instanceof AnthropicConnectionError ||
+    [error, cause].some((e) => e instanceof Error && ['MODEL_NETWORK', 'fetch failed'].includes(e.message))
+  )
+    return 'MODEL_NETWORK'
   if (status === 400) {
     const code = (error as { code?: unknown }).code
     if (code === 'MODEL_INPUT_LIMIT' || code === 'MODEL_TOOL_HISTORY' || code === 'MODEL_PARAMETER') return code
@@ -189,7 +209,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
             'UPDATE model_requests SET ended_at=now(), status=$2,error_code=$3,manifest=manifest || $4::jsonb WHERE id=$1',
             [id, signal.aborted ? 'cancelled' : 'failed', code, JSON.stringify({ responseIssue: issue })],
           )
-        if (attempt === 1 && code === 'INVALID_RESPONSE') continue
+        if (attempt === 1 && (code === 'INVALID_RESPONSE' || code === 'TIMEOUT')) continue
         throw new Error(code)
       }
       await this.db.sql().query(
@@ -282,6 +302,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       const code = e instanceof Error ? e.message : ''
       if (
         code === 'TIMEOUT' ||
+        code === 'MODEL_NETWORK' ||
         code === 'RATE_LIMITED' ||
         code === 'AUTH_FAILED' ||
         code === 'CONTEXT_TOO_LONG' ||

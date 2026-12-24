@@ -206,7 +206,9 @@ export async function readModelResponse(
       buffer = buffer.slice(end)
     }
     if (done) return await report(200, buffer, true, stream)
-    if (buffer && stream && Date.now() - last > 65) {
+    // Filtered reasoning and SSE keep-alives still count as activity. Send
+    // an empty frame occasionally without exposing any discarded content.
+    if (stream && value && Date.now() - last > (buffer ? 65 : 500)) {
       await report(200, buffer, false, true)
       buffer = ''
       last = Date.now()

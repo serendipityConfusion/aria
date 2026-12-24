@@ -113,7 +113,15 @@ export async function nativeDirect(
   try {
     await core.invoke<void>('model_http', {
       id,
-      profile: { baseUrl, format, model, apiKey, anthropicVersion, operation: request.operation },
+      profile: {
+        baseUrl,
+        format,
+        model,
+        apiKey,
+        anthropicVersion,
+        timeoutSeconds: profile.timeoutSeconds,
+        operation: request.operation,
+      },
       body: list ? {} : request.body,
       output,
     })

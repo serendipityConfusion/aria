@@ -292,7 +292,7 @@ export async function openHost(
           if (op === 'claim' && typeof body.routeId === 'string') {
             const draftVersion = await handoff.claimVersion(scope)
             connection.assertWorkspace()
-            const job = localModels.claim(scope, arg, body.routeId)
+            const job = localModels.claim(scope, arg, body.routeId, body.timeoutSeconds)
             return job ? { ...job, ...(draftVersion && { draftVersion }) } : {}
           }
           if (op === 'result') return localModels.deliver(scope, arg, body as import('@aria/contracts').LocalModelChunk)

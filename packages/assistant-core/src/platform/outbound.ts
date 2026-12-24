@@ -44,14 +44,17 @@ const safeLookup: LookupFunction = (hostname, options, callback) => {
 }
 
 export function outbound(target: ReturnType<typeof endpoint>, proxy?: ReturnType<typeof endpoint>, auth?: string) {
+  // The model transport owns response deadlines, including long SSE idle intervals.
+  const limits = { headersTimeout: 0, bodyTimeout: 0 }
   const dispatcher = proxy
     ? new ProxyAgent({
+        ...limits,
         uri: proxy.url.href,
         ...(auth ? { token: 'Basic ' + Buffer.from(auth).toString('base64') } : {}),
         proxyTls: proxy.privateOK ? {} : { lookup: safeLookup },
         proxyTunnel: true,
       })
-    : new Agent({ connect: target.privateOK ? {} : { lookup: safeLookup } })
+    : new Agent({ ...limits, connect: target.privateOK ? {} : { lookup: safeLookup } })
   const transport: typeof fetch = async (url, init) => {
     const parsed = new URL(String(url))
     if (parsed.origin !== target.url.origin) throw Error('ENDPOINT_DENIED')

@@ -60,7 +60,11 @@ test.each(['abort', 'close', 'invalid', 'timeout'])('%s 终止本机请求，撤
     const { ticket } = broker.claim(scope, requestId, route)!
     if (action === 'abort') abort.abort()
     if (action === 'close') broker.close()
-    if (action === 'timeout') await vi.advanceTimersByTimeAsync(46000)
+    if (action === 'timeout') {
+      await vi.advanceTimersByTimeAsync(179000)
+      expect(notices).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1000)
+    }
     if (action === 'invalid')
       expect(() =>
         broker.deliver(scope, requestId, {

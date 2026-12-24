@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./codex-profile": "./codex-profile.js",
+    "./model-timeout": "./model-timeout.js",
     "./steps": "./steps.js",
     "./reasoning": "./reasoning.js",
     "./history": "./history.js",

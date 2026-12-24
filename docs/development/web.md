@@ -83,6 +83,8 @@ ARIA_TOOL_BINDINGS=clock.now,reports.read,reports.search,files.search,files.read
 
 ## 超时与恢复
 
+通过环境变量配置的模型默认等待 180 秒。`ARIA_MODEL_TIMEOUT_SECONDS` 设置通用值，`ARIA_OPENAI_TIMEOUT_SECONDS`、`ARIA_OPENAI_RESPONSES_TIMEOUT_SECONDS`、`ARIA_ANTHROPIC_TIMEOUT_SECONDS` 分别覆盖相应协议，取 1–1800 的整数秒。重启服务后生效。手动发布的模型使用提供方表单中的设置。流式回复按空闲时间计时，代理和上游仍可能提前断开。
+
 文件、城市时间和天气工具默认派发超时 5 秒，执行超时 30 秒。日历工具使用独立的 30 秒请求预算，核对回执每次 5 秒，写入不自动重发。仅在上次只读尝试结束后重试暂时性错误，默认额外 3 次，间隔 1、2、4 秒，遵守更长的限流等待。超时值取 1–3600000 的整数毫秒，`maxRetries` 取 0–10 的整数。以下配置只取消天气工具的自动重试。
 
 ```dotenv

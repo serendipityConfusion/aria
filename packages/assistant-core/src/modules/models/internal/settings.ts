@@ -19,6 +19,7 @@ import { endpoint } from '../../../platform/outbound.js'
 import type { ModelSettingsAudit, ModelSettingsEvent } from '../contract/index.js'
 import { configuredProvider, modelModes, profilePrefix } from './config.js'
 import { noModel, type Provider } from './provider.js'
+import { validTimeout } from '@aria/contracts/model-timeout'
 import { ClientModels, validBudget } from './client.js'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { Models } from './models.js'
@@ -70,6 +71,7 @@ function envEntry(db: Database, p: Provider): Entry {
       name: p.profileId === 'demo' ? '本地演示' : '服务端 · ' + p.profileId,
       format: p.profileId,
       source: 'server',
+      ...(p.timeoutSeconds && { timeoutSeconds: p.timeoutSeconds }),
       model: p.model,
       baseUrl: p.destination ?? 'local',
       contextWindow,
@@ -90,6 +92,7 @@ function savedEntry(db: Database, p: Saved, privateOrigins: string): Entry {
       [prefix + 'BASE_URL']: p.baseUrl,
       [prefix + 'API_KEY']: apiKey,
       [prefix + 'CONTEXT_WINDOW']: String(p.contextWindow),
+      [prefix + 'TIMEOUT_SECONDS']: p.timeoutSeconds?.toString(),
       [prefix + 'MAX_OUTPUT_TOKENS']: String(p.maxOutputTokens),
       [prefix + 'VERSION']: p.anthropicVersion,
       [prefix + 'PROXY']: p.proxy,
@@ -174,6 +177,7 @@ export class ModelRegistry {
         'proxyAuth',
         'contextWindow',
         'maxOutputTokens',
+        'timeoutSeconds',
         'anthropicVersion',
         'reasoningEffort',
       ]) ||
@@ -187,6 +191,7 @@ export class ModelRegistry {
       d.proxy.length > 1024 ||
       (d.apiKey !== undefined && typeof d.apiKey !== 'string') ||
       (d.proxyAuth !== undefined && d.proxyAuth !== null && typeof d.proxyAuth !== 'string') ||
+      (d.timeoutSeconds !== undefined && !validTimeout(d.timeoutSeconds)) ||
       !Number.isSafeInteger(d.contextWindow) ||
       !Number.isSafeInteger(d.maxOutputTokens) ||
       d.contextWindow > 2147483647 ||
@@ -222,6 +227,7 @@ export class ModelRegistry {
       baseUrl,
       contextWindow: d.contextWindow,
       maxOutputTokens: d.maxOutputTokens,
+      ...(d.timeoutSeconds !== undefined && { timeoutSeconds: d.timeoutSeconds }),
       ...(d.format === 'anthropic' ? { anthropicVersion: version } : {}),
     }
   }

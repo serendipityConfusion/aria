@@ -1,3 +1,4 @@
+import { defaultTimeoutSeconds, timedModelFetch, validTimeout } from '@aria/contracts/model-timeout'
 import { fingerprint } from '../../../platform/hash.js'
 import { endpoint, outbound } from '../../../platform/outbound.js'
 import {
@@ -26,6 +27,8 @@ export function configuredProvider(
   const model = get('MODEL') ?? (mode === 'anthropic' ? 'claude-sonnet-4-6' : 'gpt-4.1-mini')
   const version = get('VERSION') ?? '2023-06-01'
   if (!model.trim() || model.length > 160 || !/^\d{4}-\d{2}-\d{2}$/.test(version)) throw Error('INVALID_MODEL')
+  const timeoutSeconds = Number(get('TIMEOUT_SECONDS') ?? env.ARIA_MODEL_TIMEOUT_SECONDS ?? defaultTimeoutSeconds)
+  if (!validTimeout(timeoutSeconds)) throw Error('INVALID_MODEL_TIMEOUT')
   const contextWindow = Number(get('CONTEXT_WINDOW') ?? 32768)
   const maxOutputTokens = Number(get('MAX_OUTPUT_TOKENS') ?? 4096)
   if (
@@ -45,7 +48,8 @@ export function configuredProvider(
   const proxy = address ? endpoint(address, allow, true) : undefined
   const auth = get('PROXY_AUTH')
   if (auth && (!proxy || !auth.includes(':') || /[\r\n]/.test(auth))) throw Error('INVALID_PROXY_AUTH')
-  const { transport, close } = outbound(target, proxy, auth)
+  const { transport: fetchModel, close } = outbound(target, proxy, auth)
+  const transport = timedModelFetch(fetchModel, timeoutSeconds)
   const adapter =
     mode === 'openai'
       ? openAIProvider(key, model, transport, baseURL)
@@ -54,6 +58,7 @@ export function configuredProvider(
         : anthropicProvider(key, model, transport, baseURL, version)
   return {
     ...adapter,
+    timeoutSeconds,
     proxied: !!proxy,
     contextWindow,
     maxOutputTokens,
