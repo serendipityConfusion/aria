@@ -1,16 +1,20 @@
 # Aria 验收记录与已知限制
 
-截至 2026-12-23，基线 `1cabb53`。本页记录开发阶段的功能边界与验证证据。使用方法见[文档导航](README.md)，待验证项见[路线图](roadmap.md)。
+截至 2026-12-24，基线 `1f33699`。本页记录开发阶段的功能边界与验证证据。使用方法见[文档导航](README.md)，待验证项见[路线图](roadmap.md)。
 
 ## 项目与交接专项验收
 
-2026-12-23，在 macOS arm64、Node 24 和 Codex CLI 0.180.0 上使用临时数据验证。复跑见[项目执行联调](development/testing.md#项目执行联调)与[跨引擎交接](development/testing.md#跨引擎交接与目录继承)。
+2026-12-24，在 macOS arm64、Node 24.4.1 和 Codex CLI 0.180.0 上使用临时数据验证。本轮覆盖子目录自动撤权和跨接收方命令暂停。复跑见[项目执行联调](development/testing.md#项目执行联调)与[跨引擎交接](development/testing.md#跨引擎交接与目录继承)。
 
 | 验收层 | 本轮结果 | 证据与边界 |
 | --- | --- | --- |
 | 宿主与 CLI | 17/17 | [交接](../apps/desktop/src/codex/handoff.test.ts)、[直连](../apps/desktop/src/handoff/direct.test.ts)、[线程切换](../apps/desktop/src/handoff/codex.test.ts)和[设备工具](../apps/desktop/src/codex/device-tools.test.ts)。包含真实 CLI 与模拟 CLI，用本机模拟上游验证目录继承、首发接收方、断线和重启不重发 |
-| 桌面前端 | 27/27 | [交接](../e2e/handoff.spec.ts) 23 项、[项目](../e2e/project.spec.ts) 4 项。在 Chrome 中验证模式随消息发送、完成后恢复自动和重试前恢复原模式。模拟命令回执未知，360 像素宽度下刷新不重发，结束任务后保留草稿 |
+| 桌面前端 | 29/29 | [交接](../e2e/handoff.spec.ts) 23 项、[项目](../e2e/project.spec.ts) 6 项。在 Chrome 中验证任务模式、失败回执和窄屏恢复。直连会话移除失效目录后保留草稿和有效范围，Codex 会话在根目录仍有效时立即刷新失效子目录 |
 | 原生项目执行 | 3/3 | [目录与离线沙箱](../apps/desktop/src-tauri/src/project.rs) 2 项、[独立宿主](../apps/desktop/src-tauri/src/assistant.rs) 1 项。在临时工程实际执行测试、修复、重测和撤销 |
+| 目录清理单测 | 3/3 | [本机列表](../apps/desktop/src-tauri/src/client.rs)验证批量清理、持久化和重新授权。[路径检查](../apps/desktop/src-tauri/src/folder.rs)验证不同卷、失效子目录、符号链接和排除项 |
+| 权限与任务恢复 | 2/2 | [授权竞争](../packages/assistant-core/src/modules/access/internal/prune.test.ts)验证旧结果不能覆盖新授权。[任务约束](../packages/assistant-core/src/composition/project-constraints.test.ts)模拟接收方变化，验证未知命令仍暂停且上下文隔离 |
+
+独立宿主还验证了移走根目录、删除父目录后保留同根兄弟目录，以及重启后撤销最后一个失效子目录。该用例计入原生项目执行一次。不同卷用设备号模拟，未实测物理拔盘。
 
 上述结果覆盖分层联调。未验证真实付费模型的任务完成率、完整 CLI 协议兼容性或打包应用中从交接到撤销的连续操作。CLI 版本矩阵仍按完整协议回归结果维护。
 

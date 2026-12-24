@@ -49,11 +49,17 @@ pnpm desktop:build
 
 ```sh
 pnpm desktop:prepare
+pnpm --filter @aria/assistant-core exec vitest run src/modules/access/internal/prune.test.ts src/composition/project-constraints.test.ts
+(cd apps/desktop/src-tauri && cargo test --locked)
 (cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored)
 pnpm exec playwright test e2e/project.spec.ts e2e/handoff.spec.ts
 ```
 
-第一项准备运行时，第二项运行平时跳过的独立宿主测试，第三项使用桌面前端和模拟交互检查计划、差异、撤销冲突、未知回执与交接。桌面 CI 冒烟覆盖项目界面和部分交接用例，独立宿主联调需单独运行。Playwright 默认使用 Chrome，也可安装 Chromium 并设置 `ARIA_TEST_BROWSER=chromium`。
+- 核心测试模拟检查期间重新授权、跨接收方未知命令与上下文隔离。
+- [本机目录列表](../../apps/desktop/src-tauri/src/client.rs)和[目录路径](../../apps/desktop/src-tauri/src/folder.rs)单测覆盖批量移除、持久化、原卷判断、符号链接和排除项。单独运行默认跳过的[独立宿主](../../apps/desktop/src-tauri/src/assistant.rs)，核对同根兄弟目录保留、重启撤权、命令执行与撤销。
+- [项目界面](../../e2e/project.spec.ts)覆盖计划、差异、撤销冲突、未知回执、直连清理后保留草稿和 Codex 子目录刷新。仅跑清理用例可用 `pnpm exec playwright test e2e/project.spec.ts -g 授权目录清理`。完整专项还包括[交接用例](../../e2e/handoff.spec.ts)。
+
+桌面 CI 冒烟覆盖项目界面和部分交接用例，独立宿主联调需单独运行。Playwright 默认使用 Chrome，也可安装 Chromium 并设置 `ARIA_TEST_BROWSER=chromium`。
 
 ## 跨引擎交接与目录继承
 
