@@ -105,6 +105,7 @@ export function DirectoryPicker({
   const initialChoices = useRef<Choice[]>([])
   const [version, setVersion] = useState(0)
   const [status, setStatus] = useState<DeviceStatus>()
+  const [unavailable, setUnavailable] = useState<string[]>([])
   const [location, setLocation] = useState<Location>()
   const [page, setPage] = useState<DirectoryPage>()
   const [loading, setLoading] = useState(false)
@@ -219,12 +220,15 @@ export function DirectoryPicker({
     setSelected((items) => items.filter((item) => !expired.has(item.identity)))
     setVersion(current.version)
   }, [open, status, current, version])
-  async function reloadPolicy() {
+  async function reloadPolicy(key = request.current) {
     try {
       const next = await api<DeviceStatus>('devices')
+      if (key !== request.current) return
       if (next.device?.id !== status?.device?.id) throw Error('设备已变化，请重新打开目录选择。')
       setStatus(next)
+      return next
     } catch (e) {
+      if (key !== request.current) return
       setStatus(undefined)
       setError(message(e))
     }
@@ -292,7 +296,23 @@ export function DirectoryPicker({
       }
       setPage(more && page ? { ...result, names: [...page.names, ...result.names] } : result)
     } catch (e) {
-      if (key === request.current) setError(message(e))
+      if (key !== request.current) return
+      setError(message(e))
+      if (e instanceof ApiError && e.code === 'ROOT_CHANGED') {
+        setPage(undefined)
+        const inventory = await reloadPolicy(key)
+        if (key !== request.current) return
+        setLocation(undefined)
+        if (!next.path && inventory?.roots.some((root) => root.id === next.root.id)) {
+          setUnavailable((ids) => [...ids, next.root.id])
+          setError('目录暂不可用，请检查磁盘连接和访问权限后重新打开目录选择。')
+        }
+        if (inventory?.device?.online && localCore && !remote) {
+          const ids = new Set(inventory.roots.map((root) => root.id))
+          setSelected((items) => items.filter((item) => ids.has(item.rootId)))
+          refreshScope?.()
+        }
+      }
     } finally {
       if (key === request.current) setLoading(false)
     }
@@ -343,6 +363,7 @@ export function DirectoryPicker({
           setSelected(saved)
           setVersion(current?.version ?? 0)
           setStatus(undefined)
+          setUnavailable([])
           setError('')
           setLocation(undefined)
           setPage(undefined)
@@ -481,12 +502,16 @@ export function DirectoryPicker({
                 roots.map((root) => (
                   <button
                     key={root.id}
-                    disabled={!online || saving || choosing || !status?.available}
+                    disabled={!online || saving || choosing || !status?.available || unavailable.includes(root.id)}
                     onClick={() => void browse({ root, path: '' })}
                   >
                     <Folder />
                     <span>{root.alias}</span>
-                    {!root.bound && <small aria-hidden="true">按会话授权</small>}
+                    {unavailable.includes(root.id) ? (
+                      <small>暂不可用</small>
+                    ) : (
+                      !root.bound && <small aria-hidden="true">按会话授权</small>
+                    )}
                     {selected.some((d) => d.rootId === root.id) && <Check />}
                     <ChevronRight />
                   </button>

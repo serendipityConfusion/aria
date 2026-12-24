@@ -310,3 +310,41 @@ test('授权目录清理后 Codex 立即刷新，不等待长轮询', async ({ p
     await host.close()
   }
 })
+
+test('授权目录清理在浏览中遇到失效目录时返回最新列表', async ({ page }) => {
+  let changed = false
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'conversations/browse') return { messages: [], events: [], lastEventSeq: 0, task: null }
+    if (url.startsWith('conversations/browse/')) return []
+    if (url === 'devices')
+      return {
+        revision: changed ? 2 : 1,
+        available: true,
+        device: { online: true, id: 'mac' },
+        directoriesSupported: true,
+        conversationDirectoriesSupported: true,
+        multipleDirectoriesSupported: true,
+        roots: (changed ? ['资料'] : ['test', '资料']).map((alias) => ({ id: alias, alias, bound: true })),
+      }
+    if (url === 'devices/directories') {
+      changed = true
+      throw Error('ROOT_CHANGED')
+    }
+  })
+  try {
+    await page.goto('http://localhost/?chat=browse')
+    await page.getByRole('button', { name: /^会话读取目录/ }).click()
+    const picker = page.getByRole('dialog', { name: '会话读取目录' })
+    await picker.getByRole('button', { name: 'test' }).click()
+    await expect(picker).toContainText('目录已移动或替换')
+    await expect(picker.getByRole('button', { name: '资料' })).toBeEnabled()
+    await expect(picker).not.toContainText('test')
+    await picker.getByRole('button', { name: '资料' }).click()
+    await expect(picker.getByRole('button', { name: /资料.*暂不可用/ })).toBeDisabled()
+    await picker.getByRole('button', { name: '关闭目录选择' }).click()
+    await page.getByRole('button', { name: /^会话读取目录/ }).click()
+    await expect(picker.getByRole('button', { name: '资料' })).toBeEnabled()
+  } finally {
+    await host.close()
+  }
+})

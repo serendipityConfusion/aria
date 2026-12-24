@@ -318,7 +318,13 @@ impl Folder {
         folder.root()?;
         Ok(folder)
     }
-    // Only a missing entry on the original volume proves removal. In particular,
+    fn replaced_by_file(&self, parent: &File, name: &str) -> bool {
+        statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).is_ok_and(|m| {
+            m.st_dev as u64 == self.dev
+                && FileType::from_raw_mode(m.st_mode) == FileType::RegularFile
+        })
+    }
+    // Only prune confirmed disappearance or replacement on the original volume.
     // /Volumes may still exist while the disk containing the grant is offline.
     pub(crate) fn missing(&self) -> bool {
         let Ok(mut parent) = File::open("/") else {
@@ -333,10 +339,12 @@ impl Folder {
                 Err("FILE_NOT_FOUND") => {
                     return parent.metadata().is_ok_and(|m| m.dev() == self.dev);
                 }
-                Err(_) => return false,
+                Err(_) => return self.replaced_by_file(&parent, name),
             }
         }
-        false
+        parent
+            .metadata()
+            .is_ok_and(|m| m.dev() == self.dev && m.ino() != self.ino)
     }
     // Check only previously selected relative paths under the original root.
     // Preserve grants on unreadable paths, symlinks and volume changes.
@@ -364,10 +372,12 @@ impl Folder {
                     parent = child;
                 }
                 Err("FILE_NOT_FOUND") => return true,
-                Err(_) => return false,
+                Err(_) => return self.replaced_by_file(&parent, part),
             }
         }
-        false
+        parent
+            .metadata()
+            .is_ok_and(|meta| self.directory_identity(meta.ino(), &scope.path) != scope.identity)
     }
     fn base(&self) -> Result<File> {
         let mut fd = File::open("/").map_err(|_| DENIED)?;
@@ -403,10 +413,10 @@ impl Folder {
             }
         }
         let meta = fd.metadata().map_err(|_| DENIED)?;
-        let identity = crate::protocol::hash(
-            format!("{}:{}:{}:{}", self.id, meta.dev(), meta.ino(), path).as_bytes(),
-        );
-        Ok((fd, identity))
+        Ok((fd, self.directory_identity(meta.ino(), path)))
+    }
+    fn directory_identity(&self, ino: u64, path: &str) -> String {
+        crate::protocol::hash(format!("{}:{}:{ino}:{path}", self.id, self.dev).as_bytes())
     }
     fn root(&self) -> Result<File> {
         let Some(scope) = &self.scope else {
@@ -961,7 +971,7 @@ mod tests {
         let missing = |path: &str| {
             root.scoped(Some(Directory {
                 path: path.into(),
-                identity: "original".into(),
+                identity: root.directory(path).map(|(_, id)| id).unwrap_or_default(),
             }))
             .missing_subdirectory()
         };
@@ -972,6 +982,34 @@ mod tests {
         assert!(missing("gone/child"));
         std::fs::rename(&base, temp.path().join("moved")).unwrap();
         assert!(!missing("live/gone"));
+    }
+
+    #[test]
+    fn same_name_replacements_do_not_inherit_grants() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test");
+        let child = path.join("child");
+        std::fs::create_dir_all(&child).unwrap();
+        let root = Folder::bind(&path, "test", vec![]).unwrap();
+        let selected = root.scoped(Some(Directory {
+            path: "child".into(),
+            identity: root.directory("child").unwrap().1,
+        }));
+        assert!(!selected.missing_subdirectory());
+        std::fs::rename(&child, path.join("old-child")).unwrap();
+        std::fs::create_dir(&child).unwrap();
+        assert!(selected.missing_subdirectory());
+        std::fs::remove_dir(&child).unwrap();
+        std::fs::write(&child, "").unwrap();
+        assert!(selected.missing_subdirectory());
+        assert!(!root.missing());
+        std::fs::rename(&path, temp.path().join("old-test")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(root.missing());
+        assert_eq!(root.base().unwrap_err(), "ROOT_CHANGED");
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "").unwrap();
+        assert!(root.missing());
     }
 
     #[test]
