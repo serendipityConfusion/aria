@@ -3,25 +3,26 @@
   width: 100%;
   max-height: min(60dvh, 500px);
   margin: 0 auto 16px;
-  padding: 14px 16px;
-  color: inherit;
+  padding: var(--panel-padding);
+  color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--r-xl);
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--fs-sm);
   line-height: 1.55;
 }
 .handoff-dialog[open] {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  box-shadow: var(--shadow-1);
 }
 .dock:has(.handoff-dialog) > :not(.handoff-dialog) {
   display: none;
 }
 .handoff-dialog > p {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 .handoff-dialog p {
@@ -42,7 +43,7 @@
 }
 .handoff-dialog legend,
 .handoff-body p {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .handoff-dialog label {
@@ -50,6 +51,7 @@
   align-items: center;
   gap: 4px;
   margin-right: 10px;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 .handoff-dialog input {
@@ -59,11 +61,13 @@
 }
 .handoff-dialog pre {
   font: inherit;
+  font-size: var(--fs-message);
+  margin: 8px 0 0;
   white-space: pre-wrap;
-  background: var(--bg);
+  background: var(--soft);
   border: 1px solid var(--line);
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--r-m);
   user-select: text;
 }
 .handoff-dialog footer,
@@ -76,18 +80,25 @@
 }
 .handoff-dialog button {
   padding: 8px 12px;
-  border-radius: 9px;
+  border-radius: var(--r-m);
+}
+.handoff-dialog footer {
+  justify-content: flex-end;
 }
 .handoff-dialog .primary {
-  background: var(--accent);
-  color: var(--on-accent, white);
+  width: auto;
+  padding-inline: 16px;
+}
+.handoff-dialog button:disabled {
+  opacity: 0.54;
 }
 .handoff-banner {
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-l);
   margin-bottom: 8px;
   padding: 9px 12px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.4;
 }
 .handoff-banner span {
@@ -98,14 +109,12 @@
   font-weight: 600;
 }
 .handoff-banner small {
+  font-size: var(--fs-xs);
   display: block;
   color: var(--muted);
   margin-top: 3px;
 }
 @media (max-width: 480px) {
-  .handoff-dialog {
-    padding: 14px;
-  }
   .handoff-dialog button {
     padding: 8px;
   }
@@ -113,7 +122,7 @@
 .handoff-dialog summary {
   color: var(--accent);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .handoff-marker {
   display: flex;
@@ -121,7 +130,7 @@
   align-items: center;
   margin: 20px 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-align: center;
 }
 .handoff-marker::before,

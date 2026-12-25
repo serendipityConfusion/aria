@@ -16,6 +16,8 @@ pnpm benchmark:memory
 node --test apps/desktop/evaluation/metrics.test.mjs
 pnpm eval:memory --ranks
 pnpm test:e2e
+# 主题变量、文字对比度和个人记忆、交接预览的组件截图
+pnpm test:theme
 node --test docs/examples/*.test.mts
 # macOS 另跑 Swift 日历测试、Rust 单元测试和跨语言调用测试
 pnpm desktop:test
@@ -42,6 +44,12 @@ pnpm desktop:build
 - `pnpm test:standalone` 覆盖当前独立版 Mac 客户端。它使用临时账号和模拟模型，检查无模型首次启动、本机直连、JSON 与文件夹插件的预览安装、按助手启用与重启恢复、切换远端工作区、退出后恢复本机历史。
 - `ARIA_TEST_STANDALONE=1 ARIA_TEST_MODEL_APPROVAL=1 pnpm test:desktop:chat` 用临时本机配置和模拟网关验证原生直连弹窗，覆盖取消、允许并记住、复用和撤销后重新询问。
 - 示例脚本单独验证敏感写入与写入回执核对，未接入对话服务。
+
+## 主题回归
+
+[主题检查](../../e2e/theme.spec.ts)扫描 UI 样式表中的变量定义与引用，并在四套主题下检查普通文字和常用背景的对比度（至少 4.5∶1）。组件测试使用临时本机数据，在 375px 宽度打开记忆编辑框、保存提示、撤销条和交接摘要，检查边界及摘要底色。
+
+中文字体渲染随平台变化，像素比较只在 macOS 上运行。与 CI 一致的复查命令为 `pnpm exec playwright install chromium` 和 `ARIA_TEST_BROWSER=chromium pnpm test:theme`。确有设计变更时，核对差异后在 macOS 运行 `ARIA_TEST_BROWSER=chromium pnpm exec playwright test e2e/theme.spec.ts --update-snapshots=changed --output=test-results/theme`，逐张确认变更后再提交基线。不要用更新基线代替排查失败。
 
 ## 项目执行联调
 

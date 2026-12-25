@@ -26,6 +26,7 @@
     "dev": "pnpm build && pnpm start",
     "user:set": "node --env-file-if-exists=.env apps/server/user-set.mjs",
     "test:e2e": "pnpm build && playwright test",
+    "test:theme": "pnpm --filter @aria/desktop... build && playwright test e2e/theme.spec.ts --output=test-results/theme",
     "pretest": "pnpm --filter @aria/assistant-core build",
     "pretypecheck": "pnpm --filter @aria/assistant-core build",
     "desktop:prepare": "pnpm --filter @aria/desktop... build && pnpm --filter @aria/desktop typecheck && node apps/desktop/prepare-runtime.mjs",

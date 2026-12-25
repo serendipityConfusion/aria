@@ -1,12 +1,12 @@
 .memory-page,
 .memory-sheet {
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
 }
 .memory-page button,
 .memory-sheet button {
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .memory-page button:disabled,
 .memory-sheet button:disabled {
@@ -28,7 +28,7 @@
   gap: 10px;
 }
 .memory-tools {
-  margin: 22px 0 14px;
+  margin: 16px 0 12px;
 }
 .memory-tools label {
   min-width: 0;
@@ -37,11 +37,12 @@
   background: var(--surface);
   padding: 0 12px;
   height: 42px;
-  border-radius: 12px;
+  border-radius: var(--r-m);
   color: var(--muted);
 }
 .memory-page .memory-tools input {
   padding: 0;
+  margin: 0;
   height: 100%;
   outline: none;
   min-width: 0;
@@ -50,10 +51,22 @@
   color: var(--ink);
   background: transparent;
 }
-.memory-tools label:focus-within,
-.memory-sheet textarea:focus {
-  border-color: var(--focus);
-  box-shadow: 0 0 0 3px var(--shadow);
+.memory-page input::placeholder,
+.memory-sheet :is(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.memory-tools label:focus-within {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+@media (forced-colors: active) {
+  .memory-tools label:focus-within {
+    outline: 2px solid Highlight;
+  }
+}
+.memory-sheet textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
 }
 button.memory-primary,
 button.memory-primary:hover:not(:disabled) {
@@ -77,7 +90,7 @@ button.memory-primary:hover:not(:disabled) {
 .memory-filters button[aria-pressed='true'] {
   background: var(--tint);
   color: var(--accent);
-  font-weight: 550;
+  font-weight: 600;
 }
 .memory-empty {
   text-align: center;
@@ -95,32 +108,34 @@ button.memory-primary:hover:not(:disabled) {
   color: var(--ink);
 }
 .memory-row {
-  padding: 21px 0 14px;
+  padding: 14px 0 10px;
   border-bottom: 1px solid var(--line);
 }
 .memory-meta,
 .memory-actions,
 .memory-sheet small {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 .memory-meta strong {
   color: var(--text);
-  font-weight: 550;
+  font-weight: 600;
 }
 .memory-meta time {
   margin-left: auto;
 }
-.memory-meta span,
+.memory-meta span {
+  color: var(--accent);
+}
 .memory-page [role='alert'],
 .memory-sheet [role='alert'] {
-  color: var(--accent);
+  color: var(--danger);
 }
 .memory-body {
   margin: 9px 0 7px;
   align-items: flex-start;
   gap: 7px;
-  font-size: 15px;
+  font-size: var(--fs-base);
   white-space: pre-wrap;
   max-height: 230px;
   overflow: auto;
@@ -138,14 +153,14 @@ button.memory-primary:hover:not(:disabled) {
 }
 .memory-actions button {
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .memory-actions button:nth-child(2) {
   color: var(--accent);
 }
 .memory-actions > :first-child {
   margin-right: auto;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -168,14 +183,14 @@ button.memory-primary:hover:not(:disabled) {
   background: var(--surface);
   max-height: 85dvh;
   width: min(480px, 92vw);
-  padding: 23px 26px;
+  padding: 20px;
   border: 1px solid var(--line);
-  border-radius: 20px;
-  box-shadow: 0 20px 85px #142c5024;
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-2);
   overflow: auto;
 }
 .memory-sheet::backdrop {
-  background: #142c503b;
+  background: var(--scrim);
 }
 .memory-sheet header,
 .room .memory-sheet header {
@@ -191,20 +206,27 @@ button.memory-primary:hover:not(:disabled) {
   top: 24px;
   z-index: 1000;
   padding: 10px 16px;
-  border-radius: 12px;
-  background: #1f3048;
-  color: white;
+  border-radius: var(--r-m);
+  width: max-content;
+  max-width: 94vw;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
   display: flex;
   gap: 8px;
   align-items: center;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   pointer-events: none;
+}
+.memory-saved > svg {
+  color: var(--accent);
 }
 .memory-sheet header h2 {
   padding: 0;
   color: var(--ink);
   font-weight: 600;
-  font-size: 18px;
+  font-size: var(--fs-lg);
   line-height: 1.4;
 }
 .memory-sheet header button,
@@ -216,9 +238,9 @@ button.memory-primary:hover:not(:disabled) {
 }
 .memory-sheet footer {
   justify-content: flex-end;
+  flex-wrap: wrap;
   height: auto;
-  margin-top: 18px;
-  padding-top: 16px;
+  margin-top: 16px;
 }
 .memory-sheet footer button {
   margin-left: 0;
@@ -229,7 +251,7 @@ button.memory-primary:hover:not(:disabled) {
   color: var(--text);
 }
 .memory-sheet p {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .memory-sheet:has(.memory-consent) {
@@ -249,7 +271,7 @@ button.memory-primary:hover:not(:disabled) {
   margin-top: 2px;
 }
 .memory-consent section h3 {
-  font-size: 14px;
+  font-size: var(--fs-base);
   font-weight: 600;
   margin: 0;
 }
@@ -263,31 +285,30 @@ button.memory-primary:hover:not(:disabled) {
   align-items: center;
   gap: 9px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-m);
   background: var(--tint);
   color: var(--accent);
 }
-.memory-consent ~ footer {
-  border: none;
-  padding-top: 0;
-}
 .memory-kind {
-  margin: 19px 0 10px;
+  margin: 12px 0 8px;
+  font-size: var(--fs-sm);
 }
 .memory-kind select {
   color: inherit;
   font: inherit;
   border: 1px solid var(--line);
   padding: 4px 9px;
-  border-radius: 8px;
+  border-radius: var(--r-m);
   background: var(--surface);
 }
 .memory-sheet textarea {
-  font-size: 15px;
+  font-size: var(--fs-base);
+  color: var(--ink);
   padding: 12px 14px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--r-m);
+  width: 100%;
   min-height: 126px;
   max-height: 33dvh;
   resize: vertical;
@@ -300,6 +321,7 @@ button.memory-primary:hover:not(:disabled) {
 .memory-check {
   gap: 9px;
   margin: 8px 0 4px;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 .memory-check input,
@@ -316,7 +338,7 @@ button.memory-primary:hover:not(:disabled) {
   padding: 12px;
   margin: 14px 0 12px;
   background: var(--soft);
-  border-radius: 10px;
+  border-radius: var(--r-m);
 }
 .memory-preview,
 .memory-original {
@@ -333,7 +355,7 @@ button.memory-primary:hover:not(:disabled) {
   color: var(--ink);
 }
 .memory-preview p {
-  font-size: 14px;
+  font-size: var(--fs-message);
   margin-top: 3px;
 }
 .answer .memory-save {
@@ -344,12 +366,15 @@ button.memory-primary:hover:not(:disabled) {
   margin: 0 4px 9px;
   background: var(--soft);
   color: var(--text);
-  border-radius: 9px;
+  border-radius: var(--r-m);
   vertical-align: middle;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: calc(100% - 8px);
 }
 .memory-badge button,
 .welcome .memory-pending {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   gap: 5px;
   padding: 6px 8px;
 }
@@ -359,7 +384,7 @@ button.memory-primary:hover:not(:disabled) {
 }
 @media (max-width: 540px) {
   .memory-sheet {
-    padding: 17px;
+    padding: 16px;
   }
   .memory-filters button {
     padding: 6px 8px;
@@ -379,14 +404,14 @@ button.memory-primary:hover:not(:disabled) {
   margin: 15px 0;
 }
 .memory-auto strong {
-  font-weight: 550;
+  font-weight: 600;
 }
 .memory-auto [role='switch'] {
   position: relative;
   margin-left: auto;
   flex: 0 0 38px;
   height: 22px;
-  border-radius: 20px;
+  border-radius: var(--r-l);
   background: var(--switch);
   padding: 0;
 }
@@ -404,12 +429,13 @@ button.memory-primary:hover:not(:disabled) {
   left: 3px;
   width: 16px;
   height: 16px;
-  background: white;
+  background: var(--switch-knob);
   border-radius: 50%;
-  box-shadow: 0 1px 4px #19191428;
+  box-shadow: 0 1px 4px var(--shadow);
+  transition: transform var(--motion);
 }
 .memory-auto [aria-checked='true'] span {
-  left: 19px;
+  transform: translateX(16px);
   background: var(--on-accent);
 }
 .memory-sheet p + p {
@@ -417,15 +443,12 @@ button.memory-primary:hover:not(:disabled) {
 }
 .memory-undo {
   pointer-events: auto;
-  width: max-content;
   min-width: min(340px, 94vw);
   max-width: min(480px, 94vw);
   padding: 12px 12px 12px 16px;
-  border-radius: 15px;
-  box-shadow: 0 6px 24px #142c5029;
+  border-radius: var(--r-l);
 }
 .memory-undo > svg {
-  color: #a9d2ff;
   width: 20px;
   height: 20px;
 }
@@ -436,39 +459,36 @@ button.memory-primary:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 .memory-undo strong {
-  font-weight: 550;
+  font-weight: 600;
 }
 .memory-undo small {
   display: block;
   margin-top: 3px;
   line-height: 1.6;
-  font-size: 12px;
-  color: #dae5f6;
+  font-size: var(--fs-xs);
+  color: var(--text);
   max-height: 96px;
   overflow: auto;
 }
 .memory-undo button {
   flex: none;
   padding: 6px;
-  font-size: 13px;
-  color: #dae5f6;
+  font-size: var(--fs-sm);
+  color: var(--text);
 }
 .memory-undo button:first-of-type {
   padding: 6px 12px;
-  color: #c7e1ff;
-  background: #ffffff14;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--tint);
 }
 .memory-undo button:hover:not(:disabled) {
-  background: #ffffff26;
+  background: var(--hover);
 }
 .memory-badge button[hidden] {
   display: none;
 }
 
-.memory-badge {
-  flex-wrap: wrap;
-  align-items: center;
-}
 .memory-suggest {
   display: flex;
   flex-wrap: wrap;
@@ -476,7 +496,7 @@ button.memory-primary:hover:not(:disabled) {
   gap: 4px;
   flex-basis: 100%;
   padding: 0 6px 6px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 .memory-suggest > span {
   color: var(--muted);
@@ -484,7 +504,7 @@ button.memory-primary:hover:not(:disabled) {
 }
 .memory-suggest button {
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--r-s);
   background: var(--surface);
   padding: 4px 7px;
   max-width: 100%;
@@ -493,10 +513,11 @@ button.memory-primary:hover:not(:disabled) {
   white-space: nowrap;
 }
 .memory-badge > p[role='alert'] {
+  color: var(--danger);
   flex-basis: 100%;
   margin: 0;
   padding: 0 8px 6px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .memory-meta,
@@ -518,7 +539,7 @@ button.memory-primary:hover:not(:disabled) {
   z-index: 1;
   background: var(--soft);
   padding: 8px;
-  border-radius: 10px;
+  border-radius: var(--r-m);
 }
 .memory-batch strong {
   margin-right: auto;
@@ -528,7 +549,7 @@ button.memory-primary:hover:not(:disabled) {
   padding: 7px 12px;
   background: var(--tint);
   color: var(--accent);
-  border-radius: 9px;
+  border-radius: var(--r-m);
   overflow: hidden;
 }
 .memory-pickers label:focus-within {
@@ -550,12 +571,11 @@ button.memory-primary:hover:not(:disabled) {
 .memory-sheet .memory-import-list textarea {
   min-height: 76px;
 }
-.memory-sheet textarea {
-  width: 100%;
-}
 .memory-kind input {
+  margin: 0;
+  height: auto;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--r-m);
   padding: 7px 10px;
   min-width: 0;
   flex: 1;
@@ -565,7 +585,7 @@ button.memory-primary:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 .memory-references {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin: 6px 0 18px;
   overflow-wrap: anywhere;
@@ -576,14 +596,14 @@ button.memory-primary:hover:not(:disabled) {
 .memory-references button {
   color: var(--accent);
   padding: 4px 10px 4px 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .memory-references p {
   margin: 6px 0;
   white-space: pre-wrap;
 }
 .memory-semantic {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   margin-bottom: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -604,7 +624,7 @@ button.memory-primary:hover:not(:disabled) {
 }
 .memory-duplicates {
   margin: 0 0 12px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
 .memory-duplicates button {

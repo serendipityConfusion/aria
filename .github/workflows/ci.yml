@@ -55,6 +55,10 @@ jobs:
       # Builds the runtime (downloads Node 24 for macOS), then runs Swift calendar tests and cargo test.
       - run: pnpm desktop:test
       - run: pnpm exec playwright install chromium
+      - name: Check theme tokens, text contrast and component screenshots
+        run: pnpm exec playwright test e2e/theme.spec.ts --update-snapshots=none
+        env:
+          ARIA_TEST_BROWSER: chromium
       - name: Smoke test project execution, handoff, model preferences, memory and directory authorization
         run: node apps/desktop/test-integration.mjs --smoke
         env:
