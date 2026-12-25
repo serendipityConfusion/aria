@@ -468,3 +468,92 @@ test('交接链路在窄屏上可定位待核对状态，详情只读且不显�
     await host.close()
   }
 })
+
+test('Codex 等待与网络重试区分显示，直达重试计时，恢复后冻结时长', async ({ page }) => {
+  const id = crypto.randomUUID()
+  const start = Date.now() - 65000
+  const turnId = 'turn'
+  const input = { id: 'user', kind: 'user', text: '你好', title: '', turnId }
+  const retry = {
+    id: 'connection',
+    kind: 'notice',
+    text: '',
+    title: '网络重试',
+    turnId,
+    startedAtMs: start,
+    networkRetries: 3,
+    status: 'retrying',
+  }
+  let revision = 1
+  const snapshot = () => ({
+    id,
+    title: '网络等待',
+    path: '',
+    status: revision === 3 ? 'completed' : 'running',
+    model: 'mock',
+    updated: start,
+    waiting: false,
+    revision,
+    approvals: [],
+    runId: 'user',
+    ...(revision < 3 && { modelWait: { since: start, ...(revision === 2 && { stopAt: start + 120000 }) } }),
+    entries: [
+      input,
+      ...(revision === 1
+        ? []
+        : revision === 2
+          ? [retry]
+          : [
+              { ...retry, status: 'completed', durationMs: 67000 },
+              {
+                id: 'build',
+                kind: 'command',
+                title: 'build',
+                text: 'ok',
+                turnId,
+                status: 'completed',
+                startedAtMs: start + 66500,
+                durationMs: 1000,
+              },
+              { id: 'answer', kind: 'answer', title: 'Codex', text: '已收到', turnId, status: 'completed' },
+            ]),
+    ],
+  })
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: true, items: [snapshot()] }
+    if (url === 'agent/poll') return snapshot()
+    if (url === 'agent/models') return { provider: 'mock', models: [] }
+  })
+  try {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto('http://localhost/?agent=' + id)
+    const status = page.locator('.agent-state')
+    await expect(status).toContainText('暂未收到模型响应')
+    await expect(status).not.toContainText('重试')
+    revision = 2
+    await expect(status).toContainText('正在重试 · 第 3 次')
+    await status.getByText('检查连接').click()
+    await expect(status).toContainText('秒后请求停止')
+    await expect(status).toContainText('Codex 报告连接中断')
+    expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(page.getByRole('button', { name: '停止', exact: true })).toBeEnabled()
+    await status.getByRole('button', { name: '查看重试记录' }).click()
+    const panel = page.getByRole('tabpanel', { name: '调用链路' })
+    const detail = panel.getByLabel('网络重试耗时')
+    await expect(detail).toContainText('网络重试 3 次')
+    await expect(panel.locator('.trace-stats')).toContainText('0 次工具调用')
+    await panel.getByRole('button', { name: '计时', exact: true }).click()
+    await expect(panel.locator('.trace-inspector')).toContainText('重试中')
+    revision = 3
+    await expect(detail).toContainText('等待 67.00 s')
+    await expect(panel.locator('.trace-stats')).toContainText('耗时 67.50 s')
+    await expect(panel.locator('.trace-stats')).toContainText('1 次工具调用')
+    await expect(panel.locator('.trace-inspector')).not.toContainText('重试中')
+    await page.keyboard.press('Escape')
+    await expect(page.locator('article')).toContainText('已收到')
+    await expect(status).toHaveCount(0)
+    expect(host.calls.some((c) => ['agent/stop', 'agent/send', 'agent/steer'].includes(c.url))).toBe(false)
+  } finally {
+    await host.close()
+  }
+})

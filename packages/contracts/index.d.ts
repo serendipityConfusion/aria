@@ -521,6 +521,8 @@ export type RegistryResult = { panel: RegistryPanel; template?: ModelTemplate }
 // Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
 export type CodexProject = { grant: string; path: string }
 export type CodexEntry = {
+  /** Consecutive CLI retry notifications, never raw transport diagnostics. */
+  networkRetries?: number
   /** Optional host metadata. Older transcripts contain only entry IDs and display fields. */
   turnId?: string
   startedAtMs?: number
@@ -638,6 +640,7 @@ export type CodexResources = {
 }
 export type CodexModelDisplay = { model: string; effortPreset: string; effectiveEffort: string }
 export type CodexSnapshot = CodexSummary & {
+  modelWait?: { since: number; stopAt?: number }
   deviceTools?: boolean
   fileScope?: ConversationFiles
   devicePermission?: PermissionCard

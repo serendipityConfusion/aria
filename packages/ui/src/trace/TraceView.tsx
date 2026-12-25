@@ -278,12 +278,24 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
     }
     navigate(null)
   })
-  const categories = ['全部', '任务', '步骤', '模型', '工具', '文件', '授权', '进度', '压缩', '切换', '交接'].filter(
-    (label) => label === kind || events.some((event) => accepts(event, label)),
-  )
+  const categories = [
+    '全部',
+    '任务',
+    '步骤',
+    '模型',
+    '网络',
+    '工具',
+    '文件',
+    '授权',
+    '进度',
+    '压缩',
+    '切换',
+    '交接',
+  ].filter((label) => label === kind || events.some((event) => accepts(event, label)))
   const missing = selection && !records.has(selection)
   const allOpen = showing.every((group) => expanded.has(group.key))
   const tools = events.filter((event) => event.isTool).length
+  const network = events.filter((e) => e.kind === 'network')
   const models = events.filter((event) => event.kind === 'model').length
   const permissions = events.filter((event) => event.kind === 'permission').length
   const selectedGroup = groups.find((group) => group.key === chosen?.turn)
@@ -315,6 +327,13 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
               {turns.size} 轮 · {tools} 次工具调用
             </span>
             {!!models && <span> · {models} 次模型请求</span>}
+            {!!network.length && (
+              <span>
+                {' '}
+                · 网络重试 {network.reduce((n, e) => n + (e.retries ?? 0), 0)} 次 · 等待{' '}
+                {formatDuration(elapsed(network))}
+              </span>
+            )}
             {!!permissions && <span> · {permissions} 次授权</span>}
             <span> · 耗时 {formatDuration(total)}</span>
           </div>
@@ -549,6 +568,17 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
             </div>
             <div className="trace-inspector">
               {tab === '计时' && <Timing event={chosen} />}
+              {chosen.kind === 'network' && (
+                <section className="trace-breakdown" aria-label="网络重试耗时">
+                  <div>
+                    <strong>网络重试 {chosen.retries} 次</strong>
+                    <span>等待 {formatDuration(chosen.duration)}</span>
+                  </div>
+                  <small>
+                    从首次收到重试通知计至恢复进展或本次等待结束，包含重连和退避时间。次数按 Codex 通知统计。
+                  </small>
+                </section>
+              )}
               {chosen.isTool && (tab === '概览' || tab === '计时') && (
                 <TimingBreakdown
                   event={chosen}
@@ -557,7 +587,11 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
                   overview={tab === '概览'}
                 />
               )}
-              {chosen.model ? tab === '概览' && <ModelDetail request={chosen.model} /> : renderDetail(chosen, tab)}
+              {chosen.kind === 'network'
+                ? null
+                : chosen.model
+                  ? tab === '概览' && <ModelDetail request={chosen.model} />
+                  : renderDetail(chosen, tab)}
             </div>
             <Relations chosen={chosen} records={records} select={(event) => select(event, 'detail')} />
             {chosen.turn && turns.has(chosen.turn) ? (
@@ -597,7 +631,11 @@ function Timing({ event }: { event: TraceEvent }) {
       <dt>开始</dt>
       <dd>{date(start)}</dd>
       <dt>结束</dt>
-      <dd>{date(start != null && duration != null ? start + duration : undefined)}</dd>
+      <dd>
+        {event.kind === 'network' && event.state === 'retrying'
+          ? '重试中'
+          : date(start != null && duration != null ? start + duration : undefined)}
+      </dd>
       <dt>{event.kind === 'permission' ? '等待时间' : '耗时'}</dt>
       <dd>{duration == null ? '未记录' : duration + ' ms'}</dd>
     </dl>

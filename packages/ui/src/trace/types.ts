@@ -2,7 +2,18 @@ import type { AuditItem, CodexEntry, ModelAttempt, TimelineEvent } from '@aria/c
 import type { ReactNode } from 'react'
 
 export type TraceKind =
-  'model' | 'tool' | 'permission' | 'task' | 'step' | 'compact' | 'handoff' | 'notice' | 'switch' | 'file' | 'command'
+  | 'network'
+  | 'model'
+  | 'tool'
+  | 'permission'
+  | 'task'
+  | 'step'
+  | 'compact'
+  | 'handoff'
+  | 'notice'
+  | 'switch'
+  | 'file'
+  | 'command'
 export type TraceState =
   | 'running'
   | 'pending'

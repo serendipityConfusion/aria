@@ -97,6 +97,7 @@ function matches(event: TraceEvent, query: string) {
 }
 
 export function lane(event: TraceEvent) {
+  if (event.kind === 'network') return '网络'
   if (event.kind === 'model') return '模型'
   if (event.kind === 'permission') return '授权'
   return event.isTool || event.kind === 'tool' ? '工具' : '其他'
@@ -104,6 +105,7 @@ export function lane(event: TraceEvent) {
 
 export function category(event: TraceEvent) {
   return {
+    network: '网络',
     model: '模型',
     permission: '授权',
     tool: '工具',
@@ -124,7 +126,9 @@ export function chart(events: TraceEvent[], timed: boolean) {
   const end = spans.reduce((max, span) => Math.max(max, span.end), start)
   const width = end - start
   const percent = (position: number) => ((position - start) / (width || 1)) * 100 + '%'
-  const lanes = ['模型', '工具', '授权', '其他'].filter((name) => spans.some(({ event }) => lane(event) === name))
+  const lanes = ['模型', '网络', '工具', '授权', '其他'].filter((name) =>
+    spans.some(({ event }) => lane(event) === name),
+  )
   const boundaries = new Map<string, number>()
   for (const span of spans) if (!boundaries.has(span.event.turn)) boundaries.set(span.event.turn, span.start)
   return { spans, lanes, boundaries, percent, start, width, timed }

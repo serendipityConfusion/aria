@@ -1,4 +1,4 @@
-import { test, expect } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, writeFile, readFile, rm, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -41,6 +41,28 @@ input.on('line',line=>{
    reply({turn:{id:turnId}})
    setTimeout(()=>{
      notify('turn/started',{turn:{id:turnId}})
+     if(mode.startsWith('network-')){
+       const fail={willRetry:true,error:{message:'Reconnecting... 1/5',additionalDetails:'PRIVATE',codexErrorInfo:{responseStreamDisconnected:{httpStatusCode:null}}}}
+       notify('error',{...fail,turnId:'stale'})
+       notify('error',{...fail,threadId:'unrelated'})
+       notify('error',{...fail,willRetry:false})
+       notify('error',{...fail,error:{message:'Reconnecting...',codexErrorInfo:{httpConnectionFailed:{httpStatusCode:429}}}})
+       if(mode==='network-quiet')return
+       if(mode==='network-tool')notify('item/started',{item:{type:'commandExecution',id:'cmd',command:'test'}})
+       notify('error',{...fail,error:{codexErrorInfo:{responseStreamConnectionFailed:{httpStatusCode:null}}}})
+       notify('error',fail)
+       if(mode==='network-recover'){
+         notify('item/agentMessage/delta',{itemId:'answer',delta:'hello'})
+         notify('item/completed',{item:{type:'agentMessage',id:'answer',text:'hello'}})
+         return finish('completed')
+       }
+       if(mode==='network-approval'){
+         notify('item/started',{item:{id:'file',type:'fileChange',changes:[{kind:{type:'update'},path:'test.txt',diff:'+ OK'}]}})
+         emit({id:'server-1',method:'item/fileChange/requestApproval',params:{threadId,turnId,itemId:'file'}})
+         notify('error',fail)
+       }
+       return
+     }
      if(mode==='children'){
        for(const child of ['one','two']){
          notify('item/completed',{item:{id:child,type:'subAgentActivity',kind:'started',agentThreadId:child,agentPath:'/root/'+child}})
@@ -72,6 +94,7 @@ input.on('line',line=>{
    break
   case 'turn/interrupt':
    reply({})
+   if(mode==='network-lost')return
    if(mode==='children')notify('turn/completed',{threadId:p.threadId,turnId:p.turnId,turn:{id:p.turnId,status:'interrupted'}})
    else if(mode==='我喜欢简短的回答')finish('completed')
    else finish('interrupted')
@@ -624,6 +647,101 @@ test('停用网关的空会话需明确改选，未核对的写入和审批禁�
     expect(session.snapshot().settings?.gateway).toBeUndefined()
     expect(await readFile(join(workspace, 'calls'), 'utf8')).not.toMatch(/thread\/|turn\//)
   } finally {
+    await close()
+  }
+})
+
+test('连续重连只记一段，恢复后保留计时，不保存原始错误', async () => {
+  const { session, state, until, close } = await setup()
+  try {
+    await session.send('network-recover', randomUUID(), 0, [])
+    await until(() => !session.busy)
+    const rows = state.entries.filter((e) => e.networkRetries)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      networkRetries: 2,
+      status: 'completed',
+      turnId: 'turn',
+      durationMs: expect.any(Number),
+    })
+    expect(JSON.stringify(state)).not.toContain('PRIVATE')
+    expect(session.snapshot().modelWait).toBeUndefined()
+    expect(state.status).toBe('completed')
+  } finally {
+    await close()
+  }
+})
+
+test('持续重连两分钟后请求停止，确认中断前不允许重发，保留重试记录', async () => {
+  const { session, state, until, close, calls } = await setup()
+  const id = randomUUID()
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    await session.send('network-timeout', id, 0, [])
+    await until(() => state.entries.at(-1)?.networkRetries === 2)
+    expect(session.snapshot().canSteer).toBe(false)
+    expect(session.snapshot().modelWait?.stopAt).toBe(Date.now() + 120000)
+    vi.advanceTimersByTime(119999)
+    expect(state.status).toBe('running')
+    vi.advanceTimersByTime(1)
+    expect(state.status).toBe('stopping')
+    expect(session.snapshot().canEditRetry).toBeFalsy()
+    await until(() => !session.busy)
+    expect(state.status).toBe('failed')
+    expect(session.snapshot().canEditRetry).toBe(true)
+    expect(state.entries.find((e) => e.networkRetries)).toMatchObject({ status: 'failed', durationMs: 120000 })
+    expect((await calls()).filter((c) => c.method === 'turn/start')).toHaveLength(1)
+    await session.send('recovered', randomUUID(), state.revision, [], undefined, [], undefined, id)
+    await until(() => !session.busy)
+    expect(state.status).toBe('completed')
+    expect(state.entries.find((e) => e.networkRetries)?.durationMs).toBe(120000)
+  } finally {
+    vi.useRealTimers()
+    await close()
+  }
+})
+
+test.each(['quiet', 'tool', 'approval'])('不自动停止静默等待、工具或审批：%s', async (mode) => {
+  const { session, state, until, close, calls } = await setup()
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    await session.send('network-' + mode, randomUUID(), 0, [], 'execute')
+    await until(() =>
+      mode === 'quiet'
+        ? state.status === 'running'
+        : mode === 'approval'
+          ? state.waiting
+          : state.entries.at(-1)?.networkRetries === 2,
+    )
+    vi.advanceTimersByTime(180000)
+    expect(state.status).toBe('running')
+    expect(session.snapshot().modelWait?.stopAt).toBeUndefined()
+    if (mode === 'approval') expect(session.snapshot().modelWait).toBeUndefined()
+    if (mode === 'quiet') expect(state.entries.some((e) => e.networkRetries)).toBe(false)
+    expect((await calls()).some((c) => c.method === 'turn/interrupt')).toBe(false)
+    await session.stop(state.lastMessageId)
+    await until(() => !session.busy)
+    expect(state.status).toBe('interrupted')
+    expect(session.snapshot().canEditRetry).toBeFalsy()
+  } finally {
+    vi.useRealTimers()
+    await close()
+  }
+})
+
+test('网络超时后没有收到停止回执，断开连接且不提供原地重试', async () => {
+  const { session, state, until, close } = await setup()
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    await session.send('network-lost', randomUUID(), 0, [])
+    await until(() => state.entries.at(-1)?.networkRetries === 2)
+    vi.advanceTimersByTime(128000)
+    expect(state.status).toBe('interrupted')
+    expect(state.entries.at(-1)?.text).toContain('未收到停止回执')
+    expect(session.snapshot().canEditRetry).toBeFalsy()
+    expect(session.snapshot().canRecover).toBeFalsy()
+  } finally {
+    vi.useRealTimers()
     await close()
   }
 })

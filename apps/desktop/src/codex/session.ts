@@ -48,6 +48,26 @@ const instructions = {
   ].join(' '),
 }
 
+const networkLimit = 120_000
+// Older CLIs report a reconnect as "other". Match only known transport
+// diagnostics, never persist server messages, URLs or additionalDetails.
+function reconnecting(p: Frame['params']) {
+  if (p.willRetry !== true) return false
+  const info = p.error?.codexErrorInfo
+  const failure =
+    info?.responseStreamDisconnected ??
+    info?.responseStreamConnectionFailed ??
+    info?.httpConnectionFailed ??
+    info?.responseTooManyFailedAttempts
+  if (failure) return typeof failure === 'object' && failure.httpStatusCode == null
+  if (info != null && info !== 'other') return false
+  return [p.error?.message, p.error?.additionalDetails].some(
+    (text) =>
+      typeof text === 'string' &&
+      /^(reconnecting|connection failed|stream disconnected|error sending request|request timed out)/i.test(text),
+  )
+}
+
 const finishedStartupHook = (e: CodexEntry) =>
   !e.agent &&
   e.kind === 'tool' &&
@@ -83,7 +103,7 @@ function failureNotice(e: CodexEntry) {
 type Skills = Awaited<ReturnType<typeof skillInputs>>
 export type Saved = Omit<
   CodexSnapshot,
-  'approvals' | 'runId' | 'canRecover' | 'canEditRetry' | 'devicePermission' | 'calendar' | 'fileScope'
+  'approvals' | 'modelWait' | 'runId' | 'canRecover' | 'canEditRetry' | 'devicePermission' | 'calendar' | 'fileScope'
 > & {
   recoveredDraft?: boolean
   handoffId?: string
@@ -155,6 +175,11 @@ export class Session {
   private rootComplete = false
   private children = new ChildTurns()
   private requests = new Map<string, Pending & { thread: string }>()
+  private network: (CodexEntry & { startedAtMs: number; networkRetries: number }) | undefined
+  private retryTimer: NodeJS.Timeout | undefined
+  private timedOut = false
+  private waitingSince = 0
+  private startedWork = false
   private stopTimer?: NodeJS.Timeout
   private idleTimer?: NodeJS.Timeout
   private saveTimer?: NodeJS.Timeout | undefined
@@ -193,6 +218,9 @@ export class Session {
       )
     this.extensions = new Extensions(state, (fn) => this.inspect(fn))
     if (active(state.status)) {
+      for (const entry of state.entries) {
+        if (entry.networkRetries && entry.status === 'retrying') entry.status = 'interrupted'
+      }
       state.status = 'interrupted'
       state.waiting = false
       notice(state, '上次连接中断。请核对项目中的实际变更，之前的任务不会自动重发。')
@@ -355,10 +383,81 @@ export class Session {
       !this.steering
     )
   }
+  // Never interrupt a quiet model, a tool, a follow-up or an approval on elapsed time alone.
+  private get safeToTimeout() {
+    return (
+      this.action === 'send' &&
+      !this.startedWork &&
+      !this.steering &&
+      !this.setup &&
+      !this.requests.size &&
+      !this.children.running.length &&
+      !this.devices?.busy &&
+      !this.devices?.waiting &&
+      !this.rootComplete &&
+      !this.closing &&
+      !this.state.truncated &&
+      !this.state.waiting &&
+      this.state.entries.findLast((e) => e.kind === 'user')?.id === this.state.lastMessageId &&
+      !this.state.entries.some((e) => e.status === 'inProgress' || e.status === 'pending')
+    )
+  }
+  private retryNetwork() {
+    if (!this.network) {
+      const entry = {
+        id: randomUUID(),
+        kind: 'notice' as const,
+        title: '网络重试',
+        text: '',
+        turnId: this.turn,
+        startedAtMs: Date.now(),
+        status: 'retrying',
+        networkRetries: 0,
+      }
+      this.network = entry
+      put(this.state, entry)
+      if (this.safeToTimeout) {
+        this.retryTimer = setTimeout(() => {
+          if (this.network !== entry || this.state.status !== 'running' || !this.safeToTimeout) return
+          this.timedOut = true
+          void this.stop(this.state.lastMessageId)
+        }, networkLimit)
+        this.retryTimer.unref()
+      }
+    }
+    this.network.networkRetries++
+    this.changed()
+  }
+  private finishNetwork(status: 'completed' | 'failed' | 'interrupted') {
+    clearTimeout(this.retryTimer)
+    this.retryTimer = undefined
+    if (!this.network) return
+    this.network.durationMs = Math.max(0, Date.now() - this.network.startedAtMs)
+    this.network.status = status
+    this.network = undefined
+  }
+  private progress() {
+    this.startedWork = true
+    if (!this.waitingSince && !this.network) return
+    this.waitingSince = 0
+    this.finishNetwork('completed')
+    this.changed()
+  }
   snapshot(): CodexSnapshot {
     const s = this.state
     return {
       ...summary(s),
+      ...(s.status === 'running' &&
+        !s.waiting &&
+        !this.rootComplete &&
+        (this.network || this.waitingSince) && {
+          modelWait: {
+            since: this.network?.startedAtMs ?? this.waitingSince,
+            ...(this.network &&
+              this.retryTimer &&
+              this.safeToTimeout && { stopAt: this.network.startedAtMs + networkLimit }),
+          },
+        }),
       ...this.devices?.snapshot,
       ...(this.canRecover && { canRecover: true }),
       ...(s.status === 'failed' && { canEditRetry: !s.settings?.gateway && this.retryIndex >= 0 }),
@@ -367,6 +466,7 @@ export class Session {
       canSteer:
         !s.settings?.gateway &&
         s.status === 'running' &&
+        !this.network &&
         this.action === 'send' &&
         !this.rootComplete &&
         !this.setup &&
@@ -477,6 +577,9 @@ export class Session {
         this.devices?.busy ||
         this.devices?.waiting
       )
+    this.finishNetwork(status)
+    this.waitingSince = 0
+    this.timedOut = false
     clearTimeout(this.stopTimer)
     this.generation++
     void this.devices?.cancel()
@@ -584,6 +687,7 @@ export class Session {
     // Scope file diffs and their approvals to the exact producing child and turn.
     const params = child ? { ...p, turnId: child.prefix + ':' + child.turn } : p
     if (id !== undefined) {
+      if (root && (this.state.status === 'running' || this.timedOut)) this.progress()
       if (method === 'item/tool/call' && typeof p.tool === 'string' && /^aria_(files|calendar)_/.test(p.tool)) {
         if (
           !root ||
@@ -754,10 +858,30 @@ export class Session {
         return
       }
       this.state.status = 'running'
+      if (this.action === 'send') this.waitingSince = Date.now()
       this.changed()
       return
     }
     if (!this.turn || this.rootComplete || (!root && this.turn !== p.turn?.id)) return
+    if (method === 'error') {
+      if (!root || this.state.status !== 'running') return
+      if (!reconnecting(p)) {
+        if (this.network) {
+          this.finishNetwork('failed')
+          this.changed()
+        }
+      } else if (!this.state.waiting && !this.devices?.busy && !this.children.running.length && !this.setup) {
+        this.retryNetwork()
+      }
+      return
+    }
+    if (
+      (this.state.status === 'running' || this.timedOut) &&
+      (((method === 'item/started' || method === 'item/completed') && p.item?.type !== 'userMessage') ||
+        (method.startsWith('item/') && method.endsWith('/delta') && p.delta) ||
+        method === 'turn/plan/updated')
+    )
+      this.progress()
     if (method === 'item/started' || method === 'item/completed') this.children.observe(p.threadId, p.item)
     // Inline review can start a draft message that never gets completed.
     // The final review is delivered with its own message ID.
@@ -784,6 +908,10 @@ export class Session {
     }
     if (method === 'turn/completed') {
       const status = p.turn.status
+      if (this.timedOut && status === 'interrupted' && this.safeToTimeout) {
+        this.end('failed', '连接模型已超时，任务已停止。请检查网络或代理设置，再编辑并重试。', true)
+        return
+      }
       if (this.children.running.length) {
         if (status === 'completed') {
           this.rootComplete = true
@@ -1230,6 +1358,8 @@ export class Session {
       // input and its failure notice, preserving model switches and hook records.
       const error = s.entries.findLastIndex((e, i) => i > index && failureNotice(e))
       if (error >= 0) s.entries.splice(error, 1)
+      // Retain measured waits when the original prompt is replaced in place.
+      for (const e of s.entries.slice(index + 1)) if (e.networkRetries) delete e.turnId
       s.entries[index]!.id = messageId // put() below replaces this entry in place.
       if (restart) {
         delete s.threadId
@@ -1277,6 +1407,7 @@ export class Session {
   ) {
     clearTimeout(this.idleTimer)
     this.references = []
+    this.startedWork = false
     this.action = action
     if (action !== 'send') this.state.mode = 'auto'
     this.state.lastMessageId = messageId
@@ -1411,6 +1542,7 @@ export class Session {
     const s = this.state
     if (
       s.status !== 'running' ||
+      this.network ||
       this.action !== 'send' ||
       this.rootComplete ||
       s.lastMessageId !== runId ||
@@ -1427,6 +1559,7 @@ export class Session {
     const turn = this.turn
     const steered = Promise.withResolvers<void>()
     this.steering = steered.promise
+    this.startedWork = true
     this.reply?.cancel()
     try {
       // Invalidate the old proposal first. Hold the tool result until the correction
@@ -1487,6 +1620,7 @@ export class Session {
     if (this.state.status === 'stopping') return
     const client = this.rpc
     this.reply?.cancel()
+    this.finishNetwork(this.timedOut ? 'failed' : 'interrupted')
     this.state.status = 'stopping'
     const closed = Promise.all([this.cancelSetup(), this.devices?.cancel()])
     this.requests.clear()

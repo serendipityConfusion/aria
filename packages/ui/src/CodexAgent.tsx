@@ -69,6 +69,55 @@ function statusLabel(s: CodexSummary) {
   if (s.waiting) return '等待你的确认'
   return states[s.status]
 }
+function AgentProgress({ snapshot, inspect }: { snapshot: CodexSnapshot; inspect: () => void }) {
+  const wait = snapshot.status === 'running' && !snapshot.waiting ? snapshot.modelWait : undefined
+  const [now, setNow] = useState(Date.now)
+  const since = wait?.since
+  useEffect(() => {
+    if (since == null) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [since])
+  const retry = wait && snapshot.entries.findLast((e) => e.networkRetries && e.status === 'retrying')
+  const seconds = wait ? Math.max(0, Math.floor((now - wait.since) / 1000)) : 0
+  const slow = seconds >= 60
+  const label = retry
+    ? '连接中断，正在重试 · 第 ' + retry.networkRetries + ' 次'
+    : wait
+      ? slow
+        ? '暂未收到模型响应'
+        : '等待模型响应'
+      : snapshot.status === 'starting'
+        ? '正在启动 Codex'
+        : statusLabel(snapshot)
+  return (
+    <div className={'agent-state' + (retry || slow ? ' agent-delay' : '')}>
+      <LoaderCircle className="spin" aria-hidden="true" />
+      <div>
+        <span role="status">{label}</span>
+        {wait && <span> · 已等待 {seconds} 秒</span>}
+        {wait?.stopAt && <div>若仍无响应，{Math.max(0, Math.ceil((wait.stopAt - now) / 1000))} 秒后请求停止</div>}
+        {(retry || slow) && (
+          <div className="agent-delay-actions">
+            {retry && (
+              <button type="button" onClick={inspect}>
+                查看重试记录
+              </button>
+            )}
+            <details>
+              <summary>检查连接</summary>
+              <p>
+                {retry ? 'Codex 报告连接中断。' : '尚未收到连接错误通知。'}
+                请检查本机网络、代理和模型服务。可使用输入框旁的停止按钮，Aria 不会自动重发消息。
+              </p>
+            </details>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
 export const working = (s: CodexSummary) => s.status === 'running' || s.status === 'starting' || s.status === 'stopping'
 export function useAgentHistory(enabled: boolean) {
   const [warning, setWarning] = useState('')
@@ -883,12 +932,7 @@ export function CodexAgent({
                     {e.kind === 'user' && trace.summary(e.id)}
                   </Fragment>
                 ))}
-                {running && (
-                  <span className="agent-state" role="status">
-                    <LoaderCircle className="spin" />
-                    {statusLabel(snapshot)}
-                  </span>
-                )}
+                {running && <AgentProgress snapshot={snapshot} inspect={trace.inspectNetwork} />}
               </article>
             ) : (
               !error && <LoaderCircle className="spin loading" />

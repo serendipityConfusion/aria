@@ -116,12 +116,24 @@ export function useTrace(source: Source) {
       }),
     [segments, earlierAudit.rows],
   )
+  const liveRetry = active && currentEvents.some((e) => e.kind === 'network' && e.state === 'retrying')
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!liveRetry) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [liveRetry])
   const events = useMemo(
     () =>
       [...previousEvents, ...currentEvents].map((row) =>
-        row.kind === 'step' && row.events?.length ? { ...row, title: stepInfo(row.events).title, subject: '' } : row,
+        row.kind === 'network' && row.state === 'retrying' && row.start != null && !row.segment
+          ? { ...row, duration: Math.max(0, now - row.start) }
+          : row.kind === 'step' && row.events?.length
+            ? { ...row, title: stepInfo(row.events).title, subject: '' }
+            : row,
       ),
-    [previousEvents, currentEvents],
+    [previousEvents, currentEvents, now],
   )
   const displayedRequests = useMemo(() => {
     const bySegment = new Map<string, ModelAttempt[]>()
@@ -293,6 +305,10 @@ export function useTrace(source: Source) {
     </div>
   )
   return {
+    inspectNetwork: () => {
+      const retry = currentEvents.findLast((e) => e.kind === 'network')
+      if (retry) inspect(retry)
+    },
     tabs,
     panel: hasTabs && panel,
     chatProps: {

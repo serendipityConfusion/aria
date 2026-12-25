@@ -28,6 +28,35 @@
 .agent-state svg {
   color: var(--accent);
 }
+.agent-state.agent-delay {
+  align-items: flex-start;
+  background: var(--soft);
+  padding: var(--panel-padding);
+  border-radius: var(--r-m);
+}
+.agent-delay > svg {
+  flex: none;
+  color: var(--warning);
+}
+.agent-delay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin-top: 4px;
+}
+.agent-delay-actions button,
+.agent-delay-actions summary {
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+}
+.agent-delay-actions p {
+  margin: 4px 0 0;
+}
 .agent-proposal {
   background: var(--soft);
   padding: var(--panel-padding);

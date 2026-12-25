@@ -19,6 +19,12 @@ const outcomes = new Map<string, Outcome>([
 ])
 
 function status(e: CodexEntry, snapshot: CodexSnapshot): Outcome {
+  if (e.networkRetries) {
+    if (e.status === 'retrying') return ['retrying', '正在重连']
+    if (e.status === 'completed') return ['succeeded', '已恢复']
+    if (e.status === 'failed') return ['failed', '连接失败']
+    return ['interrupted', '已中断']
+  }
   if (e.id.startsWith('aria:')) {
     if (e.id === 'aria:' + snapshot.devicePermission?.callId) return ['pending', '等待授权']
     if (e.id === 'aria:' + snapshot.calendar?.callId) {
@@ -33,6 +39,7 @@ function status(e: CodexEntry, snapshot: CodexSnapshot): Outcome {
 }
 
 function category(e: CodexEntry): TraceKind {
+  if (e.networkRetries) return 'network'
   if (e.kind === 'approval') return 'permission'
   if (e.kind === 'command' || e.kind === 'file') return e.kind
   if (e.kind === 'diff') return 'file'
@@ -68,7 +75,8 @@ function projection(entry: CodexEntry, turn: string, snapshot: CodexSnapshot): T
   const isTool = !blocked && (kind === 'tool' || kind === 'command' || entry.kind === 'file')
   let title = safe.title
   let subject = ''
-  if (kind === 'command') {
+  if (entry.networkRetries) subject = entry.networkRetries + ' 次'
+  else if (kind === 'command') {
     title = '命令'
     subject = safe.title.split(/\s+/)[0] ?? ''
   } else if (entry.kind === 'file') {
@@ -87,7 +95,8 @@ function projection(entry: CodexEntry, turn: string, snapshot: CodexSnapshot): T
     title: title || (kind === 'file' ? '修改文件' : '进度'),
     subject,
     isTool,
-    issue: ['unknown', 'failed', 'denied', 'interrupted', 'cancelled'].includes(state),
+    ...(entry.networkRetries && { retries: entry.networkRetries }),
+    issue: !!entry.networkRetries || ['unknown', 'failed', 'denied', 'interrupted', 'cancelled'].includes(state),
     start: start != null && Number.isSafeInteger(start) && start >= 0 ? start : undefined,
     duration: duration != null && Number.isSafeInteger(duration) && duration >= 0 ? duration : undefined,
     toolId: kind === 'tool' ? title : undefined,
