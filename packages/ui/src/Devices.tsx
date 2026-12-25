@@ -13,6 +13,7 @@ import type {
 } from '@aria/contracts'
 import { api, assistant, message } from './api'
 import { DeviceWindow } from './Desktop'
+import { pendingId, permissionTitle } from './trace/pending'
 
 const events: Record<string, string> = {
   'settings.changed': '权限或绑定配置已更新',
@@ -127,7 +128,7 @@ export function FilePicker({ choices, send, sending }: { choices: FileChoices } 
   const { files, callId, truncated, unmatched, canRead } = choices
   const generic = choices.toolId === 'files.search'
   return (
-    <section className="report-help" aria-label="文件检索结果">
+    <section className="report-help" data-pending={pendingId.files(callId)} aria-label="文件检索结果">
       <strong>
         {files.length ? '找到 ' + files.length + ' 份文件' : unmatched ? '没有找到匹配的文件' : '未找到可用文件'}
       </strong>
@@ -569,29 +570,11 @@ export function Approval({
     }
   }
   return (
-    <section className="approval">
+    <section className="approval" data-pending={pendingId.permission(card)} aria-label={permissionTitle(card)}>
       <strong>
         <ShieldCheck />
         {name(assistant)}
-        {card.toolId === 'files.write'
-          ? '申请写入文件'
-          : card.scriptRequest
-            ? '申请运行技能脚本'
-            : card.onceOnly
-              ? '申请调用插件工具'
-              : card.toolId === 'calendar.create'
-                ? '申请使用日程创建工具'
-                : card.toolId === 'calendar.free_busy'
-                  ? '申请查询日历空档'
-                  : card.operationId === 'files.list'
-                    ? '申请浏览目录'
-                    : card.operationId === 'files.stat'
-                      ? '申请查询属性'
-                      : card.operationId === 'files.count'
-                        ? '申请统计文件'
-                        : card.toolId.endsWith('.search')
-                          ? '申请检索'
-                          : '申请读取'}
+        {permissionTitle(card)}
       </strong>
       <p>{card.resource}</p>
       {card.toolId === 'files.write' &&

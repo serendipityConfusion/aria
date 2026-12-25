@@ -14,3 +14,7 @@ export function turnTitle(text?: string) {
   const brief = Array.from(firstLine).slice(0, 80).join('')
   return brief.length < firstLine.length ? brief + '…' : brief
 }
+
+export function approvalTitle(agent?: string, title?: string) {
+  return [turnTitle(agent), turnTitle(title)].filter(Boolean).join(' · ') || 'Codex 请求'
+}

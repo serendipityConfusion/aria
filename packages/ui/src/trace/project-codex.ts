@@ -1,5 +1,5 @@
 import { withHandoffs } from './handoff.js'
-import { display } from './display.js'
+import { approvalTitle, display } from './display.js'
 import type { CodexEntry, CodexSnapshot } from '@aria/contracts'
 import { blockedPermission, inChat } from './codex-chat.js'
 import type { TraceEvent, TraceKind, TraceState } from './types.js'
@@ -82,7 +82,8 @@ function projection(entry: CodexEntry, turn: string, snapshot: CodexSnapshot): T
   } else if (entry.kind === 'file') {
     const name = /^(?:add|delete|update) ([^\n]+)/.exec(safe.text)?.[1]
     if (name) subject = name.split('/').at(-1) ?? ''
-  } else if (kind === 'switch') subject = safe.text
+  } else if (kind === 'permission') title = approvalTitle(safe.agent, safe.title)
+  else if (kind === 'switch') subject = safe.text
   else if (entry.id.startsWith('aria:') && state === 'succeeded') subject = safe.text.split(/[\n·]/)[0]?.trim() ?? ''
   const start = entry.startedAtMs
   const duration = entry.durationMs
@@ -113,6 +114,36 @@ export function projectCodex(snapshot: CodexSnapshot): TraceEvent[] {
     if (!e.agent && e.kind === 'user') {
       if (e.turnId && !users.has(e.turnId)) users.set(e.turnId, e.id)
       current = e.turnId ? users.get(e.turnId)! : e.id
+      const t = e.timing
+      if (t && Number.isSafeInteger(t.submitted) && t.submitted >= 0 && Array.isArray(t.output)) {
+        const live =
+          !t.outcome && snapshot.runId === e.id && ['starting', 'running', 'stopping'].includes(snapshot.status)
+        const [state, label]: Outcome = live
+          ? ['running', '进行中']
+          : t.outcome === 'completed'
+            ? ['succeeded', '已完成']
+            : t.outcome === 'failed'
+              ? ['failed', '未完成']
+              : ['interrupted', '已中断']
+        const key = 'turn:' + e.id
+        rows.set(key, {
+          id: 'codex:' + key,
+          turn: current,
+          kind: 'task',
+          title: '本轮耗时',
+          subject: '',
+          state,
+          status: label,
+          start: t.submitted,
+          duration:
+            t.ended != null && Number.isSafeInteger(t.ended) && t.ended >= t.submitted
+              ? t.ended - t.submitted
+              : undefined,
+          turnTiming: t,
+          isTool: false,
+          issue: state === 'failed' || state === 'interrupted',
+        })
+      }
       return
     }
     if (inChat(e) && category(e) !== 'switch') return
@@ -137,13 +168,14 @@ export function projectCodex(snapshot: CodexSnapshot): TraceEvent[] {
     }
   }
   for (const e of snapshot.entries) add(e)
-  for (const { key, title, turnId, toolEntryId, startedAtMs } of snapshot.approvals) {
+  for (const { key, title, agent, turnId, toolEntryId, startedAtMs } of snapshot.approvals) {
     add({
       id: key,
       title,
       text: '',
       kind: 'approval',
       status: 'pending',
+      ...(agent && { agent }),
       ...(turnId && { turnId }),
       ...(toolEntryId && { toolEntryId }),
       ...(startedAtMs != null && { startedAtMs }),

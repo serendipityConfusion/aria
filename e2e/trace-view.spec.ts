@@ -6,7 +6,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { turnTitle } from '../packages/ui/src/trace/display.js'
+import { splitTurnTime } from '../packages/ui/src/trace/turn-timing.js'
+import { taskPrompt } from '../packages/ui/src/chat/task-prompt.js'
+import { approvalTitle, turnTitle } from '../packages/ui/src/trace/display.js'
 import { expect, test } from '@playwright/test'
 import { chart, elapsed, filterEvents, formatDuration, relationTiming } from '../packages/ui/src/trace/timeline.js'
 import type { TraceEvent } from '../packages/ui/src/trace/types.js'
@@ -63,6 +65,102 @@ test('仅比较有明确关联的完整区间，重叠时间按交集计算', ()
   expect(relationTiming(parent, { ...child, duration: undefined })).toBeUndefined()
   expect(relationTiming(parent, { ...child, start: NaN })).toBeUndefined()
   expect(relationTiming({ ...parent, duration: -1 }, child)).toBeUndefined()
+})
+
+test('链路按请求定位多张审批卡，保留草稿和回答，只有明确提交才处理对应请求', async ({ page }) => {
+  const id = '291ae784-fba1-4bac-95b8-0618587bf65f'
+  const question = {
+    title: 'Codex 需要补充信息',
+    detail: '仅在审批卡展示',
+    toolEntryId: 'test',
+    questions: [{ label: '要运行哪些测试？', options: [] }],
+  }
+  const agent = {
+    id,
+    title: '验证项目',
+    path: '',
+    status: 'running',
+    model: 'mock',
+    updated: 1000,
+    waiting: true,
+    revision: 1,
+    calendar: { phase: 'dispatching', callId: 'cal', title: '同步', start: 1000, end: 61000, expiresAt: 90000 },
+    approvals: [
+      { ...question, key: 'a', agent: '客户端' },
+      { ...question, key: 'b', agent: '服务端' },
+    ],
+    entries: [
+      { id: 'user', kind: 'user', title: '', text: '验证项目' },
+      { id: 'test', kind: 'command', title: 'build', text: '', status: 'inProgress' },
+    ],
+  }
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: true, items: [agent] }
+    if (url === 'agent/poll') return agent
+    if (url === 'agent/models') return { provider: 'mock', models: [] }
+    if (url === 'agent/decide') {
+      const request = agent.approvals.pop()!
+      agent.entries.push({ id: request.key, kind: 'approval', title: request.title, text: '', status: '已提交' })
+      agent.revision++
+      return agent
+    }
+  })
+  try {
+    await page.goto('http://localhost/?agent=' + id)
+    const draft = page.getByRole('textbox', { name: '发送消息' })
+    const tab = page.getByRole('tab', { name: /调用链路/ })
+    const list = page.getByRole('group', { name: '待处理事项' })
+    const detail = page.getByRole('region', { name: '事件详情' })
+    const card = (agent: string) => page.getByRole('group', { name: agent + ' · ' + question.title })
+    const decisions = () => host.calls.filter((c) => c.url === 'agent/decide').map((c) => c.body)
+    await expect(page.locator('.calendar-card')).toBeVisible()
+    await draft.fill('稍后发送')
+    await card('客户端').getByLabel('要运行哪些测试？').fill('单元测试')
+    await tab.click()
+    await expect(list.getByRole('button')).toHaveCount(2)
+    await expect(list).not.toContainText('仅在审批卡展示')
+    await expect(list).not.toContainText('要运行哪些测试')
+    await page.setViewportSize({ width: 375, height: 667 })
+    await list.getByRole('button', { name: /服务端/ }).press('Enter')
+    await expect(card('服务端')).toBeFocused()
+    await expect(card('服务端').locator('strong')).toBeInViewport({ ratio: 1 })
+    await card('服务端').getByLabel('要运行哪些测试？').fill('集成测试')
+    await expect(page.getByRole('button', { name: '提交回答' })).toHaveCount(1)
+    await page.getByRole('button', { name: '上一项' }).click()
+    await expect(card('客户端').getByLabel('要运行哪些测试？')).toHaveValue('单元测试')
+    await page.getByRole('button', { name: '下一项' }).click()
+    await expect(card('服务端').getByLabel('要运行哪些测试？')).toHaveValue('集成测试')
+    await tab.click()
+    await page.locator('.trace-row').filter({ hasText: 'build' }).click()
+    await expect(detail.getByRole('button', { name: /定位到卡片/ })).toHaveCount(2)
+    await detail.getByRole('button', { name: /定位到卡片.*客户端/ }).click()
+    await expect(card('客户端')).toBeFocused()
+    await expect(card('客户端').getByLabel('要运行哪些测试？')).toHaveValue('单元测试')
+    await tab.click()
+    await detail.getByRole('button', { name: '返回列表' }).click()
+    await page
+      .locator('.trace-row')
+      .filter({ hasText: '服务端 · ' + question.title })
+      .click()
+    await expect(detail.getByRole('button', { name: /定位到卡片/ })).toHaveCount(1)
+    await detail.getByRole('button', { name: /定位到卡片.*服务端/ }).click()
+    await expect(card('服务端')).toBeFocused()
+    await expect(card('服务端').getByLabel('要运行哪些测试？')).toHaveValue('集成测试')
+    await expect(draft).toHaveValue('稍后发送')
+    expect(decisions()).toEqual([])
+    await card('服务端').getByRole('button', { name: '提交回答' }).click()
+    await expect(card('服务端')).toHaveCount(0)
+    await expect(page.getByRole('group', { name: '切换待处理事项' })).toHaveCount(0)
+    expect(decisions()).toMatchObject([{ key: 'b', accept: true, answers: ['集成测试'] }])
+    await expect(card('客户端').getByLabel('要运行哪些测试？')).toHaveValue('单元测试')
+    await tab.click()
+    await expect(list.getByRole('button')).toHaveCount(1)
+    await expect(list).not.toContainText('服务端')
+    await expect(detail).toContainText('已提交')
+    await expect(detail.getByRole('button', { name: /定位到卡片/ })).toHaveCount(0)
+  } finally {
+    await host.close()
+  }
 })
 
 test('对话与调用链路区分工具耗时、授权间隔和时间跨度，筛选保留原比例', async ({ page }) => {
@@ -556,4 +654,139 @@ test('Codex 等待与网络重试区分显示，直达重试计时，恢复后�
   } finally {
     await host.close()
   }
+})
+
+test('本轮各阶段按墙钟时间拆分，重叠只计一次，其他轮次不混入', () => {
+  const task: TraceEvent = {
+    ...tool,
+    kind: 'task',
+    isTool: false,
+    start: 0,
+    duration: 10000,
+    turnTiming: { submitted: 0, started: 500, output: [{ first: 8000, last: 9500 }], ended: 10000 },
+  }
+  const rows: TraceEvent[] = [
+    { ...tool, start: 2000, duration: 4000 },
+    { ...tool, start: 5000, duration: 1000 },
+    { ...tool, start: 2500, duration: 1000, kind: 'permission', isTool: false },
+    { ...tool, start: 5500, duration: 1500, kind: 'network', isTool: false },
+    { ...tool, start: 0, duration: 10000, turn: '2' },
+  ]
+  const split = splitTurnTime(task, rows)!
+  expect(Object.fromEntries(split.totals)).toEqual({
+    任务启动: 500,
+    首字等待: 2500,
+    工具执行: 2500,
+    审批等待: 1000,
+    网络重试: 1500,
+    回复输出: 1500,
+    未分段: 500,
+  })
+  expect(split.parts.reduce((n, p) => n + p.ms, 0)).toBe(10000)
+  const once = splitTurnTime(
+    { ...task, turnTiming: { submitted: 0, started: 500, ended: 10000, output: [{ first: 8000, last: 8000 }] } },
+    rows,
+  )!
+  expect(once.parts.reduce((n, p) => n + p.ms, 0)).toBe(10000)
+  expect(once.totals.has('回复输出')).toBe(false)
+  expect(splitTurnTime(tool, rows)).toBeUndefined()
+  expect(
+    splitTurnTime({ ...task, turnTiming: { submitted: 0, output: [], outcome: 'interrupted' } }, [])?.totals.get(
+      '未分段',
+    ),
+  ).toBe(10000)
+})
+
+test('Codex 从对话直达本轮计时，最后进展与耗时随完成冻结', async ({ page }) => {
+  const id = crypto.randomUUID()
+  const submitted = Date.now() - 12000
+  let done = false
+  const view = () => ({
+    id,
+    title: '耗时测试',
+    path: '',
+    model: 'mock',
+    status: done ? 'completed' : 'running',
+    revision: done ? 2 : 1,
+    updated: submitted,
+    waiting: false,
+    approvals: [],
+    runId: 'user',
+    entries: [
+      {
+        id: 'user',
+        kind: 'user',
+        text: '检查',
+        title: '',
+        turnId: 't',
+        timing: {
+          submitted,
+          started: submitted + 500,
+          lastProgress: submitted + 9000,
+          output: [{ first: submitted + 7000, last: submitted + (done ? 7000 : 9000) }],
+          ...(done && { ended: submitted + 10000, outcome: 'completed' }),
+        },
+      },
+      {
+        id: 'retry',
+        kind: 'notice',
+        title: '网络重试',
+        text: '',
+        turnId: 't',
+        networkRetries: 2,
+        startedAtMs: submitted + 1000,
+        durationMs: 3000,
+        status: 'completed',
+      },
+      { id: 'answer', kind: 'answer', title: 'Codex', text: '完成', turnId: 't', status: 'completed' },
+    ],
+  })
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: true, items: [view()] }
+    if (url === 'agent/poll') return view()
+    if (url === 'agent/models') return { provider: 'mock', models: [] }
+  })
+  try {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto('http://localhost/?agent=' + id)
+    await expect(page.locator('.agent-state')).toContainText('最后进展')
+    await page.getByRole('button', { name: /本轮耗时/ }).click()
+    const detail = page.getByLabel('本轮耗时拆分')
+    await expect(detail).toContainText('任务启动500 ms')
+    await expect(detail).toContainText('首字等待3.50 s')
+    await expect(detail).toContainText('网络重试3.00 s')
+    await expect(detail).toContainText('回复输出2.00 s')
+    done = true
+    await expect(detail).toContainText('未观测到分段输出')
+    await expect(detail).toContainText('耗时拆分10.00 s')
+    await expect(page.locator('.trace-stats')).toContainText('耗时 10.00 s')
+    expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.agent-state')).toHaveCount(0)
+  } finally {
+    await host.close()
+  }
+})
+
+test('审批摘要统一截断和过滤', () => {
+  expect(approvalTitle('助手' + String.fromCharCode(10) + '次行', '测'.repeat(81))).toBe(
+    '助手 · ' + '测'.repeat(80) + '…',
+  )
+  expect(approvalTitle(undefined, 'password=example')).toBe('已隐藏敏感内容')
+})
+test('目录草稿版本决定任务提示', () => {
+  const snapshot = {
+    task: { taskId: 't', status: 'waiting_input' },
+    fileScope: { state: 'selected', directories: ['a'], version: 1 },
+    messages: [{ seq: 2 }],
+    events: [
+      {
+        type: 'task.waiting_input',
+        taskId: 't',
+        data: { reason: 'PROJECT_MODE', fileVersion: 1, modePromptSeq: 2, upgrade: 'modify' },
+      },
+    ],
+  } as unknown as NonNullable<Parameters<typeof taskPrompt>[0]>
+  expect(taskPrompt(snapshot, 'auto', true, snapshot.fileScope)?.upgrade).toBe('modify')
+  expect(taskPrompt(snapshot, 'auto', true, { ...snapshot.fileScope!, version: 2 })).toBeUndefined()
 })

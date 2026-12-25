@@ -520,7 +520,17 @@ export type RegistryResult = { panel: RegistryPanel; template?: ModelTemplate }
 
 // Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
 export type CodexProject = { grant: string; path: string }
+/** Host observation times (epoch ms), separate from CLI tool durations. */
+export type CodexTurnTiming = {
+  submitted: number
+  started?: number
+  lastProgress?: number
+  ended?: number
+  outcome?: 'completed' | 'failed' | 'interrupted'
+  output: { first: number; last: number }[]
+}
 export type CodexEntry = {
+  timing?: CodexTurnTiming
   /** Consecutive CLI retry notifications, never raw transport diagnostics. */
   networkRetries?: number
   /** Optional host metadata. Older transcripts contain only entry IDs and display fields. */

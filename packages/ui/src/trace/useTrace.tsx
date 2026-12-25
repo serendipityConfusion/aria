@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import type { AuditItem, ChatSnapshot, CodexSnapshot, ModelAttempt } from '@aria/contracts'
 import { stepInfo } from '../Progress'
 import { api, message } from '../api'
@@ -8,18 +9,20 @@ import { RecordDetail } from './RecordDetail'
 import { TraceView } from './TraceView'
 import { ToolSummary } from './ToolSummary'
 import type { TraceEvent } from './types'
+import type { PendingItem } from './pending'
 import './conversation.css'
 
 type Source = {
   id: string
   transfer: Transfer
   hasTabs: boolean
+  pending: PendingItem[]
   active: boolean
   setActive: (value: boolean) => void
   error: string
 } & (
   | { engine: 'direct'; snapshot: ChatSnapshot | undefined; requests: ModelAttempt[]; offline: boolean }
-  | { engine: 'codex'; snapshot: CodexSnapshot | undefined }
+  | { engine: 'codex'; snapshot: CodexSnapshot | undefined; selectPending: (id: string) => void }
 )
 
 function useAudit(ids: string[], active: boolean, last?: number) {
@@ -63,24 +66,17 @@ function useAudit(ids: string[], active: boolean, last?: number) {
   return { rows: current?.rows, status }
 }
 
+function liveInterval(row: TraceEvent) {
+  return (row.kind === 'network' && row.state === 'retrying') || (!!row.turnTiming && row.state === 'running')
+}
+
 export function useTrace(source: Source) {
-  const { id, hasTabs, setActive, error, transfer } = source
+  const { id, hasTabs, setActive, error, transfer, pending } = source
   const handoffs = transfer.links
   const active = hasTabs && source.active
   const direct = source.engine === 'direct' ? source.snapshot : undefined
   const codex = source.engine === 'codex' ? source.snapshot : undefined
   const requests = source.engine === 'direct' ? source.requests : undefined
-  const task = direct?.task
-  const pending = !!(
-    task?.stepBudget?.continueId ||
-    task?.permission ||
-    task?.write ||
-    task?.fileChoices ||
-    codex?.waiting ||
-    codex?.calendar ||
-    codex?.devicePermission ||
-    codex?.approvals.length
-  )
   // Old snapshots may contain only an audit denial, without a matching tool.call.
   const last = direct?.events.findLast((e) => /^(tool|write|permission)\./.test(e.type))?.seq ?? direct?.lastEventSeq
   const segments = transfer.timeline.segments
@@ -116,18 +112,18 @@ export function useTrace(source: Source) {
       }),
     [segments, earlierAudit.rows],
   )
-  const liveRetry = active && currentEvents.some((e) => e.kind === 'network' && e.state === 'retrying')
+  const liveTiming = active && currentEvents.some(liveInterval)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    if (!liveRetry) return
+    if (!liveTiming) return
     setNow(Date.now())
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [liveRetry])
+  }, [liveTiming])
   const events = useMemo(
     () =>
       [...previousEvents, ...currentEvents].map((row) =>
-        row.kind === 'network' && row.state === 'retrying' && row.start != null && !row.segment
+        liveInterval(row) && row.start != null && !row.segment
           ? { ...row, duration: Math.max(0, now - row.start) }
           : row.kind === 'step' && row.events?.length
             ? { ...row, title: stepInfo(row.events).title, subject: '' }
@@ -177,11 +173,11 @@ export function useTrace(source: Source) {
   const chat = useRef<HTMLDivElement>(null)
   const [focus, setFocus] = useState<{ conversation: string; id: string } | null>(null)
   const [visited, setVisited] = useState<string>()
-  const target = useRef<TraceEvent | 'approval' | null>(null)
-  const [missing, setMissing] = useState(false)
+  const target = useRef<{ conversation: string; item: TraceEvent | PendingItem } | null>(null)
+  const [missing, setMissing] = useState('')
   useEffect(() => {
     setFocus(null)
-    setMissing(false)
+    setMissing('')
     target.current = null
   }, [id])
   useEffect(() => {
@@ -195,23 +191,30 @@ export function useTrace(source: Source) {
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [id, active, key, setActive])
-  function jump(event: TraceEvent | 'approval') {
-    target.current = event
+  function jump(item: TraceEvent | PendingItem) {
+    if (source.engine === 'codex' && item.kind === 'pending') source.selectPending(item.id)
+    target.current = { conversation: id, item }
     setActive(false)
   }
   useLayoutEffect(() => {
-    const event = target.current
-    if (active || !event) return
+    const destination = target.current
+    if (active || !destination) return
     target.current = null
-    const selector =
-      event === 'approval'
-        ? '.approval,.agent-approval,.report-help,.step-pause'
-        : event.isTool
-          ? '[data-event="' + CSS.escape(event.id) + '"]'
-          : '[data-turn="' + CSS.escape(event.turn) + '"]'
+    if (destination.conversation !== id) return
+    const { item } = destination
+    const card = item.kind === 'pending'
+    const selector = card
+      ? '[data-pending="' + CSS.escape(item.id) + '"]'
+      : item.isTool
+        ? '[data-event="' + CSS.escape(item.id) + '"]'
+        : '[data-turn="' + CSS.escape(item.turn) + '"]'
     const node = chat.current?.querySelector<HTMLElement>(selector)
-    setMissing(!node)
-    if (!node) return
+    if (!node || node.closest('[hidden]')) {
+      setMissing(card ? '这项待处理事项已更新，请查看最新对话。' : '原记录已不可用，无法定位。')
+      document.getElementById(key + '-chat')?.focus()
+      return
+    }
+    setMissing('')
     if (node instanceof HTMLDetailsElement) {
       const group = node.closest('details.tool-group')
       if (group instanceof HTMLDetailsElement) group.open = true
@@ -221,12 +224,34 @@ export function useTrace(source: Source) {
       node.tabIndex = -1
       node.focus({ preventScroll: true })
     }
-    node.scrollIntoView({ block: 'center' })
-  }, [active])
+    if (card) node.scrollTop = 0
+    node.scrollIntoView({ block: card ? 'start' : 'center' })
+  }, [active, id, key])
 
   function inspect(event: TraceEvent) {
     setFocus({ conversation: id, id: event.id })
     setActive(true)
+  }
+  function pendingButtons(event?: TraceEvent) {
+    if (event?.segment) return null
+    return pending.map((item, index) => {
+      if (event && !item.records.includes(event.id)) return null
+      return (
+        <button
+          key={item.id}
+          className={event ? 'trace-pending-link' : 'trace-pending'}
+          title={'定位到对话卡片 · ' + item.label}
+          onClick={() => jump(item)}
+        >
+          <b>
+            {event ? '定位到卡片' : '待处理'}
+            {pending.length > 1 && ' ' + (index + 1) + '/' + pending.length}
+          </b>
+          <span>{item.label}</span>
+          <ChevronRight aria-hidden="true" />
+        </button>
+      )
+    })
   }
   const tabs = (
     <div
@@ -259,7 +284,7 @@ export function useTrace(source: Source) {
         tabIndex={active ? 0 : -1}
         onClick={() => setActive(true)}
       >
-        调用链路{pending && <span aria-label="待处理" />}
+        调用链路{pending.length > 0 && <span aria-label={pending.length + ' 项待处理'} />}
       </button>
     </div>
   )
@@ -271,10 +296,10 @@ export function useTrace(source: Source) {
       aria-labelledby={key + '-trace'}
       hidden={!active}
     >
-      {pending && (
-        <button className="trace-pending" onClick={() => jump('approval')}>
-          {task?.stepBudget?.continueId ? '返回对话继续执行' : '返回对话处理待确认操作'}
-        </button>
+      {pending.length > 0 && (
+        <div className="trace-pending-list" role="group" aria-label="待处理事项">
+          {pendingButtons()}
+        </div>
       )}
       {source.engine === 'direct' && source.offline && <p role="status">正在重连，调用链路可能有延迟。</p>}
       {active && error && <p role="alert">{error}</p>}
@@ -291,6 +316,7 @@ export function useTrace(source: Source) {
               turns={turns}
               focus={focus?.conversation === id ? focus : null}
               onReturn={jump}
+              renderPending={pendingButtons}
               renderDetail={(record, tab) => (
                 <RecordDetail
                   id={record.segment ?? id}
@@ -305,6 +331,10 @@ export function useTrace(source: Source) {
     </div>
   )
   return {
+    inspectTiming: () => {
+      const task = currentEvents.findLast((e) => e.turnTiming && e.state === 'running')
+      if (task) inspect(task)
+    },
     inspectNetwork: () => {
       const retry = currentEvents.findLast((e) => e.kind === 'network')
       if (retry) inspect(retry)
@@ -319,7 +349,7 @@ export function useTrace(source: Source) {
       ref: chat,
       className: 'conversation-chat',
     },
-    notice: missing && <p role="status">原记录已不可用，无法定位。</p>,
+    notice: missing && <p role="status">{missing}</p>,
     summary: (turn: string) => {
       const records = tools.get(turn)
       return records && <ToolSummary id={records[0]?.segment ?? id} records={records} inspect={inspect} />

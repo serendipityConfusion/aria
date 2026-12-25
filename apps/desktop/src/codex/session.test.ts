@@ -664,6 +664,12 @@ test('连续重连只记一段，恢复后保留计时，不保存原始错误',
       turnId: 'turn',
       durationMs: expect.any(Number),
     })
+    const timing = state.entries[0]?.timing
+    expect(timing?.outcome).toBe('completed')
+    expect(timing?.output).toHaveLength(1)
+    expect(timing!.started!).toBeGreaterThanOrEqual(timing!.submitted)
+    expect(timing!.output[0]!.first).toBeGreaterThanOrEqual(timing!.started!)
+    expect(timing!.ended!).toBeGreaterThanOrEqual(timing!.lastProgress!)
     expect(JSON.stringify(state)).not.toContain('PRIVATE')
     expect(session.snapshot().modelWait).toBeUndefined()
     expect(state.status).toBe('completed')

@@ -510,6 +510,13 @@ for (const upgrade of ['verify', 'modify']) {
       await page.locator('.task-boundary summary').click()
       const draft = page.getByRole('textbox', { name: '发送消息' })
       await draft.fill('未提交的草稿')
+      await page.getByRole('tab', { name: /调用链路/ }).click()
+      const pending = page.locator('.trace-pending-list').getByRole('button', { name: /选择本任务权限/ })
+      await pending.press('Enter')
+      await expect(group).toBeFocused()
+      await expect(group).toBeInViewport()
+      await expect(draft).toHaveValue('未提交的草稿')
+      expect(host.calls.filter((c) => c.url === path + '/messages')).toHaveLength(0)
       await group.getByRole('button', { name: upgrade === 'verify' ? '只测试并继续' : '允许修改并继续' }).click()
       await expect
         .poll(() => host.calls.filter((c) => c.url === path + '/messages').map((c) => c.body))

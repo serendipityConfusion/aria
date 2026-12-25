@@ -222,11 +222,36 @@
   background: var(--caution);
   padding-top: 4px;
 }
-.agent-room .dock > .approval {
+.agent-approvals .approval {
   max-height: min(45dvh, 30rem);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
+}
+.approval-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  margin-bottom: 6px;
+  color: var(--muted);
+}
+.approval-nav span {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.approval-nav button {
+  padding: 6px;
+  gap: 4px;
+  color: var(--accent);
+}
+.approval-nav button:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+}
+.approval-nav svg {
+  width: 16px;
+  height: 16px;
 }
 .codex-compatibility {
   max-width: 640px;

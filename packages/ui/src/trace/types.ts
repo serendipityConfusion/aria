@@ -49,6 +49,7 @@ export interface TraceEvent {
   events?: TimelineEvent[] | undefined
   audit?: AuditItem[] | undefined
   entry?: CodexEntry | undefined
+  turnTiming?: CodexEntry['timing']
 }
 
 export interface TraceViewProps {
@@ -57,5 +58,6 @@ export interface TraceViewProps {
   turns: Map<string, string> // turn -> title
   focus: { id: string } | null // select only on object change
   onReturn: (event: TraceEvent) => void
+  renderPending: (event: TraceEvent) => ReactNode
   renderDetail: (event: TraceEvent, tab: '概览' | '参数' | '结果' | '计时') => ReactNode
 }

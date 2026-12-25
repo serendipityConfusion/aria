@@ -424,11 +424,56 @@ test('CLI 缺失、兼容、较早、未知都不干扰直连，移除后保留�
     await expect(draft).toHaveValue('请勿改投')
     expect(host.calls.some((c) => /messages$|agent\/(create|send|login)/.test(c.url))).toBe(false)
     available = true
-    warning = 'Codex CLI 0.80.0 尚未验证'
+    warning = 'Codex CLI 0.180.0 尚未验证，可继续使用。如遇兼容问题，请检查 CLI 是否支持 App Server。'
     await page.reload()
     await expect(page.locator('.agent-room .note')).toContainText('Codex · Aria 配置')
-    await expect(page.locator('.agent-room .codex-compatibility')).toContainText(warning)
+    await expect(page.getByText(warning)).toHaveCount(0)
     await expect(page.locator('.agent-room textarea')).toBeEditable()
+    await picker.click()
+    await expect(page.locator('.picker-notices')).toBeAttached()
+    await expect(page.getByText(warning)).toHaveCount(0)
+  } finally {
+    await host.close()
+  }
+})
+
+test('Codex 版本提示只在选用前出现，选用后和历史对话中不再提示', async ({ page }) => {
+  const warning = 'Codex CLI 0.180.0 尚未验证，可继续使用。如遇兼容问题，请检查 CLI 是否支持 App Server。'
+  const agent = {
+    id: randomUUID(),
+    title: '版本提示测试',
+    path: '',
+    updated: 1,
+    status: 'idle',
+    waiting: false,
+    approvals: [],
+    runId: '',
+    revision: 1,
+    profile: 'local',
+    entries: [{ id: 'user', kind: 'user', title: '', text: '之前的消息' }],
+    model: 'mock',
+    settings: { model: 'mock', disabled: [] },
+  }
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'agent/list') return { available: true, items: [agent], compatibility: { warning } }
+    if (url === 'agent/models') return { provider: 'mock', models: [] }
+    if (url === 'agent/poll') return agent
+  })
+  try {
+    const picker = page.getByRole('button', { name: '选择会话模型' })
+    await page.goto('http://localhost/')
+    await picker.click()
+    await page.locator('[data-provider="codex:local"] button[data-model=""]').click()
+    await expect(page.locator('.picker-notices')).toContainText(warning)
+    await page.locator('.apply-model').click()
+    await expect(page.locator('.agent-room .note')).toContainText('Codex · 系统配置')
+    await expect(page.getByText(warning)).toHaveCount(0)
+    await page.goto('http://localhost/?agent=' + agent.id)
+    await expect(page.locator('.agent-room .user')).toContainText('之前的消息')
+    await expect(page.getByText(warning)).toHaveCount(0)
+    await picker.click()
+    await expect(page.locator('[data-provider="codex:local"] button[data-model=""]')).toBeVisible()
+    await expect(page.getByText(warning)).toHaveCount(0)
   } finally {
     await host.close()
   }

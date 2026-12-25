@@ -178,6 +178,8 @@ export class Session {
   private network: (CodexEntry & { startedAtMs: number; networkRetries: number }) | undefined
   private retryTimer: NodeJS.Timeout | undefined
   private timedOut = false
+  private timing: CodexEntry['timing']
+  private outputItem = ''
   private waitingSince = 0
   private startedWork = false
   private stopTimer?: NodeJS.Timeout
@@ -219,6 +221,7 @@ export class Session {
     this.extensions = new Extensions(state, (fn) => this.inspect(fn))
     if (active(state.status)) {
       for (const entry of state.entries) {
+        if (entry.timing && !entry.timing.outcome) entry.timing.outcome = 'interrupted'
         if (entry.networkRetries && entry.status === 'retrying') entry.status = 'interrupted'
       }
       state.status = 'interrupted'
@@ -436,7 +439,25 @@ export class Session {
     this.network.status = status
     this.network = undefined
   }
+  private recordOutput(method: string, p: Frame['params']) {
+    const timing = this.timing
+    if (!timing) return
+    const id = p.item?.id ?? p.itemId
+    if (typeof id !== 'string') return
+    const entry = this.state.entries.findLast((e) => e.id === p.turnId + ':' + id)
+    if (!entry || (entry.kind !== 'answer' && entry.kind !== 'plan') || !entry.text.trim()) return
+    const now = Date.now()
+    const last = timing.output.at(-1)
+    if (last && this.outputItem === id) {
+      // A completion frame may arrive well after the last streamed character.
+      if (method.endsWith('/delta')) last.last = now
+    } else if (timing.output.length < 350) {
+      timing.output.push({ first: now, last: now })
+      this.outputItem = id
+    }
+  }
   private progress() {
+    if (this.timing) this.timing.lastProgress = Date.now()
     this.startedWork = true
     if (!this.waitingSince && !this.network) return
     this.waitingSince = 0
@@ -577,6 +598,12 @@ export class Session {
         this.devices?.busy ||
         this.devices?.waiting
       )
+    if (this.timing) {
+      this.timing.ended = Date.now()
+      this.timing.outcome = status
+      this.timing = undefined
+      this.outputItem = ''
+    }
     this.finishNetwork(status)
     this.waitingSince = 0
     this.timedOut = false
@@ -829,7 +856,10 @@ export class Session {
         return
       }
       if (method === 'item/started' || method === 'item/completed') this.children.observe(p.threadId, p.item)
-      if (projectEvent(this.state, method, params, child.label)) this.changed()
+      if (projectEvent(this.state, method, params, child.label)) {
+        if (this.timing) this.timing.lastProgress = Date.now()
+        this.changed()
+      }
       return
     }
     if (!same) return
@@ -858,7 +888,10 @@ export class Session {
         return
       }
       this.state.status = 'running'
-      if (this.action === 'send') this.waitingSince = Date.now()
+      if (this.action === 'send') {
+        this.waitingSince = Date.now()
+        if (this.timing) this.timing.started = this.waitingSince
+      }
       this.changed()
       return
     }
@@ -936,7 +969,10 @@ export class Session {
         const entry = this.state.entries.find((e) => e.id === p.turnId + ':' + (p.item?.id ?? p.itemId))
         if (entry?.kind === 'answer' || entry?.kind === 'plan') entry.personalRefs = this.references
       }
+      if (this.timing) this.timing.lastProgress = Date.now()
       this.reply?.project(this.state, method, p)
+      if (method === 'item/agentMessage/delta' || method === 'item/plan/delta' || method === 'item/completed')
+        this.recordOutput(method, p)
       this.changed()
     }
   }
@@ -1380,7 +1416,8 @@ export class Session {
       const prior = s.entries.find((e) => e.id === s.lastMessageId && e.kind === 'user')
       if (prior) prior.status = 'failed'
     }
-    put(s, { id: messageId, kind: 'user', title, text })
+    this.timing = { submitted: Date.now(), output: [] }
+    put(s, { id: messageId, kind: 'user', title, text, timing: this.timing })
     this.begin('send', messageId, text, skills, images, extension)
   }
   async nativeAction(action: 'review' | 'compact', revision: unknown) {

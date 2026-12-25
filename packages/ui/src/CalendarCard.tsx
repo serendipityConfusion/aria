@@ -2,6 +2,7 @@ import { CalendarDays } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { WriteAction, WriteCard } from '@aria/contracts'
 import { api, message } from './api'
+import { pendingId } from './trace/pending'
 
 const time = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai',
@@ -53,7 +54,11 @@ export function CalendarCard({
   }
   const seconds = Math.max(0, Math.ceil((card.expiresAt - now) / 1000))
   return (
-    <section className="approval calendar-card" aria-label="日程确认">
+    <section
+      className="approval calendar-card"
+      data-pending={prepared || pending ? pendingId.calendar(card) : undefined}
+      aria-label="日程确认"
+    >
       <strong>
         <CalendarDays />
         {pending ? '日程待核对' : prepared ? '请确认创建日程' : '正在创建日程'}

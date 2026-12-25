@@ -44,8 +44,7 @@
   flex: 1;
   min-height: 0;
 }
-.trace-panel > p,
-.trace-pending {
+.trace-panel > p {
   margin: 8px var(--trace-pad);
   font-size: var(--fs-sm);
   color: var(--muted);
@@ -56,15 +55,53 @@
 .tool-details [role='alert'] {
   color: var(--danger);
 }
-.trace-pending {
+.trace-pending-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  flex: none;
+  gap: 6px;
+  margin: 8px var(--trace-pad);
+  max-height: min(20dvh, 120px);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.trace-pending,
+.trace-pending-link {
+  width: 100%;
+  min-height: 36px;
   color: var(--accent);
   padding: 8px 12px;
   background: var(--tint);
-  justify-content: center;
+  font-size: var(--fs-sm);
+  text-align: left;
+  outline-offset: -2px;
 }
-.trace-pending:hover {
+.trace-pending-link {
+  margin-bottom: 8px;
+}
+:is(.trace-pending, .trace-pending-link) b {
+  font-weight: 600;
+  white-space: nowrap;
+}
+:is(.trace-pending, .trace-pending-link) span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+:is(.trace-pending, .trace-pending-link) svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+:is(.trace-pending, .trace-pending-link):hover {
   color: var(--accent-hover);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+.conversation-chat [data-pending]:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  scroll-margin-block: 8px;
 }
 .tool-group {
   margin: 12px 0 12px 32px;

@@ -7,6 +7,7 @@ import type {
   TimelineEvent,
   CodexSnapshot,
 } from '../packages/contracts/index.js'
+import { codexPending, directPending } from '../packages/ui/src/trace/pending.js'
 import { parallelReads } from '../packages/ui/src/trace/parallel.js'
 import { projectDirect, projectCodex, projectHandoff } from '../packages/ui/src/trace/project.js'
 import { splitToolTime } from '../packages/ui/src/trace/tool-timing.js'
@@ -356,6 +357,45 @@ test('Codex 设备派发前被阻止仍可查，不能计入工具步骤', () =>
   })
   expect(rows).toMatchObject([{ kind: 'tool', issue: true, state: 'denied', isTool: false }])
   expect(rows[0]?.status).toContain('未派发')
+})
+
+test('日程确认与回执核对分开定位，派发中、等待设备和旧审批不产生入口', () => {
+  const calendar = {
+    callId: 'meeting',
+    revision: 1,
+    policyRevision: 1,
+    expiresAt: 5000,
+    manualAfter: 9000,
+    start: 10000,
+    end: 20000,
+    title: '私密日程',
+    calendar: '默认日历',
+    device: 'Mac',
+  }
+  const task = {
+    taskId: 'task',
+    retryAvailable: false,
+    status: 'waiting_confirmation',
+    mode: 'general',
+    skill: null,
+  } as const
+  const prepared = directPending({ ...task, write: { ...calendar, phase: 'prepared' } }, undefined)
+  expect(prepared).toMatchObject([{ records: ['tool:meeting', 'confirmation:meeting'] }])
+  const checking = directPending(
+    { ...task, status: 'reconciling', write: { ...calendar, phase: 'reconciling' } },
+    undefined,
+  )
+  expect(checking).toMatchObject([{ label: '核对日程回执', records: ['tool:meeting'] }])
+  expect(checking[0]?.id).not.toBe(prepared[0]?.id)
+  expect(codexPending({ ...codex, calendar: { ...calendar, phase: 'reconciling' } })).toMatchObject([
+    { id: checking[0]?.id, records: ['codex:aria:meeting'] },
+  ])
+  for (const phase of ['confirmed', 'dispatching'] as const) {
+    expect(directPending({ ...task, write: { ...calendar, phase } }, undefined)).toEqual([])
+    expect(codexPending({ ...codex, waiting: true, calendar: { ...calendar, phase } })).toEqual([])
+  }
+  expect(codexPending({ ...codex, waiting: true })).toEqual([])
+  expect(directPending({ ...task, status: 'waiting_device' }, undefined)).toEqual([])
 })
 
 test('Codex 审批同一键在完成时替换，敏感输出和未知工具的任意正文不进入展示记录', () => {

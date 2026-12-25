@@ -384,7 +384,7 @@ enabled = false
   assert(input(resumed).includes('解释完成'))
   assert(input(resumed).includes('执行临时项目测试'))
   console.log(
-    'Codex Agent · WKWebView 验证通过。已验证本机与独立 CLI 配置隔离、关联项目、原生读文件、授权目录时同步启用文件检索、取消时保持停用、拒绝记录、读取和确认追加写入。含交接首发共 10 次本机请求、9 次独立配置请求。已验证设置和对话安装、MCP 授权取消、授权页零访问、技能、项目关联、审批、无模式切换、连续追问和停止。',
+    'Codex Agent · WKWebView 验证通过。已验证本机与独立 CLI 配置隔离、原生读文件、目录草稿不启用文件检索、从链路定位命令和写入审批、拒绝记录、手动确认后追加写入及交接沿用目录授权。含交接首发共 10 次本机请求、9 次独立配置请求。已验证设置和对话安装、MCP 授权取消、授权页零访问、技能、项目关联、无模式切换、连续追问和停止。',
   )
 } finally {
   server.closeAllConnections()

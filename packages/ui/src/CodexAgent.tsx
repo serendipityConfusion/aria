@@ -2,6 +2,8 @@ import { codexName } from '@aria/contracts/codex-profile'
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
+  ChevronLeft,
+  ChevronRight,
   ShieldCheck,
   Terminal,
   Check,
@@ -50,6 +52,7 @@ import { CalendarCard } from './CalendarCard'
 import { Approval as DeviceApproval } from './Devices'
 import { DirectoryPicker, FilePluginNotice, type FilePlugins } from './DirectoryPicker'
 import { useTrace } from './trace/useTrace'
+import { codexPending, pendingId } from './trace/pending'
 import { HandoffHistory } from './handoff/HandoffHistory'
 import { blockedPermission, inChat } from './trace/codex-chat'
 import { HistoryActions, type HistoryControls } from './chat/HistoryActions'
@@ -69,10 +72,22 @@ function statusLabel(s: CodexSummary) {
   if (s.waiting) return '等待你的确认'
   return states[s.status]
 }
-function AgentProgress({ snapshot, inspect }: { snapshot: CodexSnapshot; inspect: () => void }) {
+function AgentProgress({
+  snapshot,
+  inspect,
+  timing,
+}: {
+  snapshot: CodexSnapshot
+  inspect: () => void
+  timing: () => void
+}) {
+  const clock = snapshot.waiting
+    ? undefined
+    : snapshot.entries.findLast((e) => e.id === snapshot.runId && e.kind === 'user')?.timing
+  const last = clock?.lastProgress
   const wait = snapshot.status === 'running' && !snapshot.waiting ? snapshot.modelWait : undefined
   const [now, setNow] = useState(Date.now)
-  const since = wait?.since
+  const since = wait?.since ?? clock?.submitted
   useEffect(() => {
     if (since == null) return
     setNow(Date.now())
@@ -97,6 +112,14 @@ function AgentProgress({ snapshot, inspect }: { snapshot: CodexSnapshot; inspect
       <div>
         <span role="status">{label}</span>
         {wait && <span> · 已等待 {seconds} 秒</span>}
+        {clock && (
+          <div className="agent-delay-actions">
+            <button type="button" onClick={timing}>
+              本轮耗时 {Math.max(0, Math.floor((now - clock.submitted) / 1000))} 秒
+            </button>
+            {last != null && <span>最后进展 {Math.max(0, Math.floor((now - last) / 1000))} 秒前</span>}
+          </div>
+        )}
         {wait?.stopAt && <div>若仍无响应，{Math.max(0, Math.ceil((wait.stopAt - now) / 1000))} 秒后请求停止</div>}
         {(retry || slow) && (
           <div className="agent-delay-actions">
@@ -191,6 +214,7 @@ function Approval({
   decide: (accept: boolean, answers: string[]) => void
 }) {
   const [answers, setAnswers] = useState(() => request.questions?.map(() => '') ?? [])
+  const title = [request.agent, request.title].filter(Boolean).join(' · ')
   const step = request.extension
   const [label, decline] = step
     ? {
@@ -209,11 +233,14 @@ function Approval({
     return () => window.removeEventListener('focus', refresh)
   }, [step, busy, decide])
   return (
-    <div className="agent-approval" data-extension={step} role="group" aria-label={request.title}>
-      <strong>
-        {request.agent && request.agent + ' · '}
-        {request.title}
-      </strong>
+    <div
+      className="agent-approval"
+      data-pending={pendingId.codex(request.key)}
+      data-extension={step}
+      role="group"
+      aria-label={title}
+    >
+      <strong>{title}</strong>
       {request.reason && <p className="agent-setup-reason">{request.reason}</p>}
       {request.title.startsWith('MCP ·') && <p>提交的内容会发给此服务。请勿填写密码、密钥或验证码。</p>}
       {request.detail && <pre>{request.detail}</pre>}
@@ -376,7 +403,16 @@ export function CodexAgent({
   const [panel, setPanel] = useState<ResourceTab>()
   const [skills, setSkills] = useState<AgentSkill[]>([])
   const [showTrace, setShowTrace] = useState(false)
+  const [selectedId, selectPending] = useState<string>()
+  const pending = codexPending(snapshot)
+  const index = Math.max(
+    0,
+    pending.findIndex((item) => item.id === selectedId),
+  )
+  const selected = pending[index]
   const trace = useTrace({
+    pending,
+    selectPending,
     engine: 'codex',
     id,
     snapshot,
@@ -932,7 +968,9 @@ export function CodexAgent({
                     {e.kind === 'user' && trace.summary(e.id)}
                   </Fragment>
                 ))}
-                {running && <AgentProgress snapshot={snapshot} inspect={trace.inspectNetwork} />}
+                {running && (
+                  <AgentProgress snapshot={snapshot} inspect={trace.inspectNetwork} timing={trace.inspectTiming} />
+                )}
               </article>
             ) : (
               !error && <LoaderCircle className="spin loading" />
@@ -975,25 +1013,57 @@ export function CodexAgent({
                 </button>
               </div>
             )}
-            {snapshot?.devicePermission && (
-              <DeviceApproval
-                id={id}
-                card={snapshot.devicePermission}
-                key={snapshot.devicePermission.requestId}
-                onAction={deviceAction}
-              />
-            )}
-            {snapshot?.calendar && (
-              <CalendarCard id={id} card={snapshot.calendar} key={snapshot.calendar.callId} onAction={deviceAction} />
-            )}
-            {snapshot?.approvals[0] && (
-              <Approval
-                key={snapshot.approvals[0].key}
-                request={snapshot.approvals[0]}
-                busy={busy}
-                decide={(accept, answers) => void act('decide', { key: snapshot.approvals[0]!.key, accept, answers })}
-              />
-            )}
+            <div className="agent-approvals">
+              {pending.length > 1 && (
+                <div className="approval-nav" role="group" aria-label="切换待处理事项">
+                  <span aria-live="polite">
+                    待处理 {index + 1} / {pending.length}
+                  </span>
+                  <button disabled={!index} onClick={() => selectPending(pending[index - 1]?.id)}>
+                    <ChevronLeft /> 上一项
+                  </button>
+                  <button disabled={index === pending.length - 1} onClick={() => selectPending(pending[index + 1]?.id)}>
+                    下一项 <ChevronRight />
+                  </button>
+                </div>
+              )}
+              {snapshot?.devicePermission && (
+                <div hidden={selected?.id !== pendingId.permission(snapshot.devicePermission)}>
+                  <DeviceApproval
+                    id={id}
+                    card={snapshot.devicePermission}
+                    key={snapshot.devicePermission.requestId}
+                    onAction={deviceAction}
+                  />
+                </div>
+              )}
+              {snapshot?.calendar && (
+                <div
+                  hidden={
+                    snapshot.calendar.phase !== 'dispatching' && selected?.id !== pendingId.calendar(snapshot.calendar)
+                  }
+                >
+                  <CalendarCard
+                    id={id}
+                    card={snapshot.calendar}
+                    key={snapshot.calendar.callId}
+                    onAction={deviceAction}
+                  />
+                </div>
+              )}
+              {snapshot?.approvals.map((request) => {
+                const visible = selected?.id === pendingId.codex(request.key)
+                return (
+                  <div key={request.key} hidden={!visible}>
+                    <Approval
+                      request={request}
+                      busy={busy || !visible || showTrace}
+                      decide={(accept, answers) => void act('decide', { key: request.key, accept, answers })}
+                    />
+                  </div>
+                )
+              })}
+            </div>
             {!retired && directoryVersion !== undefined && plugins.panel && (
               <FilePluginNotice
                 panel={plugins.panel}

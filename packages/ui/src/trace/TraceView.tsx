@@ -14,7 +14,7 @@ import {
   type Interval,
 } from './timeline'
 import { turnTitle } from './display'
-import { TimingBar, TimingBreakdown } from './TimingBreakdown'
+import { TimingBar, TimingBreakdown, TurnBreakdown } from './TimingBreakdown'
 import './trace-view.css'
 
 function name(event: TraceEvent) {
@@ -150,7 +150,7 @@ function Timeline({
 
 type DetailTab = Parameters<TraceViewProps['renderDetail']>[1]
 
-export function TraceView({ active, events, turns, focus, onReturn, renderDetail }: TraceViewProps) {
+export function TraceView({ active, events, turns, focus, onReturn, renderPending, renderDetail }: TraceViewProps) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('全部')
   const [issues, setIssues] = useState(false)
@@ -559,6 +559,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
               </button>
             </div>
             <h3>{name(chosen)}</h3>
+            {renderPending(chosen)}
             <div className="trace-filters" role="group" aria-label="详情分类">
               {tabs(chosen).map((label) => (
                 <button key={label} aria-pressed={label === tab} onClick={() => setTab(label)}>
@@ -568,6 +569,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
             </div>
             <div className="trace-inspector">
               {tab === '计时' && <Timing event={chosen} />}
+              {chosen.turnTiming && <TurnBreakdown event={chosen} events={selectedGroup?.all ?? []} />}
               {chosen.kind === 'network' && (
                 <section className="trace-breakdown" aria-label="网络重试耗时">
                   <div>
@@ -587,7 +589,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderDetail
                   overview={tab === '概览'}
                 />
               )}
-              {chosen.kind === 'network'
+              {chosen.turnTiming || chosen.kind === 'network'
                 ? null
                 : chosen.model
                   ? tab === '概览' && <ModelDetail request={chosen.model} />
@@ -632,9 +634,11 @@ function Timing({ event }: { event: TraceEvent }) {
       <dd>{date(start)}</dd>
       <dt>结束</dt>
       <dd>
-        {event.kind === 'network' && event.state === 'retrying'
-          ? '重试中'
-          : date(start != null && duration != null ? start + duration : undefined)}
+        {event.turnTiming && event.state === 'running'
+          ? '进行中'
+          : event.kind === 'network' && event.state === 'retrying'
+            ? '重试中'
+            : date(start != null && duration != null ? start + duration : undefined)}
       </dd>
       <dt>{event.kind === 'permission' ? '等待时间' : '耗时'}</dt>
       <dd>{duration == null ? '未记录' : duration + ' ms'}</dd>

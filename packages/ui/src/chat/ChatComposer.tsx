@@ -1,3 +1,4 @@
+import type { TaskPrompt } from './task-prompt'
 import type { ComponentProps, RefObject } from 'react'
 import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle, Square, X } from 'lucide-react'
 import type {
@@ -25,6 +26,7 @@ type Task = NonNullable<ChatSnapshot['task']>
 type DirectoryPlugins = ComponentProps<typeof DirectoryPicker>['plugins']
 
 export function ChatComposer({
+  prompt,
   handoff,
   requests,
   projectMode,
@@ -81,6 +83,7 @@ export function ChatComposer({
   localCore,
   needsModel,
 }: {
+  prompt: TaskPrompt | undefined
   handoff: import('react').ReactNode
   requests: readonly import('@aria/contracts').ModelAttempt[]
   projectMode: ProjectMode
@@ -169,26 +172,7 @@ export function ChatComposer({
   const savedMode = snapshot?.task?.projectMode ?? 'auto'
   const files = directoryDraft?.value?.scope ?? snapshot?.fileScope
   const directories = files?.state === 'selected' ? (files.directories ?? []) : []
-  const pending =
-    waiting &&
-    snapshot?.events.findLast((e) => e.type === 'task.waiting_input' && e.taskId === snapshot.task?.taskId)?.data
-  const upgrade =
-    pending &&
-    pending.reason === 'PROJECT_MODE' &&
-    pending.fileVersion === files?.version &&
-    typeof pending.modePromptSeq === 'number' &&
-    pending.modePromptSeq === snapshot?.messages.at(-1)?.seq &&
-    (pending.upgrade === 'modify' || pending.upgrade === 'verify') &&
-    projectMode === 'auto' &&
-    directories.length > 0 &&
-    localCore &&
-    !remote &&
-    !choices &&
-    !card &&
-    !write &&
-    !canRetry
-      ? pending.upgrade
-      : undefined
+  const upgrade = prompt?.upgrade
   const last = requests.reduce<(typeof requests)[number] | undefined>(
     (a, b) => (!a || a.startedAt <= b.startedAt ? b : a),
     undefined,
@@ -266,8 +250,8 @@ export function ChatComposer({
           <p>显示本会话最近请求和所选模式的权限上限。发送后生效，仍遵守消息限制。需要预览时请说“写入前先确认”。</p>
         </details>
       )}
-      {upgrade && !frozen && !paused && (
-        <div className="step-pause" role="group" aria-label="选择本任务权限">
+      {upgrade && (
+        <div className="step-pause" data-pending={prompt.id} role="group" aria-label={prompt.label}>
           <div>
             <strong>自动模式只读</strong>
             <span>
@@ -288,8 +272,8 @@ export function ChatComposer({
           </div>
         </div>
       )}
-      {paused && !frozen && (
-        <div className="step-pause">
+      {paused && prompt && (
+        <div className="step-pause" data-pending={prompt.id} role="group" aria-label={prompt.label}>
           <div role="status">
             <strong>已达到 {budget.limit} 步上限，任务已暂停</strong>
             <span>继续后最多再执行 {stepLimit ?? automatic} 步，可在下方调整。</span>

@@ -1,3 +1,4 @@
+import { taskPrompt } from './task-prompt'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
@@ -59,6 +60,7 @@ import { ChatSidebar } from './ChatSidebar'
 import { ChatWelcome } from './ChatWelcome'
 import { ChatMessages } from './ChatMessages'
 import { ChatComposer } from './ChatComposer'
+import { directPending } from '../trace/pending'
 
 const Settings = lazy(() => import('../Settings').then(({ Settings }) => ({ default: Settings })))
 
@@ -219,7 +221,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
+  const prompt = transfer.frozen ? undefined : taskPrompt(snapshot, projectMode, onMac, files)
   const trace = useTrace({
+    pending: directPending(snapshot?.task, prompt),
     engine: 'direct',
     id,
     snapshot,
@@ -944,9 +948,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       </button>
     </QuickMenu>
   )
+  const codexUnavailable = agents.available === false ? agents.warning : ''
   const picker: PickerControl = {
     available: !!agents.available,
-    compatibility: agents.warning,
+    compatibility: empty && !codex && noModel ? agents.warning : codexUnavailable,
     transfer,
     blank: empty,
     saved: preference.saved,
@@ -1046,7 +1051,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             busy={sending}
             setBusy={setSending}
             setAgentLinks={setAgentLinks}
-            warning={agents.warning}
+            warning={codexUnavailable}
             outerError={error}
             clearError={() => setError('')}
           />
@@ -1082,9 +1087,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
                 }}
               >
-                {empty && onMac && source && agents.warning && (
+                {empty && onMac && source && codexUnavailable && (
                   <p className="codex-compatibility" role="alert">
-                    {agents.warning}
+                    {codexUnavailable}
                   </p>
                 )}
                 {!hasMessages && !id && (
@@ -1143,6 +1148,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 />
               </div>
               <ChatComposer
+                prompt={prompt}
                 handoff={
                   transfer.draft && (
                     <HandoffDialog
