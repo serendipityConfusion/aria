@@ -790,3 +790,77 @@ test('目录草稿版本决定任务提示', () => {
   expect(taskPrompt(snapshot, 'auto', true, snapshot.fileScope)?.upgrade).toBe('modify')
   expect(taskPrompt(snapshot, 'auto', true, { ...snapshot.fileScope!, version: 2 })).toBeUndefined()
 })
+for (const mode of ['running', 'failed', 'uncertain', 'history'])
+  test('Codex 本轮恢复 ' + mode, async ({ page }) => {
+    const id = crypto.randomUUID(),
+      now = Date.now()
+    const user = { kind: 'user', text: '检查', title: '', id: 'user', turnId: 't' }
+    const retry = {
+      kind: 'notice',
+      title: '网络重试',
+      text: '',
+      networkRetries: 2,
+      status: 'failed',
+      id: 'retry',
+      turnId: 't',
+      startedAtMs: now - 3000,
+      durationMs: 3000,
+    }
+    const view = {
+      id,
+      title: '恢复',
+      path: '',
+      model: 'mock',
+      revision: 1,
+      updated: now,
+      waiting: false,
+      approvals: [],
+      runId: 'user',
+      status: mode === 'running' ? 'running' : 'failed',
+      modelWait: { since: now },
+      canEditRetry: true,
+      failureUncertain: mode === 'uncertain',
+      entries: [
+        { ...user, id: 'old', turnId: 'o' },
+        { ...retry, id: 'oldRetry', turnId: 'o', networkRetries: 9, status: 'retrying' },
+        user,
+        ...(mode === 'failed' || mode === 'uncertain' ? [retry] : []),
+      ],
+    }
+    const host = await localHost(page, ({ url }) => {
+      if (url === 'agent/list') return { available: true, items: [view] }
+      if (url === 'agent/poll') return view
+      if (url === 'agent/models') return { provider: 'mock', models: [] }
+    })
+    try {
+      await page.setViewportSize({ width: 375, height: 812 })
+      await page.goto('http://localhost/?agent=' + id)
+      if (mode === 'running') {
+        await expect(page.locator('.agent-state')).toContainText('等待模型响应')
+        return
+      }
+      const group = page.getByRole('group', { name: '本轮恢复' })
+      await expect(group).toBeVisible()
+      expect(await group.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+      if (mode === 'history') {
+        await expect(group.getByText(/查看重试记录/)).toHaveCount(0)
+        return
+      }
+      if (mode === 'uncertain') {
+        await expect(group).toContainText('执行结果未确认')
+        await expect(group.getByRole('button', { name: /编辑并重试|切换模型/ })).toHaveCount(0)
+      } else {
+        await expect(group.getByRole('status')).toContainText('网络重试：连接失败')
+        await group.getByRole('button', { name: '切换模型', exact: true }).click()
+        await expect(page.getByRole('dialog', { name: '选择会话模型' })).toBeVisible()
+        await page.keyboard.press('Escape')
+        await group.getByText('编辑并重试').click()
+        await page.locator('.user textarea').press('Escape')
+      }
+      await group.getByText('查看重试记录 · 2 次').click()
+      await expect(page.getByLabel('网络重试耗时')).toContainText('网络重试 2 次')
+      expect(host.calls.filter((c) => c.url === 'agent/send')).toEqual([])
+    } finally {
+      await host.close()
+    }
+  })

@@ -330,14 +330,19 @@ export function useTrace(source: Source) {
           )}
     </div>
   )
+  const network = codex?.runId
+    ? currentEvents.findLast((e) => e.kind === 'network' && e.turn === codex.runId)
+    : undefined
   return {
     inspectTiming: () => {
       const task = currentEvents.findLast((e) => e.turnTiming && e.state === 'running')
       if (task) inspect(task)
     },
+    networkStatus: network?.status,
+    networkRetries: network?.retries,
+    activeNetworkRetries: network?.state === 'retrying' ? network.retries : undefined,
     inspectNetwork: () => {
-      const retry = currentEvents.findLast((e) => e.kind === 'network')
-      if (retry) inspect(retry)
+      if (network) inspect(network)
     },
     tabs,
     panel: hasTabs && panel,

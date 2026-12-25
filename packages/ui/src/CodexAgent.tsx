@@ -73,11 +73,13 @@ function statusLabel(s: CodexSummary) {
   return states[s.status]
 }
 function AgentProgress({
+  activeNetworkRetries,
   snapshot,
   inspect,
   timing,
 }: {
   snapshot: CodexSnapshot
+  activeNetworkRetries: number | undefined
   inspect: () => void
   timing: () => void
 }) {
@@ -94,11 +96,11 @@ function AgentProgress({
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [since])
-  const retry = wait && snapshot.entries.findLast((e) => e.networkRetries && e.status === 'retrying')
+  const retry = wait && activeNetworkRetries
   const seconds = wait ? Math.max(0, Math.floor((now - wait.since) / 1000)) : 0
   const slow = seconds >= 60
   const label = retry
-    ? '连接中断，正在重试 · 第 ' + retry.networkRetries + ' 次'
+    ? '连接中断，正在重试 · 第 ' + retry + ' 次'
     : wait
       ? slow
         ? '暂未收到模型响应'
@@ -957,11 +959,37 @@ export function CodexAgent({
                         }
                       />
                     )}
-                    {e.id === retryMessage?.id && !editing && !readOnly && (
-                      <div className="agent-retry">
-                        <button disabled={locked} onClick={() => setEdit({ id: e.id, text: e.text })}>
-                          编辑并重试
-                        </button>
+                    {snapshot.status === 'failed' && e.kind === 'user' && e.id === snapshot.runId && !editing && (
+                      <div className="agent-retry" role="group" aria-label="本轮恢复">
+                        <span role="status">
+                          {trace.networkStatus && trace.networkRetries
+                            ? '网络重试：' + trace.networkStatus + '。'
+                            : null}
+                          {snapshot.failureUncertain
+                            ? '执行结果未确认，请先核对操作记录，避免重复执行。'
+                            : retryMessage && !readOnly
+                              ? pickerDisabled
+                                ? '本轮未完成。编辑后需手动发送。'
+                                : '本轮未完成。编辑或切换模型后，需手动发送。'
+                              : '本轮未完成，请先核对操作记录。'}
+                        </span>
+                        {!!trace.networkRetries && (
+                          <button type="button" onClick={trace.inspectNetwork}>
+                            查看重试记录 · {trace.networkRetries} 次
+                          </button>
+                        )}
+                        {retryMessage && !readOnly && (
+                          <>
+                            <button type="button" disabled={locked} onClick={() => setEdit({ id: e.id, text: e.text })}>
+                              编辑并重试
+                            </button>
+                            {!pickerDisabled && (
+                              <button type="button" onClick={() => modelPicker.current?.open()}>
+                                切换模型
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
                     )}
                     <MemoryReferences personal={personal} refs={e.personalRefs} />
@@ -969,7 +997,12 @@ export function CodexAgent({
                   </Fragment>
                 ))}
                 {running && (
-                  <AgentProgress snapshot={snapshot} inspect={trace.inspectNetwork} timing={trace.inspectTiming} />
+                  <AgentProgress
+                    activeNetworkRetries={trace.activeNetworkRetries}
+                    snapshot={snapshot}
+                    inspect={trace.inspectNetwork}
+                    timing={trace.inspectTiming}
+                  />
                 )}
               </article>
             ) : (
