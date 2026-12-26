@@ -79,7 +79,8 @@ function publish(staged, destination) {
 }
 
 function build(desktop, stage, app, identity) {
-  execFileSync('pnpm', ['desktop:prepare'], { cwd: resolve(desktop, '../..'), stdio: 'inherit' })
+  // pnpm may install a shell launcher without a shebang. Node cannot spawn it directly.
+  execFileSync('/bin/sh', ['-c', 'pnpm desktop:prepare'], { cwd: resolve(desktop, '../..'), stdio: 'inherit' })
   const args = ['build', '--bundles', 'app']
   const helper = identity && signKeychainHelper(desktop, stage, identity)
   if (helper) {

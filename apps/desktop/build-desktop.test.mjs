@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { packageDesktop } from './build-desktop.mjs'
 import { pinIdentity, signingIdentity, verifyIdentity, createLocalIdentity } from './signing.mjs'
 import { compileKeychainHelper } from './keychain-helper.mjs'
@@ -81,6 +81,15 @@ function fixture({ onTestFinished }) {
   }
   return { desktop, target, current, build, clean }
 }
+
+mac('支持无 shebang 的 pnpm 启动脚本，并传递准备阶段的退出码', (ctx) => {
+  const { desktop, clean } = fixture(ctx)
+  writeFileSync(join(desktop, 'pnpm'), '[ "$1" = desktop:prepare ] || exit 1\nexit 42\n', { mode: 0o755 })
+  vi.stubEnv('PATH', desktop + ':' + process.env.PATH)
+  ctx.onTestFinished(() => vi.unstubAllEnvs())
+  expect(() => packageDesktop(desktop, undefined, {})).toThrow(expect.objectContaining({ status: 42 }))
+  clean()
+})
 
 mac('发布新版本后只留一份，重打同版本替换，保留其他应用、链接和依赖', (ctx) => {
   const { desktop, target, current, build, clean } = fixture(ctx)
