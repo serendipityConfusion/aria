@@ -20,6 +20,7 @@ import type { Recipient } from './recipient.js'
 
 type Source = {
   directory?: HandoffDirectory
+  readOnly?: boolean
   title?: string
   archived?: boolean
   entries: CodexEntry[]
@@ -32,10 +33,11 @@ type Source = {
   gateway?: string
 }
 type Ports = {
+  fileTools(assistant: string): Promise<NonNullable<HandoffPreview['scope']>['tools']>
   directSource?(assistant: string, id: string, queued?: boolean): Promise<Source & { directId: string | null }>
   codex?: Pick<
     CodexHost,
-    'resolveHandoff' | 'createHandoff' | 'inspectHandoff' | 'retargetHandoff' | 'replaceGatewayHandoff'
+    'handoffScope' | 'resolveHandoff' | 'createHandoff' | 'inspectHandoff' | 'retargetHandoff' | 'replaceGatewayHandoff'
   >
   source(assistant: string, id: string, queued?: boolean): Promise<Source>
   resolve(assistant: string, to: ModelChoice, sourceId?: string | null): Promise<Recipient>
@@ -56,7 +58,12 @@ type Ports = {
   inspect(
     assistant: string,
     id: string,
-  ): Promise<{ id: string | null; modelRouteId: string; directoryVersion?: number } | null>
+  ): Promise<{
+    id: string | null
+    modelRouteId: string
+    directoryVersion?: number
+    files?: HandoffDirectory['files']
+  } | null>
 }
 const uuid = (v: unknown): v is string =>
   typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v)
@@ -172,10 +179,11 @@ export class Coordinator {
   }
   private async material(assistant: string, p: HandoffProposal, checked?: Source) {
     const source = checked ?? (await this.readSource(assistant, p))
+    const readOnly = p.from.engine === 'direct' || source.readOnly
     const profile = codexProfile(p.to)
     const dest =
       profile && this.ports.codex
-        ? await this.ports.codex.resolveHandoff(profile, p.to)
+        ? await this.ports.codex.resolveHandoff(profile, p.to, readOnly)
         : await this.ports.resolve(assistant, p.to, source.directId)
     const summary = assemble(
       source.entries,
@@ -184,7 +192,10 @@ export class Coordinator {
       source.truncated,
       p.from.engine === 'codex' ? 'Codex' : 'Aria',
     )
+    const files = source.directory?.files
+    const tools = files?.state === 'selected' ? await this.ports.fileTools(assistant) : []
     const stamp = fingerprint([
+      ...tools,
       assistant,
       p.from,
       p.to,
@@ -195,7 +206,7 @@ export class Coordinator {
       summary,
       ...(p.inline ? [true] : []),
     ])
-    return { source, dest, summary, stamp }
+    return { source, dest, summary, stamp, files, tools }
   }
   // A pending first message has no history of its own. Only reuse the exact
   // summary the user kept, even if the original conversation is still available.
@@ -217,9 +228,14 @@ export class Coordinator {
     const replacingGateway = engine === 'codex' && !profile && currentChoice(r).providerId.startsWith('gateway:')
     if (!replacingGateway && !!profile !== (engine === 'codex')) throw Error('HANDOFF_RECIPIENT')
     if ((profile || replacingGateway) && !this.ports.codex) throw Error('HANDOFF_CAPABILITY')
+    const scope =
+      engine === 'codex'
+        ? await this.ports.codex!.handoffScope(assistant, conversationId, r.status.handoffId, r.pin)
+        : undefined
+    let files = scope?.files
     const dest =
       profile && this.ports.codex
-        ? await this.ports.codex.resolveHandoff(profile, p.to)
+        ? await this.ports.codex.resolveHandoff(profile, p.to, scope?.readOnly)
         : await this.ports.resolve(assistant, p.to)
     if (!fitsSummary(r.text, dest.limit)) throw Error('HANDOFF_BUDGET')
     let route = r.route
@@ -227,15 +243,31 @@ export class Coordinator {
     if ('change' in dest && !replacingGateway) {
       const actual = await this.ports.inspect(assistant, conversationId)
       if (!actual || actual.id !== r.pin) throw Error('STALE_REVISION')
+      files = actual.files
       directoryVersion = actual.directoryVersion
       route = actual.modelRouteId
     }
-    const stamp = fingerprint([assistant, p.from, p.retarget, p.to, r.version, r.text, route, dest, directoryVersion])
+    const tools = files?.state === 'selected' ? await this.ports.fileTools(assistant) : []
+    const stamp = fingerprint([
+      ...tools,
+      assistant,
+      p.from,
+      p.retarget,
+      p.to,
+      r.version,
+      r.text,
+      route,
+      dest,
+      directoryVersion,
+      files,
+    ])
     const { contextChars, truncated } = r.status
     return {
       dest,
       stamp,
       route,
+      files,
+      tools,
       source: { running: false, stepLimit: false },
       summary: { text: r.text, contextChars, truncated, sections: [] },
     }
@@ -299,7 +331,7 @@ export class Coordinator {
         )
       )
         throw Error('HANDOFF_LOCKED')
-      const { source, dest, summary, stamp } = p.retarget
+      const { source, dest, summary, stamp, files, tools } = p.retarget
         ? await this.replacement(assistant, p)
         : await this.material(assistant, p)
       const revision = randomUUID()
@@ -307,6 +339,18 @@ export class Coordinator {
       this.previews.set(revision, stamp)
       return {
         ...summary,
+        scope: {
+          tools,
+          state: files?.state ?? 'unset',
+          directories:
+            files?.state === 'selected' ? (files.directories ?? []).map(({ alias, path }) => ({ alias, path })) : [],
+          target:
+            'settings' in dest
+              ? dest.settings.permissions === 'read-only'
+                ? 'codex-read-only'
+                : 'codex-workspace'
+              : 'direct',
+        },
         revision,
         recipient: dest.recipient,
         model: dest.model,

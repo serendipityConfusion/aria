@@ -398,7 +398,12 @@ mod tests {
     use crate::client::lock;
     use crate::folder::Folder;
     async fn call(host: &Assistant, url: &str, body: Value) -> Value {
-        let frame=host.request(json!({"assistant":"main","url":url,"method":if body.is_null(){"GET"}else{"POST"},"body":body,"modelRouteId":"unconfigured","fileVersion":1})).await.unwrap();
+        let mut request = json!({"assistant":"main","url":url,"method":if body.is_null(){"GET"}else{"POST"},"body":body});
+        if !url.starts_with("handoff/") {
+            request["modelRouteId"] = json!("unconfigured");
+            request["fileVersion"] = json!(1);
+        }
+        let frame = host.request(request).await.unwrap();
         assert_eq!(frame["error"], Value::Null, "{url} {frame}");
         frame["data"].clone()
     }
@@ -417,6 +422,124 @@ mod tests {
             lock(&host.local).unwrap().local_state()
         )
     }
+    #[derive(Debug, PartialEq)]
+    enum RepairStage {
+        Full,
+        Fail,
+        Resume,
+    }
+
+    async fn repair(
+        host: &Assistant,
+        project: &str,
+        chosen: &Value,
+        id: &str,
+        file: &str,
+        stage: RepairStage,
+    ) -> Value {
+        let sent=host.request(json!({"assistant":"main","url":format!("{project}/messages"),"method":"POST","modelRouteId":chosen["modelRouteId"],"fileVersion":1,"body":{"clientMessageId":format!("patch-test-{stage:?}"),"text":"修复项目代码问题并运行测试"}})).await.unwrap();
+        assert!(sent["error"].is_null(), "{sent}");
+        let mut step = if stage == RepairStage::Resume { 4 } else { 0 };
+        let mut final_state = Value::Null;
+        let mut approved = false;
+        for _ in 0..120 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let batch = call(
+                host,
+                &format!("{project}/poll"),
+                json!({"after":0,"mark":""}),
+            )
+            .await;
+            for notice in batch["notices"].as_array().unwrap() {
+                let job = format!("{project}/local/{}", notice["requestId"].as_str().unwrap());
+                let claimed = call(host, &format!("{job}/claim"), json!({"routeId":id})).await;
+                let body = &claimed["body"];
+                let tools = body["tools"].as_array().unwrap();
+                let (name, args) = if tools[0]["function"]["name"] == "aria_intent" {
+                    ("aria_intent", json!({"keywords":[],"relation":"new"}))
+                } else {
+                    let action = |prefix: &str| {
+                        tools
+                            .iter()
+                            .find(|t| {
+                                t["function"]["description"]
+                                    .as_str()
+                                    .unwrap_or("")
+                                    .starts_with(prefix)
+                            })
+                            .unwrap_or_else(|| panic!("missing {prefix} {tools:?}"))["function"]
+                            ["name"]
+                            .as_str()
+                            .unwrap()
+                    };
+                    step += 1;
+                    match step {
+                        1 => (
+                            action("project.plan"),
+                            json!({"steps":["定位","修复","测试"],"completed":0}),
+                        ),
+                        5 if stage == RepairStage::Fail => {
+                            ("aria_finish", json!({"text":"测试失败，请核对"}))
+                        }
+                        2 | 5 => (action("files.read"), json!({"relativePath":file})),
+                        3 => (
+                            action("files.patch"),
+                            json!({"relativePath":file,"oldText":"龙井茶","newText":"绿茶"}),
+                        ),
+                        4 | 7 => (action("project.shell"), json!({"command":"make test"})),
+                        6 => {
+                            if stage == RepairStage::Full {
+                                assert!(body["messages"].to_string().contains("退出码 2"));
+                            }
+                            (
+                                action("files.patch"),
+                                json!({"relativePath":file,"oldText":"绿茶","newText":"红茶"}),
+                            )
+                        }
+                        _ => ("aria_finish", json!({"text":"完成"})),
+                    }
+                };
+                let data=json!({"choices":[{"message":{"tool_calls":[{"type":"function","id":notice["requestId"],"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]}).to_string();
+                call(host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
+            }
+            final_state = call(host, project, Value::Null).await;
+            if final_state["task"]["status"] == "waiting_input" {
+                assert!(!approved, "unexpected second prompt {final_state}");
+                assert_eq!(step, if stage == RepairStage::Resume { 4 } else { 0 });
+                let prompt = final_state["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .find(|event| event["type"] == "task.waiting_input")
+                    .unwrap();
+                assert_eq!(prompt["taskId"], final_state["task"]["taskId"]);
+                assert_eq!(prompt["data"]["upgrade"], "modify");
+                assert_eq!(prompt["data"]["fileVersion"], 1);
+                let resume = host.request(json!({
+                        "assistant":"main","url":format!("{project}/messages"),"method":"POST",
+                        "modelRouteId":chosen["modelRouteId"],"fileVersion":1,
+                        "body":{"clientMessageId":format!("patch-resume-{stage:?}"),"projectMode":"modify","text":"继续",
+                            "modePromptSeq":prompt["data"]["modePromptSeq"]}
+                    })).await.unwrap();
+                assert!(resume["error"].is_null(), "{resume}");
+                approved = true;
+            }
+            if matches!(
+                final_state["task"]["status"].as_str(),
+                Some("completed" | "failed")
+            ) {
+                break;
+            }
+        }
+        assert_eq!(
+            final_state["task"]["status"], "completed",
+            "{step} {final_state}"
+        );
+        assert!(approved);
+        final_state
+    }
+
     #[test]
     #[ignore = "requires the prepared portable runtime"]
     fn standalone() {
@@ -848,96 +971,7 @@ mod tests {
             )
             .unwrap();
             let file = format!("{alias}.txt");
-            let sent=host.request(json!({"assistant":"main","url":format!("{project}/messages"),"method":"POST","modelRouteId":chosen["modelRouteId"],"fileVersion":1,"body":{"clientMessageId":"patch-test","text":"修复项目代码问题并运行测试"}})).await.unwrap();
-            assert!(sent["error"].is_null(), "{sent}");
-            let mut step = 0;
-            let mut final_state = Value::Null;
-            let mut approved = false;
-            for _ in 0..120 {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                let batch = call(
-                    &host,
-                    &format!("{project}/poll"),
-                    json!({"after":0,"mark":""}),
-                )
-                .await;
-                for notice in batch["notices"].as_array().unwrap() {
-                    let job = format!("{project}/local/{}", notice["requestId"].as_str().unwrap());
-                    let claimed = call(&host, &format!("{job}/claim"), json!({"routeId":id})).await;
-                    let body = &claimed["body"];
-                    let tools = body["tools"].as_array().unwrap();
-                    let (name, args) = if tools[0]["function"]["name"] == "aria_intent" {
-                        ("aria_intent", json!({"keywords":[],"relation":"new"}))
-                    } else {
-                        let action = |prefix: &str| {
-                            tools
-                                .iter()
-                                .find(|t| {
-                                    t["function"]["description"]
-                                        .as_str()
-                                        .unwrap_or("")
-                                        .starts_with(prefix)
-                                })
-                                .unwrap_or_else(|| panic!("missing {prefix} {tools:?}"))["function"]
-                                ["name"]
-                                .as_str()
-                                .unwrap()
-                        };
-                        step += 1;
-                        match step {
-                            1 => (
-                                action("project.plan"),
-                                json!({"steps":["定位","修复","测试"],"completed":0}),
-                            ),
-                            2 | 5 => (action("files.read"), json!({"relativePath":file})),
-                            3 => (
-                                action("files.patch"),
-                                json!({"relativePath":file,"oldText":"龙井茶","newText":"绿茶"}),
-                            ),
-                            4 | 7 => (action("project.shell"), json!({"command":"make test"})),
-                            6 => {
-                                assert!(body["messages"].to_string().contains("退出码 2"));
-                                (
-                                    action("files.patch"),
-                                    json!({"relativePath":file,"oldText":"绿茶","newText":"红茶"}),
-                                )
-                            }
-                            _ => ("aria_finish", json!({"text":"完成"})),
-                        }
-                    };
-                    let data=json!({"choices":[{"message":{"tool_calls":[{"type":"function","id":notice["requestId"],"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]}).to_string();
-                    call(&host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
-                }
-                final_state = call(&host, &project, Value::Null).await;
-                if final_state["task"]["status"] == "waiting_input" {
-                    assert!(!approved, "unexpected second prompt {final_state}");
-                    assert_eq!(step, 0);
-                    let prompt = final_state["events"].as_array().unwrap().iter().rev()
-                        .find(|event| event["type"] == "task.waiting_input").unwrap();
-                    assert_eq!(prompt["taskId"], final_state["task"]["taskId"]);
-                    assert_eq!(prompt["data"]["upgrade"], "modify");
-                    assert_eq!(prompt["data"]["fileVersion"], 1);
-                    let resume = host.request(json!({
-                        "assistant":"main","url":format!("{project}/messages"),"method":"POST",
-                        "modelRouteId":chosen["modelRouteId"],"fileVersion":1,
-                        "body":{"clientMessageId":"patch-resume","projectMode":"modify","text":"继续",
-                            "modePromptSeq":prompt["data"]["modePromptSeq"]}
-                    })).await.unwrap();
-                    assert!(resume["error"].is_null(), "{resume}");
-                    approved = true;
-                }
-                if matches!(
-                    final_state["task"]["status"].as_str(),
-                    Some("completed" | "failed")
-                ) {
-                    break;
-                }
-            }
-            assert_eq!(
-                final_state["task"]["status"], "completed",
-                "{step} {final_state}"
-            );
-            assert!(approved);
+            let final_state = repair(&host, &project, &chosen, id, &file, RepairStage::Full).await;
             assert_eq!(final_state["project"]["commands"][0]["result"], "退出码 0");
             let check = &final_state["project"]["lastCheck"];
             assert_eq!(check["exitCode"], 0);
@@ -967,13 +1001,71 @@ mod tests {
             )
             .unwrap()
             .starts_with("龙井茶"));
+            // Leave the failed edit in place and transfer only its directory, never its approval.
+            let file = format!("{alias}.txt");
+            let failed = repair(&host, &project, &chosen, id, &file, RepairStage::Fail).await;
+            assert_eq!(failed["project"]["lastCheck"]["exitCode"], 2);
+            let local = "12345678-0000-4000-8000-012345678902";
+            let version = "12345678-0000-4000-8000-012345678903";
+            call(&host, "drafts", json!({"localId":local,"next":{
+                "localId":local,"version":version,"binding":version,"serverRevision":0,"models":[],
+                "profile":{"name":"恢复测试","model":"sample","apiKey":"test","proxy":"",
+                "baseUrl":"https://model.test/v1","format":"openai","contextWindow":32768,"maxOutputTokens":4096}
+            }})).await;
+            let binding = format!("local:{version}");
+            let mut proposal = json!({"from":{"engine":"direct","conversationId":created["conversationId"]},
+                "strategy":"summary","inline":true,
+                "to":{"providerId":format!("local:{local}"),"binding":binding,"model":"sample"}});
+            let preview = call(&host, "handoff/preview", proposal.clone()).await;
+            assert_eq!(
+                preview["scope"],
+                json!({"state":"selected","target":"direct","tools":["files.read","files.search"],"directories":[{"alias":alias,"path":""}]})
+            );
+            proposal["revision"] = preview["revision"].clone();
+            proposal["confirm"] = json!(true);
+            proposal["actionId"] = json!("12345678-0000-4000-8000-012345678904");
+            let link = call(&host, "handoff/start", proposal).await;
+            assert_eq!(link["status"], "departed", "{link}");
+            let target = format!(
+                "conversations/{}",
+                link["to"]["conversationId"].as_str().unwrap()
+            );
+            let pending = call(&host, &target, Value::Null).await;
+            assert_eq!(pending["fileScope"], failed["fileScope"]);
+            assert!(pending["task"].is_null());
             host.stop();
             drop(host);
             tokio::time::sleep(Duration::from_millis(500)).await;
             let reopened = Assistant::launch_with_cli(&runtime, &data, key, None).unwrap();
             online(&reopened, 2).await;
+            let resumed = call(&reopened, &target, Value::Null).await;
+            assert_eq!(resumed["fileScope"], pending["fileScope"]);
+            assert_eq!(resumed["handoffs"][0]["awaitingMessage"], true);
+            let fixed = repair(
+                &reopened,
+                &target,
+                &resumed["conversationModel"],
+                &binding,
+                &file,
+                RepairStage::Resume,
+            )
+            .await;
+            assert_eq!(fixed["project"]["lastCheck"]["exitCode"], 0);
+            assert_eq!(fixed["project"]["commands"].as_array().unwrap().len(), 1);
+            assert_eq!(fixed["project"]["changes"].as_array().unwrap().len(), 1);
+            let change = fixed["project"]["changes"][0]["id"].as_str().unwrap();
+            let edit = format!("{target}/changes/{change}");
+            call(&reopened, &format!("{edit}/preview"), json!({})).await;
+            call(&reopened, &format!("{edit}/undo"), json!({})).await;
+            assert!(std::fs::read_to_string(dir.path().join(alias).join(file))
+                .unwrap()
+                .starts_with("绿茶"));
+            assert_eq!(
+                call(&reopened, &target, Value::Null).await["project"]["needsCheck"],
+                true
+            );
             let restored = call(&reopened, &project, Value::Null).await;
-            assert_eq!(restored["project"]["needsCheck"], true);
+            assert_eq!(restored["project"]["lastCheck"]["exitCode"], 2);
             assert_eq!(
                 lock(&reopened.local).unwrap().local_state()["modelOrigins"],
                 json!(["https://model.test"])

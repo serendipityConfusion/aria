@@ -1149,6 +1149,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 />
               </div>
               <ChatComposer
+                inspectHandoff={trace.inspectHandoff}
                 prompt={prompt}
                 handoff={
                   transfer.draft && (

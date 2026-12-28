@@ -33,7 +33,11 @@ export function directTarget(runtime: Runtime) {
           conversationId,
         })
         if (!conversationModel) throw Error('RESULT_UNKNOWN')
-        return { ...conversationModel, directoryVersion: fileScope?.version ?? 0 }
+        return {
+          ...conversationModel,
+          directoryVersion: fileScope?.version ?? 0,
+          ...(fileScope && { files: fileScope }),
+        }
       } catch (e) {
         if (e instanceof Error && e.message === 'NOT_FOUND') return null
         throw e

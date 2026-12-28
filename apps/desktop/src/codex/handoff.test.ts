@@ -85,6 +85,12 @@ enabled = false
       const proposal = { from, to: before === 0 ? { ...to, providerId: 'codex:aria' } : to, strategy: 'summary' }
       const preview = await request<HandoffPreview>('handoff/preview', proposal)
       expect(preview.recipient).toContain(origin)
+      expect(preview.scope).toEqual({
+        state: 'selected',
+        directories: [{ alias: root.alias, path: '' }],
+        target: 'codex-read-only',
+        tools: ['files.read', 'files.search'],
+      })
       const input = { ...proposal, revision: preview.revision, actionId: randomUUID(), confirm: true }
       const status = await request<HandoffStatus>('handoff/start', input)
       expect(status.delivery).toBe('ready')
@@ -97,6 +103,7 @@ enabled = false
         const change = { from: status.to, retarget: status.handoffId, to, strategy: 'summary' }
         const next = await request<HandoffPreview>('handoff/preview', change)
         expect(next.text).toBe(preview.text)
+        expect(next.scope).toEqual(preview.scope)
         await request('handoff/start', { ...change, revision: next.revision, actionId: randomUUID(), confirm: true })
         const updated = await request('agent/poll', { id, revision: prior.revision })
         expect(updated.profile).toBe('local')
@@ -104,6 +111,7 @@ enabled = false
       }
       const target = await request('agent/poll', { id, revision: -1 })
       expect(target.canResume).toBe(false)
+      expect(target.settings?.permissions).toBe('read-only')
       expect(target.fileScope).toMatchObject({
         state: 'selected',
         directories: [{ rootId: root.id, path: '', identity }],

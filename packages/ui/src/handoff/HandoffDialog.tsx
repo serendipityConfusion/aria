@@ -36,6 +36,56 @@ export function HandoffDialog({ transfer, source }: { transfer: ReturnType<typeo
             </p>
             {proposal.to.effort && <p>推理强度 · {proposal.to.effort}</p>}
             {preview.recipient.startsWith('http:') && <p>此地址使用 HTTP 明文传输。</p>}
+            {preview.scope && (
+              <section className="handoff-scope" aria-label="交接后的任务范围">
+                <strong>交接后的任务范围</strong>
+                <p>
+                  Aria 文件工具 ·{' '}
+                  {
+                    {
+                      selected: '沿用以下目录，读取的内容可能发送给接收方',
+                      disabled: '不读取文件',
+                      revoked: '授权已失效，需重新授权',
+                      unset: '未选择目录',
+                    }[preview.scope.state]
+                  }
+                </p>
+                {preview.scope.directories.map(({ alias, path }, i) => (
+                  <div key={i}>
+                    {alias}
+                    {path && '/' + path}
+                  </div>
+                ))}
+                {preview.scope.state === 'selected' && (
+                  <p>
+                    当前启用 ·{' '}
+                    {preview.scope.tools.map((t) => (t === 'files.read' ? '读取' : '搜索')).join('、') ||
+                      '无可用文件工具'}
+                  </p>
+                )}
+                {preview.scope.target === 'direct' ? (
+                  <p>
+                    新任务默认只读。
+                    {preview.scope.state === 'selected' && preview.scope.tools.length !== 2
+                      ? '写入需启用读取和搜索，并选择「允许修改」。'
+                      : '写入需选择「允许修改」。'}
+                    {preview.scope.directories.length === 1
+                      ? '运行离线测试需启用读取，并选择「只测试」或「允许修改」。'
+                      : '仅授权一个目录时可运行项目测试。'}
+                  </p>
+                ) : (
+                  <>
+                    <p>Codex 使用独立工作目录，不转移原项目。原生命令不受上述目录限制。</p>
+                    <p>
+                      {preview.scope.target === 'codex-read-only'
+                        ? '只读沙箱可运行查询命令，禁止写入。'
+                        : '工作区可写，可在沙箱内运行命令。'}
+                    </p>
+                  </>
+                )}
+                <p>原任务的审批不沿用。</p>
+              </section>
+            )}
             <details>
               <summary>
                 查看摘要 · {preview.contextChars} 字{preview.truncated ? ' · 已截断' : ''}
@@ -75,7 +125,11 @@ export function HandoffDialog({ transfer, source }: { transfer: ReturnType<typeo
         {error && <p role="alert">{error}</p>}
       </div>
       <p>
-        {proposal.retarget ? '保留已选摘要。' : '自动沿用当前目录授权，后续读取的文件内容可能发送给接收方。'}
+        {proposal.retarget
+          ? '保留已选摘要。'
+          : preview?.scope || !preview
+            ? ''
+            : '自动沿用当前目录授权，后续读取的文件内容可能发送给接收方。'}
         现在不会发送，下条消息附带摘要，首轮暂停自动记忆。
       </p>
       <footer>

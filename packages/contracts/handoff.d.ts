@@ -10,7 +10,15 @@ export type HandoffProposal = {
   omit?: string[]
   retarget?: string
 }
+export type HandoffScope = {
+  state: 'selected' | 'disabled' | 'revoked' | 'unset'
+  tools: ('files.read' | 'files.search')[]
+  directories: { alias: string; path: string }[]
+  target: 'direct' | 'codex-read-only' | 'codex-workspace'
+}
 export type HandoffPreview = {
+  /** Local confirmation only. Never included in the summary sent to the model. */
+  scope?: HandoffScope
   revision: string
   recipient: string
   model: string

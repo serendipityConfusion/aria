@@ -30,7 +30,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',raw=>{
  case 'initialized':return
  case 'config/read':return reply({config:{model:'sample',model_provider:'test',model_providers:{test:{base_url:fs.readFileSync(process.env.HOME+'/url','utf8'),wire_api:'responses'}}}})
  case 'model/list':return reply({data:[{model:'sample',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'low'}]}]})
- case 'thread/start':case 'thread/resume':return reply({thread:{id:'thread'},cwd:process.cwd(),model:p.model,modelProvider:p.modelProvider||'test',approvalPolicy:p.approvalPolicy,approvalsReviewer:'user',sandbox:{type:'workspaceWrite',networkAccess:false,writableRoots:[]}})
+ case 'thread/start':case 'thread/resume':return reply({thread:{id:'thread'},cwd:process.cwd(),model:p.model,modelProvider:p.modelProvider||'test',approvalPolicy:p.approvalPolicy,approvalsReviewer:'user',sandbox:{type:p.sandbox==='read-only'?'readOnly':'workspaceWrite',networkAccess:false,writableRoots:[]}})
  case 'turn/start':{
  const turnId='t'+id, threadId='thread'
  if(p.input[0].text==='drop')process.exit(1)
@@ -159,7 +159,12 @@ test('直连交给较早的 CLI，首发前可重启，双向关联和首轮上�
     await f.restart()
     expect(await f.request('agent/list')).toMatchObject({ items: [{ id: a.id, status: 'idle' }] })
     const target = await f.poll(a.id)
-    expect(target).toMatchObject({ scratch: true, profile: 'local', settings: { model: 'sample', disabled: [] } })
+    expect(a.preview.scope?.target).toBe('codex-read-only')
+    expect(target).toMatchObject({
+      scratch: true,
+      profile: 'local',
+      settings: { model: 'sample', disabled: [], permissions: 'read-only' },
+    })
     expect(JSON.stringify(target)).not.toContain('整理季度报告')
     await expect(f.request('agent/discard', { id: a.id })).rejects.toThrow()
     for (const route of ['actions', 'permission', 'messages', 'model', 'directory', 'history'])

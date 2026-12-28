@@ -87,7 +87,14 @@ test.each(['多个子目录', '不读取文件'])(
       )
       await expect(start(old.revision)).rejects.toThrow('STALE_REVISION')
       const next = await preview()
-      expect(JSON.stringify(next)).not.toContain('源码')
+      expect(next.text).not.toContain('源码')
+      expect(JSON.stringify(next.scope)).not.toContain(identity)
+      expect(next.scope).toEqual({
+        target: 'direct',
+        tools: mode === '多个子目录' ? ['files.read', 'files.search'] : [],
+        state: mode === '多个子目录' ? 'selected' : 'disabled',
+        directories: mode === '多个子目录' ? ['源码', '设计'].map((path) => ({ alias: root.alias, path })) : [],
+      })
       const status = await start(next.revision)
       expect(status.status).toBe('departed')
       const target = { ...owner, conversationId: status.to!.conversationId }
@@ -106,7 +113,21 @@ test.each(['多个子目录', '不读取文件'])(
         strategy: 'summary',
         to: { providerId: 'local:' + other.localId, binding: 'local:' + other.next.binding, model: 'sample' },
       }
-      const { revision } = await request<HandoffPreview>('handoff/preview', replace)
+      if (mode === '多个子目录') {
+        const toggle = async (enabled: boolean) => {
+          await r.plugins.change(owner, { id: 'files', enabled, revision: (await r.devices.status(owner)).revision })
+          await vi.waitFor(async () => expect((await r.devices.status(owner)).device?.online).toBe(true))
+        }
+        await toggle(false)
+        const disabled = await request<HandoffPreview>('handoff/preview', replace)
+        expect(disabled.scope?.tools).toEqual([])
+        await toggle(true)
+        await expect(
+          request('handoff/start', { ...replace, revision: disabled.revision, confirm: true, actionId: randomUUID() }),
+        ).rejects.toThrow('STALE_REVISION')
+      }
+      const { revision, scope: replacementScope } = await request<HandoffPreview>('handoff/preview', replace)
+      expect(replacementScope).toEqual(next.scope)
       await request('handoff/start', { ...replace, revision, confirm: true, actionId: randomUUID() })
       const updated = await r.queries.snapshot(target)
       expect(updated.conversationModel?.id).toBe(replace.to.binding)

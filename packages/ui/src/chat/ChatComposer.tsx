@@ -66,6 +66,7 @@ export function ChatComposer({
   conversationModel,
   demo,
   fallback,
+  inspectHandoff,
   picker,
   snapshot,
   offline,
@@ -123,6 +124,7 @@ export function ChatComposer({
   conversationModel: ConversationModel | undefined
   demo: boolean
   fallback: string
+  inspectHandoff: (id: string) => void
   picker: PickerControl
   snapshot: ChatSnapshot | undefined
   offline: boolean
@@ -188,7 +190,11 @@ export function ChatComposer({
   return (
     <div className="dock">
       {handoff}
-      <HandoffBanner transfer={transfer} />
+      <HandoffBanner
+        reopen={pickerDisabled ? undefined : () => modelPicker.current?.open()}
+        inspect={inspectHandoff}
+        transfer={transfer}
+      />
       {error && (
         <div className="error" role="alert">
           {error}

@@ -17,6 +17,7 @@ test('响应丢失、双窗口、重启、取消和接收方变化', async () =>
     throw Error('response lost')
   })
   const ports = {
+    fileTools: async () => [],
     source: async () => ({
       entries: [{ id: 'a', kind: 'user' as const, title: '', text: 'SECRET_GOAL' }],
       stamp: 'src',

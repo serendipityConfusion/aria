@@ -219,10 +219,16 @@ export class CodexHost {
       )
     return this.remember(key, session)
   }
-  async resolveHandoff(profile: CodexProfile, choice: ModelChoice) {
+  async resolveHandoff(profile: CodexProfile, choice: ModelChoice, readOnly = false) {
     if (this.oauth.has(profile) || this.changing.has(profile) || (profile === 'aria' && this.account))
       throw Error('HANDOFF_BLOCKED')
-    const result = await resolveCodex(await this.profile(profile), await this.workspaceRoot(), profile, choice)
+    const result = await resolveCodex(
+      await this.profile(profile),
+      await this.workspaceRoot(),
+      profile,
+      choice,
+      readOnly,
+    )
     this.check()
     if (this.closed) throw Error('CODEX_OFFLINE')
     return result
@@ -350,6 +356,13 @@ export class CodexHost {
     if (restart) await this.delivery?.observe(assistant, s, true)
     return { id: s.handoffPin, modelRouteId: s.handoffPin }
   }
+  async handoffScope(assistant: string, id: string, handoffId: string, pin: string) {
+    const session = await this.load(assistant, id)
+    if (session.state.handoffId !== handoffId || session.state.handoffPin !== pin || this.pending.has(session))
+      throw Error('STALE_REVISION')
+    await session.devices?.checkHandoff()
+    return { files: session.devices?.snapshot.fileScope, readOnly: session.state.settings?.permissions === 'read-only' }
+  }
   async handoffSource(assistant: string, id: string, queued = false) {
     if (!uuid(id)) throw Error('INVALID_MESSAGE')
     const session = await this.load(assistant, id)
@@ -368,6 +381,10 @@ export class CodexHost {
     const files = session.devices?.snapshot.fileScope
     return {
       ...source,
+      readOnly:
+        session.state.settings?.permissions === 'read-only' ||
+        session.state.mode === 'plan' ||
+        session.state.mode === 'chat',
       ...(files && { directory: { conversationId: id, recipient: recipient(session.state), files } }),
       title: session.state.title,
       archived: !!session.state.archived,
@@ -742,7 +759,11 @@ export class CodexHost {
             if (session.state.handoffId && !replay && this.delivery) {
               const row = await this.delivery.pending(assistant, session.state.id)
               if (row) {
-                const dest = await this.resolveHandoff(profile, currentChoice(row))
+                const dest = await this.resolveHandoff(
+                  profile,
+                  currentChoice(row),
+                  session.state.settings?.permissions === 'read-only',
+                )
                 extension = await this.delivery.prepare(assistant, session.state, b.messageId, dest, extension)
               }
             }

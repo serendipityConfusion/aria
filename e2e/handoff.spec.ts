@@ -397,6 +397,12 @@ test('停用网关只允许交给原生或直连，能力不兼容或首发回�
       return {
         revision: randomUUID(),
         recipient: '本机 Codex · mock',
+        scope: {
+          state: 'selected',
+          target: 'codex-read-only',
+          tools: ['files.read'],
+          directories: [{ alias: '研发', path: '项目/周报' }],
+        },
         model: 'mock',
         text: '资料',
         sections: [{ id: 'first', label: '最初请求' }],
@@ -444,9 +450,17 @@ test('停用网关只允许交给原生或直连，能力不兼容或首发回�
     capable = true
     await select('codex:local')
     await expect(dialog).toContainText('本机 Codex · mock')
+    const scope = dialog.getByRole('region', { name: '交接后的任务范围' })
+    await expect(scope).toContainText('研发/项目/周报')
+    await expect(scope).toContainText('只读沙箱')
+    await expect(scope).toContainText('不转移原项目')
+    await expect(dialog.locator('pre')).not.toContainText('研发')
     await confirm.click()
     await expect(page).toHaveURL(new RegExp(target))
     await expect(page.getByText(/无法核实首条消息的发送结果/)).toBeVisible()
+    await page.getByRole('button', { name: '查看交接记录' }).click()
+    await expect(page.getByText('首发待核对', { exact: true }).first()).toBeVisible()
+    await page.keyboard.press('Escape')
     await expect(picker).toBeDisabled()
     await expect(page.getByRole('button', { name: '发送给 Codex' })).toBeDisabled()
     await expect(page.locator('.composer textarea')).toHaveAttribute('readonly', '')
@@ -599,7 +613,9 @@ directTest('直连跨提供方默认交接，同一提供方可换模型，明�
   await button('交接对话').click()
   const dialog = page.locator('.dock').getByRole('dialog', { name: '交接预览' })
   await expect(dialog).toContainText('整理旅行计划')
-  await expect(dialog).toContainText('自动沿用当前目录授权')
+  await expect(dialog).toContainText('未选择目录')
+  await expect(dialog).toContainText('新任务默认只读')
+  await expect(dialog).toContainText('原任务的审批不沿用')
   await expect(dialog.locator('pre')).toBeHidden()
   await expect(dialog).toContainText('来源 · Aria 直连 · 甲')
   await expect(dialog).toContainText('接收方 · sample · https://mock.example.test/… · 乙')
@@ -680,10 +696,13 @@ directTest('直连跨提供方校验实际绑定，确认前或首发前接收�
   await edit(b.version, changed)
   await confirm.click()
   await expect(page.getByRole('dialog').getByRole('alert')).toContainText('来源或接收方已变化')
+  await expect(page.locator('.handoff-scope')).toHaveCount(0)
+  await expect(page.locator('.handoff-dialog pre')).toHaveCount(0)
   await expect(confirm).toBeDisabled()
   await expect(page).toHaveURL(source)
   await edit(changed.version, b)
   await button('重新预览').click()
+  await expect(page.locator('.handoff-scope')).toBeVisible()
   await expect(confirm).toBeEnabled()
   await confirm.click()
   await expect(page.locator('.handoff-marker')).toBeVisible()
@@ -1382,4 +1401,52 @@ directTest('本机决策请求超时后重试一次，链路保留失败和成�
   expect(failed).toMatchObject({ attempt: 1, status: 'failed' })
   expect(attempts.at(-1)).toMatchObject({ stepId: failed?.stepId, attempt: 2, status: 'succeeded' })
   await expect(page.getByRole('button', { name: '重试当前步骤' })).toHaveCount(0)
+})
+
+test('排队交接失败后可核对记录并重新选择，草稿不丢失也不自动重发', async ({ page }) => {
+  const handoffId = randomUUID()
+  let link: HandoffStatus | undefined
+  let failed = false
+  const host = await localHost(page, ({ url, body }) => {
+    if (url === 'handoff/start') {
+      const { from } = body as HandoffProposal
+      link = {
+        handoffId,
+        from,
+        status: 'pending',
+        inline: true,
+        strategy: 'summary',
+        contextChars: 5,
+        truncated: false,
+        createdAt: 1,
+        updatedAt: 1,
+      }
+      return link
+    }
+    if (url === 'handoff/status?id=' + handoffId && link)
+      return failed ? { ...link, status: 'failed', updatedAt: 2, code: 'STALE_REVISION' } : link
+  })
+  try {
+    const { button, field, requests, open, picker } = await directProviders(page, host)
+    const count = requests.length
+    await field.fill('等待时保留的草稿')
+    await open('乙')
+    await button('交接对话').click()
+    await button('确认交接').click()
+    await expect(button('取消交接')).toBeEnabled()
+    await expect(button('发送')).toBeDisabled()
+    failed = true
+    await expect(button('重新选择模型')).toBeEnabled()
+    await button('查看交接记录').click()
+    await expect(page.locator('.trace-detail')).toContainText('交接失败')
+    await page.getByRole('tab', { name: '对话', exact: true }).click()
+    await button('重新选择模型').click()
+    await expect(picker).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(field).toHaveValue('等待时保留的草稿')
+    expect(requests).toHaveLength(count)
+    expect(host.calls.filter((c) => c.url === 'handoff/start')).toHaveLength(1)
+  } finally {
+    await host.close()
+  }
 })

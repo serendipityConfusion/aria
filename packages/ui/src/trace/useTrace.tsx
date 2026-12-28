@@ -340,6 +340,10 @@ export function useTrace(source: Source) {
     : undefined
   return {
     results: { ...results, inspect },
+    inspectHandoff: (handoffId: string) => {
+      setFocus({ conversation: id, id: 'handoff:' + handoffId })
+      setActive(true)
+    },
     inspectTiming: () => {
       const task = currentEvents.findLast((e) => e.turnTiming && e.state === 'running')
       if (task) inspect(task)

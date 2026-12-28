@@ -128,7 +128,10 @@ export function useHandoff(
       const next = await api<HandoffPreview>('handoff/preview', proposal)
       if (token === generation.current && current()) setDraft({ proposal, preview: next })
     } catch (e) {
-      if (token === generation.current) setError(message(e))
+      if (token === generation.current) {
+        setDraft({ proposal })
+        setError(message(e))
+      }
     } finally {
       if (token === generation.current) setBusy(false)
     }
@@ -190,10 +193,14 @@ export function useHandoff(
     try {
       await start(input, token)
     } catch (e) {
-      if (token === generation.current)
-        setRetry(!(e instanceof ApiError) || e.code === 'LOCAL_CORE_UNAVAILABLE' || e.code === 'REQUEST_ERROR')
-      if (token === generation.current)
-        setError(e instanceof ApiError && e.code === 'STALE_REVISION' ? '来源或接收方已变化，请重新预览。' : message(e))
+      if (token !== generation.current) return
+      const retryable = !(e instanceof ApiError) || e.code === 'LOCAL_CORE_UNAVAILABLE' || e.code === 'REQUEST_ERROR'
+      setRetry(retryable)
+      if (!retryable) {
+        submitting.current = undefined
+        setDraft({ proposal: draft.proposal })
+      }
+      setError(e instanceof ApiError && e.code === 'STALE_REVISION' ? '来源或接收方已变化，请重新预览。' : message(e))
     } finally {
       if (token === generation.current) {
         active.current = false

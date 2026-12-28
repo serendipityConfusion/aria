@@ -1013,7 +1013,11 @@ export function CodexAgent({
           </div>
           <div className="dock">
             {transfer.draft && <HandoffDialog transfer={transfer} source={snapshot?.title ?? '原对话'} />}
-            <HandoffBanner transfer={transfer} />
+            <HandoffBanner
+              reopen={pickerDisabled ? undefined : () => modelPicker.current?.open()}
+              inspect={trace.inspectHandoff}
+              transfer={transfer}
+            />
             {retired && !transferred && !frozen && (
               <div className="handoff-banner" role="status">
                 <span>原网关已停用</span>

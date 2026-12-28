@@ -35,6 +35,11 @@
 .handoff-body > * + * {
   margin-top: 8px;
 }
+.handoff-scope {
+  padding: 8px 12px;
+  background: var(--soft);
+  border-radius: var(--r-m);
+}
 .handoff-dialog fieldset {
   border: 0;
   padding: 0;

@@ -80,6 +80,7 @@ async function identify(
   cwd: string,
   profile: CodexProfile,
   choice: ModelChoice,
+  readOnly = false,
 ): Promise<CodexRecipient> {
   const effort = choice.effort ?? ''
   const menu = await modelChoices(client, native, cwd)
@@ -87,7 +88,12 @@ async function identify(
   const row = menu.models.find((m) => m.id === selected)
   if (!selected || (!row && selected !== menu.defaultModel) || (effort && !row?.efforts.includes(effort)))
     throw Error('HANDOFF_RECIPIENT')
-  const settings: CodexSettings = { model: selected, effort, disabled: [] }
+  const settings: CodexSettings = {
+    model: selected,
+    effort,
+    disabled: [],
+    ...(readOnly && { permissions: 'read-only' }),
+  }
   const label = codexName(profile)
   const { config } = await client.call('config/read', { cwd, includeLayers: false })
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error('HANDOFF_RECIPIENT')
@@ -137,6 +143,7 @@ export async function resolveCodex(
   cwd: string,
   profile: CodexProfile,
   choice: ModelChoice,
+  readOnly = false,
 ) {
   if (codexProfile(choice) !== profile) throw Error('HANDOFF_RECIPIENT')
 
@@ -154,7 +161,7 @@ export async function resolveCodex(
   const timer = setTimeout(() => void client.close(), 8000)
   try {
     await client.initialize()
-    return await identify(client, native, cwd, profile, choice)
+    return await identify(client, native, cwd, profile, choice, readOnly)
   } finally {
     clearTimeout(timer)
     await client.close()
@@ -203,7 +210,14 @@ export class CodexDelivery {
       label: personal?.label,
       verify: async (client, native, provider, model) => {
         if (provider !== recipient.provider || model !== recipient.model) throw Error('HANDOFF_RECIPIENT')
-        const current = await identify(client, native, state.path, recipient.profile, currentChoice(row))
+        const current = await identify(
+          client,
+          native,
+          state.path,
+          recipient.profile,
+          currentChoice(row),
+          state.settings?.permissions === 'read-only',
+        )
         if (current.stamp !== row.recipient) throw Error('STALE_REVISION')
       },
       resolve: async () => {

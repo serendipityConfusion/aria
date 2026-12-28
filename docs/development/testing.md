@@ -65,6 +65,8 @@ pnpm desktop:prepare
 pnpm --filter @aria/assistant-core exec vitest run src/modules/access/internal/prune.test.ts src/composition/project-constraints.test.ts
 (cd apps/desktop/src-tauri && cargo test --locked)
 (cd apps/desktop/src-tauri && cargo test --locked assistant::tests::standalone -- --ignored)
+# 复验已有应用包中的运行时，测试使用独立临时数据，不启动发布窗口
+(cd apps/desktop/src-tauri && ARIA_TEST_RUNTIME="/Applications/Aria.app/Contents/Resources/runtime" cargo test --locked assistant::tests::standalone -- --ignored)
 pnpm exec playwright test e2e/project.spec.ts e2e/handoff.spec.ts
 ```
 

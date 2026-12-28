@@ -2,16 +2,17 @@ import type { HandoffStatus } from '@aria/contracts'
 import type { Transfer } from './useHandoff'
 import './handoff.css'
 
-export function HandoffBanner({ transfer }: { transfer: Transfer }) {
+type Props = { reopen?: (() => void) | undefined; transfer: Transfer; inspect: (id: string) => void }
+export function HandoffBanner({ transfer, inspect, reopen }: Props) {
   return (
     <>
-      {transfer.incoming && <Link status={transfer.incoming} incoming transfer={transfer} />}
-      {transfer.status && <Link status={transfer.status} transfer={transfer} />}
+      {transfer.incoming && <Link inspect={inspect} status={transfer.incoming} incoming transfer={transfer} />}
+      {transfer.status && <Link reopen={reopen} inspect={inspect} status={transfer.status} transfer={transfer} />}
       {!transfer.draft && transfer.error && <p role="alert">{transfer.error}</p>}
     </>
   )
 }
-function Link({ status, incoming, transfer }: { status: HandoffStatus; incoming?: boolean; transfer: Transfer }) {
+function Link({ reopen, status, incoming, transfer, inspect }: Props & { status: HandoffStatus; incoming?: boolean }) {
   if (incoming && status.inline && status.delivery !== 'unknown' && status.delivery !== 'bound') return null
   const end = incoming ? status.from : status.targetRemoved ? undefined : status.to
   return (
@@ -54,11 +55,23 @@ function Link({ status, incoming, transfer }: { status: HandoffStatus; incoming?
           </button>
         </>
       ) : status.status === 'departing' ? (
-        '正在核对交接结果…'
+        status.code === 'RESULT_UNKNOWN' ? (
+          '交接结果待核对，请查看交接记录，暂勿重复操作。'
+        ) : (
+          '正在核对交接结果…'
+        )
       ) : status.status === 'failed' ? (
-        '交接未完成，请核对来源和接收方后重新预览。'
+        <>
+          <span>交接未完成，请核对来源和接收方后重新预览。</span>
+          {reopen && <button onClick={reopen}>重新选择模型</button>}
+        </>
       ) : (
         '已取消交接'
+      )}
+      {(incoming
+        ? status.delivery === 'unknown' || status.delivery === 'bound'
+        : ['departing', 'pending', 'failed'].includes(status.status)) && (
+        <button onClick={() => inspect(status.handoffId)}>查看交接记录</button>
       )}
     </div>
   )

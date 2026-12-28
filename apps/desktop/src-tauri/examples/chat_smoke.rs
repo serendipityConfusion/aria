@@ -1145,7 +1145,7 @@ fn codex_agent(chat: &Webview, port: u16) {
     expect(chat, "document.querySelector('.agent-room textarea').value==='就按这个做' && document.querySelector('.note').innerText.includes('可写入项目')");
     chat.eval("document.querySelector('.agent-room .send').click()").unwrap();
     expect(chat, "document.querySelector('.agent-approval')?.innerText.includes('denied.txt') && document.querySelector('.note')?.innerText.includes('可写入项目') && document.querySelector('.stop:enabled') && document.querySelector('.agent-state')?.innerText.trimEnd()==='等待你的确认'");
-    expect(chat, "document.querySelector('.agent-options:disabled') && document.querySelector('.directory-trigger:disabled') && !document.querySelector('article').innerText.includes('denied.txt')");
+    expect(chat, "document.querySelector('.agent-options:disabled') && document.querySelector('.directory-trigger:disabled') && Array.from(document.querySelectorAll('article > :not(.execution-results)')).every(el=>!el.innerText.includes('denied.txt')) && !document.querySelector('article .execution-results [data-state=succeeded]')");
     chat.eval("document.querySelector('.conversation-tabs button:last-child').click()").unwrap();
     expect(chat, "document.querySelector('.trace-panel:not([hidden]) .trace-pending')");
     chat.eval("document.querySelector('.trace-pending').click()").unwrap();
@@ -1330,7 +1330,7 @@ enabled = false
         const controls=document.querySelector('.agent-room .controls')
         const fields=['.agent-tools','.agent-options','.directory-trigger','.send'].map(s=>controls.querySelector(s).getBoundingClientRect())
         return controls.scrollWidth<=controls.clientWidth && fields.every((b,i)=>b.width>26 && b.right<=innerWidth && (!i || fields[i-1].right<=b.left))
-            && document.querySelector('article .tool-group:not([open])') && !document.querySelector('article').innerText.includes('cat fixture.txt')
+            && document.querySelector('article .tool-group:not([open])') && !document.querySelector('article .tool-group summary').innerText.includes('cat fixture.txt') && document.querySelector('.execution-results')?.innerText.includes('退出码 0')
     })()"#);
     chat.eval("document.querySelector('.conversation-tabs button:last-child').click()").unwrap();
     expect(chat, "Array.from(document.querySelectorAll('.trace-row')).some(el=>el.innerText.includes('命令'))");
@@ -1399,7 +1399,7 @@ enabled = false
     expect(chat, "document.querySelector('.apply-model:enabled')?.innerText==='交接对话'");
     chat.eval("document.querySelector('.apply-model').click()").unwrap();
     expect(chat, "document.querySelector('.dock .handoff-dialog .primary:enabled') && !document.querySelector('.handoff-dialog details[open]') && document.querySelector('.handoff-dialog pre').textContent.includes('测试独立配置') && !/WK_ARIA_SCOPED_PROOF|WK_PROJECT_FILE_PROOF|保留我的草稿|wk-test-only/.test(document.querySelector('.handoff-dialog').textContent)");
-    expect(chat, "document.querySelector('.handoff-dialog').innerText.includes('自动沿用当前目录授权')");
+    expect(chat, "['模拟周报','独立工作目录','原任务的审批不沿用'].every(t=>document.querySelector('.handoff-scope')?.innerText.includes(t))");
     chat.eval("window.beforeHandoff=location.href;document.querySelector('.handoff-dialog .primary').click()").unwrap();
     expect(chat, "location.href===window.beforeHandoff && document.querySelector('.handoff-marker')?.innerText.includes('下条消息') && document.querySelector('.agent-room .composer textarea:enabled')?.value==='保留我的草稿' && document.querySelector('.directory-trigger[data-state=selected]')?.title==='模拟周报' && !document.querySelector('.handoff-banner') && document.querySelectorAll('.agent-room .answer').length===4");
     draft("从交接会话继续");
@@ -1454,7 +1454,7 @@ fn standalone(app: &AppHandle, port: u16) {
         return codex_agent(&chat, port);
     }
     check_window_appearance(app, &chat);
-    expect(&chat, "document.querySelector('.welcome')?.innerText.includes('本机无需登录') && !document.querySelector('input[name=username],input[name=origin],input[type=password]')");
+    expect(&chat, "document.querySelector('.welcome')?.innerText.includes('连接模型后即可开始对话') && !document.querySelector('input[name=username],input[name=origin],input[type=password]')");
     expect(&chat,"document.querySelector('.model-trigger')?.innerText.includes('选择模型') && !document.body.innerText.includes('演示') && !document.body.innerText.includes('Web 推理')");
     chat.eval(r#"{
         const input=document.querySelector('.composer textarea')

@@ -104,6 +104,10 @@ export async function openHost(
   )
   await codex.init()
   handoffs = new Coordinator(db, derive('handoffs'), {
+    async fileTools(assistant) {
+      const { tools } = await runtime.settingsFor(assistant)
+      return (['files.read', 'files.search'] as const).filter((id) => tools.some((t) => t.id === id && t.bound))
+    },
     source: (a, id, queued) => codex.handoffSource(a, id, queued),
     directSource: directSource(runtime, (scope) => memory.hasReferences(scope)),
     codex,
