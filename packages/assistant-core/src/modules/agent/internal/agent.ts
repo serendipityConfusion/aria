@@ -1929,7 +1929,7 @@ export class Agent implements AgentCommands, AgentQueries {
             !(await this.checkpoint(f, async () => {
               if ((await this.access.fileScope(scope))?.version !== selection.version) throw Error('PERMISSION_DENIED')
               id = await log({ kind: 'shell', command })
-              await this.event(scope, 'step.started', { phase: 'project.shell' }, ctx.taskId, stepId)
+              await this.event(scope, 'step.started', { phase: 'project.shell', commandId: id }, ctx.taskId, stepId)
             }))
           )
             return

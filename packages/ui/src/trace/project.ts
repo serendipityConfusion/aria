@@ -232,8 +232,27 @@ export function projectDirect(
     if (typeof reason === 'string' && !(reason === 'STEP_LIMIT' && key !== 'failed')) row.code = reason
     rows.push(row)
   }
+  // A completed agent step only says that the command returned, not that it passed.
+  const project = snapshot.project
+  const byStep = new Map<string, string | undefined>()
+  for (const { type, stepId, data } of snapshot.events) {
+    if (type === 'step.started' && stepId && data.phase === 'project.shell')
+      byStep.set(stepId, typeof data.commandId === 'string' ? data.commandId : undefined)
+  }
+  const commands = [project?.lastCheck, project?.failedCheck, ...(project?.commands ?? [])]
   for (const [id, group] of steps) {
-    if (id) rows.push(stepRecord(id, stepTurns.get(id) ?? '', group))
+    if (!id) continue
+    const row = stepRecord(id, stepTurns.get(id) ?? '', group)
+    const commandId = byStep.get(id)
+    if (byStep.has(id)) {
+      const cmd = commandId ? commands.find((c) => c?.id === commandId) : undefined
+      row.title = '项目命令'
+      row.state = !cmd ? 'info' : cmd.state === 'stopped' ? 'interrupted' : cmd.state
+      row.status = !cmd ? '未关联回执' : (cmd.result ?? '等待回执') + (cmd.stale ? ' · 变更前' : '')
+      row.issue = !['succeeded', 'pending'].includes(row.state)
+      if (cmd) row.command = { ...cmd, command: display(cmd.command) }
+    }
+    rows.push(row)
   }
 
   const receipts = new Map(snapshot.fileReceipts?.map((r) => [r.callId, r]))

@@ -16,6 +16,9 @@ pnpm benchmark:memory
 node --test apps/desktop/evaluation/metrics.test.mjs
 pnpm eval:memory --ranks
 pnpm test:e2e
+# 执行结果与交接审计，使用临时宿主和模拟回执
+pnpm test:e2e e2e/execution-results.spec.ts e2e/trace-view.spec.ts
+# 桌面冒烟测试另覆盖失败命令定位、日程核对与文件撤销后的结果展示
 # 主题变量、文字对比度和个人记忆、交接预览的组件截图
 pnpm test:theme
 node --test docs/examples/*.test.mts

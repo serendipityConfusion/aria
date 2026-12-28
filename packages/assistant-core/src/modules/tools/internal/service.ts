@@ -810,6 +810,7 @@ export class ToolService implements ToolExecution {
         )
           await this.project.add(scope.conversationId, files.version, call.taskId, call.recipient, {
             kind: 'write',
+            callId: call.callId,
             name: String(call.params.relativePath),
             preview: this.preview(call),
           })

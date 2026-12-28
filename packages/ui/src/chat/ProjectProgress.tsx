@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { FileWritePreview, ProjectCommand, ProjectStatus } from '@aria/contracts'
+import { ExecutionResults, type Results } from '../trace/ExecutionResults'
 import { api } from '../api'
 import { WritePreview } from '../Devices'
 
@@ -22,7 +23,19 @@ function timestamp(ms: number) {
     hour12: false,
   })
 }
-function Receipt({ id, item, busy, stale }: { id: string; item: ProjectCommand; busy: boolean; stale: boolean }) {
+function Receipt({
+  id,
+  item,
+  busy,
+  stale,
+  inspect,
+}: {
+  inspect: (() => void) | undefined
+  id: string
+  item: ProjectCommand
+  busy: boolean
+  stale: boolean
+}) {
   const [expanded, setExpanded] = useState(false)
   const [output, setOutput] = useState<string>()
   const [failed, setFailed] = useState(false)
@@ -48,6 +61,11 @@ function Receipt({ id, item, busy, stale }: { id: string; item: ProjectCommand; 
           <time dateTime={new Date(item.completedAt).toISOString()}>{timestamp(item.completedAt)}</time>
         )}
         {stale && <span>变更前</span>}
+        {inspect && (
+          <button type="button" onClick={inspect}>
+            查看链路
+          </button>
+        )}
         {item.id && item.result && (
           <button aria-expanded={expanded} onClick={() => void toggle()}>
             {expanded ? '收起回执' : '查看回执'}
@@ -64,7 +82,17 @@ function Receipt({ id, item, busy, stale }: { id: string; item: ProjectCommand; 
   )
 }
 
-export function ProjectProgress({ id, status, busy }: { id: string; status: ProjectStatus; busy: boolean }) {
+export function ProjectProgress({
+  id,
+  status,
+  busy,
+  results,
+}: {
+  results: Results
+  id: string
+  status: ProjectStatus
+  busy: boolean
+}) {
   const [removed, setRemoved] = useState<string[]>([])
   const [preview, setPreview] = useState<{ id: string; value: FileWritePreview }>()
   const [pending, setPending] = useState(false)
@@ -101,9 +129,29 @@ export function ProjectProgress({ id, status, busy }: { id: string; status: Proj
       setPending(false)
     }
   }
-  if (!plan && !changes.length && !commands.length && !pendingCheck) return null
+  const reverted = status.changes
+    .filter((c) => removed.includes(c.id))
+    .map((c) => c.callId)
+    .filter(Boolean)
+  const evidence = (
+    <ExecutionResults
+      results={
+        undone
+          ? {
+              ...results,
+              items: results.items.map((i) =>
+                i.row.callId && reverted.includes(i.row.callId) ? { ...i, undone: true } : i,
+              ),
+            }
+          : results
+      }
+      undone={undone}
+    />
+  )
+  if (!plan && !changes.length && !commands.length && !pendingCheck) return evidence
   return (
     <section className="project-progress" aria-label="项目执行">
+      {evidence}
       {(pendingCheck || check || changes.length > 0) && (
         <header className="project-verdict" role="status">
           <strong data-state={pendingCheck ? 'pending' : failure ? 'failed' : state}>
@@ -142,9 +190,19 @@ export function ProjectProgress({ id, status, busy }: { id: string; status: Proj
           </ol>
         </>
       )}
-      {commands.map((item, i) => (
-        <Receipt key={item.id ?? i} item={item} id={id} busy={busy} stale={undone || item.stale} />
-      ))}
+      {commands.map((item, i) => {
+        const row = results.items.find((r) => r.command?.id === item.id)?.row
+        return (
+          <Receipt
+            key={item.id ?? i}
+            item={item}
+            id={id}
+            busy={busy}
+            stale={undone || item.stale}
+            inspect={row ? () => results.inspect(row) : undefined}
+          />
+        )
+      })}
       {!!changes.length && (
         <details open={preview !== undefined || undefined}>
           <summary>{changes.length} 次文件变更</summary>

@@ -58,6 +58,9 @@ test('响应丢失、双窗口、重启、取消和接收方变化', async () =>
     expect(a.handoffId).toBe(b.handoffId)
     await expect(service.start('main', competitor)).rejects.toThrow('STALE_REVISION')
     expect(a.status).toBe('departed')
+    expect(a.audit?.map((e) => e.event)).toEqual(['departing', 'ready'])
+    expect(b.audit).toEqual(a.audit)
+    expect(a.audit?.map((e) => Object.keys(e).sort())).toEqual(Array(2).fill(['at', 'engine', 'event', 'revision']))
     expect(JSON.stringify((await db.sql().query('select * from desktop_handoffs')).rows)).not.toContain('SECRET_GOAL')
     await service.recover()
     await service.recover()
@@ -78,12 +81,22 @@ test('响应丢失、双窗口、重启、取消和接收方变化', async () =>
     await service.recover()
     expect(await service.status('main', obsolete.handoffId)).toMatchObject({ status: 'failed', code: 'STALE_REVISION' })
     expect(create).toHaveBeenCalledTimes(1)
+    expect((await service.status('main', obsolete.handoffId)).audit?.map((e) => e.event)).toEqual(['pending', 'failed'])
+    expect((await service.status('main', pending.handoffId)).audit?.map((e) => e.event)).toEqual([
+      'pending',
+      'cancelled',
+    ])
     known = false
     const uncertain = await service.start('main', await prepare())
     expect(uncertain.status).toBe('departing')
     known = true
     await service.recover()
     expect((await service.status('main', uncertain.handoffId)).status).toBe('departed')
+    expect((await service.status('main', uncertain.handoffId)).audit?.map((e) => e.event)).toEqual([
+      'departing',
+      'unknown',
+      'ready',
+    ])
     expect(create).toHaveBeenCalledTimes(2)
     running = true
     const queue = await service.start('main', await prepare())

@@ -49,6 +49,8 @@ export interface TraceEvent {
   events?: TimelineEvent[] | undefined
   audit?: AuditItem[] | undefined
   entry?: CodexEntry | undefined
+  command?: import('@aria/contracts').ProjectCommand
+  handoffAudit?: import('@aria/contracts').HandoffAudit[]
   turnTiming?: CodexEntry['timing']
 }
 

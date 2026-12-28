@@ -1,4 +1,4 @@
-import type { HandoffStart, HandoffStatus } from '@aria/contracts'
+import type { HandoffAudit, HandoffStart, HandoffStatus } from '@aria/contracts'
 import type { Database } from '@aria/assistant-core/platform/db'
 import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
 
@@ -43,6 +43,19 @@ const aad = ({
   target_removed,
 }: Omit<Row, 'payload'>) =>
   JSON.stringify([assistant, id, action_id, source_key, target_key, version, phase, target_removed])
+
+// Persist the transition with the sealed record and the same optimistic revision.
+// Direct binding confirms local acceptance only, never provider delivery.
+function transition(r: RecordData): HandoffAudit['event'] | undefined {
+  const s = r.status
+  if (s.targetRemoved || !s.from) return 'removed'
+  if (s.code === 'RESULT_UNKNOWN') return 'unknown'
+  if (s.status !== 'departed') return s.status
+  if (s.delivery === 'unknown') return 'deliveryUnknown'
+  if (s.delivery === 'sent' || s.delivery === 'bound') return s.delivery
+  if (s.awaitingMessage) return r.retarget ? 'retargeted' : 'ready'
+  if (r.first && r.text) return 'accepted'
+}
 
 export class HandoffStore {
   constructor(
@@ -100,7 +113,24 @@ export class HandoffStore {
       version: version + 1,
       target_removed: !!status.targetRemoved,
     }
-    const payload = JSON.stringify(protect(this.key, aad(row), JSON.stringify({ ...r, version: row.version })))
+    const event = transition(r)
+    const next = event
+      ? {
+          ...status,
+          audit: [
+            ...(status.audit ?? []),
+            {
+              revision: row.version,
+              at: status.updatedAt,
+              event,
+              engine: r.targetEngine ?? ('direct' as const),
+            },
+          ],
+        }
+      : status
+    const payload = JSON.stringify(
+      protect(this.key, aad(row), JSON.stringify({ ...r, status: next, version: row.version })),
+    )
     const sql = this.db.sql()
     const result =
       version === 0
@@ -120,6 +150,7 @@ export class HandoffStore {
             [row.phase, row.target_removed, payload, assistant, row.id, version, row.target_key],
           )
     if (result.affectedRows !== 1) throw Error('STALE_REVISION')
+    if (next.audit) status.audit = next.audit
     r.version++
   }
 }

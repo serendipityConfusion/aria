@@ -368,6 +368,18 @@ test('首发已绑定时重启，只认同线程同消息的启动回执，不�
     expect((await f.poll(completed.id)).handoffs?.[0]?.delivery).toBe('sent')
     expect((await f.poll(uncertain.id)).handoffs?.[0]?.delivery).toBe('unknown')
     await f.restart()
+    expect((await f.poll(uncertain.id)).handoffs?.[0]?.audit?.map((e) => e.event)).toEqual([
+      'departing',
+      'ready',
+      'bound',
+      'deliveryUnknown',
+    ])
+    expect((await f.poll(completed.id)).handoffs?.[0]?.audit?.map((e) => e.event)).toEqual([
+      'departing',
+      'ready',
+      'bound',
+      'sent',
+    ])
     await expect(f.send(uncertain.id, '不能重试')).rejects.toThrow('HANDOFF_LOCKED')
     await f.send(completed.id, '下一条')
     const turns = (await f.calls()).filter((c) => c.method === 'turn/start')

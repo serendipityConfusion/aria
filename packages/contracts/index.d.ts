@@ -97,7 +97,8 @@ export type ProjectStatus = {
   failedCheck?: ProjectCommand
   plan?: { steps: string[]; completed: number }
   commands: ProjectCommand[]
-  changes: { id: string; name: string }[]
+  changes: { id: string; name: string; callId?: string }[]
+  undoneCalls?: string[]
 }
 export type ChatSnapshot = {
   project?: ProjectStatus

@@ -162,6 +162,10 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(verified.project?.commands).toMatchObject([{ command: 'make test', result: '退出码 1' }])
     expect(verified.project?.changes).toEqual([])
     const commandId = verified.project!.commands[0]!.id
+    expect(verified.events.find((e) => e.data.phase === 'project.shell')?.data).toEqual({
+      phase: 'project.shell',
+      commandId,
+    })
     expect(JSON.stringify(verified.project)).not.toContain('FAIL')
     expect(await runtime.projectReceipt(scope, commandId)).toEqual({ output: '退出码 1\nFAIL' })
     await expect(runtime.projectReceipt({ ...scope, assistantId: 'life' }, commandId)).rejects.toThrow()

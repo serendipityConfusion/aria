@@ -14,12 +14,21 @@ export function projectHandoff(s: HandoffStatus, incoming = false): TraceEvent {
   const unknown = s.code === 'RESULT_UNKNOWN' || s.delivery === 'unknown'
   const [state, status] = unknown
     ? (['unknown', s.delivery === 'unknown' ? '首发待核对' : '结果待核对'] as const)
-    : states[s.status]
+    : s.delivery === 'bound'
+      ? (['running', '首发等待回执'] as const)
+      : s.status === 'departed' && (s.awaitingMessage || s.delivery === 'ready')
+        ? (['waiting', '等待首发'] as const)
+        : s.delivery === 'sent'
+          ? (['succeeded', '首发已送达'] as const)
+          : states[s.status]
   const peer = incoming ? s.from : s.targetRemoved ? undefined : s.to
   const engine = peer?.engine === 'codex' ? 'Codex' : peer?.engine === 'direct' ? 'Aria 直连' : ''
   return {
     id: 'handoff:' + s.handoffId,
     kind: 'handoff',
+    ...(s.audit && {
+      handoffAudit: s.audit.map(({ at, revision, engine, event }) => ({ at, revision, engine, event })),
+    }),
     turn: '',
     title: incoming ? '接手对话' : '交接对话',
     subject: engine ? (incoming ? '来自 ' : '转交给 ') + engine : s.status === 'departed' ? '关联对话不可用' : '',

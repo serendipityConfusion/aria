@@ -1126,6 +1126,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 <ChatMessages
                   transfer={transfer}
                   summary={trace.summary}
+                  results={trace.results}
                   id={id}
                   snapshot={snapshot}
                   error={error}

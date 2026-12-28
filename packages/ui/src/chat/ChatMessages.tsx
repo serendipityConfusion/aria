@@ -1,3 +1,4 @@
+import { ExecutionResults, type Results } from '../trace/ExecutionResults'
 import { ProjectProgress } from './ProjectProgress'
 import type { RefObject, ReactNode } from 'react'
 import { LoaderCircle } from 'lucide-react'
@@ -34,6 +35,7 @@ export function ChatMessages({
   openDevices,
   bottom,
   summary,
+  results,
 }: {
   transfer: Transfer
   id: string
@@ -54,6 +56,7 @@ export function ChatMessages({
   send: (value: string) => Promise<void>
   openDirectory: () => void
   openDevices: () => void
+  results: Results
   summary: (turn: string) => ReactNode
   bottom: RefObject<HTMLDivElement | null>
 }) {
@@ -97,13 +100,16 @@ export function ChatMessages({
               )
             }}
           />
-          {snapshot.project && (
+          {snapshot.project ? (
             <ProjectProgress
               key={id}
               id={id}
               status={snapshot.project}
+              results={results}
               busy={running || waiting || deviceWaiting || !!card || !!write || sending}
             />
+          ) : (
+            <ExecutionResults results={results} />
           )}
           {draft && <Answer text={draft} streaming />}
           {!draft && !card && !write && (running || deviceWaiting) && (

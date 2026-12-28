@@ -489,6 +489,7 @@ test('交接链路在窄屏上可定位待核对状态，详情只读且不显�
     truncated: true,
     createdAt: 100,
     updatedAt: 200,
+    audit: [{ revision: 1, at: 100, engine: 'direct', event: 'ready' }],
     text: 'PRIVATE_HANDOFF',
   }
   const target = 'eb6672f6-9ba9-45ea-9b0b-9def35338c69'
@@ -539,6 +540,7 @@ test('交接链路在窄屏上可定位待核对状态，详情只读且不显�
     await rows.filter({ hasText: '来自 Codex' }).click()
     const detail = panel.getByRole('region', { name: '事件详情' })
     await expect(detail).toContainText('摘要 13 字 · 已截断')
+    await expect(detail.getByRole('list', { name: '交接审计' })).toContainText('接收方就绪，等待首发')
     await expect(detail).not.toContainText('PRIVATE_HANDOFF')
     await expect(detail.getByRole('button', { name: /取消交接|重试|确认交接/ })).toHaveCount(0)
     const link = detail.getByRole('button', { name: '查看原对话' })

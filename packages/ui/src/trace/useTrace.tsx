@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { AuditItem, ChatSnapshot, CodexSnapshot, ModelAttempt } from '@aria/contracts'
+import { evidence } from './evidence'
 import { stepInfo } from '../Progress'
 import { api, message } from '../api'
 import type { Transfer } from '../handoff/useHandoff'
@@ -112,6 +113,10 @@ export function useTrace(source: Source) {
       }),
     [segments, earlierAudit.rows],
   )
+  const results = useMemo(() => {
+    const snapshot = direct ?? codex
+    return snapshot ? evidence(snapshot, currentEvents) : { items: [], answer: '' }
+  }, [direct, codex, currentEvents])
   const liveTiming = active && currentEvents.some(liveInterval)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -125,7 +130,7 @@ export function useTrace(source: Source) {
       [...previousEvents, ...currentEvents].map((row) =>
         liveInterval(row) && row.start != null && !row.segment
           ? { ...row, duration: Math.max(0, now - row.start) }
-          : row.kind === 'step' && row.events?.length
+          : row.kind === 'step' && row.events?.length && !row.events.some((e) => e.data.phase === 'project.shell')
             ? { ...row, title: stepInfo(row.events).title, subject: '' }
             : row,
       ),
@@ -334,6 +339,7 @@ export function useTrace(source: Source) {
     ? currentEvents.findLast((e) => e.kind === 'network' && e.turn === codex.runId)
     : undefined
   return {
+    results: { ...results, inspect },
     inspectTiming: () => {
       const task = currentEvents.findLast((e) => e.turnTiming && e.state === 'running')
       if (task) inspect(task)

@@ -384,9 +384,9 @@ fn create_local_draft(chat: &Webview) {
         .unwrap();
     expect(
         chat,
-        "document.querySelector('.model-list-heading button')?.innerText.includes('新增模型')",
+        "document.querySelector('.local-model-actions button:first-child')?.innerText.includes('新增模型')",
     );
-    chat.eval("document.querySelector('.model-list-heading button').click()")
+    chat.eval("document.querySelector('.local-model-actions button:first-child').click()")
         .unwrap();
     expect(
         chat,
@@ -609,7 +609,7 @@ fn exercise(app: &AppHandle, home: Url) {
         .unwrap();
     expect(
         &chat,
-        "document.querySelector('.model-list-heading') && !document.querySelector('.local-draft')",
+        "document.querySelector('.model-empty .local-model-actions') && !document.querySelector('.local-draft')",
     );
     eprintln!("WKWebView 已验证提供方管理、服务端默认、助手选择和本地草稿保存、重读、删除。");
     chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)

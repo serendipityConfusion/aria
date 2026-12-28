@@ -1286,6 +1286,35 @@ button.grant:hover:not(:disabled) {
   min-height: 50px;
 }
 
+.execution-results > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin-top: 6px;
+}
+.execution-results > div > span:first-child {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+.execution-results button {
+  padding: 2px 0;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+}
+.execution-results [data-state='succeeded'] {
+  color: var(--success);
+}
+.execution-results :is([data-state='failed'], [data-state='denied']) {
+  color: var(--danger);
+}
+.execution-results :is([data-state='unknown'], [data-state='pending']) {
+  color: var(--warning);
+}
+.execution-results p {
+  margin-block: 6px;
+}
+.execution-results,
 .project-progress {
   margin-block: 12px;
   padding: 12px 16px;
@@ -1294,6 +1323,13 @@ button.grant:hover:not(:disabled) {
   border-radius: var(--r-l);
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
+}
+.project-progress > .execution-results {
+  margin: 0 0 6px;
+  padding: 0 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
 }
 .project-progress ol {
   padding-left: 1.6em;

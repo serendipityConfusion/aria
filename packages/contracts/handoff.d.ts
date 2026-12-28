@@ -22,7 +22,26 @@ export type HandoffPreview = {
   stepLimit?: boolean
 }
 export type HandoffStart = HandoffProposal & { actionId: string; revision: string; confirm: true }
+export type HandoffAudit = {
+  revision: number
+  at: number
+  event:
+    | 'pending'
+    | 'departing'
+    | 'unknown'
+    | 'ready'
+    | 'retargeted'
+    | 'accepted'
+    | 'bound'
+    | 'sent'
+    | 'deliveryUnknown'
+    | 'failed'
+    | 'cancelled'
+    | 'removed'
+  engine: HandoffEnd['engine']
+}
 export type HandoffStatus = {
+  audit?: HandoffAudit[]
   /** The two engine sessions form a single visible conversation. */
   inline?: true
   handoffId: string

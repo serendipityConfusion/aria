@@ -1,3 +1,4 @@
+import { checkKind } from '@aria/contracts/steps'
 import { createHash, randomUUID } from 'node:crypto'
 import type {
   ConversationFiles,
@@ -16,10 +17,10 @@ export type ProjectRequest =
     ))
 export type ProjectBridge = (request: ProjectRequest, signal?: AbortSignal) => Promise<string>
 type Entry =
-  | { kind: 'write'; name: string; preview: FileWritePreview }
+  | { kind: 'write'; callId?: string; name: string; preview: FileWritePreview }
   | { kind: 'plan'; steps: string[]; completed: number }
   | { kind: 'shell'; command: string; result?: string; completedAt?: number }
-  | { kind: 'undo' }
+  | { kind: 'undo'; callId?: string }
   | { kind: 'error'; message: string }
 type Saved = { id: string; task: string; body: Entry }
 export function projectDirectory(files?: ConversationFiles | null) {
@@ -114,32 +115,13 @@ export class ProjectLog {
     await this.bridge({ kind: 'undo', directory, name, expected, before: body.preview.before })
     // Move the undone snapshot to the newest position without retaining its plaintext.
     await this.db.sql().query('DELETE FROM desktop_project WHERE id=$1', [id])
-    await this.add(conversation, files.version, entry.task, '', { kind: 'undo' })
+    await this.add(conversation, files.version, entry.task, '', {
+      kind: 'undo',
+      ...(body.callId && { callId: body.callId }),
+    })
     return {}
   }
 }
-// Labels describe the command, never infer individual test results from stdout.
-function checkKind(command: string): ProjectCommand['check'] {
-  const text = command.trim()
-  if (
-    !/^[\w./:@ -]+$/u.test(text) ||
-    /skipTests|skip-tests|--dry-run|--help|--version|--no-run|--list|--collect-only|(?:^| )-(?:n|h|t)(?: |$)/u.test(
-      text,
-    )
-  )
-    return
-  if (/^(?:pytest|py\.test|ctest|vitest run|node --test|python3? -m (?:pytest|unittest))(?: |$)/u.test(text))
-    return 'test'
-  const match =
-    /^(?:make|gmake|npm|pnpm|yarn|bun|go|cargo|swift|dotnet|mvn|\.\/mvnw|gradle|\.\/gradlew) (?:-r )?(?:run )?([\w:-]+)(?: |$)/u.exec(
-      text,
-    )
-  const target = match?.[1] ?? ''
-  if (/^(?:test|desktop-test|test[:-](?:unit|e2e|ci|integration))$/u.test(target)) return 'test'
-  if (/^(?:build|desktop-build|compile|package|assemble)$/u.test(target)) return 'build'
-  if (/^(?:check|typecheck|verify|lint)$/u.test(target) || text === 'tsc --noEmit') return 'check'
-}
-
 function commandState(result?: string): ProjectCommand['state'] {
   if (result === undefined) return 'pending'
   if (result === '已取消，命令未执行') return 'cancelled'
@@ -155,7 +137,8 @@ export function projectStatus(rows: Saved[], currentTask: string | null): Projec
   let changed = false
   const seen = new Set<string>()
   for (const { id, task, body } of rows) {
-    if (body.kind === 'write') status.changes.push({ id, name: body.name })
+    if (body.kind === 'write') status.changes.push({ id, name: body.name, ...(body.callId && { callId: body.callId }) })
+    if (body.kind === 'undo' && body.callId) (status.undoneCalls ??= []).push(body.callId)
     if (body.kind === 'write' || body.kind === 'undo') changed = true
     if (task !== currentTask) continue
     if (body.kind === 'plan' && !status.plan) status.plan = { steps: body.steps, completed: body.completed }

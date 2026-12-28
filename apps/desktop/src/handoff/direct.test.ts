@@ -238,6 +238,9 @@ test('无 CLI 从停用网关历史交接，确认不发送、重启首发、拒
         { timeout: 8000, interval: 100 },
       )
     await waitForAnswers(1)
+    expect(
+      ((await request(path)) as ChatSnapshot).handoffs?.[0]?.audit?.filter((e) => e.event === 'accepted'),
+    ).toHaveLength(1)
     expect(payloads.length).toBeGreaterThanOrEqual(2)
     expect(claims.splice(0)).toEqual(payloads.map(() => draft!.version))
     for (const raw of payloads) {

@@ -204,3 +204,13 @@ test('explicit modes support editing a named target and explaining a test result
     run: true,
   })
 })
+
+test('undo references only the original call and invalidates earlier verification', () => {
+  const report = projectStatus(
+    [{ id: 'undo', task: 't', body: { kind: 'undo', callId: 'original' } }, shell('pnpm test')],
+    't',
+  )
+  expect(report.undoneCalls).toEqual(['original'])
+  expect(report.changes).toEqual([])
+  expect(report.lastCheck?.stale).toBe(true)
+})

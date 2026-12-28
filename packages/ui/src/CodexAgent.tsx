@@ -53,6 +53,7 @@ import { Approval as DeviceApproval } from './Devices'
 import { DirectoryPicker, FilePluginNotice, type FilePlugins } from './DirectoryPicker'
 import { useTrace } from './trace/useTrace'
 import { codexPending, pendingId } from './trace/pending'
+import { ExecutionResults } from './trace/ExecutionResults'
 import { HandoffHistory } from './handoff/HandoffHistory'
 import { blockedPermission, inChat } from './trace/codex-chat'
 import { HistoryActions, type HistoryControls } from './chat/HistoryActions'
@@ -996,6 +997,7 @@ export function CodexAgent({
                     {e.kind === 'user' && trace.summary(e.id)}
                   </Fragment>
                 ))}
+                <ExecutionResults results={trace.results} />
                 {running && (
                   <AgentProgress
                     activeNetworkRetries={trace.activeNetworkRetries}

@@ -5,6 +5,21 @@ import { ToolDetails } from '../ToolDetails'
 import type { Transfer } from '../handoff/useHandoff'
 import type { TraceEvent, TraceViewProps } from './types'
 
+const transitions: Record<import('@aria/contracts').HandoffAudit['event'], string> = {
+  pending: '已排队',
+  departing: '开始交接',
+  unknown: '交接待核对',
+  ready: '接收方就绪，等待首发',
+  retargeted: '已更换接收方',
+  accepted: '首条消息已由本机接收',
+  bound: '首发等待回执',
+  sent: '首发已送达',
+  deliveryUnknown: '首发待核对',
+  failed: '交接失败',
+  cancelled: '已取消',
+  removed: '关联对话已删除',
+}
+
 const names: Record<string, string> = {
   'write.checked': '校验创建权限',
   'write.prepared': '等待确认',
@@ -25,6 +40,17 @@ const names: Record<string, string> = {
   'tool.succeeded': '读取成功',
   'tool.failed': '读取失败',
   'tool.cancelled': '已取消',
+}
+
+const fileNames: Record<string, string> = {
+  'write.checked': '校验写入权限',
+  'write.denied': '已拒绝写入',
+  'write.dispatching': '已登记文件写入',
+  'write.succeeded': '文件写入成功',
+  'write.failed': '文件写入失败',
+  'tool.succeeded': '文件写入成功',
+  'tool.failed': '文件写入失败',
+  'tool.allowed': '允许写入',
 }
 
 const taskStates = {
@@ -73,7 +99,10 @@ function AuditTrail({ records, callId }: { records: AuditItem[]; callId: string 
         .reverse()
         .map((a, i) => (
           <div key={records.length - i}>
-            <strong>{names[a.event] ?? a.event}</strong> · {format.format(new Date(a.time))}
+            <strong>
+              {(a.toolId === 'files.write' ? fileNames[a.event] : undefined) ?? names[a.event] ?? a.event}
+            </strong>{' '}
+            · {format.format(new Date(a.time))}
             <p>
               版本 {a.version} · 策略 {a.policyRevision}
               {a.attempt > 0 && ' · 第 ' + a.attempt + ' 次'} {toolError(a.code)}
@@ -188,6 +217,16 @@ export function RecordDetail({
     return (
       <>
         <p>{record.summary}</p>
+        {!!record.handoffAudit?.length && (
+          <ol aria-label="交接审计">
+            {record.handoffAudit.map(({ revision, at, event, engine }) => (
+              <li key={revision}>
+                {new Date(at).toLocaleString('zh-CN')} · {engine === 'codex' ? 'Codex' : 'Aria 直连'} ·{' '}
+                {transitions[event]}
+              </li>
+            ))}
+          </ol>
+        )}
         {transfer && !link?.inline && link?.status === 'departed' && !link.targetRemoved && link[direction] && (
           <button className="trace-jump" disabled={transfer.busy} onClick={() => void transfer.check(link, direction)}>
             {incoming ? '查看原对话' : '打开新对话'}
@@ -197,6 +236,13 @@ export function RecordDetail({
       </>
     )
   }
+  if (record.command)
+    return (
+      <>
+        <code>{record.command.command}</code>
+        {record.command.stale && <p>文件已变更，请重新验证。</p>}
+      </>
+    )
   if (kind === 'step') return <StepActivity events={events} requests={requests} />
   if (kind === 'permission')
     return (
