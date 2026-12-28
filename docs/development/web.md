@@ -4,7 +4,7 @@
 
 ## 启动
 
-使用 Node.js 24 和 pnpm 11.3。在项目根目录运行以下命令。
+使用 Node.js 24 和 pnpm 12.30.1。在项目根目录运行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile

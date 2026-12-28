@@ -6,7 +6,7 @@
 
 **方案**　先用固定题集和留出样本评估排序，再给现有草稿建议增加可选的 macOS 本机语义信号。沿用加密资料库、版本校验与引用流程，只在进程内缓存条目向量。Aria 管理召回与引用，先验证完全没有 CLI 的直连输入框，再让可选的 Codex Agent 复用相同结果。召回独立于 [Handoff](2026-12-21-aria-handoff.md) 发布。
 
-**技术栈**　Node.js ≥24、pnpm 11.3.0、JavaScript / TypeScript、React、Web Worker、Tauri、Rust、Swift 6、NaturalLanguage、Vitest、Playwright。
+**技术栈**　Node.js ≥24、pnpm（版本见根目录 package.json）、JavaScript / TypeScript、React、Web Worker、Tauri、Rust、Swift 6、NaturalLanguage、Vitest、Playwright。
 
 **相关文档**　[记忆召回的独立门槛](../../roadmap.md#记忆召回的独立门槛) · [个人记忆插件契约 §4–5](../specs/2026-12-19-aria-conversation-plugin.md) · [产品隐私边界](../../product.md)
 

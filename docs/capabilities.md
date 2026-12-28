@@ -2,7 +2,7 @@
 
 [文档首页](README.md) · [产品定位](product.md) · [权限与数据](architecture/permissions.md)
 
-代码基线 `e4f9110` 加本轮任务权限改动。表中 Codex 指 Mac 调用本机 CLI 的原生会话。远端指 Mac 登录服务器后的账号工作区。
+代码基线 `babf8f4`（含依赖更新 `1c3767d`）。表中 Codex 指 Mac 调用本机 CLI 的原生会话。远端指 Mac 登录服务器后的账号工作区。
 
 | 场景 | Mac 直连 | Mac Codex | 自托管 Web | 远端账号 |
 | --- | --- | --- | --- | --- |

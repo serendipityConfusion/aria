@@ -15,8 +15,10 @@
 
 - 在目标架构上执行 `make desktop-build`。[打包脚本](../../apps/desktop/build-desktop.mjs)默认替换项目内旧包。需保留旧包时使用独立输出目录。
 - 对默认路径执行 `codesign --verify --deep --strict --verbose apps/desktop/src-tauri/target/release/bundle/macos/Aria.app`。记录架构、版本、签名类型、校验结果和公证状态。本机签名验证不证明已通过 Apple 公证。
+- 使用 Developer ID 签名时，将签名后的应用打包为 ZIP，运行 `xcrun notarytool submit Aria.zip --keychain-profile "配置名" --wait`。确认状态为 `Accepted` 后，对原应用运行 `xcrun stapler staple Aria.app` 和 `xcrun stapler validate Aria.app`，再将带公证票据的应用重新压缩为分发用 ZIP，在交付记录登记公证结果。Developer ID 证书的申请周期与费用、以及凭据的准备不在仓库内。
 - 对实际分发压缩包执行 `shasum -a 256 文件名.zip`，通过可信渠道给出校验值。在无开发工具的 Mac 验证首次安装、升级、钥匙串、日历权限和无 CLI 直连。
-- 缺 Developer ID、公证或干净机器验收时标明限制，不将本机打包结果表述为正式公开发行。
+- 升级与回滚演练：在同一台无开发工具的 Mac 上从上一版本升级到当前版本，核对历史、目录授权、钥匙串授权和日历权限；回退到旧版前确认数据格式兼容，否则按[故障与回退](#故障与回退)在隔离目录恢复匹配版本的备份并核对数据。另记录支持的 macOS 版本与架构矩阵。
+- 缺 Developer ID、公证或干净机器验收时标明限制，不将本机打包结果表述为正式公开发行。发布前核对固定本机签名与独立钥匙串组件的验收记录（首次授权、升级后复用、拒绝或失败时停止启动）。
 
 ## 故障与回退
 

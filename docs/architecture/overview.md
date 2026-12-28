@@ -2,7 +2,7 @@
 
 [文档首页](../README.md) · [任务执行](agent-runtime.md) · [权限与数据](permissions.md) · [设计决策](../decisions/README.md)
 
-实现基线 `e4f9110` 加本轮任务权限改动。本页描述当前部署和调用关系。
+实现基线 `babf8f4`（含依赖更新 `1c3767d`）。本页描述当前部署和调用关系。
 
 ## 运行边界
 

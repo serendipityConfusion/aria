@@ -6,7 +6,7 @@
 
 ## 使用 Make 编译
 
-在项目根目录使用 Node.js 24、pnpm 11.3 和 GNU Make。首次运行 `make install` 安装依赖。运行 `make help` 查看完整命令。
+在项目根目录使用 Node.js 24、pnpm 12.30.1 和 GNU Make。首次运行 `make install` 安装依赖。运行 `make help` 查看完整命令。
 
 | 命令 | 用途 |
 | --- | --- |

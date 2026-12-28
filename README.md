@@ -11,7 +11,7 @@ Aria 正在开发中，尚未正式发布。Mac 端可从源码构建，Web 演�
 | 你的目标 | 第一步 |
 | --- | --- |
 | 在 Mac 使用 | 构建后按[桌面指南](docs/user-guide/desktop.md)配置。无需启动 Web 或安装 Codex |
-| 从源码构建 Mac 应用 | 准备 Node.js 24、pnpm 11.3、Rust 1.88+ 和支持 Swift 6 的 Xcode 16+ 命令行工具，运行下方命令 |
+| 从源码构建 Mac 应用 | 准备 Node.js 24、pnpm 12.30.1、Rust 1.88+ 和支持 Swift 6 的 Xcode 16+ 命令行工具，运行下方命令 |
 | 在浏览器体验 | 按 [Web 启动指南](docs/development/web.md)使用自己的模型，或运行演示模式 |
 | 参与开发 | 阅读[系统架构](docs/architecture/overview.md)、[开发环境](docs/development/setup.md)和[回归测试](docs/development/testing.md) |
 

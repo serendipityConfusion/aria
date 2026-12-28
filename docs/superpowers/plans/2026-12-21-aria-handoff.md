@@ -8,7 +8,7 @@
 
 **Architecture:** Aria 桌面宿主负责接收方校验、摘要、加密记录、恢复和导航，复用现有 assistant-core 作为默认执行路径。两端只提供可见历史和接收能力，继续各自保存会话。Codex 原生线程 ID、RPC 和 CLI 检查留在适配层。
 
-**Tech Stack:** Node.js ≥24、pnpm 11.3.0、TypeScript、PGlite、React、Tauri、可选的 Codex app-server、Vitest、Playwright。
+**Tech Stack:** Node.js ≥24、pnpm（版本见根目录 package.json）、TypeScript、PGlite、React、Tauri、可选的 Codex app-server、Vitest、Playwright。
 
 **Spec:** [会话专项设计 §4.2、§4.4、§4.7、§5–7](../specs/2026-12-20-aria-model-provider-handoff-plan.md) · [产品边界](../../product.md) · [记忆召回计划](2026-12-21-aria-memory-recall.md)
 
