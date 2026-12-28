@@ -82,7 +82,11 @@ export class ProjectLog {
   async recovery(conversation: string, version: number, task: string, recipient: string) {
     // Uncertain side effects block the task across recipients. Never replay another recipient's context.
     const rows = await this.list(conversation, version, task)
-    return { pause: commandPause(rows), log: rows.filter((row) => row.recipient === recipient) }
+    return {
+      pause: commandPause(rows),
+      log: rows.filter((row) => row.recipient === recipient),
+      repeated: (command: string) => repeatedCommand(rows, command),
+    }
   }
   async status(conversation: string, version: number, currentTask: string | null): Promise<ProjectStatus> {
     return projectStatus(await this.list(conversation, version), currentTask)
@@ -168,6 +172,21 @@ export function projectStatus(rows: Saved[], currentTask: string | null): Projec
 }
 
 export const unknownCommand = '命令结果未知'
+// A shell list reports the status of its last command, not necessarily the check.
+export function chainedCheck(command: string) {
+  const parts = command.split(/[;&|()\n]/u)
+  return parts.length > 1 && parts.some((part) => checkKind(part.trim().replace(/\s+/gu, ' ').split('>')[0]!))
+}
+
+export function repeatedCommand(rows: Saved[], command: string) {
+  const normalize = (value: string) => value.trim().replace(/ +/g, ' ')
+  for (const { body } of rows) {
+    if (body.kind === 'write' || body.kind === 'undo') break
+    if (body.kind === 'shell' && normalize(body.command) === normalize(command)) return true
+  }
+  return false
+}
+
 export function commandPause(rows: Saved[]) {
   for (const { body } of rows) {
     if (body.kind !== 'shell') continue
@@ -230,7 +249,7 @@ export const planTool = tool('project.plan', '更新完整计划和已完成的�
 })
 export const shellTool = tool(
   'project.shell',
-  '在授权项目临时副本中运行离线 shell，返回退出码和输出。常用编译和测试命令沿用目录授权，每次只提交一条，如 make test 或 pnpm run build。副本不保留修改，不含隐藏文件和软链接。',
+  '在授权项目临时副本中运行离线 shell，返回退出码和输出。常用编译和测试命令沿用目录授权，每次只提交一条，如 make test 或 pnpm run build。验证命令必须单独运行，不拼接其他命令、管道或 echo，退出码由宿主提供。副本不保留修改，不含隐藏文件和软链接。',
   { command: { ...string, maxLength: 1000 } },
 )
 export const patchTool = tool(

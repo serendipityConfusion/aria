@@ -71,6 +71,7 @@ export const MODEL_REQUEST_LOG = Symbol('models.request-log')
 
 export type ModelInput = SummarizeInput & {
   answerOnly?: boolean
+  projectReceipt?: boolean
   reasoningEffort?: import('@aria/contracts').ReasoningEffort
   onPreview?: (text: string) => void
   tools: readonly ModelTool[]

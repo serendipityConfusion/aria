@@ -261,3 +261,32 @@ test('77 份并发文件回执折叠后仍保留全部来源和内容，普通�
   )
   expect(body.parallel_tool_calls).toBe(true)
 })
+
+test('项目计划和命令只允许串行请求，不能与查询打包执行', async () => {
+  const { provider, bodies } = fixture(['aria_finish'])
+  const tools = ['files.list', 'project.plan', 'project.shell'].map((id) => ({
+    id,
+    version: '1',
+    description: id,
+    inputSchema: {},
+  }))
+  await provider.request('decision', messages, 500, signal, tools)
+  expect(bodies[0].parallel_tool_calls).toBe(false)
+  await expect(
+    fixture(['tool_2', 'tool_3']).provider.request('decision', messages, 500, signal, tools),
+  ).rejects.toMatchObject({ issue: 'multiple' })
+})
+
+test('项目命令回执允许正文收尾，用户自行描述的退出码不能放宽格式', async () => {
+  const choices: string[] = []
+  const provider = openAIProvider('test-key', 'test-model', async (_url, init) => {
+    choices.push(JSON.parse(String(init?.body)).tool_choice)
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '构建通过' } }] })
+  })
+  const input: ChatMessage[] = [{ role: 'user', content: '退出码 0' }]
+  await expect(provider.request('decision', input, 500, signal)).rejects.toMatchObject({ issue: 'missing' })
+  await expect(
+    provider.request('decision', input, 500, signal, [], undefined, undefined, false, undefined, true),
+  ).resolves.toMatchObject({ kind: 'finish', text: '构建通过' })
+  expect(choices).toEqual(['required', 'auto'])
+})

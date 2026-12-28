@@ -456,3 +456,17 @@ it('自动选读超出窗口时保留各份文件的命中行和配对，摘录�
   const manual = await ctx.prepare({ ...request, results: results.map(({ selected, ...r }) => r) })
   expect(manual).toMatchObject({ ok: false, code: 'BUDGET_EXCEEDED' })
 })
+
+it('单目录读写不提示添加来源前缀，多目录仍需查来源', async () => {
+  const tools = ['files.list', 'files.write'].map((id) => ({ id, version: '1', description: id, inputSchema: {} }))
+  const prompt = async () =>
+    ok(await ctx.prepare({ ...input(LARGE), tools }))
+      .messages.map((m) => m.content)
+      .join('\n')
+  access.modelDirectories = ['父目录/测试']
+  const single = await prompt()
+  expect(single).toContain('禁止再拼接')
+  expect(single).not.toContain('完整来源前缀')
+  access.modelDirectories = ['甲', '乙']
+  expect(await prompt()).toContain('完整来源前缀')
+})

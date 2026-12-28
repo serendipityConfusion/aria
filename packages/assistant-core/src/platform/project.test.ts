@@ -7,7 +7,25 @@ import {
   projectRequest,
 } from './file-write-request.js'
 import { expect, test } from 'vitest'
-import { projectStatus, commandPause, unknownCommand, patchText, projectContext, projectDirectory } from './project.js'
+import {
+  chainedCheck,
+  repeatedCommand,
+  projectStatus,
+  commandPause,
+  unknownCommand,
+  patchText,
+  projectContext,
+  projectDirectory,
+} from './project.js'
+
+test('命令跨计划去重，修改后允许重测', () => {
+  const shell = { id: 's', task: 't', body: { kind: 'shell', command: 'make test', result: '退出码 2' } } as const
+  expect(
+    repeatedCommand([{ ...shell, body: { kind: 'plan', steps: ['测试'], completed: 0 } }, shell], ' make  test '),
+  ).toBe(true)
+  expect(repeatedCommand([shell], 'make build')).toBe(false)
+  expect(repeatedCommand([{ ...shell, body: { kind: 'undo' } }, shell], 'make test')).toBe(false)
+})
 
 test('patch preserves literal replacements, rejects ambiguous and unread text', () => {
   expect(patchText('A\r\nB\r\n', 'B', '$&')).toBe('A\r\n$&\r\n')
@@ -213,4 +231,17 @@ test('undo references only the original call and invalidates earlier verificatio
   expect(report.undoneCalls).toEqual(['original'])
   expect(report.changes).toEqual([])
   expect(report.lastCheck?.stale).toBe(true)
+})
+
+test('验证命令不能混入其他命令并隐藏退出码', () => {
+  for (const command of [
+    'od -c app.txt && make test; echo "$?"',
+    'make build; echo ok',
+    'make  test | tail',
+    'make test 2>&1 || true',
+    '(make test)',
+  ])
+    expect(chainedCheck(command)).toBe(true)
+  for (const command of ['make test', 'pnpm run build', 'echo "make test"', 'ls | head'])
+    expect(chainedCheck(command)).toBe(false)
 })

@@ -12,24 +12,28 @@ test('authorized projects enforce the current user boundary through restart, ret
   const bridge = vi.fn(async () => '退出码 1\nFAIL')
   const writable = vi.spyOn(Gateway.prototype, 'supportsFileWrite').mockReturnValue(true)
   const offers: string[][] = []
+  let prompt = ''
   let propose = ''
+  let command = 'make test'
   let newTask = false
   const provider: Provider = {
     ...demoProvider,
     async request(purpose, ...rest) {
       if (purpose === 'intent') return { kind: 'intent', keywords: [], relation: newTask ? 'new' : 'continue' }
+      if (rest[6]) return { kind: 'finish', text: '验证退出码 1' }
+      prompt = rest[0].map((m) => m.content).join('\n')
       offers.push((rest[3] ?? []).map((t) => t.id))
       if (!propose) return { kind: 'ask', text: '下一步？' }
       const toolId = propose
       propose = ''
+      if (toolId === 'project.plan')
+        return { kind: 'call', toolId, providerCallId: randomUUID(), params: { steps: ['检查'], completed: 0 } }
       return {
         kind: 'call',
         toolId,
         providerCallId: randomUUID(),
         params:
-          toolId === 'project.shell'
-            ? { command: 'make test' }
-            : { relativePath: 'example.ts', mode: 'create', content: 'test' },
+          toolId === 'project.shell' ? { command } : { relativePath: 'example.ts', mode: 'create', content: 'test' },
       }
     },
   }
@@ -115,6 +119,18 @@ test('authorized projects enforce the current user boundary through restart, ret
     await runtime.idle()
     expect(mutations()).toEqual([])
     expect((await send('/stop')).task?.projectMode).toBeUndefined()
+    await send('修改文件 notes.md：写入前先确认，内容改为 Beta', '', 'modify')
+    expect(prompt).toContain('由宿主展示差异')
+    expect(mutations()).toEqual(['files.write'])
+    await send('/stop')
+    await send('运行 make test', 'project.plan', 'verify')
+    expect(offers.at(-2)).toContain('project.plan')
+    expect(offers.at(-1)).not.toContain('project.plan')
+    expect(mutations()).toEqual(['project.shell'])
+    await send('/stop')
+    await submitMode('explain')
+    await runtime.idle()
+    await send('/stop')
     const auto = await send('帮我修复项目测试失败')
     expect(auto.events.findLast((e) => e.type === 'task.waiting_input')?.data).toMatchObject({
       reason: 'PROJECT_MODE',
@@ -220,6 +236,7 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(bridge).toHaveBeenCalledTimes(2)
     await send('/stop')
     await send('运行 make test', 'project.shell', 'verify')
+    expect((await send('继续', 'project.shell')).messages.at(-1)?.content).toContain('验证退出码 1')
     expect(bridge).toHaveBeenCalledTimes(3)
     await send('/stop')
     bridge.mockResolvedValueOnce('已取消，命令未执行')
@@ -233,6 +250,21 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(next.task?.projectMode).toBeUndefined()
     expect(next.events.findLast((e) => e.type === 'task.waiting_input')?.data.upgrade).toBe('verify')
     expect(bridge).toHaveBeenCalledTimes(4)
+    await send('/stop')
+    command = 'make test; echo "$?"'
+    await send('运行 make test', 'project.shell', 'verify')
+    expect(bridge).toHaveBeenCalledTimes(4)
+    expect(offers.at(-1)).toEqual(['project.shell'])
+    expect(prompt).toContain('复合命令未执行')
+    await send('/stop')
+    command = 'make test'
+    await send('先运行 make test，根据失败修复项目配置，再运行 make test', 'project.shell', 'modify')
+    expect(bridge).toHaveBeenCalledTimes(5)
+    newTask = false
+    await send('继续', 'project.shell')
+    expect(bridge).toHaveBeenCalledTimes(5)
+    expect(mutations()).toEqual(['files.write'])
+    expect(prompt).toContain('上次验证失败')
   } finally {
     writable.mockRestore()
     await runtime.stop()

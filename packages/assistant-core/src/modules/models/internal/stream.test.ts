@@ -184,3 +184,51 @@ test('DeepSeek 交错输出多个文件调用时按索引拼接，保留用量�
   await expect(run('tool_3')).rejects.toMatchObject({ issue: 'multiple' })
   await expect(run('tool_2', 'length')).rejects.toMatchObject({ issue: 'truncated' })
 })
+
+test.each([true, false])('文件回执后接受正常正文，保留失败用量且不预览自由文本 stream=%s', async (live) => {
+  const history = [
+    ...msgs,
+    { role: 'tool' as const, toolId: 'files.write', params: {}, providerCallId: 'abc', content: '{"written":true}' },
+  ]
+  const usage = { prompt_tokens: 321, completion_tokens: 23 }
+  const preview: string[] = []
+  const run = (finish_reason: string, content: string, withHistory = true, record?: (u: typeof usage) => void) => {
+    const provider = openAIProvider('test', 'fake', async () =>
+      live
+        ? new Response(
+            [
+              { choices: [{ index: 0, delta: { content }, finish_reason: null }] },
+              { choices: [{ index: 0, delta: {}, finish_reason }] },
+              { choices: [], usage },
+            ]
+              .map((x) => 'data: ' + JSON.stringify(x) + '\n\n')
+              .join('') + 'data: [DONE]\n\n',
+            { headers: { 'content-type': 'text/event-stream' } },
+          )
+        : Response.json({ choices: [{ message: { content }, finish_reason }], usage }),
+    )
+    return provider.request(
+      'decision',
+      withHistory ? history : msgs,
+      500,
+      signal,
+      [{ ...tools[0]!, id: 'files.write' }],
+      live ? (t) => preview.push(t) : undefined,
+      undefined,
+      false,
+      record,
+    )
+  }
+  await expect(run('stop', '已写入')).resolves.toEqual({ kind: 'finish', text: '已写入', usage })
+  for (const [reason, text, hist] of [
+    ['stop', '', true],
+    ['stop', '正文', false],
+    ['length', '截断', true],
+    ['content_filter', '过滤', true],
+  ] as const) {
+    const seen: unknown[] = []
+    await expect(run(reason, text, hist, (u) => seen.push(u))).rejects.toThrow('INVALID_RESPONSE')
+    expect(seen).toEqual([usage])
+  }
+  expect(preview).toEqual([])
+})

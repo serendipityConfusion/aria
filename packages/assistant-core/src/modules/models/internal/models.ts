@@ -178,6 +178,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
         ],
       )
       let reply
+      let measured: import('./stream.js').Usage | undefined
       try {
         signal.throwIfAborted()
         reply = await this.provider.request(
@@ -189,6 +190,10 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
           step?.onPreview,
           effort,
           step?.answerOnly,
+          (usage) => {
+            measured = usage
+          },
+          step?.projectReceipt,
         )
         signal.throwIfAborted()
         if (
@@ -206,8 +211,15 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
         await this.db
           .sql()
           .query(
-            'UPDATE model_requests SET ended_at=now(), status=$2,error_code=$3,manifest=manifest || $4::jsonb WHERE id=$1',
-            [id, signal.aborted ? 'cancelled' : 'failed', code, JSON.stringify({ responseIssue: issue })],
+            'UPDATE model_requests SET ended_at=now(), status=$2,error_code=$3,manifest=manifest || $4::jsonb,input_tokens=$5,output_tokens=$6 WHERE id=$1',
+            [
+              id,
+              signal.aborted ? 'cancelled' : 'failed',
+              code,
+              JSON.stringify({ responseIssue: issue }),
+              measured?.prompt_tokens ?? null,
+              measured?.completion_tokens ?? null,
+            ],
           )
         if (attempt === 1 && (code === 'INVALID_RESPONSE' || code === 'TIMEOUT')) continue
         throw new Error(code)

@@ -2,6 +2,11 @@ import { Stream } from '@anthropic-ai/sdk/core/streaming'
 import type Anthropic from '@anthropic-ai/sdk'
 import type OpenAI from 'openai'
 
+export type Usage = { prompt_tokens: number; completion_tokens: number }
+export function validUsage(input: unknown, output: unknown): Usage | undefined {
+  const valid = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 2147483647
+  return valid(input) && valid(output) ? { prompt_tokens: input, completion_tokens: output } : undefined
+}
 type Preview = (text: string) => void
 // Only fixed categories may enter the trace. Never log response text or arguments.
 export class InvalidResponse extends Error {
@@ -63,7 +68,12 @@ export async function readDecision(
   format: 'openai' | 'anthropic',
   preview: Preview,
   signal: AbortSignal,
+  acceptText = false,
+  record?: (usage: Usage) => void,
 ) {
+  let content = ''
+  let hasCall = false
+  let end: string | null = null
   if (!response.body) invalid()
   const args = new Arguments(preview)
   const extra = new Map<number, { name: string; id: string; args: string }>()
@@ -94,12 +104,21 @@ export async function readDecision(
       if (chunk.usage) {
         input = chunk.usage.prompt_tokens
         output = chunk.usage.completion_tokens
+        const counts = validUsage(input, output)
+        if (counts) record?.(counts)
       }
       if (!Array.isArray(chunk.choices)) invalid()
       if (!chunk.choices.length && chunk.usage) continue
       const choice = chunk.choices[0]
       if (finished || chunk.choices.length !== 1 || !choice || choice.index !== 0) invalid()
+      if (acceptText && choice.delta?.content != null) {
+        if (typeof choice.delta.content !== 'string' || content.length + choice.delta.content.length > 32000)
+          invalid('format')
+        content += choice.delta.content
+      }
+      if (choice.delta?.function_call || choice.delta?.refusal) hasCall = true
       for (const call of choice.delta?.tool_calls ?? []) {
+        hasCall = true
         // Providers may interleave the arguments of several independent calls.
         const part = call.function?.arguments ?? ''
         if (typeof part !== 'string' || (total += part.length) > 256 * 1024) invalid()
@@ -127,9 +146,8 @@ export async function readDecision(
         if (call.function?.arguments) args.add(call.function.arguments, name)
       }
       if (choice.finish_reason) {
-        if (choice.finish_reason === 'length') invalid('truncated')
-        if (choice.finish_reason === 'content_filter') invalid('filtered')
-        if (choice.finish_reason !== 'tool_calls') invalid('missing')
+        // A usage-only chunk can follow the final choice, including on truncation.
+        end = choice.finish_reason
         finished = true
       }
     } else {
@@ -161,21 +179,20 @@ export async function readDecision(
     }
   }
   signal.throwIfAborted()
+  if (format === 'openai' && finished && end !== 'tool_calls') {
+    if (end === 'length') invalid('truncated')
+    if (end === 'content_filter') invalid('filtered')
+    if (end !== 'stop' || !acceptText || hasCall || !content.trim() || !content.isWellFormed()) invalid('missing')
+    name = 'aria_finish'
+    args.raw = JSON.stringify({ text: content })
+  }
   const parallel = Array.from({ length: extra.size }, (_, i) => {
     const item = extra.get(i + 1)
     if (!item || !item.name || !name) invalid('multiple')
     return item
   })
   if (!finished || !name || (format === 'anthropic' && !stopped)) invalid()
-  const usage =
-    input !== undefined &&
-    output !== undefined &&
-    Number.isSafeInteger(input) &&
-    Number.isSafeInteger(output) &&
-    input >= 0 &&
-    output >= 0
-      ? { prompt_tokens: input, completion_tokens: output }
-      : undefined
+  const usage = validUsage(input, output)
   return { name, id, args: args.raw, usage, parallel }
 }
 

@@ -204,3 +204,22 @@ test('connection failures are distinct from HTTP 503 and do not retry', async ()
   await expect(new Models(db, provider).decide(input)).rejects.toThrow('MODEL_NETWORK')
   expect(send).toHaveBeenCalledTimes(1)
 })
+
+test('failed attempts retain only their own validated token counts, independently of retries', async () => {
+  const { db, query } = database()
+  let n = 0
+  const provider = openAIProvider('test', 'model', async () =>
+    Response.json({
+      choices: [{ finish_reason: 'stop', message: { content: '' } }],
+      usage:
+        ++n === 1 ? { prompt_tokens: 52, completion_tokens: 11 } : { prompt_tokens: 2147483648, completion_tokens: -1 },
+    }),
+  )
+  await expect(new Models(db, provider).decide(input)).rejects.toThrow('INVALID_RESPONSE')
+  const updates = query.mock.calls.filter(([sql]) => sql.includes('UPDATE model_requests'))
+  expect(updates.map(([, values]) => values.slice(4))).toEqual([
+    [52, 11],
+    [null, null],
+  ])
+  expect(updates[0]![1][0]).not.toBe(updates[1]![1][0])
+})

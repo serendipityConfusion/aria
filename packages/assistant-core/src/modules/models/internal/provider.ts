@@ -3,7 +3,7 @@ import type { ReasoningEffort } from '@aria/contracts'
 import { effortFields } from '@aria/contracts/reasoning'
 import { asksDirectoryScope } from '../../../platform/directory-scope.js'
 import { setTimeout as delay } from 'node:timers/promises'
-import { InvalidResponse, readDecision, readResponses } from './stream.js'
+import { validUsage, type Usage, InvalidResponse, readDecision, readResponses } from './stream.js'
 import { demoCalendar } from './demo-calendar.js'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
@@ -38,6 +38,8 @@ export interface Provider {
     preview?: (text: string) => void,
     effort?: ReasoningEffort,
     answerOnly?: boolean,
+    record?: (usage: Usage) => void,
+    projectReceipt?: boolean,
   ): Promise<Reply>
 }
 
@@ -243,7 +245,14 @@ export function openAIProvider(
     profileId: 'openai',
     destination: new URL(baseURL).host,
     model,
-    async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly) {
+    async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly, record, projectReceipt) {
+      const last = messages.at(-1)
+      const acceptText =
+        purpose === 'decision' &&
+        (!!projectReceipt ||
+          (last?.role === 'tool' &&
+            (fileQueries.has(last.toolId) ||
+              ['files.write', 'files.patch', 'project.shell', 'project.plan'].includes(last.toolId))))
       const plain = purpose === 'decision' && !!answerOnly
       const live = purpose === 'decision' && !plain && preview
       const decode = (calls: { name: string; args: string; id: string }[]): Reply => {
@@ -275,21 +284,26 @@ export function openAIProvider(
               ? { response_format: { type: 'json_object' as const } }
               : {
                   tools: actions(purpose, tools),
-                  tool_choice: 'required' as const,
-                  parallel_tool_calls: purpose === 'decision' && tools.some((t) => fileQueries.has(t.id)),
+                  tool_choice: purpose === 'decision' && projectReceipt ? ('auto' as const) : ('required' as const),
+                  parallel_tool_calls:
+                    purpose === 'decision' &&
+                    !tools.some((t) => t.id.startsWith('project.')) &&
+                    tools.some((t) => fileQueries.has(t.id)),
                 }),
         },
         { signal },
       )
       const response = await request.asResponse()
       if (live && response.headers.get('content-type')?.includes('text/event-stream')) {
-        const call = await readDecision(response, 'openai', live, signal)
+        const call = await readDecision(response, 'openai', live, signal, acceptText, record)
         return { ...decode([call, ...call.parallel]), ...(call.usage ? { usage: call.usage } : {}) }
       }
       const result = (await response.json()) as OpenAI.ChatCompletion
+      const counts = validUsage(result?.usage?.prompt_tokens, result?.usage?.completion_tokens)
+      if (counts) record?.(counts)
       if (result?.choices?.length !== 1) throw new InvalidResponse('format')
       const choice = result.choices[0]
-      const usage = result.usage ? { usage: result.usage } : {}
+      const usage = counts ? { usage: counts } : {}
       if (purpose === 'compact' && choice?.finish_reason === 'stop' && choice.message.content) {
         return {
           ...usage,
@@ -300,7 +314,17 @@ export function openAIProvider(
       }
       if (choice?.finish_reason === 'length') throw new InvalidResponse('truncated')
       if (choice?.finish_reason === 'content_filter') throw new InvalidResponse('filtered')
-      if (plain && choice?.finish_reason === 'stop' && !choice.message.tool_calls?.length) {
+      if (
+        (plain || acceptText) &&
+        choice?.finish_reason === 'stop' &&
+        choice.message &&
+        !choice.message.refusal &&
+        !choice.message.function_call &&
+        (choice.message.tool_calls == null ||
+          (Array.isArray(choice.message.tool_calls) && !choice.message.tool_calls.length)) &&
+        typeof choice.message.content === 'string' &&
+        choice.message.content.isWellFormed()
+      ) {
         return { ...parse('aria_finish', JSON.stringify({ text: choice.message.content }), purpose, [], ''), ...usage }
       }
       const calls = choice?.message?.tool_calls
