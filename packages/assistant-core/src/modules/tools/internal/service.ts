@@ -32,7 +32,7 @@ import type {
 } from '../contract/index.js'
 import { digestText, fileArguments, fileCapabilities, writeArguments, writeHandler } from './session-files.js'
 import { execute, type Registry } from './builtins.js'
-type Dispatch = ProposedRead & Pick<ReadSpec, 'sessionFile' | 'writePlan'>
+type Dispatch = ProposedRead & Pick<ReadSpec, 'sessionFile' | 'writePlan' | 'cliScope'>
 function searchTool(id: string): id is 'files.search' | 'reports.search' {
   return id === 'files.search' || id === 'reports.search'
 }
@@ -137,8 +137,19 @@ export class ToolService implements ToolExecution {
     const writing = toolId === 'files.write' && input.sessionFile?.id === toolId
     const decl = result.skill.tools.find((t) => t.id === (writing ? 'files.read' : toolId))
     const toolVersion = result.skill.toolVersions?.[toolId] ?? result.skill.version
-    const handler = writing ? writeHandler : decl && this.registry.resolve(decl, toolVersion)
     const impl = decl?.implementation
+    const command = impl?.kind === 'cli' && impl.program === 'trusted' ? impl.command : undefined
+    const workspace = command?.mode === 'read' || command?.mode === 'scratch'
+    const selection = workspace ? await this.access.fileScope(scope) : undefined
+    const directory =
+      selection?.state === 'selected' && selection.directories?.length === 1 ? selection.directories[0] : undefined
+    if (workspace && (!directory || (input.cliScope !== undefined && input.cliScope !== selection?.version)))
+      return { code: 'PERMISSION_DENIED', policyRevision: 0 } as const
+    const resolved =
+      decl && directory && impl?.kind === 'cli' && impl.program === 'trusted'
+        ? { ...decl, implementation: { ...impl, directory } }
+        : decl
+    const handler = writing ? writeHandler : resolved && this.registry.resolve(resolved, toolVersion)
     if (impl?.kind === 'codex') {
       const active = await this.catalog.load({ assistant: scope, skillId })
       if (!active.ok || active.skill.version !== version)
@@ -147,6 +158,8 @@ export class ToolService implements ToolExecution {
     const meta = {
       toolVersion,
       ...(impl ? { localTool: impl.kind } : {}),
+      ...(command ? { cliMode: command.mode, cliLabel: command.executable + ' · ' + command.timeoutMs + ' ms' } : {}),
+      ...(selection ? { cliScope: selection.version } : {}),
       ...(impl?.kind === 'cli' ? { cliProgram: impl.program } : {}),
       ...(impl?.kind === 'https' ? { endpoint: impl.url } : {}),
     }
@@ -160,6 +173,7 @@ export class ToolService implements ToolExecution {
       permission: writing ? 'file.write' : decl.permission,
       target: decl.target,
       ...(impl ? { localTool: impl.kind } : {}),
+      ...(command ? { cliMode: command.mode } : {}),
       resource: { ...input, ...meta, recipient: this.route(scope).recipient },
     })
     if (input.binding) {
@@ -501,6 +515,9 @@ export class ToolService implements ToolExecution {
             ...(checked.localTool
               ? { localTool: checked.localTool, parameterCount: Object.keys(input.params).length }
               : {}),
+            ...(checked.cliMode ? { cliMode: checked.cliMode } : {}),
+            ...(checked.cliLabel ? { cliLabel: checked.cliLabel } : {}),
+            ...(checked.cliScope !== undefined ? { cliScope: checked.cliScope } : {}),
             ...(checked.cliProgram ? { cliProgram: checked.cliProgram } : {}),
             ...(checked.endpoint ? { endpoint: checked.endpoint } : {}),
           }
@@ -992,6 +1009,12 @@ export class ToolService implements ToolExecution {
       if (check.code !== 'OK' || check.policyRevision !== call.policyRevision)
         return this.finish(call, { code: 'PERMISSION_DENIED' }, true)
       if (!outcome.data || !check.handler.output(outcome.data)) return this.finish(call, { code: 'INVALID_OUTPUT' })
+      if (call.cliScope !== undefined) {
+        const files = await this.access.fileScope(scope)
+        if (!files?.root || files.version !== call.cliScope)
+          return this.finish(call, { code: 'PERMISSION_DENIED' }, true)
+        await this.access.localData(scope, call.policyRevision, [files.root.id])
+      }
       outcome = { code: 'OK', data: protect(this.receiptKey, call.callId, JSON.stringify(outcome.data)) }
     }
     return this.finish(call, outcome, outcome.code === 'PERMISSION_DENIED')
@@ -1154,7 +1177,7 @@ export class ToolService implements ToolExecution {
         : spec.localTool
           ? {
               执行方式: spec.cliProgram
-                ? '本机 CLI · ' + spec.cliProgram
+                ? '本机 CLI · ' + (spec.cliLabel ?? spec.cliProgram)
                 : spec.localTool === 'codex'
                   ? '隔离运行技能脚本'
                   : spec.endpoint

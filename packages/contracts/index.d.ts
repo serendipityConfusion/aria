@@ -274,6 +274,7 @@ export type PermissionAction = {
 }
 export type FileWritePreview = { mode: 'create' | 'replace' | 'append'; before: string | null; after: string }
 export type PermissionCard = {
+  cliRequest?: true
   writeDigest?: string
   scriptPreview?: { path: string; source: string; version: string }
   scriptRequest?: boolean
@@ -515,7 +516,18 @@ export type LocalPluginPreview = {
     toolIds: readonly string[]
   }[]
 }
+export type CliReport = {
+  status: 'empty' | 'invalid' | 'ready' | 'conflict'
+  entries: {
+    id: string
+    program: string
+    mode: 'isolated' | 'read' | 'scratch' | 'network'
+    timeoutMs: number
+    available: boolean
+  }[]
+}
 export type RegistryPanel = {
+  cli?: CliReport
   damaged?: boolean
   source: { origin: string; publicKey: string; revision: number; checkedAt: string } | null
   releases: RegistryRelease[]

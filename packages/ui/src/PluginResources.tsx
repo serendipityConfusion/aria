@@ -314,6 +314,44 @@ export function PluginResources({
             )}
           </section>
         )}
+        {!resources && localCore && !remote && panel?.cli && !preview && (
+          <details className="local-install" aria-label="本机命令行">
+            <summary>本机命令行 · {panel.cli.entries.filter((e) => e.available).length} 个可用</summary>
+            <p>仅对当前助手生效。按程序逐次确认，输出将发给直连模型。</p>
+            <p>
+              配置文件 <code>~/.config/aria/cli.json</code> 必须归当前用户所有，权限设为
+              600。保存后重新打开此页即可查看。
+            </p>
+            {panel.cli.status === 'invalid' && <p role="alert">配置不可用，请检查文件权限、JSON 格式和重复名称。</p>}
+            {panel.cli.status === 'conflict' && <p role="alert">请先停用同名插件 trustedcli。</p>}
+            {panel.cli.entries.map((e) => (
+              <p key={e.id} style={{ overflowWrap: 'anywhere' }}>
+                <strong>{e.available ? '/skill trustedcli.' + e.id : '未找到程序 · ' + e.id}</strong>
+                <br />
+                {e.program} ·{' '}
+                {
+                  {
+                    isolated: '空目录，离线',
+                    read: '只读目录副本，离线',
+                    scratch: '可写临时副本，不写回，离线',
+                    network: '空目录，允许联网',
+                  }[e.mode]
+                }{' '}
+                · {e.timeoutMs} ms
+              </p>
+            ))}
+            <details>
+              <summary>查看配置示例</summary>
+              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {JSON.stringify(
+                  [{ assistant: 'main', id: 'count', program: 'wc', description: '统计行数', mode: 'read' }],
+                  null,
+                  2,
+                )}
+              </pre>
+            </details>
+          </details>
+        )}
         {!panel && !error && resources && <p role="status">正在读取资源配置…</p>}
         {panel?.damaged && (
           <p role="alert">

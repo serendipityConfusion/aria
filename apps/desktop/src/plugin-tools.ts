@@ -11,6 +11,7 @@ export async function runPluginTool(
   signal: AbortSignal,
   files?: Readonly<Record<string, string>>,
 ) {
+  if (impl.kind === 'cli' && impl.program === 'trusted') throw Error('PLUGIN_CLI_FAILED')
   if (impl.kind === 'cli') return runLocalCli(impl.program, params, signal)
   if (impl.kind !== 'https') {
     if (impl.kind === 'script') return runScript(impl.source, params, signal)

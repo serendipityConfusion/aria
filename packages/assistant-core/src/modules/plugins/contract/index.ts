@@ -27,6 +27,13 @@ export type LocalImplementation =
   | { kind: 'script' | 'codex'; path: string; source: string }
   | { kind: 'https'; url: string }
   | { kind: 'cli'; program: 'git' | 'jq' }
+  // Synthesized only by the desktop host, never parsed from a package.
+  | {
+      kind: 'cli'
+      program: 'trusted'
+      command: import('../../../platform/project.js').TrustedCommand
+      directory?: import('@aria/contracts').DirectoryTarget
+    }
 export type ToolDecl = Readonly<{
   /** Private immutable text from the selected Codex skill. Never part of a model schema. */
   references?: Readonly<Record<string, string>>

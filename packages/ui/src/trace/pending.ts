@@ -13,6 +13,7 @@ export const pendingId = {
 
 export function permissionTitle(card: PermissionCard) {
   if (card.toolId === 'files.write') return '申请写入文件'
+  if (card.cliRequest) return '申请运行本机命令'
   if (card.scriptRequest) return '申请运行技能脚本'
   if (card.onceOnly) return '申请调用插件工具'
   if (card.toolId === 'calendar.create') return '申请使用日程创建工具'

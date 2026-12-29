@@ -214,7 +214,15 @@ export async function localPolicy(
     return all.find((root) => root.id === s.root_id) ?? null
   }
   function resourceHash(p: Policy, tool: string, r: Resource, s?: Selection) {
-    if (r.binding) return fingerprint([tool, r.binding, r.recipient, r.callId, r.params])
+    if (r.binding)
+      return fingerprint([
+        tool,
+        r.binding,
+        r.recipient,
+        r.callId,
+        r.params,
+        ...(r.cliMode ? [r.cliMode, r.cliScope ?? null, r.cliLabel] : []),
+      ])
     if (r.localTool === 'codex') return fingerprint([tool, r.version, r.callId, r.params])
     if (r.localTool) return fingerprint([tool, r.localTool, r.endpoint ?? null, r.callId, r.params])
     if (s?.directory && /^(files|reports)\./.test(tool))
@@ -241,6 +249,19 @@ export async function localPolicy(
       return single
         ? ['Codex 技能 · 隔离脚本', p.name, resolveRoot(p, s)?.alias, s.directory?.path].filter(Boolean).join(' / ')
         : 'Codex 技能 · 隔离脚本'
+    }
+    if (r.cliMode) {
+      const where =
+        r.cliScope !== undefined
+          ? [resolveRoot(p, s)?.alias, s?.directory?.path].filter(Boolean).join('/')
+          : '空临时目录'
+      const mode = {
+        read: '只读副本 · 禁止联网',
+        scratch: '可写临时副本 · 不写回原目录 · 禁止联网',
+        isolated: '禁止联网',
+        network: '允许对外联网，可能发送输入，禁止访问项目',
+      }[r.cliMode]
+      return [tool, r.cliLabel, where, mode].join(' · ')
     }
     if (r.localTool) {
       const target =
@@ -806,6 +827,18 @@ export async function localPolicy(
         // Only the selected skill's immutable in-memory texts. No file or network capability.
         return target === 'server' && permission === toolId ? allow : deny
       } else if (input.localTool) {
+        if (input.cliMode === 'network' && (sensitive || s?.directory)) return deny
+        if (input.cliMode === 'read' || input.cliMode === 'scratch') {
+          if (
+            !root ||
+            !s?.directory ||
+            s.additional.length ||
+            !available('files.read') ||
+            disabled('files.read') ||
+            (resource && resource.cliScope !== s.version)
+          )
+            return deny
+        }
         if (
           permission !== toolId ||
           (input.localTool === 'cli' && resource && (!resource.binding || !resource.cliProgram)) ||
@@ -878,6 +911,7 @@ export async function localPolicy(
         purpose,
         resource: label(p, toolId, r, await selected(scope)),
         ...(r.sessionFile ? { operationId: r.sessionFile.id } : {}),
+        ...(r.cliMode ? { cliRequest: true as const } : {}),
         ...(r.localTool ? { onceOnly: true, arguments: JSON.stringify(r.params, null, 2) } : {}),
         ...(r.localTool === 'codex'
           ? {
@@ -913,7 +947,9 @@ export async function localPolicy(
               : r.localTool === 'codex'
                 ? '仅在隔离环境中运行一次，输出会提供给当前对话模型。'
                 : r.localTool === 'cli'
-                  ? '仅在本机隔离运行一次，无法联网或读取项目目录。输出会提供给当前对话模型。'
+                  ? r.cliMode
+                    ? '按所示权限运行一次，标准输出和错误输出会提供给当前对话模型。'
+                    : '仅在本机隔离运行一次，无法联网或读取项目目录。输出会提供给当前对话模型。'
                   : r.localTool === 'https'
                     ? '以上参数会发送至所示网址，响应会提供给当前对话模型。'
                     : r.localTool === 'script'

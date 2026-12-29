@@ -247,11 +247,15 @@ export class Library {
       digest,
       ...(entry.plugin.exports ? { diagnostics: this.resolver(assistant).inspect(entry.plugin) } : {}),
       ...(entry.plugin.skills[0]?.codex ? { codex: entry.plugin.skills[0].codex } : {}),
-      tools: entry.plugin.tools.map((t) => ({
-        id: t.id,
-        description: t.description,
-        implementation: t.implementation!,
-      })),
+      tools: entry.plugin.tools.map((t) => {
+        const implementation = t.implementation!
+        if (implementation.kind === 'cli' && implementation.program === 'trusted') throw Error('INVALID_LOCAL_PLUGIN')
+        return {
+          id: t.id,
+          description: t.description,
+          implementation,
+        }
+      }),
       skills: entry.plugin.skills.map(({ id, name, description, instructions, keywords, toolIds }) => ({
         id,
         toolIds,

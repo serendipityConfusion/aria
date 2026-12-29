@@ -38,6 +38,9 @@ export async function scanTools(policy: AccessPolicy, steps: readonly Step[]) {
         toolId: tool.id,
         permission: tool.permission,
         target: tool.target,
+        ...(tool.implementation?.kind === 'cli' && tool.implementation.program === 'trusted'
+          ? { cliMode: tool.implementation.command.mode }
+          : {}),
         ...(tool.implementation ? { localTool: tool.implementation.kind } : {}),
       })
       const key = fingerprint([scope, profileId, recipient, signature, !!binding, access])

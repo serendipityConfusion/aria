@@ -623,6 +623,7 @@ export function Approval({
         ) : (
           <p role="alert">脚本预览已失效，请重新提交。</p>
         ))}
+      {card.cliRequest && <strong>命令参数与标准输入</strong>}
       {card.arguments && <pre className="approval-params">{card.arguments}</pre>}
       <p>
         {card.purpose} · {card.operationId ?? card.toolId}
@@ -650,7 +651,13 @@ export function Approval({
             >
               {
                 {
-                  once: card.scriptRequest ? '确认运行' : card.toolId === 'files.write' ? '确认写入' : '仅本次',
+                  once: card.cliRequest
+                    ? '运行一次'
+                    : card.scriptRequest
+                      ? '确认运行'
+                      : card.toolId === 'files.write'
+                        ? '确认写入'
+                        : '仅本次',
                   task: '本任务内',
                   always: '持续允许',
                   deny: '拒绝',

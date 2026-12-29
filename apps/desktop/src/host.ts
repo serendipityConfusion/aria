@@ -14,6 +14,7 @@ import type { WorkspaceRequest, DeviceChange, ModelDraft } from '@aria/contracts
 import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { Library, ImportPreviews } from '@aria/assistant-core/distribution/client'
+import { TrustedCli } from './trusted-cli.js'
 import { runPluginTool } from './plugin-tools.js'
 import { CodexHost } from './codex/host.js'
 import type { NativeCodex } from './codex/rpc.js'
@@ -49,6 +50,7 @@ export async function openHost(
   const draftsKey = derive('model-drafts')
   let handoffs: Coordinator
   const handoff = directContext(() => handoffs)
+  const cli = projectBridge ? new TrustedCli(projectBridge) : undefined
   const runtime = await createRuntime(db, noModel, plugins, ['writing', 'clock', 'reports', 'files', 'calendar'], {
     handoff,
     conversationPlugin: memory,
@@ -61,8 +63,12 @@ export async function openHost(
       'calendar.free_busy',
       'calendar.create',
     ],
-    installedSkills: library.skills,
-    runPluginTool,
+    installedSkills: (assistant, version) => {
+      const plugins = library.skills(assistant, version)
+      if (!cli || library.skills(assistant).some((p) => p.id === 'trustedcli')) return plugins
+      return [...plugins, ...cli.plugins(assistant)]
+    },
+    runPluginTool: cli?.run ?? runPluginTool,
     receiptKey: derive('receipts'),
     localDeviceKey: publicKey,
     ...(projectBridge && { projectBridge }),
@@ -230,6 +236,13 @@ export async function openHost(
     const principal = { ...owner, assistantId }
     const body = input.body as Record<string, unknown>
     const { devices, localModels } = runtime
+    const withCli = (panel: import('@aria/contracts').RegistryPanel) => {
+      if (cli)
+        panel.cli = library.skills(assistantId).some((p) => p.id === 'trustedcli')
+          ? { status: 'conflict', entries: [] }
+          : cli.report(assistantId)
+      return panel
+    }
     switch (method + ' ' + url) {
       case 'POST library/preview': {
         if (typeof body?.raw !== 'string') return invalid()
@@ -240,13 +253,15 @@ export async function openHost(
       }
       case 'POST library/confirm': {
         const selected = pending.take(assistantId, 'local', body)
-        if (selected) return library.installBatch(assistantId, selected.items, selected.enable)
+        if (selected) return withCli(await library.installBatch(assistantId, selected.items, selected.enable))
         return
       }
       case 'GET library':
-        return library.panel(assistantId)
+        return withCli(library.panel(assistantId))
       case 'POST library':
-        return library.change(assistantId, body as import('@aria/contracts').RegistryAction)
+        return library
+          .change(assistantId, body as import('@aria/contracts').RegistryAction)
+          .then((result) => ({ ...result, panel: withCli(result.panel) }))
       case 'GET drafts':
         return drafts()
       case 'POST drafts':
