@@ -59,6 +59,32 @@ test('缺少成功回执时提示核对，忽略否定、计划和代码示例',
   expect(warnings(snapshot('尚未测试通过。如果构建成功，计划发布。\n```\n测试通过\n```'))).toEqual([])
 })
 
+test('静态说明、预期和条件不构成执行声明，实际成功声明仍需回执', () => {
+  for (const text of [
+    '两条检查通过后，make test 才会成功。',
+    '只有两条检查均通过，测试才会通过。',
+    '预期结果：测试通过。若构建成功，则继续。',
+    '测试通过的条件是端口为 8080。',
+    '测试通过标准：两条 grep 均返回 0。',
+    '测试通过时会退出 0，否则退出 2。',
+    '未执行命令，不能保证测试通过。',
+  ])
+    expect(warnings(snapshot(text)), text).toEqual([])
+  expect(warnings(snapshot('测试已通过。验证通过。'))).toEqual(['测试缺少对应回执', '检查缺少对应回执'])
+})
+
+test('泛称验证匹配本轮测试和构建，具体检查仍须独立回执', () => {
+  const pass = { ...run('a', 'test', 'succeeded'), command: 'make test' }
+  const build = { ...run('b', 'build', 'succeeded'), command: 'make build' }
+  expect(warnings(snapshot('`make test` 验证通过，两项检查均通过。', [pass]))).toEqual([])
+  expect(warnings(snapshot('构建成功，验证通过。', [build]))).toEqual([])
+  expect(warnings(snapshot('测试验证通过。', [build]))).toEqual(['检查缺少对应回执'])
+  expect(warnings(snapshot('类型检查通过，lint passed。', [pass]))).toEqual(['检查缺少对应回执'])
+  expect(warnings(snapshot('`pnpm test` 验证通过。', [pass]))).toEqual(['检查缺少对应回执'])
+  expect(warnings(snapshot('验证通过。', [{ ...pass, stale: true }]))).toEqual(['检查结果已过期，请重新验证'])
+  expect(warnings(snapshot('检查通过。', [{ ...pass, state: 'failed' }, build]))).toEqual(['检查未成功'])
+})
+
 test('构建成功不覆盖测试失败，修改与撤销使旧结果过期，同命令重测成功后解除', () => {
   const failed = run('a', 'test', 'failed')
   const build = run('b', 'build', 'succeeded')
@@ -131,6 +157,37 @@ test('Codex 不从旧轮或子代理借用成功结果，后续变更令测试�
   }
   const { items, answer } = evidence(s, projectCodex(s))
   expect(discrepancies(answer, items)).toEqual(['测试结果已过期，请重新验证'])
+})
+
+test('主动拒绝写入后显示未写入，同任务后续权限错误仍提示检查设置', async ({ page }) => {
+  const id = 'decline-write'
+  const base = snapshot('')
+  const s = { ...base, messages: base.messages.slice(0, 1), events: base.events.slice(0, 2) }
+  const call = { callId: 'write', toolId: 'files.write' }
+  for (const stepId of ['declined', 'blocked']) {
+    const add = (type: string, data: Record<string, unknown>) =>
+      s.events.push({ type, data, stepId, taskId: 'task', seq: s.events.length + 1, time })
+    add('step.started', { phase: 'decision' })
+    if (stepId === 'declined') {
+      add('tool.call', call)
+      add('permission.requested', call)
+      add('permission.decided', { callId: call.callId, choice: 'deny' })
+      add('tool.result', { ...call, status: 'failed', code: 'PERMISSION_DENIED' })
+    }
+    add('step.failed', { reason: 'PERMISSION_DENIED' })
+  }
+  s.lastEventSeq = s.events.length
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'conversations/' + id) return s
+    if (url.endsWith('/requests') || url.endsWith('/audit')) return []
+  })
+  try {
+    await page.goto('http://localhost/?chat=' + id)
+    await expect(page.getByText('已拒绝本次写入，文件未修改', { exact: true })).toBeVisible()
+    await expect(page.getByText('工具未绑定或当前权限不允许，请检查设置', { exact: true })).toHaveCount(1)
+  } finally {
+    await host.close()
+  }
 })
 
 test('窄屏从结果直达失败命令链路，保留草稿，不派发操作', async ({ page }) => {

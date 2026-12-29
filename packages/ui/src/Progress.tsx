@@ -119,6 +119,14 @@ function selectionTitle(last: TimelineEvent, read: number) {
   return (read ? '继续读取' : '自动选读') + ' · ' + count + ' 份文件'
 }
 
+// A refusal shares its error code with policy failures. Match the decision to this call only.
+export function refusal(events: readonly TimelineEvent[], stepId?: string) {
+  const decision = events.findLast((e) => e.type === 'permission.decided' && (!stepId || e.stepId === stepId))
+  if (decision?.data.choice !== 'deny' || !decision.data.callId) return
+  const tool = events.find((e) => e.data.callId === decision.data.callId && e.data.toolId)
+  return tool?.data.toolId === 'files.write' ? '已拒绝本次写入，文件未修改' : '已拒绝本次授权，操作未执行'
+}
+
 function failureTitle(events: TimelineEvent[]) {
   const last = events.at(-1)!
   const result = events.find((e) => e.type === 'tool.result')
@@ -126,6 +134,8 @@ function failureTitle(events: TimelineEvent[]) {
   const calendar = events.some((e) => String(e.data.toolId).startsWith('calendar.'))
   if (events[0]?.data.phase === 'file_selection') return selectionTitle(last, Number(last.data.read ?? 0))
   const reason = result?.data.code === 'WRITE_UNCERTAIN' ? 'WRITE_UNCERTAIN' : String(last.data.reason)
+  const declined = reason === 'PERMISSION_DENIED' && refusal(events, last.stepId)
+  if (declined) return declined
   const blockedReport = events.find((e) => e.type === 'tool.denied' && e.data.target === 'device')
   const setup =
     blockedReport && reason === 'PERMISSION_DENIED'
@@ -275,10 +285,11 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
     selected,
     resultStep,
   } = stepInfo(events)
+  const declined = result?.data.code === 'PERMISSION_DENIED' && refusal(events, last.stepId)
   const icon = ['device.waiting', 'permission.requested', 'write.prepared', 'write.reconciling'].includes(last.type) ? (
     <Minus />
   ) : failed ? (
-    last.data.reason === 'SUPERSEDED' ? (
+    last.data.reason === 'SUPERSEDED' || declined ? (
       <Minus />
     ) : (
       <X />
@@ -290,7 +301,7 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
   )
   const duration = Math.max(0, Date.parse(last.time) - Date.parse(first.time))
   return (
-    <div className={'progress ' + (failed ? 'failed' : '')}>
+    <div className={'progress ' + (failed && !declined ? 'failed' : '')}>
       <button aria-expanded={expanded} onClick={() => toggle(!expanded)}>
         {icon}
         {title}
@@ -375,12 +386,12 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
               </li>
             ) : null,
           )}
-          {!parallel && !!result?.data.summary && (
+          {!parallel && !declined && !!result?.data.summary && (
             <li>
               {operation}结果 · {String(result.data.summary)}
             </li>
           )}
-          {!parallel && result && (
+          {!parallel && !declined && result && (
             <li>
               {result.data.status === 'succeeded'
                 ? '结果已校验'

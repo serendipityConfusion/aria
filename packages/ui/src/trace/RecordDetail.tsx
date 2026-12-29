@@ -1,6 +1,6 @@
 import type { AuditItem, ModelAttempt, TimelineEvent, CodexEntry } from '@aria/contracts'
 import { setupMessage } from '../Devices'
-import { reasons, choices, StepActivity } from '../Progress'
+import { reasons, choices, refusal, StepActivity } from '../Progress'
 import { ToolDetails } from '../ToolDetails'
 import type { Transfer } from '../handoff/useHandoff'
 import type { TraceEvent, TraceViewProps } from './types'
@@ -74,7 +74,8 @@ const approvalNames: Record<string, string> = {
   'write.invalidated': '确认已作废',
 }
 const format = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
-function toolError(code: unknown) {
+function toolError(code: unknown, declined?: string) {
+  if (code === 'PERMISSION_DENIED' && declined) return declined + ' · ' + code
   if (code === 'TIMEOUT') return '工具调用超时 · TIMEOUT'
   if (code === 'RATE_LIMITED') return '工具服务请求受限 · RATE_LIMITED'
   if (code === 'UNAVAILABLE') return '工具暂时不可用 · UNAVAILABLE'
@@ -89,7 +90,15 @@ function errorText(code: unknown) {
   return label ? label + ' · ' + code : String(code)
 }
 
-function AuditTrail({ records, callId }: { records: AuditItem[]; callId: string }) {
+function AuditTrail({
+  records,
+  callId,
+  declined,
+}: {
+  records: AuditItem[]
+  callId: string
+  declined?: string | undefined
+}) {
   return (
     <details className="audit-trail">
       <summary>审计记录 · {records.length} 条</summary>
@@ -105,7 +114,7 @@ function AuditTrail({ records, callId }: { records: AuditItem[]; callId: string 
             · {format.format(new Date(a.time))}
             <p>
               版本 {a.version} · 策略 {a.policyRevision}
-              {a.attempt > 0 && ' · 第 ' + a.attempt + ' 次'} {toolError(a.code)}
+              {a.attempt > 0 && ' · 第 ' + a.attempt + ' 次'} {toolError(a.code, declined)}
             </p>
             {a.evidence && (
               <p>
@@ -121,11 +130,13 @@ function AuditTrail({ records, callId }: { records: AuditItem[]; callId: string 
   )
 }
 
-function taskStep(e: TimelineEvent) {
+function taskStep(e: TimelineEvent, events: TimelineEvent[]) {
   if (e.type === 'task.waiting_input' && e.data.reason === 'STEP_LIMIT') return '已达步数上限 · ' + e.data.limit + ' 步'
   if (e.type === 'command.executed' && e.data.command === 'continue') return '继续执行'
   if (e.type === 'turn.started') return '开始处理'
   if (e.type === 'device.waiting') return '等待电脑上线'
+  if (e.type === 'step.failed' && e.data.reason === 'PERMISSION_DENIED' && e.stepId)
+    return refusal(events, e.stepId) ?? errorText(e.data.reason)
   if (e.type === 'step.failed') return '步骤中断 · ' + errorText(e.data.reason)
   if (e.type === 'step.started' && e.data.phase === 'decision')
     return e.data.skill ? '加载技能 · ' + e.data.skill : '通用问答'
@@ -176,6 +187,7 @@ export function RecordDetail({
   const { events = [], audit = [], entry, callId, toolId, kind, code } = record
   if (entry) return tab === '计时' ? null : <CodexDetail entry={entry} tab={tab} />
   if (kind === 'tool' && callId) {
+    const declined = refusal(events)
     const denied = events.find((e) => e.type === 'tool.denied')
     const call = events.find((e) => e.type === 'tool.call')
     return (
@@ -183,7 +195,7 @@ export function RecordDetail({
         {tab === '概览' && (
           <>
             {record.summary && <p>{record.summary}</p>}
-            {code && <p>{toolError(code)}</p>}
+            {code && <p>{toolError(code, declined)}</p>}
             {denied && (
               <p>
                 未发送查询参数 · 策略版本 {String(denied.data.policyRevision ?? '未记录')}
@@ -193,7 +205,7 @@ export function RecordDetail({
             )}
           </>
         )}
-        {inline && code && <p>{toolError(code)}</p>}
+        {inline && code && <p>{toolError(code, declined)}</p>}
         {call && toolId && (
           <ToolDetails
             key={callId}
@@ -205,7 +217,7 @@ export function RecordDetail({
             inline={inline}
           />
         )}
-        {tab === '概览' && audit.length > 0 && <AuditTrail callId={callId} records={audit} />}
+        {tab === '概览' && audit.length > 0 && <AuditTrail declined={declined} callId={callId} records={audit} />}
       </>
     )
   }
@@ -262,15 +274,24 @@ export function RecordDetail({
         {callId && <p>调用编号 {callId}</p>}
       </>
     )
+  // task.waiting_input follows the failed step, sometimes with a turn.ended in between.
+  const lastStep =
+    kind === 'task' && code === 'PERMISSION_DENIED'
+      ? events.findLast((e) => e.type.startsWith('step.') || e.type === 'turn.started')
+      : undefined
+  const declined =
+    lastStep?.type === 'step.failed' && lastStep.stepId && lastStep.data.reason === code
+      ? refusal(events, lastStep.stepId)
+      : undefined
   return (
     <>
-      {code && <p>{errorText(code)}</p>}
+      {code && <p>{declined ?? errorText(code)}</p>}
       {kind === 'task' && (
         <>
           <h4>任务过程</h4>
           <p>任务编号 {events[0]?.taskId}</p>
           {events.map((e) => {
-            const step = taskStep(e)
+            const step = taskStep(e, events)
             return (
               step && (
                 <p key={e.seq}>

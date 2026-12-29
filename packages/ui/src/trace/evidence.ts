@@ -139,18 +139,45 @@ export function discrepancies(answer: string, items: Evidence[], undone = false)
     )
       continue
     for (const op of Object.keys(claims) as Operation[]) {
-      if (!claims[op].test(part)) continue
-      const candidates = [...(latest.get(op)?.values() ?? [])]
+      const claim = claims[op].exec(part)
+      if (!claim) continue
+      const verification = op === 'test' || op === 'build' || op === 'check'
+      const before = part.slice(0, claim.index).trimEnd()
+      if (verification) {
+        const after = part.slice(claim.index + claim[0].length)
+        if (
+          /(?:若|只有|只要|预期|假设|为了|以便|才能|不能保证|能否|将会|将使|如何让|有望|必须|应当|理论上|静态推断|目标是|方可)/.test(
+            before,
+          ) ||
+          /^\s*(?:后|时|才|则|的话|为例|与否|意味着|表示|说明|取决于|的?(?:条件|标准|前提|要求|判定|逻辑|含义|关键)|即可|就会)/.test(
+            after,
+          )
+        )
+          continue
+      }
+      // “验证通过” can summarize tests or builds. Named checks still need their own receipt.
+      const generic =
+        op === 'check' &&
+        /^(?:检查|验证)/.test(claim[0]) &&
+        !/(?:类型|静态|语法|格式|安全|代码|依赖|单独|额外|lint|typecheck|tsc)/i.test(part)
+      const kinds: Operation[] = !generic
+        ? [op]
+        : /测试$/.test(before)
+          ? ['test']
+          : /(?:构建|编译)$/.test(before)
+            ? ['build']
+            : ['test', 'build', 'check']
+      const candidates = kinds.flatMap((kind) => [...(latest.get(kind)?.values() ?? [])])
       const names =
         op === 'file'
           ? part
               .replace(/(?:已(?:经)?(?:成功)?(?:写入|创建|新建|修改|保存到?|更新)了?(?:文件(?=\s))?)/g, ' ')
               .match(/[\p{L}\p{N}_./-]{1,256}\.[a-zA-Z0-9]{1,16}\b/gu)
           : null
-      const command = ['test', 'build', 'check'].includes(op)
+      const command = verification
         ? [
             ...part.matchAll(/\b(?:npm|pnpm|yarn|bun|make|go|cargo) (?:run )?(?:test|build|lint|typecheck|check)\b/g),
-          ].find(([text]) => checkKind(text) === op)?.[0]
+          ].find(([text]) => kinds.some((kind) => checkKind(text) === kind))?.[0]
         : undefined
       const results = names
         ? names.map((name) => {
@@ -167,8 +194,7 @@ export function discrepancies(answer: string, items: Evidence[], undone = false)
         if (!item) continue
         if (item.undone) continue
         const state = item.command?.state ?? item.row.state
-        if (item.stale || (undone && ['test', 'build', 'check'].includes(op)))
-          warnings.add(label + '结果已过期，请重新验证')
+        if (item.stale || (undone && verification)) warnings.add(label + '结果已过期，请重新验证')
         else if (state !== 'succeeded')
           warnings.add(
             label + (['failed', 'cancelled', 'denied', 'stopped', 'interrupted'].includes(state) ? '未成功' : '待核对'),
