@@ -7,6 +7,14 @@ const PROFILE: &str = r#"(version 1)
 (deny default)
 (import "dyld-support.sb")
 (allow process-fork)
+(allow process-exec (regex #"^/(opt/homebrew|usr/local)/(Cellar/node[^/]*/[^/]+/)?lib/node_modules/(npm/bin/npm-cli[.]js|corepack/dist/pnpm[.]js|pnpm/bin/pnpm[.]cjs)$"))
+(allow file-read* (regex #"^/(opt/homebrew|usr/local)/(Cellar/python[^/]*/[^/]+/)?lib/python[0-9.]+/site-packages$"))
+(allow file-read-metadata (subpath "/opt/homebrew/lib") (subpath "/usr/local/lib"))
+(allow file-read* file-map-executable
+ (regex #"^/(opt/homebrew|usr/local)/(Cellar/node[^/]*/[^/]+/)?lib/node_modules/(npm|pnpm|corepack)(/|$)")
+ (regex #"^/(opt/homebrew|usr/local)/(Cellar/python[^/]*/[^/]+/)?lib/python[0-9.]+/site-packages/pip(/|$)")
+ (regex #"^/(opt/homebrew|usr/local)/Cellar/gradle/[^/]+/libexec(/|$)"))
+(allow process-exec (regex #"^/(opt/homebrew|usr/local)/Cellar/gradle/[^/]+/libexec/bin/gradle$"))
 (allow process-exec file-read* file-map-executable
  (subpath "/bin") (subpath "/usr/bin") (subpath "/usr/libexec")
  (subpath "/Library/Developer/CommandLineTools/usr/bin")
@@ -24,7 +32,7 @@ const PROFILE: &str = r#"(version 1)
 (allow file-read-metadata (path-ancestors (param "WORK")) (subpath "/opt/homebrew/Cellar") (subpath "/usr/local/Cellar") (literal "/") (literal "/usr") (literal "/opt") (literal "/opt/homebrew") (literal "/usr/local"))
 (allow file-read* (subpath (param "WORK")) (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/etc/ssl/openssl.cnf"))
 (allow file-write-data (literal "/dev/null"))
-(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name "kern.osrelease") (sysctl-name "kern.osversion") (sysctl-name "kern.ostype"))
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name "kern.osrelease") (sysctl-name "kern.osversion") (sysctl-name "kern.ostype") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.osproductversion"))
 (allow file-read-metadata (subpath "/opt/homebrew/opt") (subpath "/usr/local/opt"))
 (allow file-read* file-map-executable (regex #"^/(opt/homebrew|usr/local)/Cellar/[^/]+/[^/]+/lib/[^/]+[.]dylib$"))
 "#;
@@ -46,6 +54,7 @@ struct Scratch {
     key: String,
     saved: Instant,
     tmp: tempfile::TempDir,
+    baseline: std::collections::BTreeMap<String, Option<String>>,
 }
 #[derive(Default)]
 struct Copies {
@@ -62,15 +71,20 @@ impl ScratchCache {
             cache.entries.clear();
         }
     }
-    fn take(&self, key: &str) -> Option<tempfile::TempDir> {
+    fn take(&self, key: &str) -> Option<Scratch> {
         let mut cache = self.0.lock().ok()?;
         let idx = cache
             .entries
             .iter()
             .position(|e| e.key == key && e.saved.elapsed() < TTL)?;
-        Some(cache.entries.remove(idx).tmp)
+        Some(cache.entries.remove(idx))
     }
-    fn save(&self, key: String, tmp: tempfile::TempDir) {
+    fn save(
+        &self,
+        key: String,
+        tmp: tempfile::TempDir,
+        baseline: std::collections::BTreeMap<String, Option<String>>,
+    ) {
         let Ok(mut cache) = self.0.lock() else { return };
         if cache.closed {
             return;
@@ -84,6 +98,7 @@ impl ScratchCache {
         cache.entries.push(Scratch {
             key,
             tmp,
+            baseline,
             saved: Instant::now(),
         });
         if cache.cleaning {
@@ -138,9 +153,9 @@ pub(super) fn run(
     };
     let saved = key.as_ref().and_then(|key| cache.take(key));
     let reused = saved.is_some();
-    let tmp = match saved {
-        Some(tmp) => tmp,
-        None => tempfile::tempdir().map_err(|_| DENIED)?,
+    let (tmp, mut baseline) = match saved {
+        Some(copy) => (copy.tmp, copy.baseline),
+        None => (tempfile::tempdir().map_err(|_| DENIED)?, Default::default()),
     };
     let work = tmp
         .path()
@@ -168,13 +183,20 @@ pub(super) fn run(
     } else if req.get("directory").is_some() {
         return Err(DENIED);
     }
+    if key.is_some() && !reused {
+        baseline = scratch_changes::index(&work, cancel)?;
+    }
     let result = execute_streaming(&work, req, cancel, progress)?;
     if let Some(key) = key {
         get()?.root()?;
         let mut value: Value = serde_json::from_str(&result).map_err(|_| DENIED)?;
         value["reused"] = Value::Bool(reused);
         if value["timedOut"] != true && !cancel.load(Ordering::Acquire) {
-            cache.save(key, tmp)
+            if value["exitCode"] == 0 {
+                value["preview"] = scratch_changes::diff(&baseline, &work, &get()?, cancel)
+                    .unwrap_or_else(|_| serde_json::json!({"changes":[],"skipped":1}));
+            }
+            cache.save(key, tmp, baseline)
         }
         return Ok(value.to_string());
     }
@@ -214,7 +236,7 @@ fn execute_streaming(
         .as_u64()
         .filter(|t| {
             (100..=if matches!(req["mode"].as_str(), Some("scratch" | "read")) {
-                90000
+                600000
             } else {
                 20000
             })
@@ -231,28 +253,59 @@ fn execute_streaming(
         .map_err(|_| DENIED)?;
     let out = tempfile::tempfile().map_err(|_| DENIED)?;
     let err = tempfile::tempfile().map_err(|_| DENIED)?;
+    let config = &req["settings"];
+    let path = if config["path"] == "system" {
+        "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
+    } else {
+        "/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin"
+    };
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
     cmd.args([
         "-D",
         &format!("WORK={}", work.display()),
         "-p",
         &profile,
-        "/bin/bash", "--noprofile", "--norc", "-o", "pipefail", "-c", command, "aria",
+        "/bin/bash",
+        "--noprofile",
+        "--norc",
+        "-o",
+        "pipefail",
+        "-c",
+        command,
+        "aria",
     ])
     .current_dir(work)
     .env_clear()
-    .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin")
+    .env("PATH", path)
     .env("TMPDIR", work)
     .env("LANG", "C")
-    .env("OPENSSL_CONF","/dev/null")
+    .env("OPENSSL_CONF", "/dev/null")
     .env("HOME", work.parent().ok_or(DENIED)?)
     .env("GIT_CONFIG_NOSYSTEM", "1")
+    .env("PIP_CONFIG_FILE", "/dev/null")
+    .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+    .env("COREPACK_ENABLE_NETWORK", "0")
+    .env("npm_config_offline", "true")
     .env("GIT_ATTR_NOSYSTEM", "1")
     .env("GIT_CONFIG_GLOBAL", "/dev/null")
     .stdin(input)
     .stdout(out.try_clone().map_err(|_| DENIED)?)
     .stderr(err.try_clone().map_err(|_| DENIED)?)
     .process_group(0);
+    if let Some(env) = config["env"].as_object() {
+        if !matches!(req["mode"].as_str(), Some("read" | "scratch")) {
+            return Err(DENIED);
+        }
+        for (k, v) in env {
+            if !matches!(
+                k.as_str(),
+                "CI" | "NODE_ENV" | "PYTHONUTF8" | "NO_COLOR" | "RUST_BACKTRACE" | "TZ" | "LANG"
+            ) {
+                return Err(DENIED);
+            }
+            cmd.env(k, v.as_str().ok_or(DENIED)?);
+        }
+    }
     // SAFETY: only async-signal-safe setrlimit runs between fork and exec.
     unsafe {
         cmd.pre_exec(|| {
@@ -289,7 +342,12 @@ fn execute_streaming(
             tick = elapsed + Duration::from_millis(400);
         }
         match child.try_wait() {
-            Ok(Some(status)) => break status.code().ok_or(DENIED),
+            Ok(Some(status)) => {
+                use std::os::unix::process::ExitStatusExt;
+                break Ok(status
+                    .code()
+                    .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
+            }
             Ok(None) => thread::sleep(Duration::from_millis(15)),
             Err(_) => break Err(DENIED),
         }
@@ -324,18 +382,88 @@ mod tests {
         let cache = ScratchCache::default();
         let first = tempfile::tempdir().unwrap();
         let path = first.path().to_owned();
-        cache.save("task-1".into(), first);
+        cache.save("task-1".into(), first, Default::default());
         assert!(cache.take("other").is_none());
         assert!(path.exists());
-        cache.save("task-2".into(), tempfile::tempdir().unwrap());
-        cache.save("task-3".into(), tempfile::tempdir().unwrap());
+        cache.save(
+            "task-2".into(),
+            tempfile::tempdir().unwrap(),
+            Default::default(),
+        );
+        cache.save(
+            "task-3".into(),
+            tempfile::tempdir().unwrap(),
+            Default::default(),
+        );
         assert!(!path.exists());
         assert!(cache.take("task-2").is_some());
         assert!(cache.take("task-2").is_none());
         cache.close();
-        cache.save("late".into(), tempfile::tempdir().unwrap());
+        cache.save(
+            "late".into(),
+            tempfile::tempdir().unwrap(),
+            Default::default(),
+        );
         assert!(cache.take("late").is_none());
         assert!(cache.take("task-3").is_none());
+    }
+    #[test]
+    #[ignore = "requires an installed package manager"]
+    fn package_managers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().canonicalize().unwrap();
+        fs::write(
+            work.join("package.json"),
+            r#"{"name":"local-demo","version":"1.0.0","scripts":{"test":"node --check index.js"}}"#,
+        )
+        .unwrap();
+        fs::write(work.join("index.js"), "console.log(1)").unwrap();
+        fs::write(
+            work.join("build.gradle"),
+            "tasks.register('verify') { doLast { println 'ok' } }",
+        )
+        .unwrap();
+        let tools = std::path::PathBuf::from(std::env::var_os("ARIA_TEST_TOOLS").expect(
+            "set ARIA_TEST_TOOLS to a directory with pnpm-js (pnpm 11.3.0) and gradle-9.2.1",
+        ));
+        for tool in ["pnpm-js", "gradle-9.2.1"] {
+            assert!(std::process::Command::new("/bin/cp")
+                .arg("-R")
+                .arg(tools.join(tool))
+                .arg(&work)
+                .status()
+                .unwrap()
+                .success());
+        }
+        fs::write(work.join("settings.gradle"), "rootProject.name='demo'").unwrap();
+        let mut failed = Vec::new();
+        let gradle = concat!(
+            "JAVA_HOME=/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home ",
+            "GRADLE_USER_HOME=$PWD/cache bash ./gradle-9.2.1/bin/gradle ",
+            "--offline --no-daemon -Dorg.gradle.native=false verify"
+        );
+        for name in [
+            "npm test",
+            "node ./pnpm-js/bin/pnpm.mjs test",
+            "python3 -m pip check --disable-pip-version-check",
+            gradle,
+        ] {
+            let req =
+                serde_json::json!({"mode":"scratch","command":name,"stdin":"","timeoutMs":30000});
+            let result = execute_shell(&work, &req, &AtomicBool::new(false)).unwrap();
+            let value: Value = serde_json::from_str(&result).unwrap();
+            eprintln!("{name}: {}", result.chars().take(800).collect::<String>());
+            // Offline Gradle can require local sockets even without a daemon.
+            let stderr = value["stderr"].as_str().unwrap();
+            if name == gradle && stderr.contains("Could not determine a usable wildcard IP") {
+                assert_ne!(value["exitCode"], 0);
+                continue;
+            }
+            if value["exitCode"] != 0 {
+                failed.push(name);
+            }
+        }
+        assert!(failed.is_empty(), "{failed:?}");
     }
     #[test]
     fn development_commands() {

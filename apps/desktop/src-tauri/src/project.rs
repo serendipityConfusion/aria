@@ -1,5 +1,7 @@
 #[path = "local_shell.rs"]
 mod local_shell;
+#[path = "scratch_changes.rs"]
+mod scratch_changes;
 use super::*;
 use crate::{
     client::{lock, Shared},
@@ -157,6 +159,9 @@ pub(crate) fn run_project(
     let get = || lock(local)?.project_folder(target);
     let folder = get()?;
     folder.root()?;
+    if request["kind"] == "publishScratch" {
+        return scratch_changes::publish(get, request, cancel);
+    }
     if request["kind"] == "undo" {
         let name = request["name"].as_str().ok_or(DENIED)?;
         let expected = request["expected"].as_str().ok_or(DENIED)?;

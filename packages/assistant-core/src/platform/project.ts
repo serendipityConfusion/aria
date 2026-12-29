@@ -1,3 +1,4 @@
+import type { ScratchPreview, ScratchChange } from '@aria/contracts'
 import { checkKind } from '@aria/contracts/steps'
 import { createHash, randomUUID } from 'node:crypto'
 import type {
@@ -10,8 +11,11 @@ import type {
 import type { Database } from './db.js'
 import { protect, unprotect } from './sealed.js'
 
+// Local-only metadata is never serialized into model receipts or timeline events.
+export const scratchPreview = Symbol('scratchPreview')
 export type ShellPolicy = {
   mode: 'isolated' | 'read' | 'scratch' | 'network'
+  settings?: import('@aria/contracts').ShellSettings
   timeoutMs: number
 }
 export type ProjectRequest =
@@ -22,6 +26,7 @@ export type ProjectRequest =
       stdin: string
       directory?: DirectoryTarget
     } & ShellPolicy)
+  | { kind: 'publishScratch'; directory: DirectoryTarget; changes: ScratchChange[] }
   | { kind: 'missingDirectories'; directories: DirectoryTarget[] }
   | ({ directory: DirectoryTarget } & (
       { kind: 'shell'; command: string } | { kind: 'undo'; name: string; expected: string; before: string | null }
@@ -34,7 +39,10 @@ export type ProjectBridge = (
 ) => Promise<string>
 type Entry =
   | { kind: 'write'; callId?: string; name: string; preview: FileWritePreview }
-  | { kind: 'plan'; steps: string[]; completed: number }
+  | ({ kind: 'batch'; applied: boolean; expires: number } & ScratchPreview)
+  | { kind: 'shellLog'; exitCode: number; timedOut: boolean; truncated: boolean; output: string }
+  | { kind: 'guidance'; note: string; steps: string[] }
+  | { kind: 'plan'; steps: string[]; completed: number; automatic?: { write: boolean; verify: boolean } }
   | { kind: 'shell'; command: string; result?: string; completedAt?: number }
   | { kind: 'undo'; callId?: string }
   | { kind: 'error'; message: string }
@@ -54,6 +62,32 @@ export class ProjectLog {
  version integer NOT NULL, task text NOT NULL, recipient text NOT NULL, payload jsonb NOT NULL)`)
   }
   async add(conversation: string, version: number, task: string, recipient: string, body: Entry) {
+    // A new scratch receipt supersedes previous previews, even on failure.
+    // Never let undoing a newer write reveal a discarded preview again.
+    if ((body.kind === 'batch' && !body.applied) || body.kind === 'guidance' || body.kind === 'write') {
+      for (const prior of await this.list(conversation, version, task)) {
+        const old = prior.body
+        if (body.kind === 'guidance' && old.kind === 'guidance' && prior.recipient === recipient) {
+          await this.db.sql().query('DELETE FROM desktop_project WHERE id=$1', [prior.id])
+        }
+        if (old.kind !== 'batch' || old.applied || body.kind === 'guidance') continue
+        if (body.kind === 'write') {
+          const changes = old.changes.filter((x) => x.name !== body.name)
+          if (changes.length === old.changes.length) continue
+          if (changes.length) {
+            await this.db
+              .sql()
+              .query('UPDATE desktop_project SET payload=$2 WHERE id=$1', [
+                prior.id,
+                protect(this.key, prior.id, JSON.stringify({ ...old, changes })),
+              ])
+            continue
+          }
+        }
+        await this.db.sql().query('DELETE FROM desktop_project WHERE id=$1', [prior.id])
+      }
+      if (body.kind === 'batch' && !body.changes.length && !body.skipped) return ''
+    }
     const id = randomUUID()
     await this.db
       .sql()
@@ -95,6 +129,12 @@ export class ProjectLog {
       body: JSON.parse(unprotect(this.key, id, payload)) as Entry,
     }))
   }
+  async guidance(conversation: string, version: number, task: string, recipient: string) {
+    const row = (await this.list(conversation, version, task)).find(
+      (x) => x.recipient === recipient && x.body.kind === 'guidance',
+    )
+    if (row?.body.kind === 'guidance') return { id: row.id, steps: row.body.steps, note: row.body.note }
+  }
   async recovery(conversation: string, version: number, task: string, recipient: string) {
     // Uncertain side effects block the task across recipients. Never replay another recipient's context.
     const rows = await this.list(conversation, version, task)
@@ -118,8 +158,65 @@ export class ProjectLog {
     ).rows[0]
     if (!row) throw Error('NOT_FOUND')
     const body: Entry = JSON.parse(unprotect(this.key, id, row.payload))
+    if (body?.kind === 'shellLog') return { output: body.output }
     if (body?.kind !== 'shell' || !body.result) throw Error('NOT_FOUND')
     return { output: body.result }
+  }
+  async batch(
+    conversation: string,
+    files: ConversationFiles,
+    task: string | null,
+    id: string,
+    action: 'preview' | 'apply' | 'undo',
+    names: string[],
+  ) {
+    const directory = projectDirectory(files)
+    const rows = await this.list(conversation, files.version)
+    const row = rows.find((r) => r.id === id)
+    if (!row || !directory || row.body.kind !== 'batch') throw Error('NOT_FOUND')
+    const b = row.body
+    if (
+      !b.applied &&
+      (row.task !== task ||
+        Date.now() >= b.expires ||
+        rows.find((r) => r.task === task && r.body.kind === 'batch')?.id !== id)
+    )
+      throw Error('STALE_REVISION')
+    if (action === 'preview') return { changes: b.changes, skipped: b.skipped }
+    if (
+      (action === 'undo') !== b.applied ||
+      !Array.isArray(names) ||
+      !names.length ||
+      new Set(names).size !== names.length
+    )
+      throw Error('INVALID_MESSAGE')
+    const changes = b.changes.filter((x) => names.includes(x.name))
+    if (changes.length !== names.length || (b.applied && changes.length !== b.changes.length))
+      throw Error('INVALID_MESSAGE')
+    const newer = rows.slice(0, rows.indexOf(row))
+    if (
+      newer.some(({ body }) =>
+        body.kind === 'write'
+          ? names.includes(body.name)
+          : body.kind === 'batch' && body.applied && body.changes.some((c) => names.includes(c.name)),
+      )
+    )
+      throw Error('STALE_REVISION')
+    const patch = b.applied
+      ? changes.map(({ name, before, after }) => ({ name, before: after, after: before }))
+      : changes
+    // The encrypted original and post-image already exist before publishing.
+    if ((await this.bridge({ kind: 'publishScratch', directory, changes: patch })) !== 'ok')
+      throw Error('WRITE_UNCERTAIN')
+    await this.db.sql().query('DELETE FROM desktop_project WHERE id=$1', [id])
+    await this.add(
+      conversation,
+      files.version,
+      row.task,
+      row.recipient,
+      b.applied ? { kind: 'undo' } : { ...b, applied: true, changes, skipped: 0 },
+    )
+    return this.status(conversation, files.version, task)
   }
   async change(conversation: string, files: ConversationFiles, id: string, undo: boolean) {
     const directory = projectDirectory(files)
@@ -130,7 +227,14 @@ export class ProjectLog {
     if (!directory || body.kind !== 'write') throw Error('PERMISSION_DENIED')
     if (!undo) return body.preview
     const name = body.name
-    if (rows.find((x) => x.body.kind === 'write' && x.body.name === name)?.id !== id) throw Error('STALE_REVISION')
+    if (
+      rows.find(({ body }) =>
+        body.kind === 'write'
+          ? body.name === name
+          : body.kind === 'batch' && body.applied && body.changes.some((c) => c.name === name),
+      )?.id !== id
+    )
+      throw Error('STALE_REVISION')
     const expected = createHash('sha256').update(body.preview.after).digest('hex')
     await this.bridge({ kind: 'undo', directory, name, expected, before: body.preview.before })
     // Move the undone snapshot to the newest position without retaining its plaintext.
@@ -156,16 +260,55 @@ export function projectStatus(rows: Saved[], currentTask: string | null): Projec
   const status: ProjectStatus = { changes: [], commands: [], needsCheck: false }
   let changed = false
   const seen = new Set<string>()
+  const summary = { writes: [] as string[], checks: 0, failures: 0 }
+  let automatic: { write: boolean; verify: boolean } | undefined
+  let latestBatch = true
   for (const { id, task, body } of rows) {
+    if (body.kind === 'batch') {
+      if (body.applied) changed = true
+      if (body.applied || (latestBatch && task === currentTask && Date.now() < body.expires)) {
+        if (body.changes.length || body.skipped)
+          (status.batches ??= []).push({
+            id,
+            ...(!body.applied && { expires: body.expires }),
+            applied: body.applied,
+            count: body.changes.length,
+            skipped: body.skipped,
+          })
+      }
+      if (task === currentTask) latestBatch = false
+    }
     if (body.kind === 'write') status.changes.push({ id, name: body.name, ...(body.callId && { callId: body.callId }) })
     if (body.kind === 'undo' && body.callId) (status.undoneCalls ??= []).push(body.callId)
     if (body.kind === 'write' || body.kind === 'undo') changed = true
     if (task !== currentTask) continue
-    if (body.kind === 'plan' && !status.plan) status.plan = { steps: body.steps, completed: body.completed }
+    if (body.kind === 'shellLog') {
+      if (body.exitCode !== 0 || body.timedOut) summary.failures++
+      if ((status.shellLogs?.length ?? 0) < 5)
+        (status.shellLogs ??= []).push({
+          id,
+          exitCode: body.exitCode,
+          timedOut: body.timedOut,
+          truncated: body.truncated,
+        })
+    }
+    if (body.kind === 'guidance' && !status.guidance) {
+      status.guidance = { id, steps: body.steps, note: body.note }
+      if (body.steps.length && JSON.stringify(status.plan?.steps) !== JSON.stringify(body.steps))
+        status.plan = { steps: body.steps, completed: 0 }
+    }
+    if (body.kind === 'write') summary.writes.push(body.name)
+    if (body.kind === 'batch' && body.applied) summary.writes.push(...body.changes.map((c) => c.name))
+    if (body.kind === 'plan' && !status.plan) {
+      automatic = body.automatic
+      status.plan = { steps: body.steps, completed: body.completed }
+    }
     if (body.kind !== 'shell') continue
     const result = body.result?.split('\n', 1)[0]
     const state = commandState(result)
     const check = checkKind(body.command)
+    if (check) summary.checks++
+    if (state === 'failed' || state === 'unknown') summary.failures++
     const command: ProjectCommand = {
       id,
       command: body.command,
@@ -183,6 +326,24 @@ export function projectStatus(rows: Saved[], currentTask: string | null): Projec
     }
     if (status.commands.length < 5) status.commands.push(command)
   }
+  // Advance only the built-in outline, using actual receipts. User and model
+  // steps may describe different work and keep their explicit completion count.
+  if (automatic && !status.guidance?.steps.length && status.plan) {
+    const changed = summary.writes.length > 0
+    const passed = status.lastCheck?.state === 'succeeded' && !status.lastCheck.stale && !status.failedCheck
+    const failed = status.failedCheck
+    if (failed && automatic.write) {
+      status.plan = {
+        steps: ['核对失败回执', '定位原因并修复', '重新验证 ' + failed.command.slice(0, 100), '汇总回执与未完成项'],
+        completed: 0,
+      }
+    } else if (changed || summary.checks) {
+      status.plan.completed =
+        1 + Number(automatic.write && changed) + Number(automatic.verify && passed && (!automatic.write || changed))
+    }
+  }
+  if (status.plan || status.shellLogs || summary.writes.length || summary.checks || summary.failures)
+    status.runSummary = summary
   status.needsCheck = changed && (!status.lastCheck || status.lastCheck.stale)
   return status
 }
@@ -197,7 +358,7 @@ export function chainedCheck(command: string) {
 export function repeatedCommand(rows: Saved[], command: string) {
   const normalize = (value: string) => value.trim().replace(/ +/g, ' ')
   for (const { body } of rows) {
-    if (body.kind === 'write' || body.kind === 'undo') break
+    if (body.kind === 'write' || body.kind === 'undo' || (body.kind === 'batch' && body.applied)) break
     if (body.kind === 'shell' && normalize(body.command) === normalize(command)) return true
   }
   return false

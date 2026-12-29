@@ -13,6 +13,7 @@ test('authorized projects enforce the current user boundary through restart, ret
   const writable = vi.spyOn(Gateway.prototype, 'supportsFileWrite').mockReturnValue(true)
   const offers: string[][] = []
   let prompt = ''
+  let interrupt: (() => Promise<void>) | undefined
   let propose = ''
   let command = 'make test'
   let newTask = false
@@ -26,6 +27,11 @@ test('authorized projects enforce the current user boundary through restart, ret
       if (!propose) return { kind: 'ask', text: '下一步？' }
       const toolId = propose
       propose = ''
+      if (interrupt) {
+        const during = interrupt
+        interrupt = undefined
+        await during()
+      }
       if (toolId === 'project.plan')
         return { kind: 'call', toolId, providerCallId: randomUUID(), params: { steps: ['检查'], completed: 0 } }
       return {
@@ -265,6 +271,34 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(bridge).toHaveBeenCalledTimes(5)
     expect(mutations()).toEqual(['files.write'])
     expect(prompt).toContain('上次验证失败')
+    await send('/stop')
+    // A decision returned after guidance changes cannot launch its old command.
+    newTask = true
+    let saved = ''
+    interrupt = async () => {
+      const snapshot = await runtime.queries.snapshot(scope)
+      const input = {
+        taskId: snapshot.task!.taskId,
+        version: 1,
+        previous: '',
+        steps: ['检查配置'],
+        note: '先列出缺失的依赖',
+      }
+      const guide = await runtime.guide(scope, input)
+      saved = guide.id
+      await expect(runtime.guide(scope, input)).rejects.toThrow('STALE_REVISION')
+      await expect(runtime.guide(scope, { ...input, version: 2, previous: saved })).rejects.toThrow('STALE_REVISION')
+    }
+    const guided = await send('运行 make test', 'project.shell', 'verify')
+    expect(saved).toBeTruthy()
+    expect(guided.project?.guidance?.id).toBe(saved)
+    expect(prompt).toContain('先列出缺失的依赖')
+    expect(mutations()).toEqual(['project.shell'])
+    expect(bridge).toHaveBeenCalledTimes(5)
+    await send('/stop')
+    await expect(
+      runtime.guide(scope, { taskId: guided.task!.taskId, version: 1, previous: saved, steps: [], note: '继续' }),
+    ).rejects.toThrow('STALE_REVISION')
   } finally {
     writable.mockRestore()
     await runtime.stop()

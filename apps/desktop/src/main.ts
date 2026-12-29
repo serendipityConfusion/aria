@@ -66,7 +66,10 @@ async function main() {
           write({ type: 'project.cancel', id })
           pending.get(id)?.()
         }
-        const timeout = setTimeout(abort, 180000)
+        const timeout = setTimeout(
+          abort,
+          request.kind === 'localShell' ? Math.max(180000, request.timeoutMs + 60000) : 180000,
+        )
         signal?.addEventListener('abort', abort, { once: true })
         if (onProgress) progress.set(id, onProgress)
         pending.set(id, (result) => {

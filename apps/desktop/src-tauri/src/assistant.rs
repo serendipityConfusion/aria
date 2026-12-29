@@ -561,6 +561,7 @@ mod tests {
         id: &str,
         root: &std::path::Path,
         approve: bool,
+        batch_write: bool,
     ) {
         let status = online(host, 2).await;
         let created=call(host,"conversations/directory",json!({"directory":dir,"version":0,"revision":status["revision"],"forConversation":true,"confirm":true})).await;
@@ -608,15 +609,21 @@ mod tests {
                             .unwrap()
                     };
                     step += 1;
+                    if batch_write && step == 2 {
+                        assert!(claimed["body"]["messages"]
+                            .to_string()
+                            .contains("核对副本结果"));
+                    }
                     match step {
                         1 => (
                             action("shell.scratch"),
-                            json!({"command":"grep -q original example.txt && printf updated > example.txt","stdin":""}),
+                            json!({"command":"test \"$CI\" = true && grep -q original example.txt && printf updated > example.txt && printf added > extra.txt","stdin":""}),
                         ),
                         2 => (
                             action("shell.scratch"),
                             json!({"command":"cat example.txt && sleep 1","stdin":""}),
                         ),
+                        3 if batch_write => ("aria_finish", json!({"text":"临时修改已完成"})),
                         3 => (action("files.read"), json!({"relativePath":"example.txt"})),
                         4 => (
                             action("files.write"),
@@ -630,7 +637,11 @@ mod tests {
             }
             snapshot = call(host, &project, Value::Null).await;
             let progress = call(host, &format!("{project}/shell"), Value::Null).await;
-            if progress["stdout"] == "updated" {
+            if progress["stdout"] == "updated" && !live {
+                let jobs = call(host, "shell/jobs", Value::Null).await;
+                assert_eq!(jobs[0]["conversationId"], created["conversationId"]);
+                assert_eq!(jobs[0]["timeoutMs"], 97000);
+                assert!(jobs[0].get("stdout").is_none());
                 live = true;
             }
             if snapshot["task"]["status"] == "waiting_permission" {
@@ -639,6 +650,10 @@ mod tests {
                     std::fs::read_to_string(root.join("example.txt")).unwrap(),
                     "original"
                 );
+                if batch_write && step == 1 {
+                    let guide=call(host,&format!("{project}/guidance"),json!({"taskId":snapshot["task"]["taskId"],"version":1,"previous":"","steps":["核对副本结果"],"note":"检查输出"})).await;
+                    assert!(guide["id"].is_string(), "{guide}");
+                }
                 let mut confirm = json!({"requestId":card["requestId"],"revision":card["revision"],"actionId":format!("scratch-{step}"),"choice":"once"});
                 if card["toolId"] == "files.write" {
                     assert_eq!(card["writePreview"]["before"], "original");
@@ -663,6 +678,41 @@ mod tests {
             ) {
                 break;
             }
+        }
+        if batch_write {
+            assert!(live);
+            assert_eq!(call(host, "shell/jobs", Value::Null).await, json!([]));
+            let log = &snapshot["project"]["shellLogs"][0];
+            let output = call(
+                host,
+                &format!("{project}/commands/{}/receipt", log["id"].as_str().unwrap()),
+                json!({}),
+            )
+            .await;
+            assert!(output["output"].as_str().unwrap().contains("updated"));
+            let item = &snapshot["project"]["batches"][0];
+            assert_eq!(item["count"], 2, "{snapshot}");
+            let url = format!("{project}/scratch/{}", item["id"].as_str().unwrap());
+            let diff = call(host, &format!("{url}/preview"), json!({})).await;
+            assert_eq!(diff["changes"].as_array().unwrap().len(), 2);
+            let confirm = json!({"names":["example.txt","extra.txt"],"confirm":true});
+            let written = call(host, &format!("{url}/apply"), confirm.clone()).await;
+            assert_eq!(
+                std::fs::read_to_string(root.join("extra.txt")).unwrap(),
+                "added"
+            );
+            assert_eq!(
+                std::fs::read_to_string(root.join("example.txt")).unwrap(),
+                "updated"
+            );
+            let undo = written["batches"][0]["id"].as_str().unwrap();
+            call(host, &format!("{project}/scratch/{undo}/undo"), confirm).await;
+            assert!(!root.join("extra.txt").exists());
+            assert_eq!(
+                std::fs::read_to_string(root.join("example.txt")).unwrap(),
+                "original"
+            );
+            return;
         }
         assert!(live && preview, "{step} {snapshot}");
         assert_eq!(
@@ -1152,8 +1202,11 @@ mod tests {
             .unwrap();
             let root = dir.path().join(alias);
             std::fs::write(root.join("example.txt"), "original").unwrap();
+            let settings=json!({"path":"system","env":{"CI":"true"},"timeout":97});
+            assert_eq!(call(&host,"shell/settings",settings.clone()).await,settings);
+            scratch_write(&host, &dirs[0], id, &root, true, true).await;
             for approve in [false, true] {
-                scratch_write(&host, &dirs[0], id, &root, approve).await;
+                scratch_write(&host, &dirs[0], id, &root, approve, false).await;
             }
             std::fs::remove_file(root.join("example.txt")).unwrap();
             let file = format!("{alias}.txt");
@@ -1223,6 +1276,7 @@ mod tests {
             drop(host);
             tokio::time::sleep(Duration::from_millis(500)).await;
             let reopened = Assistant::launch_with_cli(&runtime, &data, key, None).unwrap();
+            assert_eq!(call(&reopened,"shell/settings",Value::Null).await,settings);
             online(&reopened, 2).await;
             let resumed = call(&reopened, &target, Value::Null).await;
             assert_eq!(resumed["fileScope"], pending["fileScope"]);

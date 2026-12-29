@@ -1,3 +1,4 @@
+import { scratchPreview } from '../../../platform/project.js'
 import { fingerprint } from '../../../platform/hash.js'
 import { scanTools } from './eligibility.js'
 import { requestsFileWrite } from '../../../platform/file-write-request.js'
@@ -179,7 +180,23 @@ export class ToolService implements ToolExecution {
     const meta = {
       toolVersion,
       ...(impl ? { localTool: impl.kind } : {}),
-      ...(command ? { shellMode: command.mode, shellLabel: '/bin/bash · ' + command.timeoutMs + ' ms' } : {}),
+      ...(command
+        ? {
+            shellMode: command.mode,
+            shellLabel:
+              '/bin/bash · ' +
+              command.timeoutMs / 1000 +
+              ' 秒' +
+              (command.settings
+                ? ' · PATH ' +
+                  (command.settings.path === 'brew' ? 'Homebrew 优先' : '系统优先') +
+                  ' · ' +
+                  Object.entries(command.settings.env)
+                    .map(([k, v]) => k + '=' + v)
+                    .join(' ')
+                : ''),
+          }
+        : {}),
       ...(selection ? { shellScope: selection.version } : {}),
       ...(impl?.kind === 'https' ? { endpoint: impl.url } : {}),
     }
@@ -226,6 +243,7 @@ export class ToolService implements ToolExecution {
       files,
       canReadFiles: result.skill.tools.some((t) => t.id === 'files.read'),
       ...meta,
+      grantId: access.grantId,
       directory: access.directory,
       additional: access.additional,
       sources: access.sources,
@@ -786,6 +804,8 @@ export class ToolService implements ToolExecution {
     if (wait > 0) return { ...update(call), wait }
     if (deviceTool(call.toolId) && !this.device.ready(call.policyRevision)) return { ...update(call), offline: true }
     const claimed = await this.reads.claim(call)
+    if (check.grantId && call.shellMode)
+      await this.access.usedGrant?.(check.grantId, scope.assistantId, check.policyRevision)
     await this.auditEvent(claimed, 'tool.dispatched', 'OK')
     return {
       ...update(claimed, notice(claimed, 'tool.attempt')),
@@ -1035,6 +1055,29 @@ export class ToolService implements ToolExecution {
         if (!files?.root || files.version !== call.shellScope)
           return this.finish(call, { code: 'PERMISSION_DENIED' }, true)
         await this.access.localData(scope, call.policyRevision, [files.root.id])
+        if (this.project && call.shellMode) {
+          const { stdout, stderr, exitCode, truncated, timedOut } = outcome.data
+          await this.project.add(scope.conversationId, files.version, call.taskId, call.recipient, {
+            kind: 'shellLog',
+            exitCode: Number(exitCode),
+            timedOut: timedOut === true,
+            truncated: truncated === true,
+            output: 'stdout\n' + String(stdout) + '\n\nstderr\n' + String(stderr),
+          })
+        }
+        const preview = (outcome.data as { [scratchPreview]?: import('@aria/contracts').ScratchPreview })[
+          scratchPreview
+        ]
+        if (this.project && call.shellMode === 'scratch') {
+          const valid = outcome.data.exitCode === 0 && !outcome.data.timedOut ? preview : undefined
+          await this.project.add(scope.conversationId, files.version, call.taskId, call.recipient, {
+            kind: 'batch',
+            applied: false,
+            expires: Date.now() + 300000,
+            changes: valid?.changes ?? [],
+            skipped: valid?.skipped ?? 0,
+          })
+        }
       }
       const summary = call.shellMode
         ? {

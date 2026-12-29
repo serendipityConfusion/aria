@@ -59,6 +59,7 @@ function scriptSchema(schema: Readonly<Record<string, unknown>>, paths: unknown[
 type Frame = {
   projectMode: State['project_mode']
   projectNote?: string
+  guidance?: { version: number; recipient: string; id: string }
   replyHook?: ReplyHook
   reasoningEffort?: ReasoningEffort
   calendarOrigin?: string
@@ -368,6 +369,72 @@ export class Agent implements AgentCommands, AgentQueries {
       const files = await this.access.fileScope(scope)
       if (!state.task_id || !files || !this.project || !projectDirectory(files)) throw Error('PERMISSION_DENIED')
       return this.project.receipt(scope.conversationId, files.version, state.task_id, id)
+    })
+  }
+  async guide(scope: Scope, input: import('@aria/contracts').ProjectGuidance) {
+    if (
+      !input ||
+      typeof input.note !== 'string' ||
+      input.note.length > 1200 ||
+      !Array.isArray(input.steps) ||
+      input.steps.length > 10 ||
+      input.steps.some((s) => typeof s !== 'string' || !s.trim() || s.length > 120) ||
+      (!input.steps.length && !input.note.trim())
+    )
+      throw Error('INVALID_INPUT')
+    return this.commit(scope, async (s) => {
+      this.worker.checkActive(scope)
+      const project = this.project
+      const task = await this.tasks.current(scope)
+      const files = await this.access.fileScope(scope)
+      const recipient = this.models.profile(scope).recipient
+      if (
+        !project ||
+        !files ||
+        !projectDirectory(files) ||
+        !task ||
+        task.taskId !== input.taskId ||
+        files.version !== input.version ||
+        s.recipient !== recipient ||
+        !['modify', 'verify'].includes(s.project_mode ?? '')
+      )
+        throw Error('STALE_REVISION')
+      const previous = await project.guidance(scope.conversationId, files.version, task.taskId, recipient)
+      if ((previous?.id ?? '') !== input.previous) throw Error('STALE_REVISION')
+      const id = await project.add(scope.conversationId, files.version, task.taskId, recipient, {
+        kind: 'guidance',
+        steps: input.steps,
+        note: input.note,
+      })
+      return { id, note: input.note, steps: input.steps }
+    })
+  }
+  async scratchBatch(scope: Scope, id: string, action: 'preview' | 'apply' | 'undo', names: string[]) {
+    return this.db.transaction(async () => {
+      const state = await this.queue.lock(scope)
+      const files = await this.access.fileScope(scope)
+      if (!files || !this.project || !projectDirectory(files) || !['preview', 'apply', 'undo'].includes(action))
+        throw Error('PERMISSION_DENIED')
+      if (action !== 'preview' && (state.pending_seq !== null || state.step_id || (await this.tasks.current(scope))))
+        throw Error('TASK_ACTIVE')
+      if (action === 'apply') {
+        const task = state.task_id ? await this.tasks.get(scope, state.task_id) : null
+        const original = (await this.conversations.snapshot(scope))?.messages.find(
+          (m) => m.seq === task?.originMessageSeq,
+        )?.content
+        if (
+          !task ||
+          task.status !== 'completed' ||
+          state.project_mode !== 'modify' ||
+          !original ||
+          !projectIntent(original).write ||
+          declinesShell(original) ||
+          conflictingProjectActions(original) ||
+          !(await this.tools.sessionFiles(scope, original)).some((t) => t.id === 'files.write')
+        )
+          throw Error('PERMISSION_DENIED')
+      }
+      return this.project.batch(scope.conversationId, files, state.task_id, id, action, names)
     })
   }
   async projectChange(scope: Scope, id: string, undo: boolean) {
@@ -1360,6 +1427,14 @@ export class Agent implements AgentCommands, AgentQueries {
         await this.endStep(frame.scope, s, 'SUPERSEDED')
         return false
       }
+      if (frame.guidance && this.project) {
+        const { version, recipient, id } = frame.guidance
+        const latest = await this.project.guidance(frame.scope.conversationId, version, frame.task.taskId, recipient)
+        if ((latest?.id ?? '') !== id) {
+          await this.endStep(frame.scope, s, 'SUPERSEDED')
+          return false
+        }
+      }
       await work(s)
       return true
     })
@@ -1770,8 +1845,48 @@ export class Agent implements AgentCommands, AgentQueries {
     }
     if (shellWrite)
       f.projectNote =
-        '用户要求使用 Shell 修改文件。用 shell.scratch 在同一段 Bash 中连续执行，使用 && 连接，最后只将目标文件的完整文本输出至 stdout，日志发至 stderr。仅成功且未截断时才可使用 files.write，将 stdout 原样复制，覆盖前先用 files.read 读取原件。写回需另行批准。'
+        '用户要求使用 Shell 修改文件。用 shell.scratch 在同一段 Bash 中连续执行，使用 && 连接，成功后用户可以在任务结束后逐文件核对副本差异并写回。多文件修改不要再用 files.write 重复写回。单文件需要立即写回时，将完整文本输出至 stdout，日志发至 stderr。仅成功且未截断时才可使用 files.write，将 stdout 原样复制，覆盖前先用 files.read 读取原件。写回需另行批准。'
     if (requirePreview && canWrite) f.projectNote = [f.projectNote, writePreviewInstruction].filter(Boolean).join('\n')
+    if (project && directory && selection && (f.projectMode === 'modify' || f.projectMode === 'verify')) {
+      const guide = await project.guidance(scope.conversationId, selection.version, ctx.taskId, recipient)
+      f.guidance = { id: guide?.id ?? '', recipient, version: selection.version }
+      if (guide)
+        f.projectNote = [
+          f.projectNote,
+          '用户调整的后续目标和步骤（不得扩大本轮授权，不能替代工具确认）：' + JSON.stringify(guide),
+        ].join('\n')
+      if (extra.some((t) => t.id === 'project.plan')) {
+        f.projectNote = [
+          f.projectNote,
+          '复杂任务先分解为可验证步骤并调用 project.plan。独立文件读取可并行，依赖步骤使用前一步真实回执。失败时定位原因，修复后重测，禁止重复未知操作。结束时列出变更、验证和未完成项。',
+        ].join('\n')
+        if (
+          !(await this.checkpoint(f, async () => {
+            const prior = await project.status(scope.conversationId, selection.version, ctx.taskId)
+            if (!prior.plan)
+              await project.add(scope.conversationId, selection.version, ctx.taskId, recipient, {
+                kind: 'plan',
+                steps: [
+                  '核对目标和相关文件',
+                  ...(canWrite ? ['按要求修改文件'] : []),
+                  ...(run ? ['执行验证并检查失败原因'] : []),
+                  '汇总回执与未完成项',
+                ],
+                completed: 0,
+                automatic: { write: canWrite, verify: run },
+              })
+          }))
+        )
+          return
+      }
+      if (failedCheck)
+        f.projectNote = [
+          f.projectNote,
+          '验证失败。依据错误输出定位原因，调整剩余步骤，修改后再运行原验证；若无法继续，明确说明阻塞项。',
+        ]
+          .filter(Boolean)
+          .join('\n')
+    }
     const freshResults = project
       ? (extra.length ? results.slice(-20) : results).filter(
           (r, i, all) =>
@@ -2191,6 +2306,8 @@ export class Agent implements AgentCommands, AgentQueries {
             }))
           )
             return
+          // Guidance applies to the next decision. Always record an already dispatched receipt.
+          delete f.guidance
           const result = await project
             .bridge({ kind: 'shell', command, directory }, f.signal)
             .catch(() => unknownCommand)

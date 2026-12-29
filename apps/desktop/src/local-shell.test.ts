@@ -8,7 +8,7 @@ import { createRuntime, owner } from '@aria/assistant-core'
 import { testDatabase } from '@aria/assistant-core/platform/testing'
 import { demoProvider, type Provider } from '@aria/assistant-core/providers'
 import type { ProjectRequest } from '@aria/assistant-core/platform/project'
-import { LocalShell } from './local-shell.js'
+import { LocalShell, settings } from './local-shell.js'
 
 test('Shell 目录权限绑定单一会话目录，换目录后不能执行旧卡', async () => {
   const bridge = vi.fn(async (_req: ProjectRequest) =>
@@ -374,6 +374,124 @@ test('计划、解释和拒绝执行时保留混合技能的普通只读工具',
     expect(seen).toHaveLength(3)
   } finally {
     await runtime.stop()
+    await db.close()
+  }
+}, 30000)
+
+test('目录运行环境限制变量名、值和时间', () => {
+  const valid = { path: 'system', timeout: 600, env: { CI: 'true', LANG: 'C' } }
+  expect(settings(valid)).toEqual(valid)
+  for (const patch of [
+    { path: 'custom' },
+    { timeout: 601 },
+    { timeout: 4 },
+    { timeout: 5.5 },
+    { env: { PATH: 'custom' } },
+    { env: { CI: 'x=y' } },
+  ])
+    expect(() => settings({ ...valid, ...patch })).toThrow('INVALID_INPUT')
+})
+
+test('只读命令按项目和期限复用，变更参数、目录、过期和高风险命令均需重新确认', async () => {
+  const bridge = vi.fn(async (_req: ProjectRequest) =>
+    JSON.stringify({ stdout: '3', stderr: '', exitCode: 0, truncated: false }),
+  )
+  const shell = new LocalShell(bridge)
+  const db = await testDatabase()
+  let command = 'wc -l data'
+  const model: Provider = {
+    ...demoProvider,
+    async request(purpose, messages, max, signal, tools, preview) {
+      if (purpose !== 'decision') return demoProvider.request(purpose, messages, max, signal, tools, preview)
+
+      const last = messages.at(-1)!
+      if (last.role === 'tool') return { kind: 'finish', text: '结果 ' + JSON.parse(last.content).stdout }
+      if (!tools?.some((t) => t.id === 'shell.read')) return { kind: 'finish', text: '不可用' }
+      return {
+        kind: 'call',
+        toolId: 'shell.read',
+        providerCallId: randomUUID(),
+        params: { command, stdin: '' },
+      }
+    },
+  }
+  const r = await createRuntime(db, model, '../../plugins', ['files'], {
+    bindings: ['files.read', 'files.search'],
+    installedSkills: (id) => shell.plugins(id),
+    runPluginTool: shell.run,
+    receiptKey: randomBytes(32),
+  })
+  try {
+    await r.start()
+    await db
+      .sql()
+      .query("UPDATE access_policies SET enabled=true,device_id='mac',root=$1,bound=true", [
+        JSON.stringify({ id: 'root', alias: '项目' }),
+      ])
+
+    async function run(identity = 'original') {
+      const scope = { ...owner, conversationId: await r.commands.create(owner) }
+      await db
+        .sql()
+        .query(
+          "INSERT INTO access_directories(conversation_id,user_id,assistant_id,version,device_id,root_id,directory,additional) VALUES($1,$2,$3,1,'mac','root',$4,'[]')",
+          [scope.conversationId, scope.userId, scope.assistantId, JSON.stringify({ identity, path: 'src' })],
+        )
+      await r.commands.submit(scope, randomUUID(), 'CLI count 按行统计', undefined, 1)
+      await r.idle()
+      const card = (await r.queries.snapshot(scope)).task?.permission
+      return {
+        card,
+        decide: async (choice: 'task' | 'always' | 'deny') => {
+          await r.commands.decide(scope, {
+            requestId: card!.requestId,
+            revision: card!.revision,
+            actionId: randomUUID(),
+            choice,
+          })
+          await r.idle()
+        },
+      }
+    }
+    const first = await run()
+    expect(first.card).toMatchObject({ reusableShell: true })
+    await first.decide('always')
+    expect(bridge).toHaveBeenCalledTimes(1)
+    expect((await run()).card).toBeFalsy()
+    expect(bridge).toHaveBeenCalledTimes(2)
+    expect((await db.sql().query("SELECT uses FROM access_grants WHERE choice='always'")).rows).toEqual([{ uses: 2 }])
+    const history = await db
+      .sql()
+      .query("SELECT event,reference FROM audit_security WHERE event LIKE 'permission.shell.%' ORDER BY seq")
+    expect(history.rows).toEqual(
+      ['always', 'used', 'used'].map((kind) => ({
+        event: 'permission.shell.' + kind,
+        reference: first.card!.requestId,
+      })),
+    )
+    const status = await r.devices.status(owner)
+    expect(status.grants).toMatchObject([
+      { grantId: first.card!.requestId, uses: 2, expires: expect.any(String), lastUsed: expect.any(String) },
+    ])
+    expect(status.history.filter((e) => e.event.startsWith('permission.shell.'))).toHaveLength(3)
+    await (await run('other')).decide('deny')
+    await r.devices.change(owner, { kind: 'revokeGrant', revision: status.revision, grantId: first.card!.requestId })
+    expect((await r.devices.status(owner)).grants).toHaveLength(0)
+    await (await run()).decide('always')
+    command = 'cat data'
+    await (await run()).decide('task')
+    await (await run()).decide('deny')
+    command = 'cat data | head'
+    const pipeline = await run()
+    expect(pipeline.card?.reusableShell).toBeFalsy()
+    await expect(pipeline.decide('always')).rejects.toThrow()
+    command = 'wc -l data'
+    await db.sql().query("UPDATE access_grants SET expires_at=now()-interval '1 second'")
+    await (await run()).decide('deny')
+    expect(bridge).toHaveBeenCalledTimes(4)
+    expect((await r.devices.status(owner)).grants).toHaveLength(0)
+  } finally {
+    await r.stop()
     await db.close()
   }
 }, 30000)

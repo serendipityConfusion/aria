@@ -14,7 +14,7 @@ import type { WorkspaceRequest, DeviceChange, ModelDraft } from '@aria/contracts
 import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { Library, ImportPreviews } from '@aria/assistant-core/distribution/client'
-import { LocalShell } from './local-shell.js'
+import { LocalShell, settings } from './local-shell.js'
 import { runPluginTool } from './plugin-tools.js'
 import { CodexHost } from './codex/host.js'
 import type { NativeCodex } from './codex/rpc.js'
@@ -51,6 +51,17 @@ export async function openHost(
   const pending = new ImportPreviews()
   await library.load()
   const db = new Database(await createPgliteDriver(join(directory, 'postgres')))
+  if (shell) {
+    await db
+      .sql()
+      .query('CREATE TABLE IF NOT EXISTS desktop_shell_settings(assistant text PRIMARY KEY,payload jsonb NOT NULL)')
+    for (const row of (
+      await db
+        .sql()
+        .query<{ assistant: string; payload: Record<string, unknown> }>('SELECT * FROM desktop_shell_settings')
+    ).rows)
+      shell.configure(row.assistant, JSON.parse(unprotect(derive('shell-settings'), row.assistant, row.payload)))
+  }
   const usage = new Usage(db)
   await usage.init()
   const memory = new MemoryPlugin(db, derive('personal-context'), usage)
@@ -246,6 +257,19 @@ export async function openHost(
       if (shell) panel.shell = library.skills(assistantId).some((p) => p.id === 'shell') ? 'conflict' : 'ready'
       return panel
     }
+    if (shell && url === 'shell/jobs' && method === 'GET') return shell.jobs(assistantId)
+    if (shell && url === 'shell/settings') {
+      if (method === 'GET') return shell.config(assistantId)
+      if (method !== 'POST') return invalid()
+      const config = settings(body)
+      await db
+        .sql()
+        .query(
+          'INSERT INTO desktop_shell_settings VALUES($1,$2) ON CONFLICT(assistant) DO UPDATE SET payload=excluded.payload',
+          [assistantId, protect(derive('shell-settings'), assistantId, JSON.stringify(config))],
+        )
+      return shell.configure(assistantId, config)
+    }
     switch (method + ' ' + url) {
       case 'POST library/preview': {
         if (typeof body?.raw !== 'string') return invalid()
@@ -315,6 +339,11 @@ export async function openHost(
       if (mutation) await handoff.check({ ...principal, conversationId }, path === 'model')
       if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
         const scope = { ...principal, conversationId }
+        if (path === 'guidance' && !arg) return runtime.guide(scope, body as import('@aria/contracts').ProjectGuidance)
+        if (path === 'scratch' && isId(arg) && (op === 'preview' || op === 'apply' || op === 'undo')) {
+          if (op !== 'preview' && body?.confirm !== true) invalid()
+          return runtime.scratchBatch(scope, arg, op, body?.names as string[])
+        }
         if (path === 'commands' && isId(arg) && op === 'receipt') return runtime.projectReceipt(scope, arg)
         if (path === 'changes' && isId(arg) && (op === 'preview' || op === 'undo'))
           return runtime.projectChange(scope, arg, op === 'undo')

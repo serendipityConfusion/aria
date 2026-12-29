@@ -1,3 +1,4 @@
+import { ScratchReview } from './ScratchReview'
 import { useState } from 'react'
 import type { FileWritePreview, ProjectCommand, ProjectStatus } from '@aria/contracts'
 import { ExecutionResults, type Results } from '../trace/ExecutionResults'
@@ -84,15 +85,19 @@ function Receipt({
 
 export function ProjectProgress({
   id,
-  status,
+  status: source,
+  modify = false,
   busy,
   results,
 }: {
   results: Results
   id: string
+  modify?: boolean
   status: ProjectStatus
   busy: boolean
 }) {
+  const [changed, update] = useState<{ source: ProjectStatus; next: ProjectStatus }>()
+  const status = changed?.source === source ? changed.next : source
   const [removed, setRemoved] = useState<string[]>([])
   const [preview, setPreview] = useState<{ id: string; value: FileWritePreview }>()
   const [pending, setPending] = useState(false)
@@ -148,10 +153,58 @@ export function ProjectProgress({
       undone={undone}
     />
   )
-  if (!plan && !changes.length && !commands.length && !pendingCheck) return evidence
+  if (!status.runSummary && !status.batches?.length && !plan && !changes.length && !commands.length && !pendingCheck)
+    return evidence
   return (
     <section className="project-progress" aria-label="项目执行">
       {evidence}
+      {!busy && status.runSummary && (
+        <details>
+          <summary>
+            任务汇总 · 写回 {status.runSummary.writes.length} 项 · 验证 {status.runSummary.checks} 次 · 失败或未知{' '}
+            {status.runSummary.failures} 次
+          </summary>
+          <p>本轮仍保留的写回记录 · {status.runSummary.writes.join('、') || '无'}</p>
+          <p>
+            {pendingCheck
+              ? '文件已变更，仍需验证'
+              : failure || state === 'failed'
+                ? '仍有失败待处理'
+                : state === 'succeeded'
+                  ? '最近一次验证通过'
+                  : '尚无成功验证回执'}
+          </p>
+          {plan && plan.completed < plan.steps.length && (
+            <p>计划中未标记完成 · {plan.steps.slice(plan.completed).join('、')}</p>
+          )}
+        </details>
+      )}
+      {status.shellLogs?.map((log, i) => (
+        <Receipt
+          key={log.id}
+          id={id}
+          item={{
+            id: log.id,
+            stale: false,
+            command: i === 0 ? '最近的目录 Shell' : '目录 Shell',
+            result: (log.timedOut ? '超时' : '退出码 ' + log.exitCode) + (log.truncated ? ' · 输出已截断' : ''),
+            state: log.exitCode === 0 && !log.timedOut ? 'succeeded' : 'failed',
+          }}
+          busy={busy}
+          stale={false}
+          inspect={undefined}
+        />
+      ))}
+      {status.batches?.map((batch) => (
+        <ScratchReview
+          key={batch.id}
+          id={id}
+          batch={batch}
+          busy={busy}
+          modify={modify}
+          update={(next) => update({ source, next })}
+        />
+      ))}
       {(pendingCheck || check || changes.length > 0) && (
         <header className="project-verdict" role="status">
           <strong data-state={pendingCheck ? 'pending' : failure ? 'failed' : state}>

@@ -245,3 +245,88 @@ test('验证命令不能混入其他命令并隐藏退出码', () => {
   for (const command of ['make test', 'pnpm run build', 'echo "make test"', 'ls | head'])
     expect(chainedCheck(command)).toBe(false)
 })
+
+test('scratch previews are local, single-use, scope-bound and superseded even by a failed run', async () => {
+  const { testDatabase } = await import('./testing.js')
+  const { ProjectLog } = await import('./project.js')
+  const db = await testDatabase()
+  try {
+    await db.sql().query('CREATE TABLE conversations(conversation_id text PRIMARY KEY)')
+    await db.sql().query("INSERT INTO conversations VALUES('thread')")
+    const sent: unknown[] = []
+    const log = new ProjectLog(db, Buffer.alloc(32), async (request) => {
+      sent.push(request)
+      return 'ok'
+    })
+    await log.init()
+    const files = {
+      state: 'selected' as const,
+      version: 1,
+      directories: [{ rootId: 'x', identity: 'id', alias: 'test', path: '' }],
+    }
+    const changes = [
+      { name: 'a', before: 'private original', after: 'private update' },
+      { name: 'b', before: null, after: 'new' },
+    ]
+    const add = (items = changes, expires = Date.now() + 60000) =>
+      log.add('thread', 1, 'task', 'model', { kind: 'batch', applied: false, changes: items, skipped: 0, expires })
+    const first = await add()
+    await add([])
+    await expect(log.batch('thread', files, 'task', first, 'apply', ['a'])).rejects.toThrow('NOT_FOUND')
+    const expired = await add(changes, Date.now() - 1)
+    await expect(log.batch('thread', files, 'task', expired, 'apply', ['a'])).rejects.toThrow('STALE_REVISION')
+    const id = await add()
+    const receipt = await log.add('thread', 1, 'task', 'model', {
+      kind: 'shellLog',
+      output: 'private stdout',
+      truncated: false,
+      exitCode: 2,
+      timedOut: false,
+    })
+    expect((await log.receipt('thread', 1, 'task', receipt)).output).toBe('private stdout')
+    const status = await log.status('thread', 1, 'task')
+    expect(status.runSummary?.failures).toBe(1)
+    expect(JSON.stringify(status)).not.toContain('private')
+    expect(projectContext((await log.recovery('thread', 1, 'task', 'model')).log)).not.toContain('private')
+    expect(JSON.stringify((await db.sql().query('SELECT payload FROM desktop_project')).rows)).not.toContain('private')
+    await expect(log.batch('thread', { ...files, version: 2 }, 'task', id, 'preview', [])).rejects.toThrow()
+    await expect(log.batch('thread', files, 'different', id, 'apply', ['a'])).rejects.toThrow()
+    for (const names of [[], ['a', 'a'], ['not-in-preview']])
+      await expect(log.batch('thread', files, 'task', id, 'apply', names)).rejects.toThrow()
+    expect(sent).toEqual([])
+    const written = await log.batch('thread', files, 'task', id, 'apply', ['a'])
+    expect(sent).toMatchObject([{ kind: 'publishScratch', changes: [changes[0]] }])
+    await expect(log.batch('thread', files, 'task', id, 'apply', ['a'])).rejects.toThrow()
+    if (!('batches' in written) || !written.batches?.[0]) throw Error('missing snapshot')
+    const undone = await log.batch('thread', files, 'task', written.batches[0].id, 'undo', ['a'])
+    expect(sent[1]).toMatchObject({ changes: [{ name: 'a', before: 'private update', after: 'private original' }] })
+    expect(undone).not.toHaveProperty('batches')
+  } finally {
+    await db.close()
+  }
+})
+
+test('automatic outlines reflect failure, edits and retests without replacing user steps', () => {
+  const plan = {
+    id: 'p',
+    task: 't',
+    body: {
+      kind: 'plan' as const,
+      steps: ['核对', '修改', '验证', '汇总'],
+      completed: 0,
+      automatic: { write: true, verify: true },
+    },
+  }
+  const fail = { id: 'f', task: 't', body: { kind: 'shell' as const, command: 'make test', result: '退出码 1' } }
+  const edit = {
+    id: 'e',
+    task: 't',
+    body: { kind: 'write' as const, name: 'a', preview: { mode: 'create' as const, before: null, after: 'ok' } },
+  }
+  const pass = { ...fail, id: 'pass', body: { ...fail.body, result: '退出码 0' } }
+  expect(projectStatus([fail, plan], 't').plan?.steps).toContain('重新验证 make test')
+  expect(projectStatus([edit, fail, plan], 't').plan?.completed).toBe(2)
+  expect(projectStatus([pass, edit, fail, plan], 't').plan?.completed).toBe(3)
+  const guide = { id: 'g', task: 't', body: { kind: 'guidance' as const, note: '', steps: ['我指定的步骤'] } }
+  expect(projectStatus([guide, fail, plan], 't').plan?.steps).toEqual(guide.body.steps)
+})

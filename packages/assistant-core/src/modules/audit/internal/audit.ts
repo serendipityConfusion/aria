@@ -69,7 +69,7 @@ export class Audit implements AuditWriter, AuditReader, DeletionAudit {
         `SELECT time,event,revision,assistant_id AS "assistantId",reference FROM audit_security
            WHERE user_id=$1 AND (
              ($2::text IS NULL AND event NOT LIKE 'model.%' AND event NOT LIKE 'plugin.%' AND event NOT LIKE 'tool.%'
-               AND (event NOT LIKE 'permission.%' OR event IN ('permission.revoked','permission.directory')))
+               AND (event NOT LIKE 'permission.%' OR event LIKE 'permission.shell.%' OR event IN ('permission.revoked','permission.directory')))
              OR (assistant_id=$2 AND (event LIKE 'plugin.%' OR event LIKE 'tool.%'))
            ) ORDER BY seq DESC LIMIT 50`,
         [userId, pluginAssistant ?? null],

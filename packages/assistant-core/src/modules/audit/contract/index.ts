@@ -82,6 +82,11 @@ export type SecurityEvent =
   | 'permission.once'
   | 'permission.task'
   | 'permission.always'
+  | 'permission.shell.once'
+  | 'permission.shell.task'
+  | 'permission.shell.always'
+  | 'permission.shell.denied'
+  | 'permission.shell.used'
   | 'permission.revoked'
 export interface SecurityAudit {
   security(

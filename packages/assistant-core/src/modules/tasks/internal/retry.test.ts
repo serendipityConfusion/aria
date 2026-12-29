@@ -30,7 +30,7 @@ test('策略按字段合并并校验，默认 3 次额外尝试，尊重限流�
 
 test('目录 Shell 给复制和清理留出预算，显式执行时限仍然生效', () => {
   for (const id of ['shell.read', 'shell.scratch']) {
-    expect(policyFor({}, 'main', id)).toMatchObject({ executionTimeoutMs: 120000, maxRetries: 0 })
+    expect(policyFor({}, 'main', id)).toMatchObject({ executionTimeoutMs: 660000, maxRetries: 0 })
     expect(policyFor({ defaults: { executionTimeoutMs: 150 } }, 'main', id).executionTimeoutMs).toBe(150)
   }
   expect(policyFor({}, 'main', 'shell.network').executionTimeoutMs).toBe(30000)

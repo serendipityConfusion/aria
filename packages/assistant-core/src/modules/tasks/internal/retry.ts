@@ -28,7 +28,7 @@ export function policyFor(raw: unknown, assistant: string, id: string): ReadPoli
   const root = record(raw, ['defaults', 'assistants'])
   const result = {
     ...defaults,
-    ...(id === 'shell.read' || id === 'shell.scratch' ? { executionTimeoutMs: 120000, maxRetries: 0 } : {}),
+    ...(id === 'shell.read' || id === 'shell.scratch' ? { executionTimeoutMs: 660000, maxRetries: 0 } : {}),
     ...('defaults' in root ? fields(root.defaults) : {}),
   }
   for (const [name, config] of Object.entries(record('assistants' in root ? root.assistants : {}))) {

@@ -686,6 +686,8 @@ export async function createRuntime(
   }
   let expiry: NodeJS.Timeout | undefined
   return {
+    guide: agent.guide.bind(agent),
+    scratchBatch: agent.scratchBatch.bind(agent),
     projectChange: agent.projectChange.bind(agent),
     projectReceipt: agent.projectReceipt.bind(agent),
     devices,

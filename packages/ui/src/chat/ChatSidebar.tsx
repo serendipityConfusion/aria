@@ -1,3 +1,5 @@
+import { ShellJobs } from './ShellJobs'
+import { localCore, remote } from '../api'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ListChecks, Archive, Ellipsis, MessageCircle, PanelLeft, Plus } from 'lucide-react'
 import type { CodexSummary, ConversationItem } from '@aria/contracts'
@@ -158,8 +160,9 @@ export function ChatSidebar({
         </div>
         {inbox ? (
           <nav aria-label="待处理事项" className="inbox-list">
+            {localCore && !remote && <ShellJobs items={items} select={select} />}
             {agents.error && <small role="alert">{agents.error}</small>}
-            {!pendingRows.length && <small className="empty-chats">暂无待处理事项</small>}
+            {!pendingRows.length && <small className="empty-chats">暂无需要确认或恢复的事项</small>}
             {pendingRows.map(({ row, label }) => {
               const agent = 'id' in row
               const id = agent ? row.id : row.conversationId

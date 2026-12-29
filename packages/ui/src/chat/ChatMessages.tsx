@@ -2,6 +2,7 @@ import { ShellProgress } from './ShellProgress'
 import { localCore, remote } from '../api'
 import { retryFailure } from './task-prompt'
 import { ExecutionResults, type Results } from '../trace/ExecutionResults'
+import { ProjectGuide } from './ProjectGuide'
 import { ProjectProgress } from './ProjectProgress'
 import type { RefObject, ReactNode } from 'react'
 import { LoaderCircle } from 'lucide-react'
@@ -108,11 +109,27 @@ export function ChatMessages({
               )
             }}
           />
+          {snapshot.project &&
+            snapshot.fileScope &&
+            snapshot.task &&
+            ['modify', 'verify'].includes(snapshot.task.projectMode ?? '') &&
+            ['running', 'waiting_permission', 'waiting_input', 'waiting_device'].includes(snapshot.task.status) && (
+              <ProjectGuide
+                key={
+                  snapshot.task.taskId + ':' + snapshot.fileScope.version + ':' + (snapshot.project.guidance?.id ?? '')
+                }
+                taskId={snapshot.task.taskId}
+                id={id}
+                version={snapshot.fileScope.version}
+                status={snapshot.project}
+              />
+            )}
           {snapshot.project ? (
             <ProjectProgress
-              key={id}
+              key={id + ':' + snapshot.task?.taskId + ':' + snapshot.fileScope?.version}
               id={id}
               status={snapshot.project}
+              modify={snapshot.task?.projectMode === 'modify' && snapshot.task.status === 'completed'}
               results={results}
               busy={running || waiting || deviceWaiting || !!card || !!write || sending}
             />

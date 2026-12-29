@@ -134,6 +134,7 @@ export interface DeviceAccess {
   change(action: Exclude<DeviceChange, { kind: 'confirm' | 'revoke' }>): Promise<void>
 }
 export interface ReadAccess extends AccessPolicy, Pick<PermissionLifecycle, 'fileScope'> {
+  usedGrant?(grantId: string, assistant: string, revision: number): Promise<void>
   request(
     scope: Scope,
     toolId: string,

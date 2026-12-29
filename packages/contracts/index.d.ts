@@ -94,7 +94,24 @@ export type ProjectCommand = {
   check?: 'test' | 'build' | 'check'
   stale: boolean
 }
+export type ShellJob = {
+  conversationId: string
+  callId: string
+  taskId: string
+  mode: string
+  elapsedMs: number
+  timeoutMs: number
+}
+export type ShellSettings = { timeout: number; path: 'brew' | 'system'; env: Record<string, string> }
+export type ScratchChange = { name: string; before: string | null; after: string | null }
+export type ScratchPreview = { changes: ScratchChange[]; skipped: number }
+export type ScratchBatch = { expires?: number; id: string; applied: boolean; count: number; skipped: number }
+export type ProjectGuidance = { taskId: string; version: number; previous: string; steps: string[]; note: string }
 export type ProjectStatus = {
+  guidance?: { id: string; note: string; steps: string[] }
+  shellLogs?: { id: string; exitCode: number; timedOut: boolean; truncated: boolean }[]
+  runSummary?: { writes: string[]; checks: number; failures: number }
+  batches?: ScratchBatch[]
   needsCheck: boolean
   lastCheck?: ProjectCommand
   failedCheck?: ProjectCommand
@@ -277,6 +294,7 @@ export type PermissionAction = {
 }
 export type FileWritePreview = { mode: 'create' | 'replace' | 'append'; before: string | null; after: string }
 export type PermissionCard = {
+  reusableShell?: true
   shellRequest?: true
   writeDigest?: string
   scriptPreview?: { path: string; source: string; version: string }
@@ -344,7 +362,16 @@ export type DeviceStatus = {
   revision: number
   device: null | { id: string; name: string; fingerprint: string; online: boolean; root: RootInfo | null }
   pending: null | { fingerprint: string; name: string; expiresAt: number }
-  grants: { grantId: string; assistantId: string; toolId: string; resource: string; choice: PermissionChoice }[]
+  grants: {
+    uses?: number
+    lastUsed?: string | null
+    expires?: string | null
+    grantId: string
+    assistantId: string
+    toolId: string
+    resource: string
+    choice: PermissionChoice
+  }[]
   history: SecurityEntry[]
 }
 

@@ -61,7 +61,25 @@ export const accessMigrations: Migration[] = [
     id: 'access/008_pruned_scope',
     statements: ['ALTER TABLE access_directories ADD COLUMN pruned boolean NOT NULL DEFAULT false'],
   },
+  {
+    id: 'access/009_shell_expiry',
+    statements: [
+      'ALTER TABLE access_grants ADD COLUMN expires_at timestamptz, ADD COLUMN uses integer NOT NULL DEFAULT 0, ADD COLUMN last_used_at timestamptz',
+    ],
+  },
 ]
+// Only fixed read-only commands with no shell syntax, user input or external dependencies.
+function reusable(r: Resource) {
+  return (
+    r.skillId === 'shell.run' &&
+    r.localTool === 'shell' &&
+    r.shellMode === 'read' &&
+    !!r.binding &&
+    r.params.stdin === '' &&
+    typeof r.params.command === 'string' &&
+    /^(?:pwd|ls(?: -[lah]{1,3})?|(?:cat|wc -l|head|tail) [a-zA-Z0-9_][a-zA-Z0-9_.-]{0,119})$/.test(r.params.command)
+  )
+}
 type Selection = {
   pruned: boolean
   additional: DirectoryTarget[]
@@ -214,6 +232,8 @@ export async function localPolicy(
     return all.find((root) => root.id === s.root_id) ?? null
   }
   function resourceHash(p: Policy, tool: string, r: Resource, s?: Selection) {
+    if (tool === 'shell.read' && reusable(r) && s?.directory)
+      return fingerprint([tool, r.binding, r.recipient, r.params, r.shellLabel, s.device_id, s.root_id, s.directory])
     if (r.binding)
       return fingerprint([
         tool,
@@ -584,7 +604,7 @@ export async function localPolicy(
         await db
           .sql()
           .query<Awaited<ReturnType<DeviceAccess['status']>>['grants'][number]>(
-            `SELECT grant_id AS "grantId",assistant_id AS "assistantId",tool_id AS "toolId",resource,choice FROM access_grants WHERE user_id=$1 ORDER BY assistant_id,tool_id,resource`,
+            `SELECT grant_id AS "grantId",assistant_id AS "assistantId",tool_id AS "toolId",resource,choice,expires_at::text AS expires,uses,last_used_at::text AS "lastUsed" FROM access_grants WHERE user_id=$1 AND (expires_at IS NULL OR expires_at>now()) ORDER BY assistant_id,tool_id,resource`,
             [user],
           )
       ).rows
@@ -871,7 +891,7 @@ export async function localPolicy(
         return permitted
       const granted = await db.sql().query<{ grant_id: string }>(
         `SELECT grant_id FROM access_grants WHERE user_id=$1 AND assistant_id=$2 AND tool_id=$3 AND resource_hash=$4
-    AND (tool_id<>'files.write' OR (choice='once' AND call_id=$7)) AND (choice='always' OR (conversation_id=$5 AND task_id=$6 AND (choice='task' OR call_id=$7))) LIMIT 1`,
+    AND (expires_at IS NULL OR expires_at>now()) AND (tool_id<>'files.write' OR (choice='once' AND call_id=$7)) AND (choice='always' OR (conversation_id=$5 AND task_id=$6 AND (choice='task' OR call_id=$7))) LIMIT 1`,
         [
           user,
           scope.assistantId,
@@ -905,6 +925,7 @@ export async function localPolicy(
         resource: label(p, toolId, r, await selected(scope)),
         ...(r.sessionFile ? { operationId: r.sessionFile.id } : {}),
         ...(r.shellMode ? { shellRequest: true as const } : {}),
+        ...(p.enabled && toolId === 'shell.read' && reusable(r) ? { reusableShell: true as const } : {}),
         ...(r.localTool ? { onceOnly: true, arguments: JSON.stringify(r.params, null, 2) } : {}),
         ...(r.localTool === 'codex'
           ? {
@@ -940,7 +961,11 @@ export async function localPolicy(
               : r.localTool === 'codex'
                 ? '仅在隔离环境中运行一次，输出会提供给当前对话模型。'
                 : r.localTool === 'shell'
-                  ? '整段 Shell 命令（含管道和子命令）将运行一次，标准输出和错误输出会提供给当前对话模型。'
+                  ? (p.enabled && reusable(r)
+                      ? '限时授权期间，相同命令可重复运行。'
+                      : '整段 Shell 命令（含管道和子命令）将运行一次。') +
+                    '标准输出和错误输出会提供给当前对话模型。' +
+                    destination
                   : r.localTool === 'https'
                     ? '以上参数会发送至所示网址，响应会提供给当前对话模型。'
                     : r.localTool === 'script'
@@ -978,7 +1003,11 @@ export async function localPolicy(
         card.toolId !== 'files.write'
       )
         throw Error('PERMISSIONS_DISABLED')
-      if ((r.localTool || card.toolId === 'files.write') && (!card.onceOnly || !['deny', 'once'].includes(choice)))
+      const trusted = p.enabled && card.reusableShell && reusable(r) && card.toolId === 'shell.read'
+      if (
+        (r.localTool || card.toolId === 'files.write') &&
+        (!card.onceOnly || (!trusted && !['deny', 'once'].includes(choice)))
+      )
         throw Error('INVALID_MESSAGE')
       const s = await selected(scope)
       if (
@@ -991,6 +1020,8 @@ export async function localPolicy(
       const sql = db.requireTransaction('access.review')
       if (choice === 'deny') {
         await audit.security(user, 'permission.denied', p.revision, scope.assistantId, r.callId)
+        if (r.shellMode)
+          await audit.security(user, 'permission.shell.denied', p.revision, scope.assistantId, card.requestId)
         return p.revision
       }
       if (!['once', 'task', 'always'].includes(choice)) throw Error('INVALID_MESSAGE')
@@ -1005,12 +1036,12 @@ export async function localPolicy(
               : card.toolId.endsWith('.search')
                 ? fingerprint(r.params.filter)
                 : hash(card.relativePath ?? '')
-      await sql.query('INSERT INTO access_grants VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)', [
+      await sql.query('INSERT INTO access_grants VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)', [
         card.requestId,
         user,
         scope.assistantId,
         card.toolId,
-        card.resource,
+        trusted && choice !== 'once' ? card.resource + ' · ' + r.params.command : card.resource,
         resourceHash(p, card.toolId, r, s),
         s?.directory && /^(files|reports)\./.test(card.toolId)
           ? hash([...targets(s).flatMap((d) => [d.rootId, d.identity]), pathHash].join(':'))
@@ -1019,6 +1050,9 @@ export async function localPolicy(
         scope.conversationId,
         r.taskId,
         r.callId,
+        trusted && choice !== 'once'
+          ? new Date(Date.now() + (choice === 'always' ? 86400000 : 3600000)).toISOString()
+          : null,
       ])
       const updated = await sql.query(
         'UPDATE access_policies SET revision=revision+1 WHERE user_id=$1 AND revision=$2',
@@ -1032,6 +1066,8 @@ export async function localPolicy(
         scope.assistantId,
         r.callId,
       )
+      if (r.shellMode)
+        await audit.security(user, `permission.shell.${choice}`, p.revision + 1, scope.assistantId, card.requestId)
       return p.revision + 1
     },
     async recordSkipped(scope, reason, id) {
@@ -1059,6 +1095,15 @@ export async function localPolicy(
           JSON.stringify(fileRoots ?? []),
         ],
       )
+    },
+    async usedGrant(id, assistant, revision) {
+      await db
+        .requireTransaction('access.usedGrant')
+        .query(
+          'UPDATE access_grants SET uses=uses+1,last_used_at=now() WHERE user_id=$1 AND grant_id=$2 AND expires_at IS NOT NULL',
+          [user, id],
+        )
+      await audit.security(user, 'permission.shell.used', revision, assistant, id)
     },
     async clear(scope, taskId) {
       const sql = db.requireTransaction('access.clear')

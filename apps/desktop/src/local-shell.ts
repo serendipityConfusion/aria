@@ -1,3 +1,5 @@
+import type { ShellSettings } from '@aria/contracts'
+import { scratchPreview } from '@aria/assistant-core/platform/project'
 import { createHash } from 'node:crypto'
 import type { ProjectBridge, ShellPolicy, ShellOutput } from '@aria/assistant-core/platform/project'
 import type { InstalledPlugin } from '@aria/assistant-core/manifest'
@@ -38,14 +40,40 @@ const modes: Record<ShellPolicy['mode'], string> = {
   scratch: '读写当前授权目录的临时副本，离线，同任务短时复用，查看 reused 判断是否沿用。',
   network: '空目录，允许对外 TCP 连接。仅在用户明确要求联网且未选择目录时使用。',
 }
-function shellPlugin(assistant: string): InstalledPlugin {
+const defaults: ShellSettings = { path: 'brew', timeout: 90, env: {} }
+export function settings(input: unknown): ShellSettings {
+  const v = input as ShellSettings
+  if (
+    !v ||
+    !Number.isInteger(v.timeout) ||
+    v.timeout < 5 ||
+    v.timeout > 600 ||
+    !['brew', 'system'].includes(v.path) ||
+    !v.env ||
+    typeof v.env !== 'object' ||
+    Array.isArray(v.env)
+  )
+    throw Error('INVALID_INPUT')
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(v.env)) {
+    if (
+      !['CI', 'NODE_ENV', 'PYTHONUTF8', 'NO_COLOR', 'RUST_BACKTRACE', 'TZ', 'LANG'].includes(key) ||
+      typeof value !== 'string' ||
+      !/^[A-Za-z0-9_+./:-]{1,64}$/.test(value)
+    )
+      throw Error('INVALID_INPUT')
+    env[key] = value
+  }
+  return { timeout: v.timeout, path: v.path, env }
+}
+function shellPlugin(assistant: string, config: ShellSettings = defaults): InstalledPlugin {
   const tools = (Object.keys(modes) as ShellPolicy['mode'][]).map((mode): InstalledPlugin['tools'][number] => {
     const id = 'shell.' + mode
     return {
       id,
       permission: id,
       description: id + ' · Bash · ' + modes[mode],
-      permissionReason: '核对完整命令、输入和访问范围后仅运行一次。',
+      permissionReason: '核对完整命令、输入和访问范围后选择授权期限。',
       target: 'server',
       effect: 'read',
       egress: mode === 'network' ? { kind: 'third_party', hosts: [] } : { kind: 'none' },
@@ -54,7 +82,10 @@ function shellPlugin(assistant: string): InstalledPlugin {
       outputSchema,
       implementation: {
         kind: 'shell',
-        command: { mode, timeoutMs: mode === 'scratch' || mode === 'read' ? 90000 : 20000 },
+        command:
+          mode === 'scratch' || mode === 'read'
+            ? { mode, timeoutMs: config.timeout * 1000, settings: config }
+            : { mode, timeoutMs: 20000 },
       },
     }
   })
@@ -85,10 +116,25 @@ function shellPlugin(assistant: string): InstalledPlugin {
 }
 export class LocalShell {
   private readonly builtins = new Map(['main', 'life'].map((id) => [id, shellPlugin(id)]))
+  private configs = new Map<string, ShellSettings>()
+  configure(id: string, value: unknown) {
+    const config = settings(value)
+    this.configs.set(id, config)
+    this.builtins.set(id, shellPlugin(id, config))
+    return config
+  }
+  config(id: string) {
+    return this.configs.get(id) ?? defaults
+  }
   private active = new Map<
     string,
     ShellOutput & { taskId: string; callId: string; timeoutMs: number; mode: ShellPolicy['mode'] }
   >()
+  jobs(assistant: string) {
+    return [...this.active].flatMap(([key, { stdout: _, stderr: __, ...job }]) =>
+      key.startsWith(assistant + '/') ? [{ conversationId: key.slice(assistant.length + 1), ...job }] : [],
+    )
+  }
   progress(assistant: string, id: string) {
     return this.active.get(assistant + '/' + id) ?? null
   }
@@ -114,14 +160,15 @@ export class LocalShell {
     const state = {
       taskId: run?.taskId ?? '',
       callId: run?.callId ?? '',
-      ...policy,
+      mode: policy.mode,
+      timeoutMs: policy.timeoutMs,
       stdout: '',
       stderr: '',
       elapsedMs: 0,
     }
     if (key) this.active.set(key, state)
     try {
-      return JSON.parse(
+      const result = JSON.parse(
         await this.bridge(
           {
             kind: 'localShell',
@@ -135,6 +182,12 @@ export class LocalShell {
           (output) => Object.assign(state, output),
         ),
       )
+      if (result.preview) {
+        if (policy.mode === 'scratch' && result.exitCode === 0)
+          Object.defineProperty(result, scratchPreview, { value: result.preview })
+        delete result.preview
+      }
+      return result
     } finally {
       if (key && this.active.get(key) === state) this.active.delete(key)
     }

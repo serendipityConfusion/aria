@@ -33,6 +33,11 @@ const events: Record<string, string> = {
   'device.bound': '已绑定目录',
   'device.unbound': '已解除绑定',
   'permission.directory': '写入沿用会话目录授权',
+  'permission.shell.once': 'Shell · 仅允许本次',
+  'permission.shell.task': 'Shell · 本任务内授权，最长 1 小时',
+  'permission.shell.always': 'Shell · 信任项目 24 小时',
+  'permission.shell.denied': 'Shell · 已拒绝',
+  'permission.shell.used': 'Shell · 已派发命令',
   'permission.revoked': '已撤销授权',
 }
 const name = (id: string) => (id === 'life' ? '生活助手' : '工作助手')
@@ -495,11 +500,20 @@ export function Devices() {
               {name(g.assistantId)} · {g.toolId}
             </strong>
             <p>{g.resource}</p>
+            {g.expires && (
+              <small>
+                授权 {g.grantId} · {g.choice === 'always' ? '可信项目' : '本任务'} ·{' '}
+                {new Date(g.expires).toLocaleString()} 到期 · 已派发 {g.uses ?? 0} 次
+                {g.lastUsed && ' · 最近 ' + new Date(g.lastUsed).toLocaleString()}
+              </small>
+            )}
             <button disabled={busy} onClick={() => change({ kind: 'revokeGrant', grantId: g.grantId, revision })}>
               {pending?.kind === 'revokeGrant' && pending.grantId === g.grantId
                 ? '正在撤销…'
                 : g.choice === 'always'
-                  ? '撤销持续授权'
+                  ? g.expires
+                    ? '撤销项目信任'
+                    : '撤销持续授权'
                   : g.choice === 'task'
                     ? '撤销任务授权'
                     : '撤销本次授权'}
@@ -632,7 +646,7 @@ export function Approval({
             : card.toolId === 'shell.scratch'
               ? '可读取同一任务上次留下的临时文件。写回原目录需另行确认。'
               : '禁止联网。'}
-          整段命令将执行一次，输出和错误信息会发给当前模型。
+          {card.reusableShell ? '限时授权后相同命令可重复运行。' : '整段命令将执行一次。'}输出和错误信息会发给当前模型。
         </p>
       )}
       {card.toolId === 'files.write' && <p>确认后会修改原目录中的文件。请核对路径和差异。</p>}
@@ -690,11 +704,12 @@ export function Approval({
         仅限以上范围，{new Date(card.expiresAt).toLocaleTimeString()} 前有效。
         {onAction ? '可以拒绝申请或停止当前任务。' : '发送新消息将取消本次申请。'}
       </p>
+      {card.reusableShell && <p>仅复用以上完全相同的只读命令、目录、助手和接收方。可在目录与权限撤销。</p>}
       {expired && <p role="status">申请已过期，请重新发起任务。</p>}
       {busy && <p role="status">{choicePending === 'deny' ? '正在拒绝申请…' : '正在提交确认，请等待执行回执…'}</p>}
       <div>
         {(['once', 'task', 'always', 'deny'] as const)
-          .filter((choice) => !card.onceOnly || choice === 'once' || choice === 'deny')
+          .filter((choice) => card.reusableShell || !card.onceOnly || choice === 'once' || choice === 'deny')
           .map((choice, i) => (
             <button
               key={choice}
@@ -720,8 +735,8 @@ export function Approval({
                       : card.toolId === 'files.write'
                         ? '确认写入'
                         : '仅本次',
-                  task: '本任务内',
-                  always: '持续允许',
+                  task: card.reusableShell ? '本任务内 · 最长 1 小时' : '本任务内',
+                  always: card.reusableShell ? '信任此项目 24 小时' : '持续允许',
                   deny: '拒绝',
                 }[choice]
               }
