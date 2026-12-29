@@ -20,6 +20,35 @@
 - 升级与回滚演练：在同一台无开发工具的 Mac 上从上一版本升级到当前版本，核对历史、目录授权、钥匙串授权和日历权限；回退到旧版前确认数据格式兼容，否则按[故障与回退](#故障与回退)在隔离目录恢复匹配版本的备份并核对数据。另记录支持的 macOS 版本与架构矩阵。
 - 缺 Developer ID、公证或干净机器验收时标明限制，不将本机打包结果表述为正式公开发行。发布前核对固定本机签名与独立钥匙串组件的验收记录（首次授权、升级后复用、拒绝或失败时停止启动）。
 
+## 发布包检查与升级演练
+
+在构建机固定可信签名身份后，用下面的命令检查指定包。两个模式都会检查应用及钥匙串组件的签名、标识、版本、最低系统版本、运行时架构、日历与网络策略。记录输出的组件摘要，与上一个包比较。选择 Developer ID Application 时，钥匙串组件签名会请求可信时间戳。自签名开发构建继续使用无时间戳签名。
+
+```sh
+app=apps/desktop/src-tauri/target/release/bundle/macos/Aria.app
+node apps/desktop/check-release.mjs --local "$app"
+# 公证 Accepted 并完成 staple 后执行
+node apps/desktop/check-release.mjs --distribution "$app"
+```
+
+正式模式另查开发者签名、强化运行时、时间戳、装订票据和 Gatekeeper。检查命令不会上传、签署或替换应用。包检查通过后仍须在干净 Mac 上验证安装与升级。
+
+先保留一份同一签名身份的可信旧包。执行 `pnpm build` 后运行 `node apps/desktop/upgrade-drill.mjs "/旧包路径/Aria.app"`。脚本在临时目录使用一次性密钥和合成数据，分别加载旧包宿主、当前宿主和旧包宿主。对照升级前的对话 ID、模型配置和个人记忆，核对回退时没有引入升级后的写入。该演练不连接真实模型，不读取用户工作区，不验证系统钥匙串授权。记录旧版号和两次宿主摘要，同版本构建的演练不能代替跨版本升级。
+
+## 离线备份与隔离恢复
+
+使用 Python 3.9 或以上版本，在同一台 Mac 上完全退出 Aria（⌘Q）。确认没有待核对的写入或日历操作。选择受保护的本机存储位置，将版本替换为备份时的实际版本。下面的备份和恢复目标必须不存在。
+
+```sh
+data="$HOME/Library/Application Support/local.aria.desktop/assistant"
+snapshot="$HOME/Aria-backup-0.2.28"
+python3 apps/desktop/workspace_snapshot.py backup "$data" "$snapshot" --version 0.2.28
+python3 apps/desktop/workspace_snapshot.py verify "$snapshot"
+python3 apps/desktop/workspace_snapshot.py restore "$snapshot" "$HOME/Aria-restored-0.2.28"
+```
+
+备份时独占宿主的 `runtime.lock`，拒绝链接与特殊文件，逐项核对 SHA-256 和目录结构。校验只检测内容变化，不能证明备份来源。恢复只生成隔离副本，不切换当前应用目录。请妥善保管副本，备份没有额外加密，也不包含系统钥匙串、WebView 偏好、外部授权目录中的文件或 Codex 主目录。保留原钥匙串和升级后的数据，先在隔离环境验证匹配版本能够读取副本，再决定是否切换。缺失密钥或发现未知回执时停止操作。
+
 ## 故障与回退
 
 停止分发有问题的包，保留出错版本、脱敏日志和回执。先确认是否有未核对的文件或日历写入。仅在数据格式兼容且已验证时换回旧程序，否则在隔离目录恢复匹配版本的备份并核对数据。不要重放未知写入。将结果记录到[交付记录](../delivery.md)。

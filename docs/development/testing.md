@@ -74,6 +74,8 @@ pnpm exec playwright test e2e/project.spec.ts e2e/handoff.spec.ts
 - [本机目录列表](../../apps/desktop/src-tauri/src/client.rs)和[目录路径](../../apps/desktop/src-tauri/src/folder.rs)单测覆盖批量移除、持久化、目录仍存在但设备号变化后的持久化撤权、挂载点判断、同名重建、普通文件替换、符号链接和排除项。单独运行默认跳过的[独立宿主](../../apps/desktop/src-tauri/src/assistant.rs)，核对同根兄弟目录保留、重启撤权、命令执行与撤销。
 - [项目界面](../../e2e/project.spec.ts)覆盖任务模式授权、草稿保留、边界摘要、计划、差异、撤销冲突、未知回执、直连清理后保留草稿、Codex 子目录刷新和浏览中目录失效后返回列表。直连和 Codex 还验证新对话只选目录不创建会话，刷新、另开新对话会丢弃选择，首次发送才应用授权。仅跑清理用例可用 `pnpm exec playwright test e2e/project.spec.ts -g 授权目录清理`。完整专项还包括[交接用例](../../e2e/handoff.spec.ts)。
 
+桌面 CI 运行 `python3 -B apps/desktop/test_workspace_snapshot.py`，并在冒烟测试中覆盖[首次使用与恢复](../../e2e/first-run.spec.ts)。首次使用测试在临时宿主中模拟模型传输，记录输入就绪、首个任务回复和恢复后回放耗时。备份恢复保留同一浏览器上下文和测试密钥，系统钥匙串与公证验收见[发布检查](release.md)。
+
 桌面 CI 冒烟覆盖项目界面和部分交接用例，独立宿主联调需单独运行。Playwright 默认使用 Chrome，也可安装 Chromium 并设置 `ARIA_TEST_BROWSER=chromium`。
 
 ## 跨引擎交接与目录继承

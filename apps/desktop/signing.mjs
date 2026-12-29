@@ -9,6 +9,12 @@ const pinPath = (home) => join(home, 'Library/Application Support/Aria Build/sig
 const available = () =>
   execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' })
 
+export function developerIdentity(fingerprint, list = available) {
+  return [...list().matchAll(/^\s*\d+\) ([\da-f]{40}) "Developer ID Application: /gim)].some(
+    ([, id]) => id.toUpperCase() === fingerprint,
+  )
+}
+
 function resolveIdentity(value, list) {
   const fingerprint = value.trim().toUpperCase()
   // macOS codesign accepts a 40-digit certificate identifier. Names can be ambiguous.

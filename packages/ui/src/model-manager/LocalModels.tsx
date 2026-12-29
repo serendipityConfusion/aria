@@ -50,7 +50,7 @@ export function LocalModels({
           {actions}
         </div>
       )}
-      {!!drafts.length && <p>配置在当前客户端加密保存。测试连接会发送一条固定短消息。</p>}
+      {!!drafts.length && <p>配置在当前客户端加密保存。测试连接仅发送固定短消息，可能产生费用。</p>}
       {!panel.localModels && (
         <p role="alert">当前服务端尚不支持本机直连。请重启新版服务并刷新页面，已保存的配置仍可使用。</p>
       )}
@@ -60,7 +60,7 @@ export function LocalModels({
           <strong>连接第一个模型</strong>
           <p>支持 OpenAI、Anthropic 和兼容服务。配置在本机加密保存。</p>
           {actions}
-          <p>保存后可测试连接，测试会发送一条固定短消息。</p>
+          <p>保存后可测试连接，再设置新对话默认模型。测试仅发送固定短消息，可能产生费用。</p>
         </div>
       )}
       {drafts.map((item) => {

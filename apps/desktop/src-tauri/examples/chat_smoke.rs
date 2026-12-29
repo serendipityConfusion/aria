@@ -1456,7 +1456,7 @@ fn standalone(app: &AppHandle, port: u16) {
         return codex_agent(&chat, port);
     }
     check_window_appearance(app, &chat);
-    expect(&chat, "document.querySelector('.welcome')?.innerText.includes('连接模型后即可开始对话') && !document.querySelector('input[name=username],input[name=origin],input[type=password]')");
+    expect(&chat, "document.querySelector('.welcome')?.innerText.includes('连接模型后即可开始对话') && document.querySelector('.welcome').innerText.includes('草稿会保留') && !document.querySelector('input[name=username],input[name=origin],input[type=password]')");
     expect(&chat,"document.querySelector('.model-trigger')?.innerText.includes('选择模型') && !document.body.innerText.includes('演示') && !document.body.innerText.includes('Web 推理')");
     chat.eval(r#"{
         const input=document.querySelector('.composer textarea')

@@ -65,6 +65,7 @@ export function ModelManager({
   const [panel, setPanel] = useState<ModelPanel>()
   const [draft, setDraft] = useState<ModelDraft>()
   const [drafts, setDrafts] = useState<LocalDraft[]>([])
+  const [testedId, setTestedId] = useState<string>()
   const [editing, setEditing] = useState<LocalDraft>()
   const [efforts, setEfforts] = useState(new Map<string, ReasoningEffort>())
   const [models, setModels] = useState<string[]>([])
@@ -79,6 +80,7 @@ export function ModelManager({
       if (top.current && !top.current.hidden) top.current.closest('.space-scroll')?.scrollTo({ top: 0 })
     })
   const reset = () => {
+    setTestedId(undefined)
     setTransfer(undefined)
     setEditing(undefined)
     setEfforts(new Map())
@@ -290,9 +292,11 @@ export function ModelManager({
   async function probeLocal(item: LocalDraft) {
     setBusy(true)
     setError('')
+    setTestedId(undefined)
     setStatus('正在从本机测试连接…')
     try {
       await testLocal(item)
+      setTestedId(item.localId)
       setStatus(item.profile.name + ' · 本机直连正常')
     } catch (e) {
       setStatus('')
@@ -360,10 +364,39 @@ export function ModelManager({
     }
     scroll()
   }
+  const firstModel =
+    localCore &&
+    !codex &&
+    currentModel?.profile !== 'unavailable' &&
+    !currentModel?.model &&
+    !info.model &&
+    drafts.length === 1 &&
+    drafts[0]
+  const guidance =
+    firstModel &&
+    !draft &&
+    !pending &&
+    transfer === undefined &&
+    !busy &&
+    !error &&
+    !localProblem(firstModel.profile) &&
+    (picker.saved?.binding && localSelection(firstModel, picker.saved.binding)
+      ? '默认模型只对新对话生效。要继续当前草稿，请点「用于当前会话」，再确认「选用模型」。'
+      : picker.saved
+        ? null
+        : testedId === firstModel.localId
+          ? '下一步，打开「设置新对话默认模型」，选择刚测试的模型。也可以只用于当前会话。'
+          : '下一步，点击「测试连接」。如果系统询问是否允许连接，请先核对服务地址。测试不会发送对话草稿。')
   const feedback = (
     <>
       {error && <p role="alert">{error}</p>}
-      {status && <p role="status">{status}</p>}
+      {(status || guidance) && (
+        <p role="status">
+          {status}
+          {status && guidance && ' '}
+          {guidance}
+        </p>
+      )}
     </>
   )
   return (

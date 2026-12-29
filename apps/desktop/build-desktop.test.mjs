@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import { packageDesktop } from './build-desktop.mjs'
-import { pinIdentity, signingIdentity, verifyIdentity, createLocalIdentity } from './signing.mjs'
+import { developerIdentity, pinIdentity, signingIdentity, verifyIdentity, createLocalIdentity } from './signing.mjs'
 import { compileKeychainHelper } from './keychain-helper.mjs'
 
 const mac = test.skipIf(process.platform !== 'darwin')
@@ -249,4 +249,18 @@ test('已有固定证书时重复初始化不创建或信任新证书', (ctx) =>
       },
     ),
   ).toThrow(/签名证书不可用/)
+})
+
+test('只对已选中的 Developer ID Application 身份启用发布签名时间戳', () => {
+  const local = 'A'.repeat(40)
+  const release = 'B'.repeat(40)
+  const list = () =>
+    '  1) ' +
+    local +
+    ' "Aria Local Code Signing"\n  2) ' +
+    release +
+    ' "Developer ID Application: Example (ABCDE12345)"'
+  expect(developerIdentity(local, list)).toBe(false)
+  expect(developerIdentity(release, list)).toBe(true)
+  expect(developerIdentity(release, () => list().replace('Application', 'Installer'))).toBe(false)
 })

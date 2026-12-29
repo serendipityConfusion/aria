@@ -52,6 +52,7 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: pnpm install --frozen-lockfile
       # Builds the runtime (downloads Node 24 for macOS), then runs Swift calendar tests and cargo test.
+      - run: python3 -B apps/desktop/test_workspace_snapshot.py
       - run: pnpm desktop:test
       - run: pnpm exec playwright install chromium
       - name: Check theme tokens, text contrast and component screenshots

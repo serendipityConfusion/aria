@@ -1,3 +1,4 @@
+import { developerIdentity } from './signing.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -35,7 +36,7 @@ export function signKeychainHelper(desktop, stage, fingerprint) {
     '--sign',
     fingerprint,
     '--force',
-    '--timestamp=none',
+    developerIdentity(fingerprint) ? '--timestamp' : '--timestamp=none',
     '--options',
     'runtime',
     '--identifier',
