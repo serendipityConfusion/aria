@@ -364,13 +364,19 @@ export function ModelPicker({
   function activate(row: Option) {
     if (busy || disabled || pending !== row || (handoff && blockedHandoff)) return
     if (defaults) return void apply(row, 'default')
-    if (handoff && !retarget && !offerSwitch) return preview(row)
+    // Cross-provider in-place switching needs an explicit confirmation even on double-click.
+    if (offerSwitch) {
+      setKeepHistory(true)
+      setError('')
+      return
+    }
+    if (handoff && !retarget) return preview(row)
     if (!showApply && !reason) return setOpen(false)
     void apply(row, 'double')
   }
   async function apply(target: Option, mode: 'repair' | 'default' | 'double' | 'switch' = 'switch') {
     const asDefault = mode === 'default' || mode === 'repair'
-    const quick = mode === 'double' && (offerSwitch || retarget)
+    const quick = mode === 'double' && retarget
     if (busy || disabled || (!asDefault && reason && !quick)) return
     setBusy(true)
     setError('')

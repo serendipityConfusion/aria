@@ -978,7 +978,7 @@ directTest('交接后双击模型直接改选，只提交一次，保留草稿�
   }
 })
 
-directTest('双击另一家 API 提供方原地切换，保留已有消息和草稿，不新建交接', async ({ page, direct }) => {
+directTest('双击另一家 API 提供方先确认原地切换，保留已有消息和草稿，不新建交接', async ({ page, direct }) => {
   const { field, picker, button, requests, host } = direct
   const source = page.url()
   const before = requests.length
@@ -986,11 +986,25 @@ directTest('双击另一家 API 提供方原地切换，保留已有消息和草
   await button('选择会话模型').click()
   const next = picker.getByRole('button', { name: /sample · 本机 · 乙/ })
   await next.dblclick({ delay: 50 })
+  await expect(picker).toBeVisible()
+  await expect(next).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('确认原地切换')).toBeVisible()
+  await expect(button('改为交接')).toBeVisible()
+  await expect(picker).toContainText('原地切换会保留历史和会话目录授权。')
+  await expect(picker).toContainText('新提供方可能收到已读取的文件内容。')
+  await expect(picker).toContainText('后续对话和上下文压缩将使用 sample')
+  await expect(picker).toContainText('https://mock.example.test/b')
+  await expect(button('选择会话模型')).toHaveAttribute('title', /甲/)
+  expect(host.calls.filter((c) => c.url.endsWith('/model'))).toHaveLength(0)
+  expect(host.calls.filter((c) => c.url.startsWith('handoff/'))).toHaveLength(0)
+  expect(requests).toHaveLength(before)
+  await button('确认原地切换').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(button('选择会话模型')).toHaveAttribute('title', /乙/)
   await expect(page).toHaveURL(source)
   await expect(field).toHaveValue('另一家 API 的草稿')
   await expect(page.locator('.answer').last()).toContainText('回复完成')
+  await expect(page.locator('.handoff-marker')).toHaveCount(0)
   expect(host.calls.filter((c) => c.url.endsWith('/model'))).toHaveLength(1)
   expect(host.calls.filter((c) => c.url.startsWith('handoff/'))).toHaveLength(0)
   expect(requests).toHaveLength(before)

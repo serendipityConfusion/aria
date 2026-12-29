@@ -48,8 +48,9 @@ typecheck: ## 检查工作区和测试代码的类型
 test: ## 运行工作区单元测试
 	pnpm run test
 
-docs-check: ## 检查文档链接、锚点和废弃引用
+docs-check: ## 检查文档链接、锚点、废弃引用、基线与版本一致
 	node docs/check-links.mjs
+	node docs/check-consistency.mjs
 
 check: docs-check lint typecheck test ## 依次运行文档检查、代码规范检查、类型检查和单元测试
 

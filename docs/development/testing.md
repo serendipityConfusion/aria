@@ -87,10 +87,11 @@ codex --version && ARIA_TEST_CODEX_BIN="$(command -v codex)" pnpm --filter @aria
 
 ## 文档检查
 
-在仓库根目录运行，无需启动服务。CI 的 `test` 作业和 `make check` 都会执行第一项，也可用 `make docs-check` 单独运行。检查覆盖 Markdown 本地链接、标题锚点、废弃手册入口和记忆专项编号。移动章节时仍需人工核对链接文字与目标内容。其余命令分别验证独立示例、记忆计分和合成词法基线。
+在仓库根目录运行，无需启动服务。CI 的 `test` 作业和 `make check` 都会执行前两项，也可用 `make docs-check` 单独运行。检查覆盖 Markdown 本地链接、标题锚点、废弃手册入口、记忆专项编号，以及四份文档的实现基线、依赖更新和桌面版本一致。其余命令分别验证独立示例、记忆计分和合成词法基线。
 
 ```sh
 node docs/check-links.mjs
+node docs/check-consistency.mjs
 node --test docs/examples/*.test.mts
 node --test apps/desktop/evaluation/metrics.test.mjs
 pnpm eval:memory --lexical

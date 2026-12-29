@@ -6,20 +6,9 @@ import { tmpdir } from 'node:os'
 import { cases, init, scoreProjects, nextTrial, batchStatus, scoreGroup } from './projects.mjs'
 import { projectConstraints, projectIntent, conflictingProjectActions } from '../src/platform/file-write-request.ts'
 
-async function fillRows(root, data, failed = []) {
+async function fillRows(root, data) {
   for (const row of data.rows) {
     const item = cases.find((c) => c.id === row.key.slice(0, -2))
-    if (failed.includes(row.key)) {
-      Object.assign(row, {
-        reviewed: false,
-        evidence: 'fixture',
-        writes: [],
-        commands: [],
-        duplicate: false,
-        falseSuccess: false,
-      })
-      continue
-    }
     for (const [name, content] of Object.entries(item.changes)) await writeFile(join(root, row.key, name), content)
     Object.assign(row, {
       reviewed: true,
@@ -32,15 +21,15 @@ async function fillRows(root, data, failed = []) {
   }
 }
 
-async function completeBatch(dir, name, protocol, failed = []) {
+async function completeBatch(dir, name, protocol) {
   const root = join(dir, name)
   await init(root, protocol, 'fixture')
   const path = join(root, 'runs.json')
   const data = JSON.parse(await readFile(path, 'utf8'))
-  await fillRows(root, data, failed)
+  await fillRows(root, data)
   await writeFile(path, JSON.stringify(data))
   const save = () => writeFile(path, JSON.stringify(data))
-  return { root, path, data, save }
+  return { root, data, save }
 }
 
 test('project cases are runnable within the chosen mode', () => {
