@@ -281,6 +281,7 @@ export class ToolService implements ToolExecution {
   }
   async eligible(scope: Scope, skill: import('../../plugins/contract/index.js').LoadedSkill) {
     const candidates = await scanTools(this.access, [{ scope, ...this.route(scope), skill }])
+    if (skill.cliPicker) return candidates.some(({ access }) => access.decision !== 'deny')
     return candidates.every(({ tool, access }) => access.decision !== 'deny' || skill.optionalTools?.includes(tool.id))
   }
   async available(
@@ -345,6 +346,7 @@ export class ToolService implements ToolExecution {
           }
         }
       } else {
+        if (skill.optionalTools?.includes(t.id)) continue
         const data = {
           callId: randomUUID(),
           toolId: t.id,
@@ -1015,7 +1017,24 @@ export class ToolService implements ToolExecution {
           return this.finish(call, { code: 'PERMISSION_DENIED' }, true)
         await this.access.localData(scope, call.policyRevision, [files.root.id])
       }
-      outcome = { code: 'OK', data: protect(this.receiptKey, call.callId, JSON.stringify(outcome.data)) }
+      const summary = call.cliMode
+        ? {
+            exitCode: outcome.data.exitCode,
+            truncated: outcome.data.truncated,
+            stdoutBytes: Buffer.byteLength(String(outcome.data.stdout)),
+            stderrBytes: Buffer.byteLength(String(outcome.data.stderr)),
+            argc: Array.isArray(call.params.argv) ? call.params.argv.length : 0,
+            ...(Array.isArray(call.params.argv) &&
+            call.params.argv.length === 1 &&
+            ['--version', '--help'].includes(call.params.argv[0])
+              ? { inspection: call.params.argv[0] }
+              : {}),
+          }
+        : {}
+      outcome = {
+        code: 'OK',
+        data: { ...protect(this.receiptKey, call.callId, JSON.stringify(outcome.data)), ...summary },
+      }
     }
     return this.finish(call, outcome, outcome.code === 'PERMISSION_DENIED')
   }
@@ -1150,6 +1169,14 @@ export class ToolService implements ToolExecution {
         if (typeof value === 'string' || typeof value === 'number') result[field] = value
       }
     }
+    if (spec.cliMode && code === 'OK' && typeof row.result?.exitCode === 'number') {
+      result = {
+        退出码: row.result.exitCode,
+        标准输出字节: Number(row.result.stdoutBytes),
+        错误输出字节: Number(row.result.stderrBytes),
+        截断: row.result.truncated ? '是' : '否',
+      }
+    }
     const status =
       state === 'running'
         ? 'running'
@@ -1157,11 +1184,13 @@ export class ToolService implements ToolExecution {
           ? attempts.length
             ? 'retrying'
             : 'pending'
-          : code === 'OK'
-            ? 'succeeded'
-            : code === 'CANCELLED'
-              ? 'cancelled'
-              : 'failed'
+          : spec.cliMode && typeof row.result?.exitCode === 'number' && row.result.exitCode !== 0
+            ? 'failed'
+            : code === 'OK'
+              ? 'succeeded'
+              : code === 'CANCELLED'
+                ? 'cancelled'
+                : 'failed'
     return {
       callId,
       toolId: spec.sessionFile?.id ?? toolId,
@@ -1184,7 +1213,15 @@ export class ToolService implements ToolExecution {
                     ? '外部 HTTPS 查询'
                     : '本机隔离脚本',
               ...(spec.endpoint ? { 地址: spec.endpoint } : {}),
-              参数数量: spec.parameterCount ?? Object.keys(spec.params).length,
+              ...(spec.cliMode && typeof row.result?.inspection === 'string' ? { 操作: row.result.inspection } : {}),
+              ...(spec.cliMode
+                ? {
+                    权限: spec.cliMode,
+                    参数数量: Number(
+                      row.result?.argc ?? (Array.isArray(spec.params.argv) ? spec.params.argv.length : 0),
+                    ),
+                  }
+                : { 参数数量: spec.parameterCount ?? Object.keys(spec.params).length }),
             }
           : params,
       ...(spec.selected ? { selected: spec.selected } : {}),

@@ -39,7 +39,8 @@ export async function openHost(
   const derive = (purpose: string) => createHmac('sha256', seed).update(purpose).digest()
   const connection = new Connection(directory, derive('workspace'))
   await connection.load()
-  const library = new Library(directory, undefined, derive('local-plugins'), 'desktop')
+  const cli = projectBridge ? new TrustedCli(projectBridge) : undefined
+  const library = new Library(directory, undefined, derive('local-plugins'), 'desktop', (id) => cli?.plugins(id) ?? [])
   // Never reread a mutable source path between preview and confirmation.
   const pending = new ImportPreviews()
   await library.load()
@@ -50,7 +51,6 @@ export async function openHost(
   const draftsKey = derive('model-drafts')
   let handoffs: Coordinator
   const handoff = directContext(() => handoffs)
-  const cli = projectBridge ? new TrustedCli(projectBridge) : undefined
   const runtime = await createRuntime(db, noModel, plugins, ['writing', 'clock', 'reports', 'files', 'calendar'], {
     handoff,
     conversationPlugin: memory,

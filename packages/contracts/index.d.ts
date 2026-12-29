@@ -481,12 +481,13 @@ export type CodexPackage = {
   files: { path: string; text: string }[]
   scripts: string[]
 }
-export type ToolDependency = Readonly<{ tool: string; range: string; optional?: boolean }>
+export type ToolDependency = Readonly<{ tool: string; range: string; optional?: boolean; cliRange?: string }>
 export type PluginDiagnostics = {
   exports: string[]
   references: (ToolDependency & {
     skill: string
-    status: 'missing' | 'disabled' | 'version' | 'private' | 'cycle' | 'restricted'
+    status: 'missing' | 'disabled' | 'version' | 'private' | 'cycle' | 'restricted' | 'cliUnknown' | 'cliVersion'
+    cliVersion?: string
     version?: string
     cycle?: string[]
   })[]
@@ -523,6 +524,8 @@ export type CliReport = {
     program: string
     mode: 'isolated' | 'read' | 'scratch' | 'network'
     timeoutMs: number
+    cliVersion?: string
+    shared?: boolean
     available: boolean
   }[]
 }

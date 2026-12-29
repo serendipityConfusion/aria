@@ -337,7 +337,8 @@ export function PluginResources({
                     network: '空目录，允许联网',
                   }[e.mode]
                 }{' '}
-                · {e.timeoutMs} ms
+                · {e.timeoutMs} ms · {e.shared ? '允许技能引用' : '仅直接调用'}
+                {e.available && (e.cliVersion ? ' · 程序版本 ' + e.cliVersion : ' · 版本未知，可单独请求 --version')}
               </p>
             ))}
             <details>
@@ -516,6 +517,8 @@ export function PluginResources({
 }
 
 const dependencyLabels = {
+  cliUnknown: '未核实程序版本，请先单独确认运行 --version',
+  cliVersion: '程序版本不符合要求，请核对安装版本',
   missing: '缺少插件或工具，请核对完整工具名',
   disabled: '提供方未启用',
   version: '当前版本不符合要求',
@@ -539,6 +542,14 @@ function Dependencies({ data }: { data: PluginDiagnostics }) {
             <p key={ref.skill + ':' + ref.tool}>
               <strong>{ref.skill}</strong> → {ref.tool} {ref.range}
               {ref.version && '（当前 ' + ref.version + '）'} · {dependencyLabels[ref.status]}
+              {ref.tool.startsWith('trustedcli.') && (
+                <>
+                  {ref.cliRange && ' · 程序要求 ' + ref.cliRange}
+                  {ref.cliVersion && ' · 已检测 ' + ref.cliVersion}
+                  {ref.status === 'missing' && ' · 请从可信来源安装程序，并在 cli.json 中为当前助手配置对应 id'}
+                  {ref.status === 'private' && ' · 如信任此技能，可为该程序配置 share: true'}
+                </>
+              )}
               {ref.cycle && ' · ' + ref.cycle.join(' → ')} ·{' '}
               {ref.status === 'restricted'
                 ? ref.optional

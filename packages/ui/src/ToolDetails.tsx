@@ -26,6 +26,12 @@ function Content({ detail, events, tab }: { detail: ToolCallDetail; events: Time
           {detail.code && detail.code !== 'OK' ? ' · ' + detail.code : ''}
         </p>
       )}
+      {overview && typeof result?.退出码 === 'number' && (
+        <p>
+          退出码 {result.退出码} · {result.退出码 === 0 ? '执行成功' : '命令返回错误'} · 耗时{' '}
+          {attempts.reduce((n, a) => n + (a.durationMs ?? 0), 0)} ms
+        </p>
+      )}
       {overview && detail.selected && (
         <p>自动选读{detail.selected.line ? ' · 检索命中第 ' + detail.selected.line + ' 行' : ''}</p>
       )}
@@ -106,7 +112,9 @@ function safeFields<T extends NonNullable<ToolCallDetail['result']>>(fields: T |
 function InlineResult({ detail }: { detail: ToolCallDetail }) {
   const { toolId, params, result, selected, status } = detail
   const parts: (string | number | boolean | undefined)[] = []
-  if (toolId === 'clock.now' || toolId === 'weather.query') {
+  if (typeof result?.退出码 === 'number') {
+    parts.push(params?.执行方式, params?.操作, '退出码 ' + result.退出码, result.截断 === '是' ? '已截断' : undefined)
+  } else if (toolId === 'clock.now' || toolId === 'weather.query') {
     parts.push(result?.city ?? params?.city, result?.time, result?.zone, result?.condition)
     if (result?.temperature != null) parts.push(result.temperature + ' ℃')
   } else if (toolId.startsWith('calendar.')) {

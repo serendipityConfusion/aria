@@ -81,6 +81,7 @@ export type LoadedSkill = SkillSummary &
     /** Host-only v2 snapshot. Never serialized into model tool schemas. */
     binding?: string
     toolDigests?: Readonly<Record<string, string>>
+    cliPicker?: true
     optionalTools?: readonly string[]
     toolVersions?: Readonly<Record<string, string>>
     tools: readonly ToolDecl[]

@@ -61,6 +61,7 @@ function find(program: string) {
 
 // Only the user's private config can register programs. No discovery from cwd, PATH or plugin manifests.
 export class TrustedCli {
+  private verified = new Map<string, string>()
   private cache = new Map<string, { key: string; plugin: InstalledPlugin }>()
   constructor(
     private bridge: ProjectBridge,
@@ -80,6 +81,8 @@ export class TrustedCli {
       const entries = JSON.parse(raw)
       if (!Array.isArray(entries) || entries.length > 32) throw Error()
       const seen = new Set<string>()
+      const versions: Record<string, string> = {}
+      const shared: string[] = []
       const commands = new Map<string, { description: string; command: TrustedCommand }>()
       const keys = [assistant, raw, String(st.ino), String(st.ctimeNs)]
       for (const entry of entries) {
@@ -87,7 +90,7 @@ export class TrustedCli {
         if (
           !['main', 'life'].includes(entry.assistant) ||
           Object.keys(entry).some(
-            (k) => !['assistant', 'id', 'program', 'description', 'mode', 'timeoutMs'].includes(k),
+            (k) => !['assistant', 'id', 'program', 'description', 'mode', 'timeoutMs', 'share'].includes(k),
           )
         )
           throw Error()
@@ -95,6 +98,8 @@ export class TrustedCli {
         if (
           typeof id !== 'string' ||
           !/^[a-z][a-z0-9_]{0,23}$/.test(id) ||
+          id === 'choose' ||
+          (entry.share !== undefined && typeof entry.share !== 'boolean') ||
           seen.has(id) ||
           typeof description !== 'string' ||
           !description.trim() ||
@@ -108,8 +113,22 @@ export class TrustedCli {
           throw Error()
         seen.add(id)
         const found = find(program)
+        const version =
+          found &&
+          (this.verified.get(found.key) ??
+            found.executable.match(/\/Cellar\/[^/]+\/(\d+\.\d+\.\d+)(?:_\d+)?\/bin\//)?.[1])
+        if (version) versions[pluginId + '.' + id] = version
+        if (entry.share) shared.push(pluginId + '.' + id)
         if (report)
-          report.entries.push({ id, program: found?.executable ?? program, mode, timeoutMs, available: !!found })
+          report.entries.push({
+            id,
+            program: found?.executable ?? program,
+            mode,
+            timeoutMs,
+            available: !!found,
+            shared: entry.share === true,
+            ...(version ? { cliVersion: version } : {}),
+          })
         if (!found) continue
         keys.push(found.key)
         commands.set(id, { description, command: { executable: found.executable, digest: '', mode, timeoutMs } })
@@ -126,7 +145,7 @@ export class TrustedCli {
         tools.push({
           id,
           permission: id,
-          description,
+          description: basename(command.executable) + ' · ' + command.mode + ' · ' + description,
           permissionReason: '运行用户配置的本机程序，核对参数和权限后仅执行一次。',
           target: 'server',
           effect: 'read',
@@ -149,13 +168,25 @@ export class TrustedCli {
           toolIds: [id],
         })
       }
+      const picker = pluginId + '.choose'
+      skills.push({
+        id: picker,
+        name: '本机命令行',
+        description: '选择获准的本机命令',
+        instructions: '只使用本轮提供的工具。独立传递 argv 和 stdin。每次先核对回执后再决定下一步，临时副本不会保留。',
+        examples: [],
+        keywords: [],
+        toolIds: tools.map((t) => t.id),
+      })
       const plugin = {
+        cliPicker: picker,
+        cliVersions: versions,
         id: pluginId,
         version: '1.0.0',
         digest: hash(JSON.stringify([key, tools])),
         skills,
         tools,
-        exports: [],
+        exports: shared.filter((id) => tools.some((t) => t.id === id)),
       }
       this.cache.set(assistant, { key, plugin })
       return [plugin]
@@ -179,8 +210,24 @@ export class TrustedCli {
       !!directory !== (command.mode === 'read' || command.mode === 'scratch')
     )
       throw Error('INVALID_INPUT')
-    return JSON.parse(
+    const receipt = JSON.parse(
       await this.bridge({ kind: 'cli', ...command, argv, stdin, ...(directory ? { directory } : {}) }, signal),
     )
+    // Never launch probes during discovery. Only learn from a separately approved version call.
+    if (argv.length === 1 && argv[0] === '--version' && !stdin && receipt.exitCode === 0 && !receipt.truncated) {
+      const version = /^(?:[a-zA-Z0-9_. +()-]{0,80}?[ -])?v?(\d{1,9}\.\d{1,9}\.\d{1,9})(?:[ \r\n]|$)/.exec(
+        String(receipt.stdout),
+      )?.[1]
+      const found = find(command.executable) ?? find(basename(command.executable))
+      if (
+        version &&
+        found?.executable === command.executable &&
+        hash(readFileSync(found.executable)) === command.digest
+      ) {
+        this.verified.set(found.key, version)
+        this.cache.clear()
+      }
+    }
+    return receipt
   }
 }

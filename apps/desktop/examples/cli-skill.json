@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "path": "manifest.yaml",
+      "text": "{\n  \"schemaVersion\": 2,\n  \"id\": \"linecheck\",\n  \"version\": \"1.0.0\",\n  \"skills\": [\n    {\n      \"id\": \"linecheck.report\",\n      \"name\": \"核对文本行数\",\n      \"description\": \"调用可信 wc 统计用户粘贴的多行文本\",\n      \"instructions\": \"skills/report.md\",\n      \"dependencies\": [\n        {\n          \"tool\": \"trustedcli.lines\",\n          \"range\": \"^1.0.0\"\n        }\n      ]\n    }\n  ]\n}"
+    },
+    {
+      "path": "skills/report.md",
+      "text": "只统计用户明确提供的文本。向 trustedcli.lines 传 argv [\"-l\"]，stdin 为原文。wc -l 统计换行符，末行未换行时说明差异。只在退出码为 0 时报告结果。"
+    }
+  ]
+}

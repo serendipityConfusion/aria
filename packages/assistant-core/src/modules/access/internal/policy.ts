@@ -261,7 +261,7 @@ export async function localPolicy(
         isolated: '禁止联网',
         network: '允许对外联网，可能发送输入，禁止访问项目',
       }[r.cliMode]
-      return [tool, r.cliLabel, where, mode].join(' · ')
+      return [r.skillId + '@' + r.version + ' → ' + tool, r.cliLabel, where, mode].join(' · ')
     }
     if (r.localTool) {
       const target =

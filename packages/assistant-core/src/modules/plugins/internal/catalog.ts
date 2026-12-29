@@ -147,7 +147,8 @@ export async function loadCatalog(
         for (const skill of snapshot.skills.all()) {
           const { id, name, description, instructions, pluginId, version, facts } = skill
           const selected = skill.toolIds.map((ref) => snapshot.tools.get(ref)!)
-          const optionalTools: string[] = []
+          const picker = plugin.cliPicker === id
+          const optionalTools: string[] = picker ? selected.map((t) => t.tool.id) : []
           let blocked = false
           for (const ref of refs.filter((r) => r.skill === id)) {
             const provider = active.get(ref.tool.split('.')[0]!)
@@ -169,7 +170,7 @@ export async function loadCatalog(
           if (blocked) continue
           merged.set(id, {
             skill,
-            required: true,
+            required: !picker,
             loaded: {
               id,
               name,
@@ -180,6 +181,7 @@ export async function loadCatalog(
               ...(facts ? { facts } : {}),
               tools: selected.map((t) => t.tool),
               toolVersions: Object.fromEntries(selected.map((t) => [t.tool.id, t.version])),
+              ...(picker ? { cliPicker: true as const } : {}),
               optionalTools,
               toolDigests: Object.fromEntries(selected.map((t) => [t.tool.id, t.digest])),
               ...(skill.dependencies?.length || selected.some((t) => t.tool.implementation?.kind === 'cli')
@@ -294,22 +296,33 @@ export async function loadCatalog(
       const queries = [query, ...keywords].map(normalize)
       let tokens: Set<string> | undefined
       const off = allowed(assistant) ? await disabled(assistant) : []
-      if (allowed(assistant))
-        for (const { skill, loaded, required } of available(assistant, off).values()) {
-          if (!usable(loaded, off, required) || skill.codex?.implicit === false) continue
-          let rank = Math.max(...queries.map((q) => score(skill, q)))
-          if (skill.codex) {
-            if (keywords.includes('$' + skill.codex.name)) rank = 100
-            else {
-              tokens ??= words([query, ...keywords].join(' ').toLowerCase())
-              const overlap = relevance(skill.description, tokens)
-              if (overlap >= 2) rank = Math.max(rank, Math.min(9, overlap * 2))
-            }
-          }
-          const { id, name, pluginId, version, description } = loaded
-          if (rank > 0 && (!required || !eligible || (await eligible(loaded))))
-            hits.push({ id, name, pluginId, version, description, score: rank })
+      const candidates: typeof entries = allowed(assistant) ? available(assistant, off) : new Map()
+      for (const { skill, loaded, required } of candidates.values()) {
+        if (!usable(loaded, off, required) || skill.codex?.implicit === false) continue
+        let rank = Math.max(...queries.map((q) => score(skill, q)))
+        if (loaded.cliPicker) {
+          // Explicit command intent or a compound request matching two configured operations.
+          // Never activate the picker from a model-generated keyword alone.
+          const names = loaded.tools
+            .filter((t) => on(t.id, off))
+            .map((t) => normalize(candidates.get(t.id)?.skill.description ?? ''))
+          const compound = new Set(names.filter((name) => name.length >= 2 && queries[0]!.includes(name))).size > 1
+          if (!compound && !/(?:本机命令行|本地命令行|(?:本机|本地|调用|使用|运行|用)\s*CLI\b|^\s*CLI\b)/iu.test(query))
+            continue
+          rank = 30
         }
+        if (skill.codex) {
+          if (keywords.includes('$' + skill.codex.name)) rank = 100
+          else {
+            tokens ??= words([query, ...keywords].join(' ').toLowerCase())
+            const overlap = relevance(skill.description, tokens)
+            if (overlap >= 2) rank = Math.max(rank, Math.min(9, overlap * 2))
+          }
+        }
+        const { id, name, pluginId, version, description } = loaded
+        if (rank > 0 && ((!required && !loaded.cliPicker) || !eligible || (await eligible(loaded))))
+          hits.push({ id, name, pluginId, version, description, score: rank })
+      }
       hits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
       return {
         ok: true,

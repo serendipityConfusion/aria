@@ -9,7 +9,15 @@ test('本机命令行显示当前助手配置、不可用程序与目录权限',
       cli: {
         status: 'ready',
         entries: [
-          { id: 'count', program: '/usr/bin/wc', mode: 'read', available: true, timeoutMs: 5000 },
+          {
+            id: 'count',
+            program: '/usr/bin/wc',
+            shared: true,
+            cliVersion: '2.3.1',
+            mode: 'read',
+            available: true,
+            timeoutMs: 5000,
+          },
           { id: 'missing', program: 'missing', mode: 'network', available: false, timeoutMs: 3000 },
         ],
       },
@@ -22,6 +30,8 @@ test('本机命令行显示当前助手配置、不可用程序与目录权限',
     await section.getByText('本机命令行 · 1 个可用').click()
     await expect(section).toContainText('/skill trustedcli.count')
     await expect(section).toContainText('只读目录副本，离线')
+    await expect(section).toContainText('允许技能引用')
+    await expect(section).toContainText('程序版本 2.3.1')
     await expect(section).toContainText('未找到程序 · missing')
     await section.getByText('查看配置示例').click()
     await expect(section.locator('pre')).toContainText('"program": "wc"')

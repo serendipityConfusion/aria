@@ -48,6 +48,10 @@ const localV2 = {
                   type: 'string',
                   pattern: '^[~^]?(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$',
                 },
+                cliRange: {
+                  type: 'string',
+                  pattern: '^[~^]?(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$',
+                },
                 optional: { type: 'boolean' },
               },
             },
@@ -94,6 +98,8 @@ export type InstalledSkill = Readonly<{
 export type InstalledPlugin = Readonly<{
   /** Host-only activation identity, not a manifest field. */
   activation?: string
+  cliVersions?: Readonly<Record<string, string>>
+  cliPicker?: string
   exports?: readonly string[]
   id: string
   version: string
@@ -271,6 +277,7 @@ export async function parsePlugin(
       throw Error('INVALID_LOCAL_PLUGIN')
     const refs = new Set<string>()
     for (const dep of s.dependencies ?? []) {
+      if (dep.cliRange && !dep.tool.startsWith('trustedcli.')) throw Error('INVALID_LOCAL_PLUGIN')
       if (dep.tool.startsWith(prefix) || refs.has(dep.tool)) throw Error('INVALID_LOCAL_PLUGIN')
       refs.add(dep.tool)
     }

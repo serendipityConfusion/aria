@@ -77,6 +77,7 @@ export class Library {
     private allowedOrigins?: readonly string[],
     private localKey?: Buffer,
     private platform: 'desktop' | 'web' = 'web',
+    private cli?: (assistant: string) => InstalledPlugin[],
   ) {}
   private file() {
     return join(this.directory, 'library.json')
@@ -151,12 +152,17 @@ export class Library {
   }
   private resolver(assistant: string) {
     const active = new Set(this.state.active[assistant] ?? [])
-    return new DependencyResolver(
-      [...this.plugins].map(([digest, { plugin }]) => ({
+    const local =
+      this.platform === 'desktop' && !this.skills(assistant).some((p) => p.id === 'trustedcli')
+        ? (this.cli?.(assistant) ?? [])
+        : []
+    return new DependencyResolver([
+      ...local.map((plugin) => ({ plugin, active: true })),
+      ...[...this.plugins].map(([digest, { plugin }]) => ({
         plugin,
         active: active.has(digest) && !this.state.withdrawn?.[digest],
       })),
-    )
+    ])
   }
   panel(assistant: string): RegistryPanel {
     const resolver = this.resolver(assistant)
