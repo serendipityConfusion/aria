@@ -1,8 +1,11 @@
+import { composing } from '../dialog'
 import { SendConfirm } from './SendConfirm'
 import { sendImpact, taskPrompt, uncertainCommand } from './task-prompt'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
+  Folder,
+  SlidersHorizontal,
   ChevronsUpDown,
   ChartNoAxesColumn,
   Ellipsis,
@@ -321,7 +324,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const sidebarButton = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
   const openPage = useCallback((next: SpacePage) => {
-    if (!currentPage() && document.activeElement instanceof HTMLElement) returnFocus.current = document.activeElement
+    if (!currentPage() && document.activeElement instanceof HTMLElement)
+      returnFocus.current =
+        (document.activeElement.closest('.quick-menu') &&
+          document.querySelector<HTMLElement>('.sidebar-settings[aria-expanded=true]')) ||
+        document.activeElement
     if (remote && next !== 'plugins') next = 'workspace'
     pushPage(next)
     setPage(next)
@@ -420,10 +427,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       try {
         await organize(item, { archived: !item.archived })
         changes.current?.postMessage({ agent })
-      } catch (e) {
-        setError(message(e))
+      } finally {
+        refreshHistory(agent)
       }
-      refreshHistory(agent)
     },
   }
   useEffect(() => {
@@ -606,7 +612,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         event.altKey ||
         event.ctrlKey ||
         event.shiftKey ||
-        event.isComposing ||
+        composing(event) ||
         event.repeat ||
         document.querySelector('dialog:modal')
       )
@@ -918,14 +924,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       <option value="life">生活助手</option>
     </select>
   )
-  const pluginButton = settings && (
-    <button className="plugins-shortcut" disabled={sending} onClick={() => openPage('plugins')}>
-      <Puzzle />
-      插件管理
-    </button>
-  )
-  const deviceButton = settings && !remote && <DeviceWindow onModels={() => openPage('models')} />
-  const macSettings = localCore && (
+  const workspaceName = remote ? '远端 · ' + remote.username : localCore ? '本机' : 'Web'
+  const settingsMenu = (
     <QuickMenu
       className="sidebar-settings"
       label="设置"
@@ -933,13 +933,38 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       trigger={
         <>
           <SettingsIcon />
-          设置<span>{remote ? '远端 · ' + remote.username : assistant === 'main' ? '工作助手' : '生活助手'}</span>
+          <span>
+            设置
+            <small>
+              <span title={workspaceName}>{workspaceName}</span> · {assistant === 'main' ? '工作助手' : '生活助手'}
+            </small>
+          </span>
           <ChevronsUpDown />
         </>
       }
     >
-      <label>当前助手{assistantPicker}</label>
-      <hr />
+      {localCore && (
+        <>
+          <label>当前助手{assistantPicker}</label>
+          <hr />
+        </>
+      )}
+      {!remote && (
+        <>
+          <button onClick={() => openPage('models')}>
+            <SlidersHorizontal />
+            模型
+          </button>
+          <button className="directory-settings" onClick={() => openPage('devices')}>
+            <Folder />
+            目录与权限
+          </button>
+        </>
+      )}
+      <button className="plugins-shortcut" onClick={() => openPage('plugins')}>
+        <Puzzle />
+        插件
+      </button>
       {personal.enabled && (
         <button
           className="memory-link"
@@ -955,22 +980,23 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       {onMac && (
         <button onClick={() => openPage('usage')}>
           <ChartNoAxesColumn />
-          本机使用统计
+          用量
         </button>
       )}
-      {pluginButton}
-      {deviceButton}
-      <button
-        className="workspace-link"
-        title={remote?.origin ?? '高级设置 · 远端工作区'}
-        onClick={() => openPage(remote ? 'workspace' : 'model-account')}
-      >
-        <Server />
-        <span>
-          {remote ? '账号与服务器' : '高级 · 账号与服务器'}
-          {remote && <small>{remote.username}</small>}
-        </span>
-      </button>
+      {!remote && desktop && <DeviceWindow />}
+      {localCore && (
+        <button
+          className="workspace-link"
+          title={remote?.origin ?? '账号与服务器'}
+          onClick={() => openPage(remote ? 'workspace' : 'model-account')}
+        >
+          <Server />
+          <span>
+            账号与服务器
+            {remote && <small>{remote.username}</small>}
+          </span>
+        </button>
+      )}
     </QuickMenu>
   )
   const codexUnavailable = agents.available === false ? agents.warning : ''
@@ -1048,12 +1074,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           sending={sending}
           locked={locked}
           controls={controls}
-          localCore={localCore}
-          pluginButton={pluginButton}
-          deviceButton={deviceButton}
-          macSettings={macSettings}
-          hasSettings={!!settings}
-          openDevices={() => openPage('devices')}
+          settingsMenu={settingsMenu}
         />
         {codex ? (
           <CodexAgent

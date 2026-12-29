@@ -1,3 +1,4 @@
+import { backdrop } from './dialog'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnchoredPicker } from './useAnchoredPicker'
@@ -30,6 +31,9 @@ export function QuickMenu({
     typeof open === 'object' ? open : undefined,
     alignEnd,
   )
+  function dismiss() {
+    if (!dialog.current?.querySelector('button[aria-busy="true"]')) setOpen(false)
+  }
   useEffect(() => {
     const row = trigger.current?.parentElement
     if (!contextOnParent || !row) return
@@ -62,20 +66,20 @@ export function QuickMenu({
             className="quick-menu"
             aria-label={label}
             ref={dialog}
+            onClose={(e) => {
+              if (!e.currentTarget.open) setOpen(false)
+            }}
             onCancel={(e) => {
               e.preventDefault()
-              setOpen(false)
+              dismiss()
             }}
             onChange={(e) => {
               if (e.target instanceof HTMLSelectElement) setOpen(false)
             }}
             onClick={(e) => {
+              if (e.defaultPrevented) return
               if (e.target instanceof Element && e.target.closest('button')) setOpen(false)
-              else if (e.target === e.currentTarget) {
-                const rect = e.currentTarget.getBoundingClientRect()
-                if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)
-                  setOpen(false)
-              }
+              else if (backdrop(e)) dismiss()
             }}
           >
             {children}

@@ -25,7 +25,7 @@ make desktop-build
 open apps/desktop/src-tauri/target/release/bundle/macos/Aria.app
 ```
 
-构建会替换项目内的同名应用。本机包未公证，首次打开见[桌面指南](docs/user-guide/desktop.md)。在「提供方管理」添加模型入口，选择实际模型，新建对话。先发送一条普通问题，确认能收到回复，再按需授权目录。
+构建会替换项目内的同名应用。本机包未公证，首次打开见[桌面指南](docs/user-guide/desktop.md)。在「设置 → 模型」添加模型入口，选择实际模型，新建对话。先发送一条普通问题，确认能收到回复，再按需授权目录。
 
 ### 启动 Web 演示
 

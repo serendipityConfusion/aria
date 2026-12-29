@@ -1,3 +1,4 @@
+import { composing } from '../dialog'
 import { useEffect, useRef, useState } from 'react'
 import { Cloud, Laptop, SlidersHorizontal } from 'lucide-react'
 import type {
@@ -117,7 +118,7 @@ export function ModelManager({
     const escape = (event: KeyboardEvent) => {
       if (
         event.key !== 'Escape' ||
-        event.isComposing ||
+        composing(event) ||
         event.repeat ||
         event.defaultPrevented ||
         document.querySelector('dialog:modal')
@@ -257,7 +258,7 @@ export function ModelManager({
           })
           setDrafts(drafts.map((d) => (d.localId === copy.localId ? copy : d)))
         } catch {
-          setError('发布成功，本机副本已变化或无法更新。请重新打开提供方管理核对。')
+          setError('发布成功，本机副本已变化或无法更新。请重新打开模型设置核对。')
         }
       } else setStatus(change.kind === 'delete' ? '模型已删除' : '配置已生效')
       try {

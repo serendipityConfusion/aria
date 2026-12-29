@@ -1,3 +1,4 @@
+import { openSettings } from './settings.js'
 import { test, expect, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -111,8 +112,8 @@ async function exerciseDevices(
       await box.fill(text)
       await box.press('Enter')
     }
-    await button('个人空间').click()
-    await page.getByRole('link', { name: '设备与权限' }).click()
+    await openSettings(page, '目录与权限')
+    await page.getByRole('link', { name: '目录与权限' }).click()
     if (scenario === 'existing' || scenario === 'files' || scenario === 'lost') {
       await button('开启助手级授权').click()
       await expect(button('关闭助手级授权')).toBeVisible()
@@ -225,7 +226,7 @@ async function exerciseDevices(
         const trigger = page.getByRole('button', { name: /^会话读取目录/ })
         const plugin = page.getByRole('switch', { name: '插件 files', exact: true })
         const enable = button('启用文件检索')
-        await button('插件管理').click()
+        await openSettings(page, '插件')
         await plugin.click()
         await expect(plugin).not.toBeChecked()
         await button('返回对话').click()
@@ -282,7 +283,7 @@ async function exerciseDevices(
         await expect(page.locator('body')).not.toContainText('未授权的上级内容')
         await page.setViewportSize({ width: 1100, height: 800 })
         await button('展开侧栏').click()
-        await button('插件管理').click()
+        await openSettings(page, '插件')
         await expect(plugin).toBeChecked()
         await button('查看文件检索详情').click()
         for (const id of ['files.read', 'files.search']) {
@@ -308,7 +309,7 @@ async function exerciseDevices(
         await expect(page.getByRole('alert')).toContainText('策略或任务已变化')
         await search.click()
         await expect(search).toHaveCount(0)
-        await button('插件管理').click()
+        await openSettings(page, '插件')
         await expect(page.getByRole('switch', { name: '插件 clock' })).not.toBeChecked()
         await plugin.click()
         await expect(plugin).not.toBeChecked()
@@ -343,7 +344,7 @@ async function exerciseDevices(
         const picker = page.getByRole('dialog', { name: '会话读取目录' })
         const getDevice = () => page.evaluate(async () => (await fetch('/api/devices')).json())
         await box.fill('grep 配送')
-        await button('本机管理').click()
+        await openSettings(page, '模型')
         await button('设置新对话默认模型').click()
         await button('设为新对话默认 aria-demo').click()
         await expect(button('设置新对话默认模型')).toBeVisible()
@@ -430,7 +431,7 @@ async function exerciseDevices(
       if (scenario === 'multi') {
         await expect(button('绑定文件目录')).toHaveCount(2)
         await button('返回对话').click()
-        await button('插件管理').click()
+        await openSettings(page, '插件')
         const toggle = page.getByRole('switch', { name: '插件 files', exact: true })
         await toggle.click()
         await expect(toggle).not.toBeChecked()
@@ -502,7 +503,7 @@ async function exerciseDevices(
         // Narrowing or clearing an existing grant must not undo a later opt-out.
         await page.setViewportSize({ width: 1100, height: 800 })
         await button('展开侧栏').click()
-        await button('插件管理').click()
+        await openSettings(page, '插件')
         await toggle.click()
         await expect(toggle).not.toBeChecked()
         await button('返回对话').click()
@@ -514,7 +515,7 @@ async function exerciseDevices(
         await trigger.click()
         await button('不读取文件').click()
         await expect(trigger).toContainText('不读文件')
-        await button('插件管理').click()
+        await openSettings(page, '插件')
         await expect(toggle).not.toBeChecked()
         return
       }
@@ -604,8 +605,8 @@ async function exerciseDevices(
         await page.setViewportSize({ width: 1180, height: 800 })
         await button('结束任务').click()
         await button('展开侧栏').click()
-        await button('个人空间').click()
-        await page.getByRole('link', { name: '设备与权限' }).click()
+        await openSettings(page, '目录与权限')
+        await page.getByRole('link', { name: '目录与权限' }).click()
         await button('开启助手级授权').click()
         await expect(button('关闭助手级授权')).toBeVisible()
         await button('返回对话').click()
@@ -808,7 +809,7 @@ async function exerciseDevices(
         await expect(page.getByRole('region', { name: 'files.read 调用明细' })).toContainText('历史/清单.csv')
         await expect(page.getByRole('region', { name: 'files.read 调用明细' })).toContainText('第 2 行')
         await chatTab.click()
-        await button('插件管理').click()
+        await openSettings(page, '插件')
         await button('查看文件检索详情').click()
         const readSwitch = page.getByRole('switch', { name: '工具 files.read' })
         await readSwitch.click()
@@ -931,8 +932,8 @@ async function exerciseDevices(
     await expect(panel).not.toContainText('持续允许')
     await page.goto(work)
     await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
-    await button('个人空间').click()
-    await page.getByRole('link', { name: '设备与权限' }).click()
+    await openSettings(page, '目录与权限')
+    await page.getByRole('link', { name: '目录与权限' }).click()
     await button('关闭助手级授权').click()
     await button('确认关闭').click()
     await expect(button('开启助手级授权')).toBeVisible()

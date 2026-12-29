@@ -13,6 +13,7 @@ export function useAnchoredPicker(
   useLayoutEffect(() => {
     if (!open) return
     const modal = dialog.current!
+    const opener = trigger.current
     const position = () => {
       if (!trigger.current) return
       const rect = trigger.current.getBoundingClientRect()
@@ -41,6 +42,9 @@ export function useAnchoredPicker(
       observer.disconnect()
       window.removeEventListener('resize', position)
       modal.close()
+      // React can detach the portal before close() restores focus. Leave any
+      // successor (e.g. an editor or confirmation dialog) in control.
+      if (document.activeElement === document.body && opener?.isConnected) opener.focus({ preventScroll: true })
     }
   }, [open, setOpen, search, below, point, alignEnd])
   return { dialog, trigger }

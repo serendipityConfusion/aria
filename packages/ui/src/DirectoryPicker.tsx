@@ -1,3 +1,4 @@
+import { backdrop } from './dialog'
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Check, ChevronRight, Folder, FolderOpen, FolderPlus, FolderX, Settings2, X } from 'lucide-react'
@@ -182,7 +183,7 @@ export function DirectoryPicker({
           : '请在 Mac 本机工作区选择目录。'
         : !status.available
           ? localCore
-            ? '请在插件管理中启用文件工具。'
+            ? '请在「设置 → 插件」中启用文件工具。'
             : '请先在服务端启用文件工具。'
           : !status.device.online
             ? localCore
@@ -422,12 +423,10 @@ export function DirectoryPicker({
             aria-label="会话读取目录"
             onCancel={(e) => {
               e.preventDefault()
-              if (!saving) setOpen(false)
+              if (!saving && !choosing) setOpen(false)
             }}
             onClick={(e) => {
-              if (saving || e.target !== dialog.current) return
-              const b = e.currentTarget.getBoundingClientRect()
-              if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) setOpen(false)
+              if (!(saving || choosing) && backdrop(e)) setOpen(false)
             }}
           >
             <div className="picker-heading">
@@ -439,7 +438,7 @@ export function DirectoryPicker({
               <strong>
                 {location ? [location.root.alias, location.path].filter(Boolean).join(' / ') : '会话读取目录'}
               </strong>
-              <button aria-label="关闭目录选择" disabled={saving} onClick={() => setOpen(false)}>
+              <button aria-label="关闭目录选择" disabled={saving || choosing} onClick={() => setOpen(false)}>
                 <X />
               </button>
             </div>
@@ -521,7 +520,7 @@ export function DirectoryPicker({
                   {localCore
                     ? choosing
                       ? '请在本机选择目录，回到这里确认。'
-                      : '目录列表保存在本机。只有为本会话确认的目录才会告知模型。'
+                      : '添加只会保存到本机列表，不会授权读取。确认后才会告知模型本对话所选目录。'
                     : choosing
                       ? '请在已连接的 Mac 上选择或取消。选好后回到这里确认。'
                       : '目录名和浏览的子目录名会同步到服务端，绝对路径留在 Mac。添加后仍需确认才能读取。'}
@@ -625,17 +624,17 @@ export function DirectoryPicker({
                 </button>
               ) : hint && status ? (
                 <button
-                  disabled={saving}
+                  disabled={saving || choosing}
                   onClick={() => {
                     setOpen(false)
                     manage()
                   }}
                 >
                   <Settings2 />
-                  设备与权限
+                  目录与权限
                 </button>
               ) : (
-                <button disabled={saving} onClick={() => setOpen(false)}>
+                <button disabled={saving || choosing} onClick={() => setOpen(false)}>
                   取消
                 </button>
               )}
@@ -670,7 +669,7 @@ export function DirectoryPicker({
                   disabled={disabled || active || saving || choosing || !status?.roots || current?.state === 'disabled'}
                   onClick={() => void apply([])}
                 >
-                  不读取文件
+                  {saving ? '正在保存…' : '不读取文件'}
                 </button>
               )}
             </div>

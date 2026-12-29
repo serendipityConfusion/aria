@@ -1,3 +1,4 @@
+import { composing } from './dialog'
 import { UsagePage } from './Usage'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -19,7 +20,7 @@ import type { PickerControl } from './ModelPicker'
 import { WorkspaceSettings } from './WorkspaceSettings'
 import { PluginResources } from './PluginResources'
 import { ModelManager, probeError } from './model-manager'
-import { desktopManagement, DeviceWindow, openDevicePage } from './Desktop'
+import { desktopManagement, openDevicePage } from './Desktop'
 import { Devices } from './Devices'
 import { PluginManager } from './PluginManager'
 import type { ConversationModel, SessionInfo, PluginPanel } from '@aria/contracts'
@@ -63,12 +64,12 @@ function DesktopManagementHeader({ back }: { back: () => void }) {
 }
 
 const pages = {
-  usage: { title: '本机使用统计', icon: History },
+  usage: { title: '用量', icon: History },
   personal: { title: '个人记忆', icon: Bookmark },
   workspace: { title: '账号与服务器', icon: Server },
-  models: { title: '提供方管理', icon: SlidersHorizontal },
-  devices: { title: '设备与权限', icon: Laptop },
-  plugins: { title: '插件管理', icon: Puzzle },
+  models: { title: '模型', icon: SlidersHorizontal },
+  devices: { title: '目录与权限', icon: Laptop },
+  plugins: { title: '插件', icon: Puzzle },
 }
 
 export function Settings({
@@ -103,18 +104,20 @@ export function Settings({
   const heading = useRef<HTMLHeadingElement>(null)
   const account = page === 'model-account'
   const section = page === 'resources' ? 'plugins' : account ? 'models' : page
-  const { title } = pages[section]
+  const active = account && !desktopManagement ? 'workspace' : section
+  const { title } = pages[active]
   const local = section === 'models'
   const name = assistant === 'life' ? '生活助手' : '工作助手'
   useEffect(() => {
     heading.current?.closest('.space-scroll')?.scrollTo({ top: 0 })
     const original = document.title
-    document.title = (page === 'resources' ? '资源中心 · ' : account ? '账号与服务器 · ' : '') + title + ' · Aria'
+    document.title =
+      (page === 'resources' ? '资源中心 · ' : account && desktopManagement ? '账号与服务器 · ' : '') + title + ' · Aria'
     if (!document.activeElement?.closest('.plugin-tabs, .model-tabs')) heading.current?.focus({ preventScroll: true })
     const escape = (e: KeyboardEvent) => {
       if (
         e.key === 'Escape' &&
-        !e.isComposing &&
+        !composing(e) &&
         !e.defaultPrevented &&
         !e.repeat &&
         !document.querySelector('dialog:modal')
@@ -128,15 +131,16 @@ export function Settings({
     }
   }, [page, title, back])
   function link(target: keyof typeof pages) {
+    const destination = target === 'workspace' && !remote && localCore ? 'model-account' : target
     const { title, icon: Icon } = pages[target]
     return (
       <a
-        href={spaceUrl(target)}
-        aria-current={target === section ? 'page' : undefined}
+        href={spaceUrl(destination)}
+        aria-current={target === active ? 'page' : undefined}
         onClick={(e) => {
           if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
           e.preventDefault()
-          navigate(target)
+          navigate(destination)
         }}
       >
         <Icon />
@@ -145,7 +149,7 @@ export function Settings({
     )
   }
   return (
-    <main className={local ? 'space model-space' : 'space'} aria-labelledby="space-title">
+    <main className={local && desktopManagement ? 'space model-space' : 'space'} aria-labelledby="space-title">
       {local && desktopManagement ? (
         <DesktopManagementHeader back={back} />
       ) : (
@@ -155,26 +159,18 @@ export function Settings({
               <ArrowLeft />
               返回对话
             </button>
-            <div className="space-identity">
-              <span className="avatar" aria-hidden="true">
-                {local ? <Laptop /> : '我'}
-              </span>
-              {local ? '本机管理' : '个人空间'}
-            </div>
+            <div className="space-identity">设置</div>
           </div>
-          {local ? (
-            <DeviceWindow compact />
-          ) : (
-            <nav aria-label="个人空间">
-              <h2>公用配置</h2>
-              {localCore && link('workspace')}
-              {!remote && link('devices')}
-              <h2>{name}</h2>
-              {personal.enabled && link('personal')}
-              {localCore && !remote && link('usage')}
-              {link('plugins')}
-            </nav>
-          )}
+          <nav aria-label="设置">
+            <h2>{remote ? '远端工作区' : localCore ? '本机工作区' : 'Web 工作区'}</h2>
+            {!remote && link('models')}
+            {!remote && link('devices')}
+            {localCore && link('workspace')}
+            <h2>{name}</h2>
+            {link('plugins')}
+            {personal.enabled && link('personal')}
+            {localCore && !remote && link('usage')}
+          </nav>
         </div>
       )}
       <div className="space-scroll" key={section}>
@@ -197,14 +193,14 @@ export function Settings({
               <PersonalPage personal={personal} back={back} />
             ) : (
               <p>
-                个人记忆已停用。可在<button onClick={() => navigate('plugins')}>插件管理</button>中重新启用。
+                个人记忆已停用。可在<button onClick={() => navigate('plugins')}>插件</button>中重新启用。
               </p>
             )
           ) : page === 'workspace' ? (
             <WorkspaceSettings />
           ) : local ? (
             <>
-              {localCore && (
+              {localCore && desktopManagement && (
                 <nav className="model-tabs" aria-label="模型设置分类">
                   <button aria-current={!account ? 'page' : undefined} onClick={() => navigate('models')}>
                     <Laptop /> 本机直连
@@ -245,18 +241,23 @@ export function Settings({
 
 function Models({ info }: { info: SessionInfo }) {
   const [testResult, setResult] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState<'main' | 'compact'>()
+  const [failed, setFailed] = useState(false)
   const check = async (target: 'main' | 'compact') => {
-    setBusy(true)
+    if (testing) return
+    setTesting(target)
+    setFailed(false)
     setResult('正在测试…')
     try {
       const result = await api<{ ok: true } | { ok: false; code: string }>('models/test', { target })
       const name = target === 'main' ? '对话入口' : '压缩入口'
+      setFailed(!result.ok)
       setResult(name + (result.ok ? '连接正常' : probeError(result.code)))
     } catch (e) {
+      setFailed(true)
       setResult(message(e))
     } finally {
-      setBusy(false)
+      setTesting(undefined)
     }
   }
   const settings = info.settings!
@@ -281,8 +282,8 @@ function Models({ info }: { info: SessionInfo }) {
             tokens
           </p>
           {info.profile !== 'demo' && (
-            <button disabled={busy} onClick={() => void check('main')}>
-              测试对话连接
+            <button disabled={!!testing} onClick={() => void check('main')}>
+              {testing === 'main' ? '正在测试…' : '测试对话连接'}
             </button>
           )}
         </div>
@@ -301,14 +302,14 @@ function Models({ info }: { info: SessionInfo }) {
             {compact.maxSummaryTokens} tokens
           </p>
           {compact.separate && compact.profile !== 'demo' && compact.profile !== 'unconfigured' && (
-            <button disabled={busy} onClick={() => void check('compact')}>
-              测试压缩连接
+            <button disabled={!!testing} onClick={() => void check('compact')}>
+              {testing === 'compact' ? '正在测试…' : '测试压缩连接'}
             </button>
           )}
         </div>
       </section>
       {(info.profile !== 'demo' || compact.profile !== 'demo') && (
-        <p className="probe-result" role="status">
+        <p className="probe-result" role={failed && testResult ? 'alert' : 'status'}>
           {testResult || '测试仅发送固定短消息，可能产生少量费用。'}
         </p>
       )}

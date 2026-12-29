@@ -1,3 +1,4 @@
+import { composing } from '../dialog'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, Pencil, Trash2 } from 'lucide-react'
 import type { ConversationItem, CodexSummary, CodexSnapshot } from '@aria/contracts'
@@ -9,7 +10,7 @@ type HistoryItem = ConversationItem | CodexSummary
 export type HistoryAction = { item: HistoryItem; kind: 'rename' | 'delete' }
 export type HistoryControls = {
   edit: (action: HistoryAction) => void
-  archive: (item: HistoryItem) => void
+  archive: (item: HistoryItem) => Promise<void>
 }
 
 export function organize(item: HistoryItem, change: HistoryChange) {
@@ -27,6 +28,8 @@ export function HistoryActions({
   controls: HistoryControls
   disabled: boolean
 }) {
+  const [failure, setFailure] = useState('')
+  const [pending, setPending] = useState(false)
   const locked = item.handoffs?.some(
     (h) =>
       h.delivery === 'unknown' ||
@@ -37,6 +40,7 @@ export function HistoryActions({
   )
   disabled =
     disabled ||
+    pending ||
     !!item.handoffs?.some((h) => h.status === 'pending' || h.status === 'departing' || h.delivery === 'bound')
   return (
     <>
@@ -44,10 +48,32 @@ export function HistoryActions({
         <Pencil />
         重命名
       </button>
-      <button className="archive-chat" disabled={disabled || locked} onClick={() => controls.archive(item)}>
+      <button
+        className="archive-chat"
+        disabled={disabled || locked}
+        aria-busy={pending}
+        onClick={async (event) => {
+          event.preventDefault()
+          const menu = event.currentTarget.closest('dialog')
+          setFailure('')
+          setPending(true)
+          try {
+            await controls.archive(item)
+            menu?.close()
+          } catch (error) {
+            setFailure(message(error))
+            setPending(false)
+          }
+        }}
+      >
         {item.archived ? <ArchiveRestore /> : <Archive />}
-        {item.archived ? '取消归档' : '归档对话'}
+        {pending ? (item.archived ? '正在取消归档…' : '正在归档…') : item.archived ? '取消归档' : '归档对话'}
       </button>
+      {failure && (
+        <div className="menu-info" role="alert">
+          {failure}
+        </div>
+      )}
       <hr />
       <button className="remove-chat" disabled={disabled} onClick={() => controls.edit({ item, kind: 'delete' })}>
         <Trash2 />
@@ -182,7 +208,7 @@ export function HistoryDialog({
           disabled={busy}
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) void confirm()
+            if (e.key === 'Enter' && !composing(e.nativeEvent)) void confirm()
           }}
         />
       ) : (
@@ -198,12 +224,13 @@ export function HistoryDialog({
           </p>
         </>
       )}
+      {!rename && disabled && !busy && !failure && <p role="status">正在核对对话记录…</p>}
       {failure && (
         <p className="error" role="alert">
           {failure}
         </p>
       )}
-      <div>
+      <div aria-live="polite">
         <button disabled={busy} onClick={() => dialog.current?.close()}>
           取消
         </button>

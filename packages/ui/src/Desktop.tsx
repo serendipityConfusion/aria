@@ -9,14 +9,14 @@ export function openDevicePage(tab: 'overview' | 'files' | 'activity' = 'overvie
   location.assign('/__aria_desktop__/device' + (tab === 'overview' ? '' : '/' + tab))
 }
 
-export function DeviceWindow({ compact = false, onModels }: { compact?: boolean; onModels?: () => void }) {
-  if (!desktop && !onModels) return null
+export function DeviceWindow({ compact = false }: { compact?: boolean }) {
+  if (!desktop) return null
   return (
     <button
       className={compact ? 'device-shortcut' : 'device-window'}
       type="button"
-      onClick={desktop ? () => openDevicePage() : onModels}
-      title={desktop ? '管理这台 Mac 的连接、文件目录和模型' : '管理本机直连、服务端模型和默认设置'}
+      onClick={() => openDevicePage()}
+      title="管理这台 Mac 的连接、文件目录和模型"
     >
       <Laptop />
       {compact ? '打开本机管理' : '本机管理'}

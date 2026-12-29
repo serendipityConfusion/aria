@@ -1,3 +1,4 @@
+import { composing } from '../dialog'
 import { useEffect, useRef } from 'react'
 import type { useHandoff } from './useHandoff'
 import './handoff.css'
@@ -7,7 +8,7 @@ export function HandoffDialog({ transfer, source }: { transfer: ReturnType<typeo
   useEffect(() => {
     ref.current?.focus({ preventScroll: true })
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog:modal')) transfer.close()
+      if (event.key === 'Escape' && !composing(event) && !document.querySelector('dialog:modal')) transfer.close()
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)

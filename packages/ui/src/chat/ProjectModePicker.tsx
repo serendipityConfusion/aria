@@ -1,3 +1,4 @@
+import { backdrop } from '../dialog'
 import { useRef } from 'react'
 import { Check, SlidersHorizontal, X } from 'lucide-react'
 import type { ProjectMode } from '@aria/contracts'
@@ -38,7 +39,14 @@ export function ProjectModePicker({
         <SlidersHorizontal />
         {name}
       </button>
-      <dialog ref={dialog} className="step-dialog mode-dialog" aria-label="项目任务模式">
+      <dialog
+        onClick={(e) => {
+          if (backdrop(e)) e.currentTarget.close()
+        }}
+        ref={dialog}
+        className="step-dialog mode-dialog"
+        aria-label="项目任务模式"
+      >
         <div className="mode-heading">
           <h2>项目任务模式</h2>
           <button type="button" aria-label="关闭" onClick={() => dialog.current?.close()}>

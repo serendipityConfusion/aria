@@ -302,7 +302,8 @@ export function FileRecovery({
 export function Devices() {
   const [state, setState] = useState<DeviceStatus>()
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<DeviceChange>()
+  const busy = !!pending
   const [confirm, setConfirm] = useState<DeviceChange>()
   const version = useRef(0)
   async function refresh() {
@@ -321,7 +322,8 @@ export function Devices() {
     }
   }, [])
   async function change(action: DeviceChange) {
-    setBusy(true)
+    if (busy) return
+    setPending(action)
     setError('')
     try {
       await api('devices/change', action)
@@ -330,10 +332,10 @@ export function Devices() {
     } catch (e) {
       setError(message(e))
     } finally {
-      setBusy(false)
+      setPending(undefined)
     }
   }
-  if (!state) return <section>{error || '正在读取权限与设备…'}</section>
+  if (!state) return <section role={error ? 'alert' : 'status'}>{error || '正在读取权限与设备…'}</section>
   const { device, enabled, bound, revision } = state
   const roots = state.roots ?? (device?.root ? [{ ...device.root, bound }] : [])
   const history = state.history.filter((item) => Object.hasOwn(events, item.event))
@@ -400,7 +402,13 @@ export function Devices() {
                       className={root.bound ? '' : 'grant'}
                       onClick={() => change({ kind: root.bound ? 'unbind' : 'bind', rootId: root.id, revision })}
                     >
-                      {root.bound ? '解除目录绑定' : '绑定文件目录'}
+                      {pending && 'rootId' in pending && pending.rootId === root.id
+                        ? root.bound
+                          ? '正在解除…'
+                          : '正在绑定…'
+                        : root.bound
+                          ? '解除目录绑定'
+                          : '绑定文件目录'}
                     </button>
                   </div>
                 ))}
@@ -450,7 +458,11 @@ export function Devices() {
             : change({ kind: 'permissions', enabled: true, revision })
         }
       >
-        {enabled ? '关闭助手级授权' : '开启助手级授权'}
+        {pending?.kind === 'permissions' && pending.enabled
+          ? '正在开启…'
+          : enabled
+            ? '关闭助手级授权'
+            : '开启助手级授权'}
       </button>
       {confirm && (
         <div className="device-box" role="alert">
@@ -460,9 +472,11 @@ export function Devices() {
               : '关闭后工作、生活助手都可使用已启用的工具和已授权的本机资源。创建日程仍须逐次确认。旧申请和授权会失效，重新开启需要重新申请。'}
           </p>
           <button disabled={busy} onClick={() => change(confirm)}>
-            {confirm.kind === 'revoke' ? '确认撤销' : '确认关闭'}
+            {pending === confirm ? '正在处理…' : confirm.kind === 'revoke' ? '确认撤销' : '确认关闭'}
           </button>
-          <button onClick={() => setConfirm(undefined)}>取消</button>
+          <button disabled={busy} onClick={() => setConfirm(undefined)}>
+            取消
+          </button>
         </div>
       )}
       {enabled &&
@@ -473,7 +487,13 @@ export function Devices() {
             </strong>
             <p>{g.resource}</p>
             <button disabled={busy} onClick={() => change({ kind: 'revokeGrant', grantId: g.grantId, revision })}>
-              {g.choice === 'always' ? '撤销持续授权' : g.choice === 'task' ? '撤销任务授权' : '撤销本次授权'}
+              {pending?.kind === 'revokeGrant' && pending.grantId === g.grantId
+                ? '正在撤销…'
+                : g.choice === 'always'
+                  ? '撤销持续授权'
+                  : g.choice === 'task'
+                    ? '撤销任务授权'
+                    : '撤销本次授权'}
             </button>
           </div>
         ))}

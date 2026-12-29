@@ -475,7 +475,8 @@ fn exercise(app: &AppHandle, home: Url) {
     chat.eval("document.querySelector('.trace-jump').click()").unwrap();
     expect(&chat, "document.querySelector('.trace-panel[hidden]') && document.activeElement.matches('.tool-row > summary')");
     eprintln!("WKWebView 已验证工具摘要、参数、结果与链路双向定位。");
-    chat.eval(r#"document.querySelector('[aria-label="个人空间"]').click()"#)
+    open_quick_menu(&chat, ".sidebar-settings");
+    chat.eval("document.querySelector('.directory-settings').click()")
         .unwrap();
     expect(
         &chat,
@@ -503,7 +504,7 @@ fn exercise(app: &AppHandle, home: Url) {
         "!document.querySelector('.space') && !document.querySelector('.workspace').hidden",
     );
     assert!(chat.url().unwrap().query().unwrap().contains("chat="));
-    eprintln!("WKWebView 已验证个人空间、设备与权限、独立插件管理和返回原对话。");
+    eprintln!("WKWebView 已验证设置、目录与权限、独立插件管理和返回原对话。");
     let conversation = chat.url().unwrap();
     chat.eval(r#"{
         const input = document.querySelector('.composer textarea')
@@ -514,6 +515,7 @@ fn exercise(app: &AppHandle, home: Url) {
         &chat,
         "document.querySelector('.composer textarea')?.value === '切换设置时保留'",
     );
+    open_quick_menu(&chat, ".sidebar-settings");
     chat.eval("document.querySelector('.device-window').click()")
         .unwrap();
     visible(&device, true);

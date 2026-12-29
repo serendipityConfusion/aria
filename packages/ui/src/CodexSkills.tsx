@@ -200,7 +200,7 @@ export function SkillSuggestions({ query, select }: { query: string; select: (na
         (!found
           ? '正在读取技能…'
           : !found.length
-            ? '没有匹配的技能，可在插件管理中导入并启用。'
+            ? '没有匹配的技能，可在「设置 → 插件」中导入并启用。'
             : found.map((s) => (
                 <button key={s.id} title={s.description} onClick={() => select(s.codex!.name)}>
                   {'$' + s.codex!.name}

@@ -653,6 +653,9 @@ for (const scenario of ['文件写入', '日程创建', '步数暂停', '日程�
       await expect(bar).toBeInViewport()
       await expect(page.getByRole('button', { name: /^项目任务模式/ })).toBeDisabled()
       await expect(page.getByRole('button', { name: /^步数上限/ })).toBeEnabled({ enabled: paused })
+      const settings = page.getByRole('group', { name: '任务设置' })
+      await expect(settings).toHaveAccessibleDescription(paused ? /下一段步数/ : /确认请求/)
+      expect(await settings.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       if (!paused) {
         await expect(bar).toContainText(file ? 'app.txt' : 'Mac')

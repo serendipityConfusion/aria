@@ -1,3 +1,4 @@
+import { composing } from './dialog'
 import { codexName } from '@aria/contracts/codex-profile'
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -925,7 +926,7 @@ export function CodexAgent({
                             onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
                             onChange={(event) => setEdit({ id: e.id, text: event.target.value })}
                             onKeyDown={(event) => {
-                              if (event.nativeEvent.isComposing || busy) return
+                              if (composing(event.nativeEvent) || busy) return
                               if (event.key === 'Escape') setEdit(undefined)
                               if (event.key === 'Enter' && !event.shiftKey) {
                                 event.preventDefault()
@@ -1172,7 +1173,7 @@ export function CodexAgent({
                   void addImages(files)
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  if (e.key === 'Enter' && !e.shiftKey && !composing(e.nativeEvent)) {
                     e.preventDefault()
                     send()
                   }

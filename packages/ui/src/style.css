@@ -185,12 +185,6 @@ h2 {
 .workspace > aside > footer .appearance-trigger {
   color: var(--muted);
 }
-.workspace > aside > .plugins-shortcut,
-.workspace > aside > .device-window {
-  padding: 9px 10px;
-  margin-block: 2px;
-  font-size: var(--fs-sm);
-}
 .avatar {
   border-radius: 50%;
   background: var(--tint);
@@ -659,14 +653,6 @@ h2 {
   text-align: left;
   max-width: 100%;
 }
-.controls .compact-action {
-  font-size: var(--fs-xs);
-  padding: 5px;
-  color: var(--muted);
-}
-.controls .compact-action svg {
-  width: 15px;
-}
 .room > header .status {
   white-space: nowrap;
   max-width: 40vw;
@@ -677,9 +663,6 @@ h2 {
   min-width: 0;
 }
 @media (max-width: 540px) {
-  .controls .compact-action .label {
-    display: none;
-  }
   .progress button {
     font-size: var(--fs-xs);
   }
@@ -1062,9 +1045,6 @@ button.grant:hover:not(:disabled) {
   }
   .room > header .status {
     max-width: 85px;
-  }
-  .controls .compact-action .label {
-    display: none;
   }
 }
 .account-settings button,

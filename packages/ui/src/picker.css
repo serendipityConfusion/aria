@@ -1,10 +1,10 @@
-.controls :is(.model-trigger, .directory-trigger, .step-trigger, .mode-trigger) {
+:is(.controls, .task-settings) :is(.model-trigger, .directory-trigger, .step-trigger, .mode-trigger) {
   gap: 6px;
   padding: 6px 8px;
   min-height: 32px;
   font-size: var(--fs-sm);
 }
-.controls :is(.model-trigger, .directory-trigger, .step-trigger, .mode-trigger):disabled,
+:is(.controls, .task-settings) :is(.model-trigger, .directory-trigger, .step-trigger, .mode-trigger):disabled,
 .model-picker button:disabled,
 .step-dialog button:disabled,
 .step-pause button:disabled {
@@ -42,8 +42,8 @@
   margin-right: 6px;
   white-space: nowrap;
 }
-.controls:not(:has(.key-hint)) > :is(.compact-action, .stop),
-.controls:not(:has(.key-hint, .compact-action, .stop)) > .send {
+.controls > .stop,
+.controls:not(:has(.key-hint, .stop)) > .send {
   margin-left: auto;
 }
 .controls .send,
@@ -303,7 +303,10 @@ dialog.model-picker[open],
   flex: none;
   margin: 0;
 }
-@container (max-width: 690px) {
+@container (max-width: 760px) {
+  .controls:not(:has(.stop)) > .send {
+    margin-left: auto;
+  }
   .controls .key-hint {
     display: none;
   }
@@ -314,11 +317,8 @@ dialog.model-picker[open],
   .controls .directory-trigger {
     margin-right: auto;
   }
-  .controls .compact-action .label {
-    display: none;
-  }
 }
-@container (max-width: 430px) {
+@container (max-width: 480px) {
   .directory-verb {
     display: none;
   }
@@ -332,9 +332,6 @@ dialog.model-picker[open],
     max-width: 30%;
     padding-inline: 4px;
     gap: 4px;
-  }
-  .controls .compact-action {
-    flex: none;
   }
 }
 
@@ -368,7 +365,7 @@ dialog.model-picker[open],
   padding: 4px;
 }
 
-.controls .step-trigger {
+.task-settings .step-trigger {
   flex: none;
   color: var(--muted);
 }
@@ -482,35 +479,12 @@ dialog.model-picker[open],
   padding: 8px 16px;
   width: auto;
 }
-@container (max-width: 760px) {
-  .controls:has(.step-trigger) .key-hint,
-  .controls:has(.step-trigger) .compact-action .label {
-    display: none;
-  }
-  .controls .step-trigger {
-    margin-right: auto;
-  }
-}
-@container (min-width: 420px) and (max-width: 520px) {
-  .controls:not(:has(.compact-action, .stop)) .step-trigger span {
-    display: inline;
-  }
-}
-@container (max-width: 520px) {
-  .step-trigger span {
-    display: none;
-  }
-  .controls .step-trigger {
-    margin-right: 0;
-  }
-}
-
-.controls .mode-trigger {
+.task-settings .mode-trigger {
   flex: none;
   color: var(--accent);
   background: var(--tint);
 }
-.controls .mode-trigger:hover:enabled {
+.task-settings .mode-trigger:hover:enabled {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 .mode-heading,
@@ -547,16 +521,45 @@ dialog.model-picker[open],
     padding: 6px 8px;
   }
 }
-@container (max-width: 620px) {
-  .controls:has(.mode-trigger) {
-    flex-wrap: wrap;
-    gap: 3px;
-  }
-  .controls .mode-trigger svg {
+.task-settings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 4px 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.task-settings strong {
+  font-weight: 500;
+  margin-right: 4px;
+}
+.task-settings small {
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.task-settings .compact-action {
+  margin-left: auto;
+  color: var(--muted);
+  padding: 6px;
+  font-size: var(--fs-sm);
+}
+.task-settings .compact-action svg {
+  width: 16px;
+  height: 16px;
+}
+@container (max-width:480px) {
+  .task-settings .compact-action .label,
+  .task-settings .mode-trigger svg {
     display: none;
   }
+  .task-settings :is(.mode-trigger, .step-trigger) {
+    padding-inline: 4px;
+  }
+  .task-settings strong {
+    font-size: var(--fs-xs);
+  }
 }
-
 .task-boundary {
   margin: 0 4px 8px;
   font-size: var(--fs-sm);

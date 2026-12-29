@@ -18,6 +18,7 @@ export function PluginManager({
   onPanel: (panel: PluginPanel) => void
 }) {
   const [busy, setBusy] = useState(true)
+  const [pending, setPending] = useState('')
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState('')
   const [retry, setRetry] = useState(0)
@@ -41,6 +42,7 @@ export function PluginManager({
   async function change(id: string, enabled: boolean) {
     if (!panel || busy) return
     setBusy(true)
+    setPending(id)
     setError('')
     try {
       const result = await api<PluginPanel>('plugins', { id, enabled, revision: panel.revision } satisfies PluginChange)
@@ -49,22 +51,29 @@ export function PluginManager({
       setError(message(e))
       if (e instanceof ApiError && e.code === 'STALE_REVISION') setRetry((x) => x + 1)
     } finally {
+      setPending('')
       setBusy(false)
     }
   }
-  function toggle(label: string, id: string, checked: boolean, disabled = false) {
+  function toggle(label: string, id: string, checked: boolean, summary: string, disabled = false) {
     return (
-      <button
-        type="button"
-        className="plugin-toggle"
-        role="switch"
-        aria-label={label + ' ' + id}
-        aria-checked={checked}
-        disabled={busy || disabled}
-        onClick={() => void change(id, !checked)}
-      >
-        <span />
-      </button>
+      <>
+        <small role={pending === id ? 'status' : undefined}>
+          {pending === id ? (checked ? '正在停用…' : '正在启用…') : summary}
+        </small>
+        <button
+          type="button"
+          className="plugin-toggle"
+          role="switch"
+          aria-label={label + ' ' + id}
+          aria-checked={checked}
+          aria-busy={pending === id}
+          disabled={busy || disabled}
+          onClick={() => void change(id, !checked)}
+        >
+          <span />
+        </button>
+      </>
     )
   }
   return (
@@ -126,8 +135,7 @@ export function PluginManager({
                             </small>
                           </span>
                         </button>
-                        <small>{summary}</small>
-                        {toggle('插件', p.id, p.enabled)}
+                        {toggle('插件', p.id, p.enabled, summary)}
                       </div>
                       {open && (
                         <div className="plugin-details">
@@ -143,8 +151,13 @@ export function PluginManager({
                             <div className="tool-setting" key={t.id}>
                               <div className="plugin-row">
                                 <strong>{t.id}</strong>
-                                <small>{!t.bound ? '未绑定' : t.effect === 'write' ? '写入 · 逐次确认' : '只读'}</small>
-                                {toggle('工具', t.id, t.enabled, !p.enabled || !t.bound)}
+                                {toggle(
+                                  '工具',
+                                  t.id,
+                                  t.enabled,
+                                  !t.bound ? '未绑定' : t.effect === 'write' ? '写入 · 逐次确认' : '只读',
+                                  !p.enabled || !t.bound,
+                                )}
                               </div>
                               <p>{t.description}</p>
                               {t.permissionReason && <p>{t.permissionReason}</p>}

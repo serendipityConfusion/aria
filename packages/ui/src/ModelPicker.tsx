@@ -1,3 +1,4 @@
+import { backdrop, composing } from './dialog'
 import { ChevronDown, Eye, EyeOff, Search, SlidersHorizontal, X } from 'lucide-react'
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -285,7 +286,7 @@ export function ModelPicker({
               ? '当前工作区不支持本机直连。'
               : original
                 ? localProblem(original.profile) || '该入口已不再提供原模型。'
-                : '未找到原本机入口，请检查提供方管理。',
+                : '未找到原本机入口，请检查模型设置。',
         )
         setDirect(directOptions(data, drafts ?? []))
         setPanel(data)
@@ -537,13 +538,10 @@ export function ModelPicker({
             className={'model-picker provider-picker' + (returnToChat ? ' management-picker' : '')}
             aria-label={defaults ? '设置新对话默认模型' : '选择会话模型'}
             onClick={(e) => {
-              if (e.target !== dialog.current || busy) return
-              const box = e.currentTarget.getBoundingClientRect()
-              if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)
-                setOpen(false)
+              if (!busy && backdrop(e)) setOpen(false)
             }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || busy) return
+              if (composing(e.nativeEvent) || busy) return
               if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
                 const row = rows[Number(e.key) - 1]
                 if (row) {
@@ -799,7 +797,7 @@ export function ModelPicker({
                       }}
                     >
                       <SlidersHorizontal />
-                      {remote ? '账号与服务器' : '提供方管理'}
+                      {remote ? '账号与服务器' : '模型设置'}
                     </button>
                   )}
                   {codex && available && !retired && (
@@ -846,7 +844,7 @@ export function ModelPicker({
                       }
                       onClick={() => void apply(pending, 'default')}
                     >
-                      {pending.providerId === 'assistant' ? '跟随助手默认' : '设为新对话默认'}
+                      {busy ? '正在保存…' : pending.providerId === 'assistant' ? '跟随助手默认' : '设为新对话默认'}
                     </button>
                   ) : pending && showApply && !reason ? (
                     <button

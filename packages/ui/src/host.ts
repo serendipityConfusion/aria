@@ -123,7 +123,7 @@ const messages: Record<string, string> = {
   DELETING: '这段对话正在删除，请稍后重试。',
   NOT_FOUND: '没有找到这段对话。',
   RETRY_UNAVAILABLE: '这一步已经处理过，请查看最新进度。',
-  PLUGIN_DISABLED: '插件已停用，请在插件管理中重新启用。',
+  PLUGIN_DISABLED: '插件已停用，请在「设置 → 插件」中重新启用。',
   PERSONAL_CHANGED: '记忆已在其他地方更新或删除，请核对最新内容后重试。',
   PERSONAL_LIMIT: '每次最多附带 8 条记忆，合计不超过 6000 字。',
   INVALID_EMBEDDING: '请核对模型、搜索范围和完整的 /embeddings 地址。仅支持 HTTPS 或本机回环 HTTP。',

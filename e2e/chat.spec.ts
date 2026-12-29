@@ -1,3 +1,4 @@
+import { openSettings } from './settings.js'
 import { test, expect } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -155,14 +156,14 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
     await expect(page.getByText(/clock.now · 服务端 · 第 1 次/)).toBeVisible()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: '展开侧栏' }).click()
-    await page.getByRole('button', { name: '本机管理' }).click()
+    await openSettings(page, '模型')
     const dialog = page.getByRole('dialog')
-    const space = page.getByRole('main', { name: '提供方管理' })
+    const space = page.getByRole('main', { name: '模型' })
     await expect(space.getByRole('button', { name: '本机直连' })).toBeVisible()
     await expect(space.getByRole('button', { name: /调用明细/ })).toHaveCount(0)
     await space.getByRole('button', { name: '返回对话' }).click()
     await page.getByRole('button', { name: '展开侧栏' }).click()
-    await page.getByRole('button', { name: '插件管理' }).click()
+    await openSettings(page, '插件')
     await expect(
       page
         .getByRole('region', { name: '插件管理' })
@@ -264,7 +265,26 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
     await page.getByRole('button', { name: '帮我润色邮件', exact: true }).hover()
     await expect(menu).toHaveCSS('opacity', '1')
     await menu.click()
-    await dialog.getByRole('button', { name: '归档对话' }).click()
+    const archive = dialog.getByRole('button', { name: '归档对话' })
+    const delayed = Promise.withResolvers<void>()
+    await page.route(
+      '**/conversations/*/history',
+      async (route) => {
+        await delayed.promise
+        await route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } })
+      },
+      { times: 1 },
+    )
+    await archive.click()
+    try {
+      await expect(dialog.getByRole('button', { name: '正在归档…' })).toBeDisabled()
+      await page.keyboard.press('Escape')
+      await expect(remove).toBeDisabled()
+    } finally {
+      delayed.resolve()
+    }
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await archive.click()
     await expect(menu).toHaveCount(0)
     await expect(page).toHaveURL(current)
     await page.getByRole('button', { name: /已归档/ }).click()
@@ -354,7 +374,7 @@ test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     const box = page.getByRole('textbox', { name: '发送消息' })
     await expect(box).toBeFocused()
-    await expect(button('本机管理')).toBeVisible()
+    await expect(button('设置')).toBeVisible()
     await box.fill('伦敦现在几点？')
     await box.press('Enter')
     await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
@@ -386,7 +406,7 @@ test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，
     await button('复制回复').click()
     await expect(page.getByText('请选中回复后手动复制')).toBeVisible()
     await web.goto(origin)
-    await expect(web.getByRole('button', { name: '本机管理' })).toBeVisible()
+    await expect(web.getByRole('button', { name: '设置', exact: true })).toBeVisible()
     await web.getByRole('button', { name: '伦敦现在几点？', exact: true }).click()
     await expect(web.getByText(/伦敦当地时间为/)).toBeVisible()
     await expect(web.locator('article').getByText('暂无可压缩的历史')).toHaveCount(1)
@@ -481,8 +501,8 @@ test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，
     await expect(activity).toHaveCount(0)
     await expect(box).toHaveValue('未发送的草稿')
     await box.press('Meta+,')
-    await expect(page.getByRole('heading', { name: '设备与权限' })).toBeVisible()
-    await page.getByRole('link', { name: '设备与权限' }).click()
+    await expect(page.getByRole('heading', { name: '目录与权限' })).toBeVisible()
+    await page.getByRole('link', { name: '目录与权限' }).click()
     await expect(button('打开本机管理')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(box).toBeFocused()
@@ -496,11 +516,11 @@ test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，
     await page.getByLabel('切换助手').selectOption('life')
     await expect(page.getByLabel('切换助手')).toHaveValue('life')
     await expect(button('伦敦现在几点？')).toHaveCount(0)
-    await expect(button('本机管理')).toBeVisible()
+    await expect(button('设置')).toBeVisible()
     await box.fill('先保留这条草稿')
     await page.route('**/__aria_desktop__/device', (route) => route.abort())
     const manage = page.waitForRequest(origin + '/__aria_desktop__/device')
-    await button('本机管理').click({ noWaitAfter: true })
+    await openSettings(page, '本机管理')
     await manage
   } finally {
     await web.close()

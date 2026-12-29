@@ -1,3 +1,4 @@
+import { backdrop } from '../dialog'
 import { useEffect, useRef, useState } from 'react'
 import { Gauge } from 'lucide-react'
 import { automaticStepLimit, maxStepLimit, validStepLimit } from '@aria/contracts/steps'
@@ -36,7 +37,14 @@ export function StepLimit({
         <Gauge />
         <span>{value === undefined ? '自动步数' : value + ' 步'}</span>
       </button>
-      <dialog ref={dialog} aria-label="步数上限" className="step-dialog">
+      <dialog
+        onClick={(e) => {
+          if (backdrop(e)) e.currentTarget.close()
+        }}
+        ref={dialog}
+        aria-label="步数上限"
+        className="step-dialog"
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault()

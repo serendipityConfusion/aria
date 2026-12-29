@@ -1,3 +1,4 @@
+import { backdrop } from '../dialog'
 import { useLayoutEffect, useRef } from 'react'
 import type { sendImpact } from './task-prompt'
 
@@ -24,16 +25,7 @@ export function SendConfirm({
       aria-describedby="send-impact"
       onCancel={cancel}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
-          const rect = event.currentTarget.getBoundingClientRect()
-          if (
-            event.clientX < rect.left ||
-            event.clientX > rect.right ||
-            event.clientY < rect.top ||
-            event.clientY > rect.bottom
-          )
-            cancel()
-        }
+        if (backdrop(event)) cancel()
       }}
     >
       <h2>{impact.title}</h2>

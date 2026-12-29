@@ -1,3 +1,4 @@
+import { composing } from '../dialog'
 import { useId, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 
@@ -64,7 +65,7 @@ export function DefaultModel({
             else setOriginal(undefined)
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return
+            if (composing(e.nativeEvent)) return
             if (e.key === 'Escape' && original !== undefined) {
               e.preventDefault()
               e.stopPropagation()

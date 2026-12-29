@@ -1,3 +1,4 @@
+import { composing } from '../dialog'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import type { AuditItem, ChatSnapshot, CodexSnapshot, ModelAttempt } from '@aria/contracts'
@@ -189,7 +190,7 @@ export function useTrace(source: Source) {
     if (!active) return
     setVisited(id)
     function escape(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || document.querySelector('dialog:modal')) return
+      if (e.key !== 'Escape' || composing(e) || e.defaultPrevented || document.querySelector('dialog:modal')) return
       setActive(false)
       document.getElementById(key + '-chat')?.focus()
     }

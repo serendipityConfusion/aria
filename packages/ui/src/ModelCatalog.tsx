@@ -1,3 +1,4 @@
+import { composing } from './dialog'
 import { useEffect, useRef, useState } from 'react'
 import { Plus, RefreshCw } from 'lucide-react'
 import { EffortSelect } from './EffortSelect'
@@ -171,7 +172,7 @@ export function ModelCatalog(props: Props) {
             disabled={busy}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !composing(e.nativeEvent)) {
                 e.preventDefault()
                 void add(false)
               }

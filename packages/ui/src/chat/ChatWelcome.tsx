@@ -181,13 +181,13 @@ export function ChatWelcome({
                   ? '服务器未设置默认模型，请选择可用模型或联系管理员。'
                   : localCore
                     ? '连接模型后即可开始对话，草稿会保留。'
-                    : '尚未设置默认模型，请选择模型或前往提供方管理。'}
+                    : '尚未设置默认模型，请选择模型或前往模型设置。'}
           </p>
           <div className="workspace-actions">
             {!remote && (
               <button className="primary" onClick={() => openPage('models')}>
                 <Plus />
-                {localCore ? '连接模型' : '提供方管理'}
+                {localCore ? '连接模型' : '模型设置'}
               </button>
             )}
             {profile === 'unavailable' ? (

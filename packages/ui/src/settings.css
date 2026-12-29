@@ -1,25 +1,8 @@
 .workspace[hidden] {
   display: none;
 }
-.workspace > aside > .plugins-shortcut {
-  justify-content: flex-start;
-  color: var(--text);
-  gap: 10px;
-}
-.plugins-shortcut svg,
 .settings h3 svg {
   color: var(--accent);
-}
-.personal-space {
-  flex: 1;
-  gap: 8px;
-}
-.personal-space > svg {
-  margin-left: auto;
-  color: var(--muted);
-}
-.workspace-link .avatar {
-  flex: none;
 }
 .space {
   display: grid;
@@ -46,10 +29,6 @@
   font-weight: 600;
   font-size: var(--fs-lg);
   margin: 24px 12px;
-}
-.space-identity .avatar {
-  font-size: var(--fs-base);
-  font-weight: 500;
 }
 .space-side h2 {
   margin-top: 24px;
@@ -284,11 +263,6 @@
     font-size: var(--fs-base);
     gap: 8px;
   }
-  .space-identity .avatar {
-    width: 28px;
-    height: 28px;
-    font-size: var(--fs-sm);
-  }
   .space-side h2 {
     display: none;
   }
@@ -301,6 +275,9 @@
     flex: 1 0 auto;
     font-size: var(--fs-sm);
     white-space: nowrap;
+  }
+  .space-side nav {
+    flex-wrap: wrap;
   }
   .space-side nav a svg {
     width: 16px;
@@ -335,19 +312,13 @@
   .settings {
     padding: 20px 16px 32px;
   }
-  /* Keep the two shared pages together above the three assistant pages. */
+
   .space-side nav:has(a:nth-of-type(4)) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .space-side nav:has(a:nth-of-type(5)) {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-  .space-side nav:has(a:nth-of-type(5)) a {
-    grid-column: span 2;
-  }
-  .space-side nav:has(a:nth-of-type(5)) a:nth-of-type(-n + 2) {
-    grid-column: span 3;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 .local-install details {
@@ -618,15 +589,25 @@
   color: var(--danger);
   background: var(--negative);
 }
-.sidebar-settings {
-  width: 100%;
+.workspace > aside > footer .sidebar-settings {
+  flex: 1;
   min-width: 0;
+  text-align: left;
+  padding-block: 6px;
 }
-.sidebar-settings span {
-  margin-left: auto;
+.sidebar-settings > span {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.5;
+}
+.sidebar-settings small {
+  display: flex;
+  gap: 4px;
   color: var(--muted);
   font-size: var(--fs-xs);
   white-space: nowrap;
+}
+.sidebar-settings small span {
   overflow: hidden;
   text-overflow: ellipsis;
 }

@@ -10,12 +10,12 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { localHost } from './local-host.js'
 
-test('窄窗下个人空间导航文字保持完整，返回对话可看全项目模式说明', async ({ page }) => {
+test('窄窗下设置导航文字保持完整，返回对话可看全项目模式说明', async ({ page }) => {
   const host = await localHost(page)
   try {
     await page.goto('http://localhost/?page=plugins')
-    const links = page.getByRole('navigation', { name: '个人空间' }).getByRole('link')
-    await expect(links).toHaveCount(5)
+    const links = page.getByRole('navigation', { name: '设置' }).getByRole('link')
+    await expect(links).toHaveCount(6)
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 520 })
       const clipped = await links.evaluateAll((items) =>
@@ -246,5 +246,82 @@ test('账号使用服务端启动模型，重启延续登录，更改密码保�
     gateway.closeAllConnections()
     gateway.close()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('任务设置独立于发送区，组字保留草稿，菜单和弹窗关闭后焦点返回', async ({ page }) => {
+  const host = await localHost(page)
+  try {
+    await page.goto('http://localhost/')
+    const menu = page.locator('.sidebar-settings')
+    await page.setViewportSize({ width: 990, height: 720 })
+    await expect(menu).toContainText('本机 · 工作助手')
+    expect(
+      await menu
+        .locator('small, small span')
+        .evaluateAll((nodes) => nodes.every((node) => node.scrollWidth <= node.clientWidth)),
+    ).toBe(true)
+    await menu.click()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeFocused()
+    await menu.click()
+    await page.mouse.click(2, 2)
+    await expect(menu).toBeFocused()
+    const text = page.getByLabel('发送消息')
+    await text.fill('保留草稿')
+    await text.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+    await text.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 })
+    const row = page.getByRole('group', { name: '任务设置' })
+    await expect(page.locator('.composer .step-trigger, .composer .mode-trigger')).toHaveCount(0)
+    for (const width of [760, 480, 320]) {
+      await page.setViewportSize({ width, height: 640 })
+      for (const item of [row, page.locator('.composer .controls')]) {
+        await expect(item).toBeInViewport({ ratio: 1 })
+        expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      }
+    }
+    const step = row.getByRole('button', { name: /^步数上限/ })
+    await step.click()
+    await page.getByLabel('自定义步数').fill('32')
+    await page.mouse.click(2, 2)
+    await expect(step).toBeFocused()
+    await expect(step).toHaveAccessibleName(/自动/)
+    await expect(text).toHaveValue('保留草稿')
+    expect(host.calls.filter((c) => c.url.endsWith('/messages') && c.method === 'POST')).toEqual([])
+  } finally {
+    await host.close()
+  }
+})
+
+test('插件提交时显示动作并防重，失败保留原值，可重新提交', async ({ page }) => {
+  const gate = Promise.withResolvers<void>()
+  let attempts = 0
+  const host = await localHost(page, async ({ url, method }, forward) => {
+    if (url === 'plugins' && method === 'POST' && ++attempts === 1) {
+      await gate.promise
+      throw Error('INVALID_MESSAGE')
+    }
+    return forward()
+  })
+  try {
+    await page.goto('http://localhost/?page=plugins')
+    const toggle = page.getByRole('switch', { name: '插件 clock', exact: true })
+    await expect(toggle).toBeChecked()
+    await toggle.click()
+    await expect(toggle).toBeDisabled()
+    await expect(toggle).toHaveAttribute('aria-busy', 'true')
+    await expect(page.getByRole('status').filter({ hasText: '正在停用' })).toBeVisible()
+    await toggle.evaluate((el) => (el as HTMLButtonElement).click())
+    gate.resolve()
+    await expect(page.locator('.plugin-manager [role=alert]')).toBeVisible()
+    await expect(toggle).toBeChecked()
+    expect(attempts).toBe(1)
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    await expect(page.locator('.plugin-manager [role=alert]')).toHaveCount(0)
+    expect(attempts).toBe(2)
+  } finally {
+    gate.resolve()
+    await host.close()
   }
 })

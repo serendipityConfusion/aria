@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Archive, Ellipsis, MessageCircle, PanelLeft, Plus, Settings2 } from 'lucide-react'
+import { Archive, Ellipsis, MessageCircle, PanelLeft, Plus } from 'lucide-react'
 import type { CodexSummary, ConversationItem } from '@aria/contracts'
 import { AgentButton, working } from '../CodexAgent'
 import { QuickMenu } from '../QuickMenu'
@@ -24,12 +24,7 @@ export function ChatSidebar({
   sending,
   locked,
   controls,
-  localCore,
-  pluginButton,
-  deviceButton,
-  macSettings,
-  hasSettings,
-  openDevices,
+  settingsMenu,
 }: {
   side: boolean
   close: () => void
@@ -43,12 +38,7 @@ export function ChatSidebar({
   sending: boolean
   locked: boolean
   controls: HistoryControls
-  localCore: boolean
-  pluginButton: ReactNode
-  deviceButton: ReactNode
-  macSettings: ReactNode
-  hasSettings: boolean
-  openDevices: () => void
+  settingsMenu: ReactNode
 }) {
   const [archived, setArchived] = useState(false)
   const [today, setToday] = useState(localMidnight)
@@ -151,26 +141,8 @@ export function ChatSidebar({
             <small className="empty-chats">{archived ? '暂无已归档对话' : '对话会保存在这里'}</small>
           )}
         </nav>
-        {!localCore && pluginButton}
-        {!localCore && deviceButton}
         <footer>
-          {localCore ? (
-            macSettings
-          ) : (
-            <button
-              className="personal-space"
-              aria-label="个人空间"
-              title="个人空间"
-              disabled={!hasSettings || sending}
-              onClick={openDevices}
-            >
-              <span className="avatar" aria-hidden="true">
-                我
-              </span>
-              个人空间
-              <Settings2 />
-            </button>
-          )}
+          {settingsMenu}
           <Appearance />
         </footer>
       </aside>

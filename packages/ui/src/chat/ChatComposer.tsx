@@ -1,3 +1,4 @@
+import { composing } from '../dialog'
 import { TaskStatus } from './TaskStatus'
 import { uncertainCommand, type TaskPrompt } from './task-prompt'
 import type { ComponentProps, RefObject } from 'react'
@@ -196,8 +197,23 @@ export function ChatComposer({
   const readable = enabled?.includes('files.read')
   const writable = readable && enabled?.includes('files.search')
   const paused = budget?.continueId
-  const taskLocked = running || deviceWaiting || !!choices || !!write || !!card || !!unknown
-  const settingsLocked = frozen || sending || loading || taskLocked || (!!id && !snapshot)
+  function taskLockReason() {
+    if (unknown) return '请先核对命令结果'
+    if (write || card) return '请先处理上方确认请求'
+    if (choices) return '请先选择文件或补充关键词'
+    if (deviceWaiting) return '等待设备回执后可调整'
+    if (running) return '任务运行中，结束后可调整'
+  }
+  const taskLock = taskLockReason()
+  const settingsLock = frozen
+    ? '交接期间暂不可调整任务设置'
+    : sending
+      ? '正在发送，请稍候'
+      : loading || (!!id && !snapshot)
+        ? '正在读取对话设置'
+        : taskLock
+  const settingsLocked = !!settingsLock
+  const lockReason = settingsLock ?? (paused && localCore && !remote ? '暂停期间只能调整下一段步数' : undefined)
   const automatic = automaticStepLimit(files?.state === 'selected')
   return (
     <div className="dock">
@@ -314,7 +330,7 @@ export function ChatComposer({
           snapshot={snapshot}
           busy={sending || loading || locked}
           local={localCore && !remote}
-          locked={taskLocked}
+          locked={!!taskLock}
           retry={() => void send('/retry')}
           stop={() => void send('/stop')}
           restore={projectMode !== savedMode ? () => changeMode(savedMode) : undefined}
@@ -326,6 +342,40 @@ export function ChatComposer({
           disabled={sending || running || deviceWaiting || !!write || !!card}
           enable={enableFileSetting}
         />
+      )}
+      {!page && (
+        <div
+          role="group"
+          aria-label="任务设置"
+          className="task-settings"
+          aria-describedby={lockReason ? 'task-lock' : undefined}
+        >
+          <strong>任务设置</strong>
+          {localCore && !remote && (
+            <ProjectModePicker
+              key={'mode-' + id}
+              value={projectMode}
+              change={changeMode}
+              disabled={settingsLocked || !!paused}
+            />
+          )}
+
+          <StepLimit value={stepLimit} automatic={automatic} disabled={settingsLocked} save={saveStepLimit} />
+          {!frozen && id && !noModel && !unknown && !write && !running && !card && !deviceWaiting && (
+            <button
+              aria-label="压缩上下文"
+              title="压缩上下文"
+              className="compact-action"
+              disabled={sending}
+              onClick={() => void send('/compact')}
+            >
+              <FoldVertical />
+              <span className="label">压缩上下文</span>
+            </button>
+          )}
+
+          {lockReason && <small id="task-lock">{lockReason}</small>}
+        </div>
       )}
       <div className="composer">
         {!frozen && regular(text) && <MemoryBadge personal={personal} disabled={sending} text={text} />}
@@ -355,7 +405,7 @@ export function ChatComposer({
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !composing(e.nativeEvent)) {
               e.preventDefault()
               if (!sendDisabled) void send(text)
             }
@@ -441,31 +491,8 @@ export function ChatComposer({
               manage={openDevices}
             />
           )}
-          {!page && localCore && !remote && (
-            <ProjectModePicker
-              key={'mode-' + id}
-              value={projectMode}
-              change={changeMode}
-              disabled={settingsLocked || !!paused}
-            />
-          )}
-          {!page && (
-            <StepLimit value={stepLimit} automatic={automatic} disabled={settingsLocked} save={saveStepLimit} />
-          )}
           {!running && !card && !write && !deviceWaiting && !waiting && (
             <span className="key-hint">Shift + Enter 换行</span>
-          )}
-          {!frozen && id && !noModel && !unknown && !write && !running && !card && !deviceWaiting && (
-            <button
-              aria-label="压缩上下文"
-              title="压缩上下文"
-              className="compact-action"
-              disabled={sending}
-              onClick={() => void send('/compact')}
-            >
-              <FoldVertical />
-              <span className="label">压缩上下文</span>
-            </button>
           )}
           {running && !locked && (
             <button className="stop" disabled={sending} onClick={() => void send('/stop')}>
