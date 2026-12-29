@@ -100,27 +100,31 @@ export function validateHoldout(data, dev) {
   }
 }
 
+export function meetsRecallGate({ hits, positives, negatives, falseShows, groups: { literal, paraphrase } }) {
+  return (
+    hits / positives >= 0.8 &&
+    literal.hits / literal.total >= 0.88 &&
+    paraphrase.hits / paraphrase.total >= 0.6 &&
+    falseShows / negatives <= 0.1
+  )
+}
+
 export function scanThresholds(cases, rank) {
   return Array.from({ length: 21 }, (_, step) => {
     const threshold = step / 20
+    const stats = measure(cases, (text, index) => rank(text, index, threshold))
     const {
       hits,
-      positives,
-      groups: { literal, paraphrase },
       falseShows,
-      negatives,
-    } = measure(cases, (text, index) => rank(text, index, threshold))
+      groups: { literal, paraphrase },
+    } = stats
     return {
       threshold,
       hits,
       literal: literal.hits,
       paraphrase: paraphrase.hits,
       falseShows,
-      passed:
-        hits / positives >= 0.8 &&
-        literal.hits / literal.total >= 0.88 &&
-        paraphrase.hits / paraphrase.total >= 0.6 &&
-        falseShows / negatives <= 0.1,
+      passed: meetsRecallGate(stats),
     }
   })
 }

@@ -8,8 +8,9 @@ import { parseArgs } from 'node:util'
 import { hybridPersonal, recallPersonal } from '@aria/contracts/personal'
 import { bm25Model, createMemorySearch, lexicalModel, metadataModel } from '@aria/contracts/retrieval'
 import { items, queries } from './recall.mjs'
+import { annotated, expanded } from './annotations.mjs'
 import { negatives } from './negatives.mjs'
-import { measure, rankStats, scanThresholds } from './metrics.mjs'
+import { meetsRecallGate, measure, rankStats, scanThresholds } from './metrics.mjs'
 
 const { values } = parseArgs({
   options: { bge: { type: 'string' }, qwen: { type: 'string' }, python: { type: 'string' } },
@@ -23,14 +24,15 @@ const cases = [
   ...negatives,
 ]
 assert.deepEqual([items.length, queries.length, negatives.length], [25, 50, 20])
-const input = JSON.stringify({
-  ids: items.map(({ id }) => id),
-  versions: items.map(({ version }) => version),
-  texts: items.map(({ text }) => Array.from(text).slice(0, 512).join('')),
-  queries: cases.map(({ text }) => text),
-  raw: false,
-})
-const options = { input, encoding: 'utf8', cwd: import.meta.dirname }
+const batch = (pool) =>
+  JSON.stringify({
+    ids: items.map(({ id }) => id),
+    versions: items.map(({ version }) => version),
+    texts: pool.map(({ text }) => Array.from(text).slice(0, 512).join('')),
+    queries: cases.map(({ text }) => text),
+    raw: false,
+  })
+const options = { input: batch(items), encoding: 'utf8', cwd: import.meta.dirname }
 function system() {
   const dir = mkdtempSync(join(tmpdir(), 'aria-m2-'))
   try {
@@ -40,14 +42,18 @@ function system() {
       ['swiftc', '-O', '-parse-as-library', 'Score.swift', '../src-tauri/native/macos/Memory.swift', '-o', binary],
       { cwd: import.meta.dirname },
     )
-    const [revision, data] = execFileSync(binary, ['--benchmark'], options).trim().split('\n')
-    return { revision, ...JSON.parse(data) }
+    return [items, expanded(items)].map((pool) => {
+      const [revision, data] = execFileSync(binary, ['--benchmark'], { ...options, input: batch(pool) })
+        .trim()
+        .split('\n')
+      return { revision, ...JSON.parse(data) }
+    })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-async function report(model, { scores, ...profile }) {
+async function report(model, { scores, ...profile }, fixedThreshold) {
   assert.equal(scores.length, cases.length)
   for (const row of scores) {
     assert.equal(row.length, items.length)
@@ -117,29 +123,49 @@ async function report(model, { scores, ...profile }) {
         pool,
         query,
         pool.map((item) => row[columnById.get(item.id)]),
-        { threshold: selected.threshold },
+        { threshold: fixedThreshold ?? selected.threshold },
       )
       return filtered.map(({ item }, i) => ({ id: item.id, version: item.version, score: filtered.length - i }))
     },
   }
-  const service = createMemorySearch('draft', [lexicalModel, bm25Model(), metadataModel(), candidate])
-  const rankings = []
-  for (const { text } of cases) rankings.push((await service.search(items, text)).map((item) => item.id))
-  const fusion = measure(cases, (_, i) => rankings[i])
+  async function combine(metadata, pool = items) {
+    const service = createMemorySearch('draft', [lexicalModel, bm25Model(), metadata, candidate])
+    const rankings = []
+    for (const { text } of cases) {
+      const ids = (await service.search(pool, text)).map((item) => item.id)
+      rankings.push(ids)
+      if (ids.length) {
+        const next = await service.search(pool, text, { exclude: ids })
+        assert(!next.some((item) => ids.includes(item.id)))
+      }
+    }
+    const stats = measure(cases, (_, i) => rankings[i])
+    return { ...stats, passed: meetsRecallGate(stats) }
+  }
   return {
     model,
     profile,
+    fusionThreshold: fixedThreshold ?? selected.threshold,
     semantic: summary(semantic),
     hybrid: summary(hybrid),
     selected,
-    fusion,
+    fusion: await combine(metadataModel()),
+    aliasFusion: await combine(annotated(items, ['aliases'])),
+    // Keep each run’s vector matrix fixed when expanding lexical fields.
+    expandedAliasFusion: await combine(annotated(items, ['aliases']), expanded(items)),
+    expandedFusion: await combine(metadataModel(), expanded(items)),
+    labeledFusion: await combine(annotated(items)),
     excludedLeaks: 0,
     sweep,
   }
 }
 
 const reports = []
-if (values.bge === undefined && values.qwen === undefined) reports.push(await report('NLEmbedding', system()))
+if (values.bge === undefined && values.qwen === undefined) {
+  const [base, augmented] = system()
+  const baseline = await report('NLEmbedding', base)
+  reports.push(baseline, await report('NLEmbedding+aliases', augmented, baseline.fusionThreshold))
+}
 for (const name of ['bge', 'qwen']) {
   if (values[name] === undefined) continue
   assert(values[name], 'local model directory required')

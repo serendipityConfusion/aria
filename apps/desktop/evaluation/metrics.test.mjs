@@ -117,3 +117,32 @@ test('holdout command suppresses case details on success and malformed JSON, ref
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('合成标注按资料快照和版本隔离，撤销、待办、完成和取消不会产生输入框建议', async () => {
+  const { annotated } = await import('./annotations.mjs')
+  const { items } = await import('./recall.mjs')
+  const { createMemorySearch } = await import('@aria/contracts/retrieval')
+  const service = createMemorySearch('draft', [annotated(items)])
+  const query = '查询每周汇报'
+  const item = items[0]
+  assert.deepEqual(await service.search(items, query), [item])
+  assert.deepEqual(await service.search(items, query, { exclude: [item.id] }), [])
+  for (const delta of [{ done: true }, { kind: 'todo' }, { version: 'edited' }]) {
+    assert.deepEqual(await service.search([{ ...item, ...delta }], query), [])
+  }
+  assert.throws(() => annotated(items.map((row) => ({ ...row, text: 'changed' }))), /合成资料版本已变化/)
+  await assert.rejects(service.search(items, query, { signal: AbortSignal.abort() }), { name: 'AbortError' })
+})
+
+test('别名扩展只生成离线副本，原始正文与版本不变', async () => {
+  const { expanded } = await import('./annotations.mjs')
+  const { items } = await import('./recall.mjs')
+  const before = structuredClone(items)
+  const copies = expanded(items)
+  assert.deepEqual(items, before)
+  for (const [i, copy] of copies.entries()) {
+    assert(copy.text.startsWith(items[i].text + ' '))
+    assert.deepEqual({ ...copy, text: items[i].text }, items[i])
+  }
+  assert.throws(() => expanded([...items].reverse()), /合成资料版本已变化/)
+})
