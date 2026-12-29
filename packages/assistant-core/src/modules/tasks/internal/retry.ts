@@ -26,7 +26,11 @@ function fields(value: unknown) {
 // 逐字段覆盖。即使策略暂未匹配当前助手，也要在启动时验证。
 export function policyFor(raw: unknown, assistant: string, id: string): ReadPolicy {
   const root = record(raw, ['defaults', 'assistants'])
-  const result = { ...defaults, ...('defaults' in root ? fields(root.defaults) : {}) }
+  const result = {
+    ...defaults,
+    ...(id === 'shell.read' || id === 'shell.scratch' ? { executionTimeoutMs: 120000, maxRetries: 0 } : {}),
+    ...('defaults' in root ? fields(root.defaults) : {}),
+  }
   for (const [name, config] of Object.entries(record('assistants' in root ? root.assistants : {}))) {
     const a = record(config, ['defaults', 'tools'])
     const overrides = 'defaults' in a ? fields(a.defaults) : {}

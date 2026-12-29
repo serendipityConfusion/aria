@@ -377,6 +377,53 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     },
     [refreshList],
   )
+  useEffect(() => {
+    if (!side || page) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshList()
+    }, 8000)
+    return () => clearInterval(timer)
+  }, [side, page, refreshList])
+  useEffect(() => {
+    if (id) void refreshList()
+  }, [id, snapshot?.task?.status, snapshot?.task?.permission?.requestId, refreshList])
+  const [locating, locate] = useState<{ id: string; agent: boolean }>()
+  useEffect(() => {
+    if (!locating) return
+    if ((locating.agent ? agentId : id) !== locating.id || page) {
+      locate(undefined)
+      return
+    }
+    const root = document.querySelector<HTMLElement>('.workspace:not([hidden])')
+    if (!root) return
+    function focusPending() {
+      const target = Array.from(root!.querySelectorAll<HTMLElement>('[data-pending],.agent-retry,.step-pause')).find(
+        (node) => node.getClientRects().length > 0,
+      )
+      if (!target) return false
+      target.tabIndex = -1
+      target.focus({ preventScroll: true })
+      target.scrollTop = 0
+      target.scrollIntoView({ block: 'center' })
+      locate(undefined)
+      return true
+    }
+    if (focusPending()) return
+    const observer = new MutationObserver(() => {
+      if (focusPending()) observer.disconnect()
+    })
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'data-pending'],
+    })
+    const timer = window.setTimeout(() => locate(undefined), 8000)
+    return () => {
+      observer.disconnect()
+      clearTimeout(timer)
+    }
+  }, [locating, id, agentId, page])
   const forget = useCallback(
     (removedId: string, agent = false) => {
       setEditing((prev) => {
@@ -1074,6 +1121,12 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           sending={sending}
           locked={locked}
           controls={controls}
+          permissions={remote ? undefined : () => openPage('devices')}
+          locatePending={(id, agent) => locate({ id, agent })}
+          refresh={() => {
+            void refreshList()
+            refreshHistory(true)
+          }}
           settingsMenu={settingsMenu}
         />
         {codex ? (

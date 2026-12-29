@@ -15,12 +15,23 @@ export type ShellPolicy = {
   timeoutMs: number
 }
 export type ProjectRequest =
-  | ({ kind: 'localShell'; command: string; stdin: string; directory?: DirectoryTarget } & ShellPolicy)
+  | ({
+      kind: 'localShell'
+      session?: string
+      command: string
+      stdin: string
+      directory?: DirectoryTarget
+    } & ShellPolicy)
   | { kind: 'missingDirectories'; directories: DirectoryTarget[] }
   | ({ directory: DirectoryTarget } & (
       { kind: 'shell'; command: string } | { kind: 'undo'; name: string; expected: string; before: string | null }
     ))
-export type ProjectBridge = (request: ProjectRequest, signal?: AbortSignal) => Promise<string>
+export type ShellOutput = { stdout: string; stderr: string; elapsedMs: number }
+export type ProjectBridge = (
+  request: ProjectRequest,
+  signal?: AbortSignal,
+  progress?: (value: ShellOutput) => void,
+) => Promise<string>
 type Entry =
   | { kind: 'write'; callId?: string; name: string; preview: FileWritePreview }
   | { kind: 'plan'; steps: string[]; completed: number }

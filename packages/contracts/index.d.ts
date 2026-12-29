@@ -16,7 +16,10 @@ export type TimelineEvent = {
   time: string
   data: Readonly<Record<string, unknown>>
 }
+export type ConversationAttention =
+  'permission' | 'shell' | 'write' | 'calendar' | 'reconcile' | 'device' | 'retry' | 'input' | 'paused' | 'files'
 export type ConversationItem = {
+  attention?: ConversationAttention
   handoffs?: HandoffStatus[]
   conversationId: string
   title: string

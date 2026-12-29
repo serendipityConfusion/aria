@@ -5,6 +5,7 @@ use crate::{
     client::{lock, Shared},
     protocol::FileWrite,
 };
+pub(crate) use local_shell::ScratchCache;
 use serde_json::Value;
 use std::{
     fs,
@@ -125,9 +126,15 @@ fn inherits_directory(cmd: &str) -> bool {
     }
 }
 
-pub(crate) fn run_project(local: &Shared, request: &Value, cancel: &AtomicBool) -> Result<String> {
+pub(crate) fn run_project(
+    local: &Shared,
+    request: &Value,
+    cancel: &AtomicBool,
+    cache: &ScratchCache,
+    progress: impl Fn(Value),
+) -> Result<String> {
     if request["kind"] == "localShell" {
-        return local_shell::run(local, request, cancel);
+        return local_shell::run(local, request, cancel, cache, progress);
     }
     if request["kind"] == "missingDirectories" {
         let targets = request["directories"]

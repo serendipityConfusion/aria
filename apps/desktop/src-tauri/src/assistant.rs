@@ -53,6 +53,7 @@ impl State {
 #[derive(Clone)]
 pub struct Assistant {
     state: Arc<Mutex<State>>,
+    scratch: crate::folder::ScratchCache,
     child: Arc<Mutex<Child>>,
     next: Arc<AtomicU64>,
     pub local: Shared,
@@ -153,6 +154,7 @@ impl Assistant {
         state.write(json!({"type":"start","publicKey":hex::encode(SigningKey::from_bytes(&identity).verifying_key().as_bytes()),"key":hex::encode(derive(seed,b"core")), "codex":codex}))?;
         let host = Self {
             state: Arc::new(Mutex::new(state)),
+            scratch: Default::default(),
             child: Arc::new(Mutex::new(child)),
             next: Arc::new(AtomicU64::new(1)),
             local,
@@ -192,7 +194,19 @@ impl Assistant {
                 let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 state.projects.insert(id, flag.clone());
                 thread::spawn(move || {
-                    let result = crate::folder::run_project(&host.local, &frame["request"], &flag);
+                    let result = crate::folder::run_project(
+                        &host.local,
+                        &frame["request"],
+                        &flag,
+                        &host.scratch,
+                        |progress| {
+                            if let Ok(mut state) = host.state.lock() {
+                                let _ = state.write(
+                                    json!({"type":"project.progress","id":id,"progress":progress}),
+                                );
+                            }
+                        },
+                    );
                     if let Ok(mut state) = host.state.lock() {
                         state.projects.remove(&id);
                         let _ = state
@@ -280,6 +294,7 @@ impl Assistant {
             let _ = state.write(json!({"type":"stop"}));
             state.close();
         }
+        self.scratch.close();
         if let Ok(mut child) = self.child.lock() {
             let deadline = Instant::now() + Duration::from_secs(8);
             while Instant::now() < deadline {
@@ -538,6 +553,122 @@ mod tests {
         );
         assert!(approved);
         final_state
+    }
+
+    async fn scratch_write(
+        host: &Assistant,
+        dir: &Value,
+        id: &str,
+        root: &std::path::Path,
+        approve: bool,
+    ) {
+        let status = online(host, 2).await;
+        let created=call(host,"conversations/directory",json!({"directory":dir,"version":0,"revision":status["revision"],"forConversation":true,"confirm":true})).await;
+        let project = format!(
+            "conversations/{}",
+            created["conversationId"].as_str().unwrap()
+        );
+        let chosen=call(host,&format!("{project}/model"),json!({"revision":0,"modelRouteId":"unconfigured","confirm":true,"id":id,"local":{"format":"openai","contextWindow":32768,"maxOutputTokens":4096}})).await;
+        let sent=host.request(json!({"assistant":"main","url":format!("{project}/messages"),"method":"POST","modelRouteId":chosen["modelRouteId"],"fileVersion":1,"body":{"clientMessageId":"shell-write","projectMode":"modify","text":"用 Shell 修改 example.txt 并保存文件"}})).await.unwrap();
+        assert!(sent["error"].is_null(), "{sent}");
+        let mut step = 0;
+        let mut live = false;
+        let mut preview = false;
+        let mut snapshot = Value::Null;
+        for _ in 0..120 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let batch = call(
+                host,
+                &format!("{project}/poll"),
+                json!({"after":0,"mark":""}),
+            )
+            .await;
+            for notice in batch["notices"].as_array().unwrap() {
+                let job = format!("{project}/local/{}", notice["requestId"].as_str().unwrap());
+                let claimed = call(host, &format!("{job}/claim"), json!({"routeId":id})).await;
+                let tools = claimed["body"]["tools"].as_array().unwrap();
+                let (name, args) = if tools[0]["function"]["name"] == "aria_intent" {
+                    (
+                        "aria_intent",
+                        json!({"keywords":["Shell"],"relation":"new"}),
+                    )
+                } else {
+                    let action = |prefix: &str| {
+                        tools
+                            .iter()
+                            .find(|t| {
+                                t["function"]["description"]
+                                    .as_str()
+                                    .unwrap_or("")
+                                    .starts_with(prefix)
+                            })
+                            .unwrap_or_else(|| panic!("missing {prefix} {tools:?}"))["function"]
+                            ["name"]
+                            .as_str()
+                            .unwrap()
+                    };
+                    step += 1;
+                    match step {
+                        1 => (
+                            action("shell.scratch"),
+                            json!({"command":"grep -q original example.txt && printf updated > example.txt","stdin":""}),
+                        ),
+                        2 => (
+                            action("shell.scratch"),
+                            json!({"command":"cat example.txt && sleep 1","stdin":""}),
+                        ),
+                        3 => (action("files.read"), json!({"relativePath":"example.txt"})),
+                        4 => (
+                            action("files.write"),
+                            json!({"mode":"replace","relativePath":"example.txt","content":"updated"}),
+                        ),
+                        _ => ("aria_finish", json!({"text":"已核对"})),
+                    }
+                };
+                let data=json!({"choices":[{"message":{"tool_calls":[{"type":"function","id":notice["requestId"],"function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]}).to_string();
+                call(host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
+            }
+            snapshot = call(host, &project, Value::Null).await;
+            let progress = call(host, &format!("{project}/shell"), Value::Null).await;
+            if progress["stdout"] == "updated" {
+                live = true;
+            }
+            if snapshot["task"]["status"] == "waiting_permission" {
+                let card = &snapshot["task"]["permission"];
+                assert_eq!(
+                    std::fs::read_to_string(root.join("example.txt")).unwrap(),
+                    "original"
+                );
+                let mut confirm = json!({"requestId":card["requestId"],"revision":card["revision"],"actionId":format!("scratch-{step}"),"choice":"once"});
+                if card["toolId"] == "files.write" {
+                    assert_eq!(card["writePreview"]["before"], "original");
+                    assert_eq!(card["writePreview"]["after"], "updated");
+                    preview = true;
+                    if approve {
+                        confirm["writeDigest"] = card["writeDigest"].clone()
+                    } else {
+                        confirm["choice"] = json!("deny")
+                    }
+                } else {
+                    assert_eq!(card["toolId"], "shell.scratch");
+                }
+                call(host, &format!("{project}/permission"), confirm).await;
+                if !approve && preview {
+                    break;
+                }
+            }
+            if matches!(
+                snapshot["task"]["status"].as_str(),
+                Some("completed" | "failed" | "waiting_input")
+            ) {
+                break;
+            }
+        }
+        assert!(live && preview, "{step} {snapshot}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("example.txt")).unwrap(),
+            if approve { "updated" } else { "original" }
+        );
     }
 
     #[test]
@@ -1019,6 +1150,12 @@ mod tests {
                 "test:\n\t@grep -q 红茶 *.txt\n",
             )
             .unwrap();
+            let root = dir.path().join(alias);
+            std::fs::write(root.join("example.txt"), "original").unwrap();
+            for approve in [false, true] {
+                scratch_write(&host, &dirs[0], id, &root, approve).await;
+            }
+            std::fs::remove_file(root.join("example.txt")).unwrap();
             let file = format!("{alias}.txt");
             let final_state = repair(&host, &project, &chosen, id, &file, RepairStage::Full).await;
             assert_eq!(final_state["project"]["commands"][0]["result"], "退出码 0");

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Archive, Ellipsis, MessageCircle, PanelLeft, Plus } from 'lucide-react'
+import { ListChecks, Archive, Ellipsis, MessageCircle, PanelLeft, Plus } from 'lucide-react'
 import type { CodexSummary, ConversationItem } from '@aria/contracts'
 import { AgentButton, working } from '../CodexAgent'
 import { QuickMenu } from '../QuickMenu'
@@ -25,6 +25,9 @@ export function ChatSidebar({
   locked,
   controls,
   settingsMenu,
+  permissions,
+  refresh,
+  locatePending,
 }: {
   side: boolean
   close: () => void
@@ -38,8 +41,12 @@ export function ChatSidebar({
   sending: boolean
   locked: boolean
   controls: HistoryControls
+  permissions: (() => void) | undefined
+  refresh: () => void
+  locatePending: (id: string, agent: boolean) => void
   settingsMenu: ReactNode
 }) {
+  const [inbox, setInbox] = useState(false)
   const [archived, setArchived] = useState(false)
   const [today, setToday] = useState(localMidnight)
   useEffect(() => {
@@ -65,6 +72,33 @@ export function ChatSidebar({
     }
   }
   const all = rows.filter((row) => !sources.has('id' in row ? 'codex:' + row.id : 'direct:' + row.conversationId))
+  const labels = {
+    permission: '等待授权',
+    shell: '确认运行命令',
+    write: '确认写入文件',
+    calendar: '确认创建日程',
+    reconcile: '核对日程回执',
+    device: '等待设备',
+    retry: '失败待恢复',
+    input: '等待补充',
+    paused: '任务已暂停',
+    files: '选择文件',
+  }
+  const pendingRows = rows
+    .flatMap((row) => {
+      const label =
+        'id' in row
+          ? row.waiting
+            ? 'Codex 待确认'
+            : row.status === 'interrupted'
+              ? 'Codex 已中断'
+              : ''
+          : row.attention
+            ? labels[row.attention]
+            : ''
+      return label ? [{ row, label }] : []
+    })
+    .sort((a, b) => (b.row.updated ?? 0) - (a.row.updated ?? 0))
   const count = all.filter((row) => row.archived).length
   const historyRows = all
     .filter((row) => !!row.archived === archived)
@@ -82,6 +116,7 @@ export function ChatSidebar({
         <button
           className="new"
           onClick={() => {
+            setInbox(false)
             setArchived(false)
             create()
           }}
@@ -89,58 +124,110 @@ export function ChatSidebar({
           <Plus />
           新对话
         </button>
+        <button
+          className="inbox-toggle"
+          aria-pressed={inbox}
+          onClick={() => {
+            setInbox(!inbox)
+            refresh()
+          }}
+        >
+          <ListChecks />
+          待处理<span>{pendingRows.length}</span>
+        </button>
         <div className="history-tabs" role="group" aria-label="对话列表">
-          <button aria-pressed={!archived} onClick={() => setArchived(false)}>
+          <button
+            aria-pressed={!inbox && !archived}
+            onClick={() => {
+              setInbox(false)
+              setArchived(false)
+            }}
+          >
             最近对话
           </button>
-          <button aria-pressed={archived} onClick={() => setArchived(true)}>
+          <button
+            aria-pressed={!inbox && archived}
+            onClick={() => {
+              setInbox(false)
+              setArchived(true)
+            }}
+          >
             <Archive />
             已归档{count > 0 && <span>{count}</span>}
           </button>
         </div>
-        <nav aria-label={archived ? '已归档' : '最近对话'}>
-          {agents.error && <small role="alert">{agents.error}</small>}
-          {historyRows.map((item, index) => {
-            const day = period(item.updated)
-            const first = index === 0 || period(historyRows[index - 1]?.updated) !== day
-            const agent = 'id' in item
-            const selected = agent ? agentId === item.id : currentId === item.conversationId
-            const pending = agent ? working(item) : selected && locked
-            return (
-              <div
-                className={'conversation-row' + (agent ? ' codex-row' : '') + (selected ? ' selected' : '')}
-                data-day={first ? day : undefined}
-                key={agent ? 'agent:' + item.id : item.conversationId}
-              >
-                {agent ? (
-                  <AgentButton s={item} current={agentId} select={selectAgent} />
-                ) : (
-                  <button
-                    title={item.title}
-                    aria-current={selected ? 'page' : undefined}
-                    onClick={() => select(item.conversationId)}
-                  >
-                    <MessageCircle />
-                    <span>{item.title}</span>
-                  </button>
-                )}
-                <QuickMenu
-                  className="history-trigger"
-                  label={'对话操作 ' + item.title}
-                  below
-                  contextOnParent
-                  trigger={<Ellipsis />}
+        {inbox ? (
+          <nav aria-label="待处理事项" className="inbox-list">
+            {agents.error && <small role="alert">{agents.error}</small>}
+            {!pendingRows.length && <small className="empty-chats">暂无待处理事项</small>}
+            {pendingRows.map(({ row, label }) => {
+              const agent = 'id' in row
+              const id = agent ? row.id : row.conversationId
+              return (
+                <button
+                  key={(agent ? 'agent' : 'chat') + id}
+                  aria-current={(agent ? agentId : currentId) === id ? 'page' : undefined}
+                  onClick={() => {
+                    if (agent) selectAgent(id)
+                    else select(id)
+                    locatePending(id, agent)
+                  }}
                 >
-                  {pending && <div className="menu-info">请先结束当前任务或核对写入结果。</div>}
-                  <HistoryActions item={item} controls={controls} disabled={sending || pending} />
-                </QuickMenu>
-              </div>
-            )
-          })}
-          {!historyRows.length && (
-            <small className="empty-chats">{archived ? '暂无已归档对话' : '对话会保存在这里'}</small>
-          )}
-        </nav>
+                  <strong>
+                    {label}
+                    {row.archived ? ' · 已归档' : ''}
+                  </strong>
+                  <span>{row.title}</span>
+                </button>
+              )
+            })}
+            {permissions && <button onClick={permissions}>授权记录与撤销</button>}
+          </nav>
+        ) : (
+          <nav aria-label={archived ? '已归档' : '最近对话'}>
+            {agents.error && <small role="alert">{agents.error}</small>}
+            {historyRows.map((item, index) => {
+              const day = period(item.updated)
+              const first = index === 0 || period(historyRows[index - 1]?.updated) !== day
+              const agent = 'id' in item
+              const selected = agent ? agentId === item.id : currentId === item.conversationId
+              const pending = agent ? working(item) : selected && locked
+              return (
+                <div
+                  className={'conversation-row' + (agent ? ' codex-row' : '') + (selected ? ' selected' : '')}
+                  data-day={first ? day : undefined}
+                  key={agent ? 'agent:' + item.id : item.conversationId}
+                >
+                  {agent ? (
+                    <AgentButton s={item} current={agentId} select={selectAgent} />
+                  ) : (
+                    <button
+                      title={item.title}
+                      aria-current={selected ? 'page' : undefined}
+                      onClick={() => select(item.conversationId)}
+                    >
+                      <MessageCircle />
+                      <span>{item.title}</span>
+                    </button>
+                  )}
+                  <QuickMenu
+                    className="history-trigger"
+                    label={'对话操作 ' + item.title}
+                    below
+                    contextOnParent
+                    trigger={<Ellipsis />}
+                  >
+                    {pending && <div className="menu-info">请先结束当前任务或核对写入结果。</div>}
+                    <HistoryActions item={item} controls={controls} disabled={sending || pending} />
+                  </QuickMenu>
+                </div>
+              )
+            })}
+            {!historyRows.length && (
+              <small className="empty-chats">{archived ? '暂无已归档对话' : '对话会保存在这里'}</small>
+            )}
+          </nav>
+        )}
         <footer>
           {settingsMenu}
           <Appearance />

@@ -1,6 +1,6 @@
 #[path = "project.rs"]
 mod project;
-pub(crate) use project::run_project;
+pub(crate) use project::{run_project, ScratchCache};
 #[path = "file_write.rs"]
 mod file_write;
 use grep_matcher::Matcher;

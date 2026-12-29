@@ -14,8 +14,13 @@ export function SendConfirm({
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const node = dialog.current!
+    const previous = document.activeElement
     node.showModal()
-    return () => node.close()
+    return () => {
+      node.close()
+      if (document.activeElement === document.body && previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog

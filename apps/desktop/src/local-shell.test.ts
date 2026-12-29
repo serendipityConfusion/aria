@@ -83,6 +83,9 @@ test('Shell 目录权限绑定单一会话目录，换目录后不能执行旧�
         toolId: 'shell.read',
       })
       expect(offered.at(-1)).not.toContain('shell.network')
+      const item = (await r.queries.list(owner)).find((i) => i.conversationId === scope.conversationId)
+      expect(item?.attention).toBe('shell')
+      expect(JSON.stringify(item)).not.toContain('wc -l data')
       expect(card!.resource).toContain('/bin/bash')
       expect(card!.resource).toContain('项目/src')
       expect(card!.arguments).toContain('data')
@@ -107,6 +110,9 @@ test('Shell 目录权限绑定单一会话目录，换目录后不能执行旧�
       }
       await decide()
       await r.idle()
+      expect(
+        (await r.queries.list(owner)).find((i) => i.conversationId === scope.conversationId)?.attention,
+      ).toBeUndefined()
       expect(bridge).toHaveBeenCalledTimes(1)
       expect(bridge.mock.calls[0]?.[0]).toMatchObject({
         kind: 'localShell',
@@ -211,6 +217,11 @@ test('Shell 自动选择、帮助、非零退出修正和连续调用都要独�
     for (const tools of seen) expect(tools).toEqual(['shell.isolated', 'shell.network'])
     expect(evidence[1]).toMatchObject({ exitCode: 2, stderr: 'bad option' })
     expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toBe('共 2 行')
+    const event = (await r.queries.snapshot(scope)).events.find(
+      (e) => e.type === 'tool.result' && e.data.callId === ids[1],
+    )
+    expect(event?.data).toMatchObject({ exitCode: 2, summary: '命令失败 · 退出码 2' })
+    expect(JSON.stringify(event)).not.toMatch(/bad option|-bad/)
     const trace = await r.queries.toolCall(scope, ids[1]!)
     expect(trace.status).toBe('failed')
     expect((await r.queries.toolCall(scope, ids[0]!)).params).toMatchObject({ 权限: 'isolated' })

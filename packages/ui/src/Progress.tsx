@@ -187,7 +187,8 @@ export function stepInfo(events: TimelineEvent[]) {
   )[String(tool?.data.toolId)]
   const searching = !!fileAction || tool?.data.toolId === 'reports.search' || tool?.data.toolId === 'files.search'
   const calendar = events.some((e) => String(e.data.toolId).startsWith('calendar.'))
-  const operation = calendar ? '日历' : searching ? (fileAction ?? '检索') : '读取'
+  const shell = String(tool?.data.toolId).startsWith('shell.')
+  const operation = shell ? '命令' : calendar ? '日历' : searching ? (fileAction ?? '检索') : '读取'
   const writeEvents: Record<string, string> = {
     'write.prepared': '已核对空档，等待确认',
     'write.confirmed': '已确认，准备创建',
@@ -249,7 +250,24 @@ export function stepInfo(events: TimelineEvent[]) {
                           ? '已加载 · ' + choice.data.skill
                           : '识别意图'
   return {
-    title: parallel && !failed && last.type !== 'device.waiting' ? parallel.title : title,
+    title:
+      shell && !failed
+        ? last.type === 'permission.requested'
+          ? '等待确认运行命令'
+          : result
+            ? '本机 Shell · ' +
+              String(
+                result.data.summary ??
+                  (result.data.status === 'cancelled'
+                    ? '已取消'
+                    : result.data.status === 'succeeded'
+                      ? '已收到回执'
+                      : '运行失败'),
+              )
+            : '正在运行本机命令'
+        : parallel && !failed && last.type !== 'device.waiting'
+          ? parallel.title
+          : title,
     parallel,
     first,
     last,

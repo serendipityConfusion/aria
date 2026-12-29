@@ -29,6 +29,7 @@ export type LocalImplementation =
   // Synthesized only by the desktop host, never parsed from a package.
   | {
       kind: 'shell'
+      execution?: { assistantId: string; conversationId: string; taskId: string; callId: string; session: string }
       command: import('../../../platform/project.js').ShellPolicy
       directory?: import('@aria/contracts').DirectoryTarget
     }

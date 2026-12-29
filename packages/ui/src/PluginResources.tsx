@@ -285,6 +285,8 @@ export function PluginResources({
                     : '此插件来自本机，未经资源中心签名验证。请核对技能正文和工具来源。启用后，匹配的技能说明和工具结果会提供给模型。安装不会新增目录授权。'}
                 </p>
                 <div>
+                  {!chosen.length && <p role="status">请至少选择一个要安装的技能。</p>}
+                  {busy && <p role="status">正在处理安装选择…</p>}
                   <button className="primary" disabled={busy || !chosen.length} onClick={() => void local('install')}>
                     确认安装
                   </button>
@@ -325,8 +327,14 @@ export function PluginResources({
                   在直连对话中说“用 Shell 排序并统计行数”，或先发送 <code>/skill shell.run</code>
                   。每次运行前请核对完整命令、标准输入和权限。输出会发给当前模型。
                 </p>
-                <p>默认使用离线空目录。选择一个目录后，可读取只读副本或修改临时副本，修改不会写回。</p>
-                <p>联网命令只能在未选择目录时申请，可能向外部发送数据。每次执行最长 20 秒。</p>
+                <p>
+                  默认使用离线空目录。选择一个目录后，可读取只读副本或修改临时副本，修改不会写回。临时文件在同任务中可复用
+                  5 分钟。
+                </p>
+                <p>
+                  联网命令只能在未选择目录时申请，可能向外部发送数据。目录副本限时 90 秒，空目录限时 20
+                  秒。需要保存时选择「允许修改」，再单独确认文件差异。
+                </p>
               </>
             )}
           </details>

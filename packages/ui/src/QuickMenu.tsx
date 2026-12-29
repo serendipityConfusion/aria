@@ -1,4 +1,4 @@
-import { backdrop } from './dialog'
+import { backdrop, composing } from './dialog'
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnchoredPicker } from './useAnchoredPicker'
@@ -68,6 +68,27 @@ export function QuickMenu({
             ref={dialog}
             onClose={(e) => {
               if (!e.currentTarget.open) setOpen(false)
+            }}
+            onKeyDown={(e) => {
+              if (composing(e.nativeEvent)) {
+                if (e.key === 'Escape') e.preventDefault()
+                return
+              }
+              if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key) || !(e.target instanceof HTMLButtonElement))
+                return
+              const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled')).filter(
+                (b) => b.getClientRects().length,
+              )
+              const i = buttons.indexOf(e.target)
+              if (i < 0) return
+              e.preventDefault()
+              const next =
+                e.key === 'Home'
+                  ? 0
+                  : e.key === 'End'
+                    ? buttons.length - 1
+                    : (i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+              buttons[next]?.focus()
             }}
             onCancel={(e) => {
               e.preventDefault()

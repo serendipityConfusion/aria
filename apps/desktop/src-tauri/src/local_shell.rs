@@ -12,6 +12,14 @@ const PROFILE: &str = r#"(version 1)
  (subpath "/Library/Developer/CommandLineTools/usr/bin")
  (subpath "/usr/local/bin") (subpath "/opt/homebrew/bin")
  (regex #"^/(opt/homebrew|usr/local)/Cellar/[^/]+/[^/]+/bin/[^/]+$"))
+(allow process-exec file-read* file-map-executable
+ (regex #"^/(opt/homebrew|usr/local)/Cellar/python(@[0-9.]+)?/[^/]+/Frameworks/Python[.]framework/Versions/[^/]+/(bin/python[0-9.]*|Python|Resources/Python[.]app/Contents/MacOS/Python)$"))
+(allow file-read* file-map-executable
+ (regex #"^/(opt/homebrew|usr/local)/Cellar/python(@[0-9.]+)?/[^/]+/Frameworks/Python[.]framework/Versions/[^/]+/lib/python[0-9.]+(/|$)"))
+(allow process-exec
+ (regex #"^/(opt/homebrew|usr/local)/Cellar/(maven/[^/]+/libexec/bin/mvn|openjdk(@[0-9]+)?/[^/]+/libexec/openjdk[.]jdk/Contents/Home/bin/java)$"))
+(allow file-read* file-map-executable
+ (regex #"^/(opt/homebrew|usr/local)/Cellar/(maven|openjdk(@[0-9]+)?)/[^/]+/libexec(/|$)"))
 (allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share"))
 (allow file-read-metadata (path-ancestors (param "WORK")) (subpath "/opt/homebrew/Cellar") (subpath "/usr/local/Cellar") (literal "/") (literal "/usr") (literal "/opt") (literal "/opt/homebrew") (literal "/usr/local"))
 (allow file-read* (subpath (param "WORK")) (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/private/etc/ssl/openssl.cnf"))
@@ -33,17 +41,122 @@ fn rules(mode: &str) -> Result<String> {
     };
     Ok(format!("{PROFILE}\n{extra}"))
 }
-pub(super) fn run(local: &Shared, req: &Value, cancel: &AtomicBool) -> Result<String> {
+const TTL: Duration = Duration::from_secs(300);
+struct Scratch {
+    key: String,
+    saved: Instant,
+    tmp: tempfile::TempDir,
+}
+#[derive(Default)]
+struct Copies {
+    entries: Vec<Scratch>,
+    cleaning: bool,
+    closed: bool,
+}
+#[derive(Clone, Default)]
+pub(crate) struct ScratchCache(std::sync::Arc<std::sync::Mutex<Copies>>);
+impl ScratchCache {
+    pub(crate) fn close(&self) {
+        if let Ok(mut cache) = self.0.lock() {
+            cache.closed = true;
+            cache.entries.clear();
+        }
+    }
+    fn take(&self, key: &str) -> Option<tempfile::TempDir> {
+        let mut cache = self.0.lock().ok()?;
+        let idx = cache
+            .entries
+            .iter()
+            .position(|e| e.key == key && e.saved.elapsed() < TTL)?;
+        Some(cache.entries.remove(idx).tmp)
+    }
+    fn save(&self, key: String, tmp: tempfile::TempDir) {
+        let Ok(mut cache) = self.0.lock() else { return };
+        if cache.closed {
+            return;
+        }
+        cache
+            .entries
+            .retain(|e| e.key != key && e.saved.elapsed() < TTL);
+        if cache.entries.len() >= 2 {
+            cache.entries.remove(0);
+        }
+        cache.entries.push(Scratch {
+            key,
+            tmp,
+            saved: Instant::now(),
+        });
+        if cache.cleaning {
+            return;
+        }
+        cache.cleaning = true;
+        // One timer for all idle copies. Do not keep the host alive while sleeping.
+        let weak = std::sync::Arc::downgrade(&self.0);
+        thread::spawn(move || loop {
+            let wait = {
+                let Some(shared) = weak.upgrade() else { return };
+                let Ok(mut cache) = shared.lock() else { return };
+                cache.entries.retain(|e| e.saved.elapsed() < TTL);
+                let Some(first) = cache.entries.first() else {
+                    cache.cleaning = false;
+                    return;
+                };
+                TTL.saturating_sub(first.saved.elapsed())
+            };
+            thread::sleep(wait);
+        });
+    }
+}
+pub(super) fn run(
+    local: &Shared,
+    req: &Value,
+    cancel: &AtomicBool,
+    cache: &ScratchCache,
+    progress: impl Fn(Value),
+) -> Result<String> {
     let mode = req["mode"].as_str().ok_or(DENIED)?;
-    let tmp = tempfile::tempdir().map_err(|_| DENIED)?;
+    let get = || lock(local)?.project_folder(&req["directory"]);
+    let key = if mode == "scratch" {
+        let folder = get()?;
+        folder.root()?;
+        let session = req["session"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(DENIED)?;
+        Some(
+            serde_json::json!([
+                session,
+                req["directory"],
+                folder.exclude,
+                folder.dev,
+                folder.ino
+            ])
+            .to_string(),
+        )
+    } else {
+        None
+    };
+    let saved = key.as_ref().and_then(|key| cache.take(key));
+    let reused = saved.is_some();
+    let tmp = match saved {
+        Some(tmp) => tmp,
+        None => tempfile::tempdir().map_err(|_| DENIED)?,
+    };
     let work = tmp
         .path()
         .canonicalize()
         .map_err(|_| DENIED)?
         .join("project");
-    fs::create_dir(&work).map_err(|_| DENIED)?;
-    if matches!(mode, "read" | "scratch") {
-        let get = || lock(local)?.project_folder(&req["directory"]);
+    if reused {
+        if work.canonicalize().map_err(|_| DENIED)? != work || !work.is_dir() {
+            return Err(DENIED);
+        }
+    } else {
+        fs::create_dir(&work).map_err(|_| DENIED)?;
+    }
+    if reused {
+        get()?.root()?;
+    } else if matches!(mode, "read" | "scratch") {
         let folder = get()?;
         let mut budget = CopyBudget {
             files: 60000,
@@ -55,7 +168,17 @@ pub(super) fn run(local: &Shared, req: &Value, cancel: &AtomicBool) -> Result<St
     } else if req.get("directory").is_some() {
         return Err(DENIED);
     }
-    execute_shell(&work, req, cancel)
+    let result = execute_streaming(&work, req, cancel, progress)?;
+    if let Some(key) = key {
+        get()?.root()?;
+        let mut value: Value = serde_json::from_str(&result).map_err(|_| DENIED)?;
+        value["reused"] = Value::Bool(reused);
+        if value["timedOut"] != true && !cancel.load(Ordering::Acquire) {
+            cache.save(key, tmp)
+        }
+        return Ok(value.to_string());
+    }
+    Ok(result)
 }
 fn stream(file: &File) -> Result<(String, bool)> {
     let size = file.metadata().map_err(|_| DENIED)?.len();
@@ -63,7 +186,24 @@ fn stream(file: &File) -> Result<(String, bool)> {
     file.read_exact_at(&mut bytes, 0).map_err(|_| DENIED)?;
     Ok((String::from_utf8_lossy(&bytes).into_owned(), size > 12000))
 }
+#[cfg(test)]
 fn execute_shell(work: &Path, req: &Value, cancel: &AtomicBool) -> Result<String> {
+    execute_streaming(work, req, cancel, |_| {})
+}
+fn tail(file: &File) -> String {
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut bytes = vec![0; size.min(4096) as usize];
+    match file.read_at(&mut bytes, size.saturating_sub(4096)) {
+        Ok(n) => String::from_utf8_lossy(&bytes[..n]).into_owned(),
+        Err(_) => String::new(),
+    }
+}
+fn execute_streaming(
+    work: &Path,
+    req: &Value,
+    cancel: &AtomicBool,
+    progress: impl Fn(Value),
+) -> Result<String> {
     let profile = rules(req["mode"].as_str().ok_or(DENIED)?)?;
     let command = req["command"]
         .as_str()
@@ -72,7 +212,14 @@ fn execute_shell(work: &Path, req: &Value, cancel: &AtomicBool) -> Result<String
     let stdin = req["stdin"].as_str().ok_or(DENIED)?;
     let timeout = req["timeoutMs"]
         .as_u64()
-        .filter(|t| (100..=20000).contains(t))
+        .filter(|t| {
+            (100..=if matches!(req["mode"].as_str(), Some("scratch" | "read")) {
+                90000
+            } else {
+                20000
+            })
+                .contains(t)
+        })
         .ok_or(DENIED)?;
     if command.len() + stdin.len() > 16384 {
         return Err(DENIED);
@@ -97,6 +244,7 @@ fn execute_shell(work: &Path, req: &Value, cancel: &AtomicBool) -> Result<String
     .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin")
     .env("TMPDIR", work)
     .env("LANG", "C")
+    .env("OPENSSL_CONF","/dev/null")
     .env("HOME", work.parent().ok_or(DENIED)?)
     .env("GIT_CONFIG_NOSYSTEM", "1")
     .env("GIT_ATTR_NOSYSTEM", "1")
@@ -123,9 +271,22 @@ fn execute_shell(work: &Path, req: &Value, cancel: &AtomicBool) -> Result<String
     }
     let mut child = cmd.spawn().map_err(|_| DENIED)?;
     let start = Instant::now();
+    let mut tick = Duration::ZERO;
+    let mut timed_out = false;
     let result = loop {
-        if cancel.load(Ordering::Acquire) || start.elapsed() >= Duration::from_millis(timeout) {
+        if cancel.load(Ordering::Acquire) {
             break Err("CANCELLED");
+        }
+        let elapsed = start.elapsed();
+        if elapsed >= Duration::from_millis(timeout) {
+            timed_out = true;
+            break Ok(124);
+        }
+        if elapsed >= tick {
+            progress(
+                serde_json::json!({"elapsedMs":elapsed.as_millis() as u64,"stdout":tail(&out),"stderr":tail(&err)}),
+            );
+            tick = elapsed + Duration::from_millis(400);
         }
         match child.try_wait() {
             Ok(Some(status)) => break status.code().ok_or(DENIED),
@@ -145,7 +306,7 @@ fn execute_shell(work: &Path, req: &Value, cancel: &AtomicBool) -> Result<String
         return Err(DENIED);
     }
     Ok(
-        serde_json::json!({"stdout":stdout,"stderr":stderr,"exitCode":code,"truncated":a||b})
+        serde_json::json!({"stdout":stdout,"stderr":stderr,"exitCode":code,"truncated":a||b,"timedOut":timed_out})
             .to_string(),
     )
 }
@@ -157,6 +318,55 @@ mod tests {
         let command = format!("{} {}", bin, args.join(" "));
         let req = serde_json::json!({"mode":mode,"command":command,"stdin":stdin,"timeoutMs":2000});
         serde_json::from_str(&execute_shell(work, &req, &AtomicBool::new(false)).unwrap()).unwrap()
+    }
+    #[test]
+    fn scratch_scope_eviction_and_shutdown() {
+        let cache = ScratchCache::default();
+        let first = tempfile::tempdir().unwrap();
+        let path = first.path().to_owned();
+        cache.save("task-1".into(), first);
+        assert!(cache.take("other").is_none());
+        assert!(path.exists());
+        cache.save("task-2".into(), tempfile::tempdir().unwrap());
+        cache.save("task-3".into(), tempfile::tempdir().unwrap());
+        assert!(!path.exists());
+        assert!(cache.take("task-2").is_some());
+        assert!(cache.take("task-2").is_none());
+        cache.close();
+        cache.save("late".into(), tempfile::tempdir().unwrap());
+        assert!(cache.take("late").is_none());
+        assert!(cache.take("task-3").is_none());
+    }
+    #[test]
+    fn development_commands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let work = tmp.path().canonicalize().unwrap();
+        for (binary, script) in [
+            (
+                "git",
+                "printf a > a && printf b > b && git diff --no-index a b; test $? = 1",
+            ),
+            (
+                "node",
+                "printf 'console.log(1)' > a.js && node --check a.js",
+            ),
+            (
+                "python3",
+                "python3 -B -c 'import json;print(json.dumps([1]))'",
+            ),
+            ("mvn", "printf '<project><modelVersion>4.0.0</modelVersion><groupId>aria</groupId><artifactId>demo</artifactId><version>1</version></project>' > pom.xml && mvn -Dmaven.repo.local=./repo -o validate"),
+        ] {
+            if !["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+                .iter()
+                .any(|dir| Path::new(dir).join(binary).exists())
+            {
+                continue;
+            }
+            let req=serde_json::json!({"mode":"scratch","command":script,"stdin":"","timeoutMs":15000});
+            let result:Value=serde_json::from_str(&execute_shell(&work,&req,&AtomicBool::new(false)).unwrap()).unwrap();
+
+            assert_eq!(result["exitCode"], 0, "{result}");
+        }
     }
     #[test]
     fn network_is_opt_in() {
@@ -200,7 +410,10 @@ mod tests {
         let mut req = serde_json::json!({"mode":"isolated","command":"sleep 4 | cat","stdin":"","timeoutMs":100});
         let cancel = AtomicBool::new(false);
         let started = Instant::now();
-        assert_eq!(execute_shell(&work, &req, &cancel), Err("CANCELLED"));
+        let timeout: Value =
+            serde_json::from_str(&execute_shell(&work, &req, &cancel).unwrap()).unwrap();
+        assert_eq!(timeout["timedOut"], true);
+        assert_eq!(timeout["exitCode"], 124);
         req["timeoutMs"] = serde_json::json!(5000);
         thread::scope(|scope| {
             scope.spawn(|| {

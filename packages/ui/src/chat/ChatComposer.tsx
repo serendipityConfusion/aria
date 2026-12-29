@@ -214,6 +214,21 @@ export function ChatComposer({
         : taskLock
   const settingsLocked = !!settingsLock
   const lockReason = settingsLock ?? (paused && localCore && !remote ? '暂停期间只能调整下一段步数' : undefined)
+  const sendReason = !sendDisabled
+    ? ''
+    : unknown
+      ? '请先核对命令结果'
+      : locked
+        ? '正在核对日程回执'
+        : frozen
+          ? '请先完成交接'
+          : sending
+            ? '正在发送…'
+            : loading || (!!id && !snapshot)
+              ? '正在读取对话设置'
+              : !input
+                ? '请输入消息'
+                : '请先选择可用模型'
   const automatic = automaticStepLimit(files?.state === 'selected')
   return (
     <div className="dock">
@@ -500,7 +515,15 @@ export function ChatComposer({
               停止
             </button>
           )}
-          <button className="send" aria-label="发送" disabled={sendDisabled} onClick={() => void send(text)}>
+          <button
+            className="send"
+            aria-label="发送"
+            title={sendReason || '发送'}
+            aria-busy={sending}
+            aria-describedby={sendReason ? 'send-reason' : undefined}
+            disabled={sendDisabled}
+            onClick={() => void send(text)}
+          >
             {sending ? <LoaderCircle className="spin" /> : <ArrowUp />}
           </button>
         </div>
@@ -510,6 +533,11 @@ export function ChatComposer({
           <>
             远端 · {remote.username} · {remote.origin}　
           </>
+        )}
+        {sendReason && (
+          <span id="send-reason" className={input && !missingModel && !loading ? 'send-reason' : 'sr-only'}>
+            {sendReason}{' '}
+          </span>
         )}
         {modelNote()}
         {weather ? '天气查询会向 Open-Meteo 发送城市坐标。' : ''}

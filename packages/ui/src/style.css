@@ -1373,3 +1373,103 @@ button.grant:hover:not(:disabled) {
 .project-progress button:hover {
   text-decoration: underline;
 }
+
+.send-reason {
+  color: var(--warning);
+  margin-right: 8px;
+}
+.action-notice {
+  color: var(--success);
+  font-size: var(--fs-sm);
+}
+.approval button,
+.devices button,
+.quick-menu button {
+  border-radius: var(--r-m);
+  min-height: 34px;
+}
+.approval [role='status'] {
+  color: var(--accent);
+}
+.approval .approval-params {
+  background: var(--code-surface);
+  color: var(--ink);
+  padding: 12px;
+  border-radius: var(--r-m);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  tab-size: 2;
+}
+.approval [aria-busy='true'] {
+  cursor: progress;
+}
+.approval:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (max-width: 540px) {
+  .approval button {
+    min-height: 40px;
+  }
+  .approval {
+    padding: 12px;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.workspace .inbox-toggle {
+  padding: 9px 12px;
+  margin: 0 0 8px;
+  justify-content: flex-start;
+  border-radius: var(--r-m);
+  font-size: var(--fs-base);
+  color: var(--text);
+}
+.inbox-toggle span {
+  margin-left: auto;
+  background: var(--surface);
+  border-radius: var(--r-m);
+  padding: 2px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.workspace .inbox-toggle[aria-pressed='true'],
+.workspace .inbox-list button[aria-current='page'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.workspace .inbox-list button {
+  display: grid;
+  justify-content: stretch;
+  text-align: left;
+  width: 100%;
+  gap: 4px;
+  padding: 12px;
+  border-radius: var(--r-m);
+  font-size: var(--fs-base);
+}
+.inbox-list strong {
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+.inbox-list span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.shell-progress progress {
+  width: 100%;
+}
+.shell-progress pre {
+  max-height: 10em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}

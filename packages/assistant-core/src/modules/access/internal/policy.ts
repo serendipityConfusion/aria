@@ -257,7 +257,7 @@ export async function localPolicy(
           : '空临时目录'
       const mode = {
         read: '只读副本 · 禁止联网',
-        scratch: '可写临时副本 · 不写回原目录 · 禁止联网',
+        scratch: '可写临时副本 · 同任务可复用 5 分钟 · 不自动写回原目录 · 禁止联网',
         isolated: '禁止联网',
         network: '允许对外联网，可能发送输入，禁止访问项目',
       }[r.shellMode]

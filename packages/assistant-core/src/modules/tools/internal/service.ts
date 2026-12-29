@@ -1,3 +1,4 @@
+import { fingerprint } from '../../../platform/hash.js'
 import { scanTools } from './eligibility.js'
 import { requestsFileWrite } from '../../../platform/file-write-request.js'
 import { protect, unprotect } from '../../../platform/sealed.js'
@@ -146,7 +147,29 @@ export class ToolService implements ToolExecution {
     if (workspace && (!directory || (input.shellScope !== undefined && input.shellScope !== selection?.version)))
       return { code: 'PERMISSION_DENIED', policyRevision: 0 } as const
     const resolved =
-      decl && directory && impl?.kind === 'shell' ? { ...decl, implementation: { ...impl, directory } } : decl
+      decl && impl?.kind === 'shell'
+        ? {
+            ...decl,
+            implementation: {
+              ...impl,
+              ...(directory ? { directory } : {}),
+              execution: {
+                assistantId: scope.assistantId,
+                conversationId: scope.conversationId,
+                taskId: input.taskId,
+                callId: input.callId,
+                session: fingerprint([
+                  scope,
+                  input.taskId,
+                  input.binding,
+                  this.route(scope).recipient,
+                  selection?.version,
+                  directory,
+                ]),
+              },
+            },
+          }
+        : decl
     const handler = writing ? writeHandler : resolved && this.registry.resolve(resolved, toolVersion)
     if (impl?.kind === 'codex') {
       const active = await this.catalog.load({ assistant: scope, skillId })
@@ -1017,6 +1040,8 @@ export class ToolService implements ToolExecution {
         ? {
             exitCode: outcome.data.exitCode,
             truncated: outcome.data.truncated,
+            timedOut: outcome.data.timedOut === true,
+            ...(typeof outcome.data.reused === 'boolean' ? { reused: outcome.data.reused } : {}),
             stdoutBytes: Buffer.byteLength(String(outcome.data.stdout)),
             stderrBytes: Buffer.byteLength(String(outcome.data.stderr)),
           }
@@ -1050,6 +1075,18 @@ export class ToolService implements ToolExecution {
       await sql.query('RELEASE SAVEPOINT audit_rejection')
     } else await this.auditEvent(call, denied ? 'tool.denied' : `tool.${status}`, code)
     const data = outcome.data
+    // A valid receipt can still report a failed command. Never put shell output in the timeline.
+    const shell =
+      call.shellMode && typeof data?.exitCode === 'number'
+        ? {
+            exitCode: data.exitCode,
+            summary:
+              (data.timedOut ? '已超时 · ' : data.exitCode === 0 ? '已完成 · ' : '命令失败 · ') +
+              '退出码 ' +
+              data.exitCode +
+              (data.truncated ? ' · 输出已截断' : ''),
+          }
+        : undefined
     const summary =
       data && call.toolId === 'skill.reference'
         ? '已读取技能参考资料 · ' + String(call.params.path)
@@ -1078,7 +1115,7 @@ export class ToolService implements ToolExecution {
                   ? String(data.temperature) + ' °C · ' + String(data.condition) + ' · Open-Meteo'
                   : undefined
     return {
-      ...update(call, notice(call, 'tool.result', { ...info, status, ...(summary ? { summary } : {}) })),
+      ...update(call, notice(call, 'tool.result', { ...info, status, ...(summary ? { summary } : {}), ...shell })),
       final: code,
     }
   }
@@ -1162,6 +1199,8 @@ export class ToolService implements ToolExecution {
     if (spec.shellMode && code === 'OK' && typeof row.result?.exitCode === 'number') {
       result = {
         退出码: row.result.exitCode,
+        ...(row.result.timedOut ? { 超时: '是' } : {}),
+        ...(typeof row.result.reused === 'boolean' ? { 临时副本: row.result.reused ? '沿用' : '新建' } : {}),
         标准输出字节: Number(row.result.stdoutBytes),
         错误输出字节: Number(row.result.stderrBytes),
         截断: row.result.truncated ? '是' : '否',
@@ -1229,6 +1268,7 @@ export class ToolService implements ToolExecution {
       rows.every(
         (row) =>
           row.sessionFile ||
+          (row.localTool === 'shell' && row.shellScope !== undefined) ||
           row.localTool === 'script' ||
           row.localTool === 'codex' ||
           row.toolId === 'skill.reference' ||

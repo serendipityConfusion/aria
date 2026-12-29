@@ -1,4 +1,4 @@
-import { composing } from '../dialog'
+import { composing, backdrop } from '../dialog'
 import { useEffect, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, Pencil, Trash2 } from 'lucide-react'
 import type { ConversationItem, CodexSummary, CodexSnapshot } from '@aria/contracts'
@@ -195,6 +195,9 @@ export function HistoryDialog({
       aria-describedby={rename ? undefined : 'delete-description'}
       onCancel={(e) => {
         if (busy) e.preventDefault()
+      }}
+      onClick={(e) => {
+        if (!busy && backdrop(e)) e.currentTarget.close()
       }}
       onClose={cancel}
     >

@@ -88,6 +88,25 @@ export class Queue {
       scope.assistantId,
     ])
   }
+  async attention(owner: Pick<Scope, 'userId' | 'assistantId'>) {
+    return (
+      await this.db.sql().query<{ id: string; kind: import('@aria/contracts').ConversationAttention }>(
+        `
+      SELECT conversation_id AS id, CASE
+        WHEN permission->>'shellRequest'='true' THEN 'shell'
+        WHEN permission->>'toolId'='files.write' THEN 'write'
+        WHEN permission IS NOT NULL THEN 'permission'
+        WHEN offline THEN 'device'
+        WHEN step_pause IS NOT NULL THEN 'paused'
+        WHEN retry_seq IS NOT NULL THEN 'retry'
+        ELSE 'files' END AS kind
+      FROM agent_queue WHERE user_id=$1 AND assistant_id=$2 AND task_id IS NOT NULL AND
+      (permission IS NOT NULL OR offline OR step_pause IS NOT NULL OR retry_seq IS NOT NULL OR
+      (search_call IS NOT NULL AND NOT (search_call ? 'mode')))`,
+        [owner.userId, owner.assistantId],
+      )
+    ).rows
+  }
   async deviceScopes() {
     return (
       await this.db

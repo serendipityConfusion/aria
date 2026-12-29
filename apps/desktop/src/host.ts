@@ -304,6 +304,14 @@ export async function openHost(
       parent === 'conversations' && isId(conversationId) && method !== 'GET' && path !== 'poll' && path !== 'local'
     const run = async () => {
       connection.assertWorkspace()
+      if (
+        method === 'GET' &&
+        parent === 'conversations' &&
+        isId(conversationId) &&
+        path === 'shell' &&
+        arg === undefined
+      )
+        return shell?.progress(assistantId, conversationId) ?? null
       if (mutation) await handoff.check({ ...principal, conversationId }, path === 'model')
       if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
         const scope = { ...principal, conversationId }

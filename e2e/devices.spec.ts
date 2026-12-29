@@ -771,7 +771,7 @@ async function exerciseDevices(
               : '总结周报 缺失.md',
       )
       await expect(page.getByText('请在聊天输入框旁为本会话授权目录', { exact: true })).toBeVisible()
-      await button('打开个人电脑设置').click()
+      await button('打开目录与权限').click()
       await button('绑定文件目录').click()
       await expect(button('解除目录绑定')).toBeVisible()
       await expect(page.getByRole('link', { name: '下载示例周报' })).toBeVisible()

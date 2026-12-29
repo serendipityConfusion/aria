@@ -1,3 +1,5 @@
+import { ShellProgress } from './ShellProgress'
+import { localCore, remote } from '../api'
 import { retryFailure } from './task-prompt'
 import { ExecutionResults, type Results } from '../trace/ExecutionResults'
 import { ProjectProgress } from './ProjectProgress'
@@ -61,6 +63,10 @@ export function ChatMessages({
   summary: (turn: string) => ReactNode
   bottom: RefObject<HTMLDivElement | null>
 }) {
+  const attempt =
+    localCore && !remote && running
+      ? snapshot?.events.findLast((e) => e.taskId === snapshot.task?.taskId && e.type.startsWith('tool.'))
+      : undefined
   const messages = new Map(snapshot?.messages.map((m) => [m.seq, m]))
   return (
     <>
@@ -112,6 +118,14 @@ export function ChatMessages({
             />
           ) : (
             <ExecutionResults results={results} />
+          )}
+          {attempt?.type === 'tool.attempt' && attempt.taskId && String(attempt.data.toolId).startsWith('shell.') && (
+            <ShellProgress
+              key={String(attempt.data.callId)}
+              id={id}
+              taskId={attempt.taskId}
+              callId={String(attempt.data.callId)}
+            />
           )}
           {draft && <Answer text={draft} streaming />}
           {choices && <FilePicker key={choices.callId} choices={choices} send={send} sending={sending} />}

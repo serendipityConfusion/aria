@@ -83,6 +83,11 @@ function outcome(toolId: string, events: TimelineEvent[], audit: AuditItem[], re
   )
   const last = events.at(-1)
   const latest = audit.findLast((a) => a.event !== 'write.duplicate')
+  if (toolId.startsWith('shell.') && typeof result?.data.exitCode === 'number')
+    return [
+      result.data.exitCode === 0 ? 'succeeded' : 'failed',
+      String(result.data.summary ?? '退出码 ' + result.data.exitCode),
+    ]
   const calendar = toolId === 'calendar.create'
   if (result?.data.code === 'WRITE_UNCERTAIN' || (!result && final?.code === 'WRITE_UNCERTAIN'))
     return ['unknown', '写入待核对']

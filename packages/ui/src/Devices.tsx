@@ -210,7 +210,7 @@ export function FileRecovery({
     return (
       <section className="report-help" aria-label="日历访问帮助">
         <p>{hint}</p>
-        {code === 'DEVICE_NOT_PAIRED' && <button onClick={openDevices}>打开个人电脑设置</button>}
+        {code === 'DEVICE_NOT_PAIRED' && <button onClick={openDevices}>打开目录与权限</button>}
       </section>
     )
   }
@@ -251,7 +251,7 @@ export function FileRecovery({
         <button className="grant" disabled={sending} onClick={openDirectory}>
           选择会话目录
         </button>
-        <button onClick={openDevices}>打开个人电脑设置</button>
+        <button onClick={openDevices}>打开目录与权限</button>
       </section>
     )
   if (!missing && !update && event.type !== 'tool.denied') return null
@@ -292,10 +292,10 @@ export function FileRecovery({
                 ? '请将 reports.search 和 reports.read 加入 ARIA_TOOL_BINDINGS，重启后确认目录绑定。'
                 : event.data.reason === 'DEVICE_TOOL_UNBOUND'
                   ? '请在服务端配置中将 reports.read 加入 ARIA_TOOL_BINDINGS，重启后检查目录绑定。'
-                  : '在「个人电脑」中核对设备状态、目录和数据去向，确认绑定后回到这里重试。'}
+                  : '在「目录与权限」中核对设备状态、目录和数据去向，确认绑定后回到这里重试。'}
         </p>
       )}
-      <button onClick={openDevices}>打开个人电脑设置</button>
+      <button onClick={openDevices}>打开目录与权限</button>
     </section>
   )
 }
@@ -321,12 +321,15 @@ export function Devices() {
       version.current++
     }
   }, [])
+  const [notice, setNotice] = useState('')
   async function change(action: DeviceChange) {
     if (busy) return
     setPending(action)
+    setNotice('')
     setError('')
     try {
       await api('devices/change', action)
+      setNotice(action.kind === 'revokeGrant' ? '已撤销授权，下次使用需重新核对。' : '已更新目录与权限设置。')
       setConfirm(undefined)
       await refresh()
     } catch (e) {
@@ -479,6 +482,12 @@ export function Devices() {
           </button>
         </div>
       )}
+      {notice && (
+        <p role="status" className="action-notice">
+          {notice}
+        </p>
+      )}
+      {enabled && <h3>当前授权 · {state.grants.length}</h3>}
       {enabled &&
         state.grants.map((g) => (
           <div key={g.grantId} className="device-box">
@@ -578,7 +587,16 @@ export function Approval({
   const [error, setError] = useState('')
   const shell = card.shellRequest ? shellPreview(card.arguments) : undefined
   const ids = useRef(new Map<PermissionChoice, string>())
+  const [choicePending, setChoicePending] = useState<PermissionChoice>()
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    setExpired(Date.now() >= card.expiresAt)
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, card.expiresAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [card.expiresAt])
   async function decide(choice: PermissionChoice) {
+    if (busy || (choice !== 'deny' && Date.now() >= card.expiresAt)) return
+    setChoicePending(choice)
     const actionId = ids.current.get(choice) ?? crypto.randomUUID()
     ids.current.set(choice, actionId)
     setBusy(true)
@@ -607,6 +625,17 @@ export function Approval({
         {permissionTitle(card)}
       </strong>
       <p>{card.resource}</p>
+      {card.shellRequest && (
+        <p>
+          {card.toolId === 'shell.network'
+            ? '允许对外联网，命令和输入可能发送到其他服务。'
+            : card.toolId === 'shell.scratch'
+              ? '可读取同一任务上次留下的临时文件。写回原目录需另行确认。'
+              : '禁止联网。'}
+          整段命令将执行一次，输出和错误信息会发给当前模型。
+        </p>
+      )}
+      {card.toolId === 'files.write' && <p>确认后会修改原目录中的文件。请核对路径和差异。</p>}
       {card.toolId === 'files.write' &&
         (card.writePreview ? (
           <WritePreview preview={card.writePreview} />
@@ -661,15 +690,19 @@ export function Approval({
         仅限以上范围，{new Date(card.expiresAt).toLocaleTimeString()} 前有效。
         {onAction ? '可以拒绝申请或停止当前任务。' : '发送新消息将取消本次申请。'}
       </p>
+      {expired && <p role="status">申请已过期，请重新发起任务。</p>}
+      {busy && <p role="status">{choicePending === 'deny' ? '正在拒绝申请…' : '正在提交确认，请等待执行回执…'}</p>}
       <div>
         {(['once', 'task', 'always', 'deny'] as const)
           .filter((choice) => !card.onceOnly || choice === 'once' || choice === 'deny')
           .map((choice, i) => (
             <button
               key={choice}
+              aria-busy={busy && choicePending === choice}
               className={i === 0 ? 'grant' : ''}
               disabled={
                 busy ||
+                (expired && choice !== 'deny') ||
                 (card.shellRequest && (!shell || Date.now() >= card.expiresAt) && choice !== 'deny') ||
                 (card.scriptRequest &&
                   (!card.scriptPreview || !card.writeDigest || Date.now() >= card.expiresAt) &&

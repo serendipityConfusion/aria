@@ -28,6 +28,16 @@ test('窄屏完整展示 Shell 管道和标准输入，只能批准一次或拒�
   const path = 'conversations/shell'
   const command = 'sort | uniq | wc -l'
   const host = await localHost(page, ({ url }) => {
+    if (url === 'conversations')
+      return [
+        {
+          conversationId: 'shell',
+          title: '统计行数',
+          attention: 'shell',
+          updated: Date.now(),
+          archived: true,
+        },
+      ]
     if (url === path)
       return {
         conversationModel: {
@@ -66,13 +76,105 @@ test('窄屏完整展示 Shell 管道和标准输入，只能批准一次或拒�
   try {
     await page.setViewportSize({ width: 320, height: 640 })
     await page.goto('http://localhost/?chat=shell')
+    await page.getByRole('button', { name: '展开侧栏' }).click()
+    await page.getByRole('button', { name: /待处理/ }).click()
+    const inbox = page.getByRole('navigation', { name: '待处理事项' })
+    await expect(inbox.getByText('授权记录与撤销')).toBeVisible()
+    await inbox.getByRole('button', { name: /确认运行命令.*已归档/ }).click()
     const card = page.locator('article .approval')
+    await expect(card).toBeFocused()
     await expect(card.locator('pre')).toHaveText([command, JSON.stringify('a\nb\n')])
     await expect(card).toContainText('标准输入 · 4 字节')
     await expect(card.getByRole('button')).toHaveCount(2)
     await expect(card.getByRole('button', { name: '运行一次' })).toBeEnabled()
     expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     expect(host.calls.filter((c) => c.url === path + '/permission')).toHaveLength(0)
+  } finally {
+    await host.close()
+  }
+})
+
+test('Shell 仅显示当前任务的实时输出，收到结束回执后移除', async ({ page }) => {
+  const path = 'conversations/live'
+  let current = 'other'
+  const host = await localHost(page, ({ url }) => {
+    if (url === path)
+      return {
+        conversationModel: {
+          id: 'demo',
+          name: '验收模型',
+          model: 'demo',
+          profile: 'demo',
+          modelRouteId: 'test',
+          destinations: [],
+        },
+        messages: [{ seq: 1, role: 'user', content: '检查项目' }],
+        events: [
+          { seq: 1, type: 'message.created', data: { messageSeq: 1, role: 'user' } },
+          {
+            seq: 2,
+            type: 'tool.attempt',
+            taskId: 'task',
+            data: { toolId: 'shell.scratch', callId: 'build', attempt: 1, target: 'server' },
+          },
+        ],
+        lastEventSeq: 2,
+        task: { taskId: 'task', retryAvailable: false, status: 'running' },
+      }
+    if (url === path + '/requests' || url === path + '/audit') return []
+    if (url === path + '/shell')
+      return current
+        ? {
+            taskId: current,
+            callId: 'build',
+            elapsedMs: 2700,
+            timeoutMs: 90000,
+            stdout: current === 'task' ? '编译中' : '不属于本轮',
+            stderr: '警告',
+          }
+        : null
+  })
+  try {
+    await page.setViewportSize({ width: 320, height: 680 })
+    await page.goto('http://localhost/?chat=live')
+    const live = page.getByLabel('Shell 运行进度')
+    await expect.poll(() => host.calls.filter((c) => c.url === path + '/shell').length).toBeGreaterThan(0)
+    await expect(live).toHaveCount(0)
+    current = 'task'
+    await expect(live).toContainText('编译中')
+    await expect(live).toContainText('警告')
+    await expect(live).toContainText('2 / 90 秒')
+    await expect(page.getByRole('button', { name: '停止', exact: true })).toBeEnabled()
+    current = ''
+    await expect(live).toHaveCount(0)
+  } finally {
+    await host.close()
+  }
+})
+
+test('对话菜单支持方向键与焦点返回，输入法组字时不移动焦点', async ({ page }) => {
+  const host = await localHost(page, ({ url }) =>
+    url === 'conversations' ? [{ conversationId: 'menu', title: '示例项目', updated: Date.now() }] : undefined,
+  )
+  try {
+    await page.goto('http://localhost/')
+    await page.getByTitle('示例项目', { exact: true }).hover()
+    const trigger = page.getByRole('button', { name: '对话操作 示例项目' })
+    await trigger.click()
+    const menu = page.getByRole('dialog', { name: '对话操作 示例项目' })
+    const actions = menu.locator('button:enabled')
+    await actions.first().focus()
+    await actions.first().dispatchEvent('keydown', { key: 'ArrowDown', isComposing: true })
+    await expect(actions.first()).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(actions.nth(1)).toBeFocused()
+    await page.keyboard.press('End')
+    await expect(actions.last()).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(actions.first()).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(trigger).toBeFocused()
   } finally {
     await host.close()
   }

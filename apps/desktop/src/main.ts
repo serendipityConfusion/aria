@@ -50,6 +50,7 @@ async function main() {
   const start = JSON.parse((await lines.next()).value!)
   if (start.type !== 'start') throw Error('INVALID_HOST')
   let serial = 0
+  const progress = new Map<number, (value: import('@aria/assistant-core/platform/project').ShellOutput) => void>()
   const pending = new Map<number, (result?: string) => void>()
   const host = await openHost(
     process.argv[2]!,
@@ -57,7 +58,7 @@ async function main() {
     start.publicKey,
     Buffer.from(start.key, 'hex'),
     start.codex,
-    (request, signal) =>
+    (request, signal, onProgress) =>
       new Promise((resolve, reject) => {
         if (signal?.aborted) return reject(Error('CANCELLED'))
         const id = ++serial
@@ -67,9 +68,11 @@ async function main() {
         }
         const timeout = setTimeout(abort, 180000)
         signal?.addEventListener('abort', abort, { once: true })
+        if (onProgress) progress.set(id, onProgress)
         pending.set(id, (result) => {
           clearTimeout(timeout)
           signal?.removeEventListener('abort', abort)
+          progress.delete(id)
           pending.delete(id)
           if (typeof result === 'string') resolve(result)
           else reject(Error('FILE_CHANGED'))
@@ -82,6 +85,10 @@ async function main() {
   for await (const line of lines) {
     const frame = JSON.parse(line)
     if (frame.type === 'stop') break
+    if (frame.type === 'project.progress') {
+      progress.get(frame.id)?.(frame.progress)
+      continue
+    }
     if (frame.type === 'project.result') {
       pending.get(frame.id)?.(frame.result)
       continue

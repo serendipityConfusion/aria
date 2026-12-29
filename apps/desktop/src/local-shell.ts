@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { ProjectBridge, ShellPolicy } from '@aria/assistant-core/platform/project'
+import type { ProjectBridge, ShellPolicy, ShellOutput } from '@aria/assistant-core/platform/project'
 import type { InstalledPlugin } from '@aria/assistant-core/manifest'
 import type { PluginRunner } from '@aria/assistant-core/contracts/tools'
 import { runPluginTool } from './plugin-tools.js'
@@ -28,12 +28,14 @@ const outputSchema = {
     stderr: { type: 'string' },
     exitCode: { type: 'integer' },
     truncated: { type: 'boolean' },
+    timedOut: { type: 'boolean' },
+    reused: { type: 'boolean' },
   },
 }
 const modes: Record<ShellPolicy['mode'], string> = {
   isolated: '空目录，离线，只读。适合处理标准输入、查询帮助和版本。',
   read: '只读访问当前授权目录的临时副本，离线。',
-  scratch: '读写当前授权目录的临时副本，离线，结束即丢弃。',
+  scratch: '读写当前授权目录的临时副本，离线，同任务短时复用，查看 reused 判断是否沿用。',
   network: '空目录，允许对外 TCP 连接。仅在用户明确要求联网且未选择目录时使用。',
 }
 function shellPlugin(assistant: string): InstalledPlugin {
@@ -50,7 +52,10 @@ function shellPlugin(assistant: string): InstalledPlugin {
       longRunning: false,
       inputSchema,
       outputSchema,
-      implementation: { kind: 'shell', command: { mode, timeoutMs: 20000 } },
+      implementation: {
+        kind: 'shell',
+        command: { mode, timeoutMs: mode === 'scratch' || mode === 'read' ? 90000 : 20000 },
+      },
     }
   })
   const ids = tools.map((t) => t.id)
@@ -60,7 +65,7 @@ function shellPlugin(assistant: string): InstalledPlugin {
       name: '本机 Shell',
       description: '在本机沙箱中运行命令或管道',
       instructions:
-        '选择权限最小的 Shell 工具。优先使用 isolated，读取项目用 read，临时写入用 scratch。每次都是新环境，修改不会保存。',
+        '选择权限最小的 Shell 工具。优先使用 isolated，读取项目用 read，临时写入用 scratch。同任务 scratch 可复用临时文件，每条命令从副本根目录开始。修改不会自动保存。',
       examples: [],
       keywords: [],
       toolIds: ids,
@@ -80,6 +85,13 @@ function shellPlugin(assistant: string): InstalledPlugin {
 }
 export class LocalShell {
   private readonly builtins = new Map(['main', 'life'].map((id) => [id, shellPlugin(id)]))
+  private active = new Map<
+    string,
+    ShellOutput & { taskId: string; callId: string; timeoutMs: number; mode: ShellPolicy['mode'] }
+  >()
+  progress(assistant: string, id: string) {
+    return this.active.get(assistant + '/' + id) ?? null
+  }
   constructor(private bridge: ProjectBridge) {}
   plugins(assistant: string) {
     const plugin = this.builtins.get(assistant)
@@ -97,8 +109,34 @@ export class LocalShell {
       !!directory !== ['read', 'scratch'].includes(policy.mode)
     )
       throw Error('INVALID_INPUT')
-    return JSON.parse(
-      await this.bridge({ kind: 'localShell', ...policy, command, stdin, ...(directory ? { directory } : {}) }, signal),
-    )
+    const run = impl.execution
+    const key = run && run.assistantId + '/' + run.conversationId
+    const state = {
+      taskId: run?.taskId ?? '',
+      callId: run?.callId ?? '',
+      ...policy,
+      stdout: '',
+      stderr: '',
+      elapsedMs: 0,
+    }
+    if (key) this.active.set(key, state)
+    try {
+      return JSON.parse(
+        await this.bridge(
+          {
+            kind: 'localShell',
+            ...policy,
+            command,
+            stdin,
+            ...(run && policy.mode === 'scratch' ? { session: run.session } : {}),
+            ...(directory ? { directory } : {}),
+          },
+          signal,
+          (output) => Object.assign(state, output),
+        ),
+      )
+    } finally {
+      if (key && this.active.get(key) === state) this.active.delete(key)
+    }
   }
 }

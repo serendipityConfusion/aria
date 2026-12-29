@@ -64,6 +64,7 @@ export function CalendarCard({
         {pending ? '日程待核对' : prepared ? '请确认创建日程' : '正在创建日程'}
       </strong>
       <p>{card.title}</p>
+      {busy && <p role="status">正在提交，请等待日历回执…</p>}
       {card.reminder !== undefined && (
         <p>系统日历提醒 · {card.reminder === 0 ? '开始时' : '提前 ' + card.reminder + ' 分钟'}</p>
       )}
