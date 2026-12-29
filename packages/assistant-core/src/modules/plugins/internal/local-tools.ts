@@ -56,14 +56,6 @@ export async function implementation(
   if (t.target !== 'server' || t.effect !== 'read' || t.permission !== t.id || t.longRunning)
     throw Error('INVALID_LOCAL_PLUGIN')
   if (
-    record(raw, ['kind', 'program']) &&
-    raw.kind === 'cli' &&
-    (raw.program === 'git' || raw.program === 'jq') &&
-    t.egress?.kind === 'none'
-  ) {
-    return { kind: 'cli', program: raw.program }
-  }
-  if (
     record(raw, ['kind', 'path']) &&
     raw.kind === 'script' &&
     typeof raw.path === 'string' &&

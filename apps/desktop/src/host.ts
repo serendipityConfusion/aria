@@ -14,7 +14,7 @@ import type { WorkspaceRequest, DeviceChange, ModelDraft } from '@aria/contracts
 import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { Library, ImportPreviews } from '@aria/assistant-core/distribution/client'
-import { TrustedCli } from './trusted-cli.js'
+import { LocalShell } from './local-shell.js'
 import { runPluginTool } from './plugin-tools.js'
 import { CodexHost } from './codex/host.js'
 import type { NativeCodex } from './codex/rpc.js'
@@ -39,8 +39,14 @@ export async function openHost(
   const derive = (purpose: string) => createHmac('sha256', seed).update(purpose).digest()
   const connection = new Connection(directory, derive('workspace'))
   await connection.load()
-  const cli = projectBridge ? new TrustedCli(projectBridge) : undefined
-  const library = new Library(directory, undefined, derive('local-plugins'), 'desktop', (id) => cli?.plugins(id) ?? [])
+  const shell = projectBridge ? new LocalShell(projectBridge) : undefined
+  const library = new Library(
+    directory,
+    undefined,
+    derive('local-plugins'),
+    'desktop',
+    (id) => shell?.plugins(id) ?? [],
+  )
   // Never reread a mutable source path between preview and confirmation.
   const pending = new ImportPreviews()
   await library.load()
@@ -65,10 +71,10 @@ export async function openHost(
     ],
     installedSkills: (assistant, version) => {
       const plugins = library.skills(assistant, version)
-      if (!cli || library.skills(assistant).some((p) => p.id === 'trustedcli')) return plugins
-      return [...plugins, ...cli.plugins(assistant)]
+      if (!shell || library.skills(assistant).some((p) => p.id === 'shell')) return plugins
+      return [...plugins, ...shell.plugins(assistant)]
     },
-    runPluginTool: cli?.run ?? runPluginTool,
+    runPluginTool: shell?.run ?? runPluginTool,
     receiptKey: derive('receipts'),
     localDeviceKey: publicKey,
     ...(projectBridge && { projectBridge }),
@@ -236,11 +242,8 @@ export async function openHost(
     const principal = { ...owner, assistantId }
     const body = input.body as Record<string, unknown>
     const { devices, localModels } = runtime
-    const withCli = (panel: import('@aria/contracts').RegistryPanel) => {
-      if (cli)
-        panel.cli = library.skills(assistantId).some((p) => p.id === 'trustedcli')
-          ? { status: 'conflict', entries: [] }
-          : cli.report(assistantId)
+    const withShell = (panel: import('@aria/contracts').RegistryPanel) => {
+      if (shell) panel.shell = library.skills(assistantId).some((p) => p.id === 'shell') ? 'conflict' : 'ready'
       return panel
     }
     switch (method + ' ' + url) {
@@ -253,15 +256,15 @@ export async function openHost(
       }
       case 'POST library/confirm': {
         const selected = pending.take(assistantId, 'local', body)
-        if (selected) return withCli(await library.installBatch(assistantId, selected.items, selected.enable))
+        if (selected) return withShell(await library.installBatch(assistantId, selected.items, selected.enable))
         return
       }
       case 'GET library':
-        return withCli(library.panel(assistantId))
+        return withShell(library.panel(assistantId))
       case 'POST library':
         return library
           .change(assistantId, body as import('@aria/contracts').RegistryAction)
-          .then((result) => ({ ...result, panel: withCli(result.panel) }))
+          .then((result) => ({ ...result, panel: withShell(result.panel) }))
       case 'GET drafts':
         return drafts()
       case 'POST drafts':

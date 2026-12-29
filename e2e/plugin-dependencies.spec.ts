@@ -8,7 +8,7 @@ test('本机插件预览、取消与启停按助手重新诊断，不执行工�
     if (payload.url === 'library/preview') {
       payload.body = {
         raw: await readFile(
-          'apps/desktop/examples/' + (file === 'local-cli' ? '' : 'dependencies/') + file + '.json',
+          'apps/desktop/examples/' + (file === 'shell-skill' ? '' : 'dependencies/') + file + '.json',
           'utf8',
         ),
       }
@@ -47,10 +47,10 @@ test('本机插件预览、取消与启停按助手重新诊断，不执行工�
     await expect(installed).toContainText('已匹配')
     await page.goto('http://localhost/?assistant=life&page=plugins')
     await expect(installed).toContainText('提供方未启用')
-    file = 'local-cli'
+    file = 'shell-skill'
     await choose.click()
-    await expect(install).toContainText('git diff --no-index')
-    await expect(install).toContainText('jq -S .')
+    await expect(install).toContainText('shell.isolated')
+    await expect(install).toContainText('空目录，离线')
     await expect(install).toContainText('逐次确认')
     await install.getByRole('button', { name: '取消' }).click()
     expect(host.calls.filter((c) => c.method === 'POST' && !c.url.startsWith('library')).map((c) => c.url)).toEqual([])

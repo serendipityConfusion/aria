@@ -297,8 +297,8 @@ export function PluginResources({
               <>
                 <p>
                   选择 JSON 插件包、SKILL.md 或包含 manifest.yaml 和 skills 或 tools 的文件夹。单独选 SKILL.md
-                  不含参考资料和调用策略，建议选择完整技能文件夹。支持纯文本技能、内置工具、隔离脚本、本机 CLI 和 HTTPS
-                  查询，最大 1 MiB。
+                  不含参考资料和调用策略，建议选择完整技能文件夹。支持纯文本技能、内置工具、隔离脚本、本机 Shell 和
+                  HTTPS 查询，最大 1 MiB。
                 </p>
                 <div>
                   <button disabled={busy} onClick={() => void local('file')}>
@@ -314,46 +314,29 @@ export function PluginResources({
             )}
           </section>
         )}
-        {!resources && localCore && !remote && panel?.cli && !preview && (
-          <details className="local-install" aria-label="本机命令行">
-            <summary>本机命令行 · {panel.cli.entries.filter((e) => e.available).length} 个可用</summary>
-            <p>仅对当前助手生效。按程序逐次确认，输出将发给直连模型。</p>
-            <p>
-              配置文件 <code>~/.config/aria/cli.json</code> 必须归当前用户所有，权限设为
-              600。保存后重新打开此页即可查看。
-            </p>
-            {panel.cli.status === 'invalid' && <p role="alert">配置不可用，请检查文件权限、JSON 格式和重复名称。</p>}
-            {panel.cli.status === 'conflict' && <p role="alert">请先停用同名插件 trustedcli。</p>}
-            {panel.cli.entries.map((e) => (
-              <p key={e.id} style={{ overflowWrap: 'anywhere' }}>
-                <strong>{e.available ? '/skill trustedcli.' + e.id : '未找到程序 · ' + e.id}</strong>
-                <br />
-                {e.program} ·{' '}
-                {
-                  {
-                    isolated: '空目录，离线',
-                    read: '只读目录副本，离线',
-                    scratch: '可写临时副本，不写回，离线',
-                    network: '空目录，允许联网',
-                  }[e.mode]
-                }{' '}
-                · {e.timeoutMs} ms · {e.shared ? '允许技能引用' : '仅直接调用'}
-                {e.available && (e.cliVersion ? ' · 程序版本 ' + e.cliVersion : ' · 版本未知，可单独请求 --version')}
-              </p>
-            ))}
-            <details>
-              <summary>查看配置示例</summary>
-              <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                {JSON.stringify(
-                  [{ assistant: 'main', id: 'count', program: 'wc', description: '统计行数', mode: 'read' }],
-                  null,
-                  2,
-                )}
-              </pre>
-            </details>
+        {!resources && localCore && !remote && panel?.shell && !preview && (
+          <details className="local-install" aria-label="本机 Shell">
+            <summary>本机 Shell · {panel.shell === 'ready' ? '逐次确认' : '不可用'}</summary>
+            {panel.shell === 'conflict' ? (
+              <p role="alert">请先停用同名插件 shell。</p>
+            ) : (
+              <>
+                <p>
+                  在直连对话中说“用 Shell 排序并统计行数”，或先发送 <code>/skill shell.run</code>
+                  。每次运行前请核对完整命令、标准输入和权限。输出会发给当前模型。
+                </p>
+                <p>默认使用离线空目录。选择一个目录后，可读取只读副本或修改临时副本，修改不会写回。</p>
+                <p>联网命令只能在未选择目录时申请，可能向外部发送数据。每次执行最长 20 秒。</p>
+              </>
+            )}
           </details>
         )}
         {!panel && !error && resources && <p role="status">正在读取资源配置…</p>}
+        {!!panel?.incompatibleLocal && (
+          <p role="status">
+            有 {panel.incompatibleLocal} 个本机包不兼容，已停用并保留原文件。旧命令插件请改用 Shell 技能。
+          </p>
+        )}
         {panel?.damaged && (
           <p role="alert">
             本地资源校验失败，已暂停扩展技能并保留原文件。内置插件仍可使用，请核对数据目录中的 library.json 后重启。
@@ -517,8 +500,6 @@ export function PluginResources({
 }
 
 const dependencyLabels = {
-  cliUnknown: '未核实程序版本，请先单独确认运行 --version',
-  cliVersion: '程序版本不符合要求，请核对安装版本',
   missing: '缺少插件或工具，请核对完整工具名',
   disabled: '提供方未启用',
   version: '当前版本不符合要求',
@@ -542,13 +523,20 @@ function Dependencies({ data }: { data: PluginDiagnostics }) {
             <p key={ref.skill + ':' + ref.tool}>
               <strong>{ref.skill}</strong> → {ref.tool} {ref.range}
               {ref.version && '（当前 ' + ref.version + '）'} · {dependencyLabels[ref.status]}
-              {ref.tool.startsWith('trustedcli.') && (
-                <>
-                  {ref.cliRange && ' · 程序要求 ' + ref.cliRange}
-                  {ref.cliVersion && ' · 已检测 ' + ref.cliVersion}
-                  {ref.status === 'missing' && ' · 请从可信来源安装程序，并在 cli.json 中为当前助手配置对应 id'}
-                  {ref.status === 'private' && ' · 如信任此技能，可为该程序配置 share: true'}
-                </>
+              {ref.tool.startsWith('shell.') && (
+                <strong>
+                  {' '}
+                  · 本机 Shell ·{' '}
+                  {(
+                    {
+                      'shell.isolated': '空目录，离线',
+                      'shell.read': '只读目录副本，离线',
+                      'shell.scratch': '临时写入副本，不写回，离线',
+                      'shell.network': '允许联网，可能外发输入',
+                    } as Record<string, string>
+                  )[ref.tool] ?? '未知权限'}{' '}
+                  · 逐次确认
+                </strong>
               )}
               {ref.cycle && ' · ' + ref.cycle.join(' → ')} ·{' '}
               {ref.status === 'restricted'
@@ -611,21 +599,10 @@ function PackageDetails({ preview }: { preview: LocalPluginPreview }) {
               <strong>
                 {impl.kind === 'codex'
                   ? impl.path + ' · 隔离运行'
-                  : id +
-                    ' · ' +
-                    (impl.kind === 'cli'
-                      ? '本机 CLI · ' + impl.program
-                      : impl.kind === 'script'
-                        ? '本机隔离脚本'
-                        : '外部 HTTPS 查询')}
+                  : id + ' · ' + (impl.kind === 'script' ? '本机隔离脚本' : '外部 HTTPS 查询')}
               </strong>
               <p>{description}</p>
-              {impl.kind === 'cli' ? (
-                <p>
-                  {impl.program === 'git' ? 'git diff --no-index · 比较两段文本' : 'jq -S . · 格式化 JSON'}
-                  。逐次确认，仅处理提交的文本，不访问项目目录或网络。
-                </p>
-              ) : impl.kind === 'https' ? (
+              {impl.kind === 'https' ? (
                 <p>
                   每次请求都需确认发送的参数。
                   <br />

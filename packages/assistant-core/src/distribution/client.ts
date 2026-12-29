@@ -77,7 +77,7 @@ export class Library {
     private allowedOrigins?: readonly string[],
     private localKey?: Buffer,
     private platform: 'desktop' | 'web' = 'web',
-    private cli?: (assistant: string) => InstalledPlugin[],
+    private shell?: (assistant: string) => InstalledPlugin[],
   ) {}
   private file() {
     return join(this.directory, 'library.json')
@@ -126,16 +126,33 @@ export class Library {
       if (!plugin) throw Error('INVALID_PACKAGE')
       plugins.set(digest, { release, plugin, origin: source.origin, registry: source.data.catalog.registry })
     }
+    const incompatible = new Set<string>()
     for (const item of state.local ?? []) {
       if (!this.localKey || plugins.has(item.digest)) throw Error('INVALID_PACKAGE')
       const raw = unprotect(this.localKey, item.digest + ':' + item.installedAt, item.package)
-      const entry = await this.localEntry(raw, item.installedAt)
+      // Authenticated packages from a removed contract must never execute or disable unrelated skills.
+      let entry: Cache
+      try {
+        entry = await this.localEntry(raw, item.installedAt)
+      } catch (error) {
+        if (
+          this.platform !== 'desktop' ||
+          !(error instanceof Error) ||
+          error.message !== 'INVALID_LOCAL_PLUGIN' ||
+          fingerprint(JSON.parse(raw)) !== item.digest
+        )
+          throw error
+        incompatible.add(item.digest)
+        continue
+      }
       if (entry.release.digest !== item.digest) throw Error('INVALID_PACKAGE')
       this.checkLocal(entry, plugins)
       plugins.set(item.digest, entry)
     }
-    for (const items of Object.values(state.active))
-      if (items.some((d) => !plugins.has(d))) throw Error('INVALID_PACKAGE')
+    for (const [id, items] of Object.entries(state.active)) {
+      state.active[id] = items.filter((d) => !incompatible.has(d))
+      if (state.active[id]!.some((d) => !plugins.has(d))) throw Error('INVALID_PACKAGE')
+    }
     this.plugins = plugins
     this.state = state
   }
@@ -153,8 +170,8 @@ export class Library {
   private resolver(assistant: string) {
     const active = new Set(this.state.active[assistant] ?? [])
     const local =
-      this.platform === 'desktop' && !this.skills(assistant).some((p) => p.id === 'trustedcli')
-        ? (this.cli?.(assistant) ?? [])
+      this.platform === 'desktop' && !this.skills(assistant).some((p) => p.id === 'shell')
+        ? (this.shell?.(assistant) ?? [])
         : []
     return new DependencyResolver([
       ...local.map((plugin) => ({ plugin, active: true })),
@@ -170,6 +187,7 @@ export class Library {
     const releases = s?.data.catalog.releases ?? []
     return {
       damaged: this.damaged,
+      incompatibleLocal: this.state.local?.filter((item) => !this.plugins.has(item.digest)).length ?? 0,
       source: s
         ? { origin: s.origin, publicKey: s.publicKey, revision: s.data.catalog.revision, checkedAt: s.checkedAt }
         : null,
@@ -255,7 +273,7 @@ export class Library {
       ...(entry.plugin.skills[0]?.codex ? { codex: entry.plugin.skills[0].codex } : {}),
       tools: entry.plugin.tools.map((t) => {
         const implementation = t.implementation!
-        if (implementation.kind === 'cli' && implementation.program === 'trusted') throw Error('INVALID_LOCAL_PLUGIN')
+        if (implementation.kind === 'shell') throw Error('INVALID_LOCAL_PLUGIN')
         return {
           id: t.id,
           description: t.description,

@@ -177,8 +177,8 @@ export function builtinRegistry(
           } catch {
             return {
               code:
-                impl.kind === 'cli'
-                  ? 'PLUGIN_CLI_FAILED'
+                impl.kind === 'shell'
+                  ? 'PLUGIN_SHELL_FAILED'
                   : impl.kind !== 'https'
                     ? 'PLUGIN_SCRIPT_FAILED'
                     : 'EXTERNAL_TOOL_FAILED',

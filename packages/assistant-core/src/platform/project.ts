@@ -10,14 +10,12 @@ import type {
 import type { Database } from './db.js'
 import { protect, unprotect } from './sealed.js'
 
-export type TrustedCommand = {
-  executable: string
-  digest: string
+export type ShellPolicy = {
   mode: 'isolated' | 'read' | 'scratch' | 'network'
   timeoutMs: number
 }
 export type ProjectRequest =
-  | ({ kind: 'cli'; argv: string[]; stdin: string; directory?: DirectoryTarget } & TrustedCommand)
+  | ({ kind: 'localShell'; command: string; stdin: string; directory?: DirectoryTarget } & ShellPolicy)
   | { kind: 'missingDirectories'; directories: DirectoryTarget[] }
   | ({ directory: DirectoryTarget } & (
       { kind: 'shell'; command: string } | { kind: 'undo'; name: string; expected: string; before: string | null }

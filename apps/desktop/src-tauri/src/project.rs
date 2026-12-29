@@ -1,5 +1,5 @@
-#[path = "trusted_cli.rs"]
-mod trusted_cli;
+#[path = "local_shell.rs"]
+mod local_shell;
 use super::*;
 use crate::{
     client::{lock, Shared},
@@ -126,8 +126,8 @@ fn inherits_directory(cmd: &str) -> bool {
 }
 
 pub(crate) fn run_project(local: &Shared, request: &Value, cancel: &AtomicBool) -> Result<String> {
-    if request["kind"] == "cli" {
-        return trusted_cli::run(local, request, cancel);
+    if request["kind"] == "localShell" {
+        return local_shell::run(local, request, cancel);
     }
     if request["kind"] == "missingDirectories" {
         let targets = request["directories"]

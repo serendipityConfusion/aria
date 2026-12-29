@@ -1,6 +1,5 @@
 import type { LocalImplementation } from '@aria/assistant-core/contracts/plugins'
 import { endpoint, outbound } from '@aria/assistant-core/platform/outbound'
-import { runLocalCli } from './local-cli.js'
 import { runCodexCli } from './codex-cli.js'
 import { runScript, runCodexJS } from '@aria/assistant-core/platform/script'
 
@@ -11,8 +10,7 @@ export async function runPluginTool(
   signal: AbortSignal,
   files?: Readonly<Record<string, string>>,
 ) {
-  if (impl.kind === 'cli' && impl.program === 'trusted') throw Error('PLUGIN_CLI_FAILED')
-  if (impl.kind === 'cli') return runLocalCli(impl.program, params, signal)
+  if (impl.kind === 'shell') throw Error('PLUGIN_SHELL_FAILED')
   if (impl.kind !== 'https') {
     if (impl.kind === 'script') return runScript(impl.source, params, signal)
     return /\.[cm]?js$/i.test(impl.path)

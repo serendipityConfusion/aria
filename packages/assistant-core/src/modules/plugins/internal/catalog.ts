@@ -1,3 +1,4 @@
+import { requestsShell } from '../../../platform/shell-intent.js'
 import { DependencyResolver } from './dependencies.js'
 import { fingerprint } from '../../../platform/hash.js'
 import { registerPlugins } from './registries.js'
@@ -147,8 +148,8 @@ export async function loadCatalog(
         for (const skill of snapshot.skills.all()) {
           const { id, name, description, instructions, pluginId, version, facts } = skill
           const selected = skill.toolIds.map((ref) => snapshot.tools.get(ref)!)
-          const picker = plugin.cliPicker === id
-          const optionalTools: string[] = picker ? selected.map((t) => t.tool.id) : []
+          const shell = plugin.shell
+          const optionalTools: string[] = shell ? selected.map((t) => t.tool.id) : []
           let blocked = false
           for (const ref of refs.filter((r) => r.skill === id)) {
             const provider = active.get(ref.tool.split('.')[0]!)
@@ -158,7 +159,7 @@ export async function loadCatalog(
                 : undefined
             if (
               !entry ||
-              !['script', 'https', 'cli'].includes(entry.tool.implementation?.kind ?? '') ||
+              !['script', 'https', 'shell'].includes(entry.tool.implementation?.kind ?? '') ||
               !supported?.(entry.tool, entry.version)
             ) {
               if (!ref.optional) blocked = true
@@ -170,7 +171,7 @@ export async function loadCatalog(
           if (blocked) continue
           merged.set(id, {
             skill,
-            required: !picker,
+            required: !shell,
             loaded: {
               id,
               name,
@@ -181,10 +182,10 @@ export async function loadCatalog(
               ...(facts ? { facts } : {}),
               tools: selected.map((t) => t.tool),
               toolVersions: Object.fromEntries(selected.map((t) => [t.tool.id, t.version])),
-              ...(picker ? { cliPicker: true as const } : {}),
+              ...(shell ? { shell: true as const } : {}),
               optionalTools,
               toolDigests: Object.fromEntries(selected.map((t) => [t.tool.id, t.digest])),
-              ...(skill.dependencies?.length || selected.some((t) => t.tool.implementation?.kind === 'cli')
+              ...(skill.dependencies?.length || selected.some((t) => t.tool.implementation?.kind === 'shell')
                 ? {
                     binding: fingerprint([
                       a.userId,
@@ -300,15 +301,8 @@ export async function loadCatalog(
       for (const { skill, loaded, required } of candidates.values()) {
         if (!usable(loaded, off, required) || skill.codex?.implicit === false) continue
         let rank = Math.max(...queries.map((q) => score(skill, q)))
-        if (loaded.cliPicker) {
-          // Explicit command intent or a compound request matching two configured operations.
-          // Never activate the picker from a model-generated keyword alone.
-          const names = loaded.tools
-            .filter((t) => on(t.id, off))
-            .map((t) => normalize(candidates.get(t.id)?.skill.description ?? ''))
-          const compound = new Set(names.filter((name) => name.length >= 2 && queries[0]!.includes(name))).size > 1
-          if (!compound && !/(?:本机命令行|本地命令行|(?:本机|本地|调用|使用|运行|用)\s*CLI\b|^\s*CLI\b)/iu.test(query))
-            continue
+        if (loaded.shell) {
+          if (!requestsShell(query)) continue
           rank = 30
         }
         if (skill.codex) {
@@ -320,7 +314,7 @@ export async function loadCatalog(
           }
         }
         const { id, name, pluginId, version, description } = loaded
-        if (rank > 0 && ((!required && !loaded.cliPicker) || !eligible || (await eligible(loaded))))
+        if (rank > 0 && ((!required && !loaded.shell) || !eligible || (await eligible(loaded))))
           hits.push({ id, name, pluginId, version, description, score: rank })
       }
       hits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))

@@ -48,10 +48,6 @@ const localV2 = {
                   type: 'string',
                   pattern: '^[~^]?(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$',
                 },
-                cliRange: {
-                  type: 'string',
-                  pattern: '^[~^]?(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$',
-                },
                 optional: { type: 'boolean' },
               },
             },
@@ -98,8 +94,7 @@ export type InstalledSkill = Readonly<{
 export type InstalledPlugin = Readonly<{
   /** Host-only activation identity, not a manifest field. */
   activation?: string
-  cliVersions?: Readonly<Record<string, string>>
-  cliPicker?: string
+  shell?: true
   exports?: readonly string[]
   id: string
   version: string
@@ -277,7 +272,6 @@ export async function parsePlugin(
       throw Error('INVALID_LOCAL_PLUGIN')
     const refs = new Set<string>()
     for (const dep of s.dependencies ?? []) {
-      if (dep.cliRange && !dep.tool.startsWith('trustedcli.')) throw Error('INVALID_LOCAL_PLUGIN')
       if (dep.tool.startsWith(prefix) || refs.has(dep.tool)) throw Error('INVALID_LOCAL_PLUGIN')
       refs.add(dep.tool)
     }
@@ -356,21 +350,6 @@ export async function parsePlugin(
       errors.push({ file, field: `inputSchema/properties/${p}`, message: 'host-reserved parameter' })
     }
     const impl = local ? await implementation(contract.implementation, t, read) : undefined
-    if (impl?.kind === 'cli') {
-      const fields = (schema: unknown, names: string[]) => {
-        const { properties, required } = schema as { properties: Record<string, { type: string }>; required: string[] }
-        return (
-          Object.keys(properties).length === names.length &&
-          names.every((n) => properties[n]?.type === 'string' && required.includes(n))
-        )
-      }
-      if (
-        !v2 ||
-        !fields(contract.inputSchema, impl.program === 'git' ? ['before', 'after'] : ['json']) ||
-        !fields(contract.outputSchema, ['stdout'])
-      )
-        throw Error('INVALID_LOCAL_PLUGIN')
-    }
     tools.push({
       ...(impl ? { implementation: impl } : {}),
       id: t.id,

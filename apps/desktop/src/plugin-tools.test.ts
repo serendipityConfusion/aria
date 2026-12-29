@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { test, expect, vi } from 'vitest'
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -275,119 +274,16 @@ test('跨插件工具只用活动版本，逐次确认；升级、停用再启�
   }
 })
 
-const cliExample = () => readFile('examples/local-cli.json', 'utf8')
-test('CLI 清单仅接受固定的 v2 工具、参数和结果契约', async () => {
-  const pkg = JSON.parse(await cliExample())
-  const file = pkg.files.find((f: { path: string }) => f.path === 'tools/localcli.git.json')
-  const original = JSON.parse(file.text)
-  const validate = () => validateArtifact('plugin', pkg, true)
-  await expect(validate()).resolves.toBeDefined()
-  await expect(validateArtifact('plugin', pkg, false)).rejects.toThrow()
-  const manifest = pkg.files[0]
-  const saved = manifest.text
-  const legacy = JSON.parse(saved)
-  legacy.schemaVersion = 1
-  delete legacy.exports
-  manifest.text = JSON.stringify(legacy)
-  await expect(validate()).rejects.toThrow()
-  manifest.text = saved
+test('插件不能自行注册 Shell 实现或固定程序', async () => {
+  const pkg = await example()
+  const file = pkg.files.find((f) => f.path === 'tools/estimate.multiply.json')!
+  const tool = JSON.parse(file.text)
   for (const implementation of [
-    { kind: 'cli', program: 'bash' },
-    { kind: 'cli', program: 'git', args: ['status'] },
-    { kind: 'cli', program: '/usr/bin/git' },
-    { kind: 'cli', program: 'jq' },
+    { kind: 'cli', program: 'git' },
+    { kind: 'cli', command: { mode: 'network' } },
+    { kind: 'shell' },
   ]) {
-    file.text = JSON.stringify({ ...original, implementation })
-    await expect(validate()).rejects.toThrow()
+    file.text = JSON.stringify({ ...tool, implementation })
+    await expect(validateArtifact('plugin', pkg, true)).rejects.toThrow()
   }
 })
-test.runIf(process.platform === 'darwin')('Git 仅比较文字，重复内容无差异，参数无法追加选项', async () => {
-  const run = (params: Record<string, unknown>, signal = new AbortController().signal) =>
-    runPluginTool({ kind: 'cli', program: 'git' }, params, signal)
-  const before = '$(whoami)\n',
-    after = '--help\n'
-  expect((await run({ before, after })).stdout).toContain('-$(whoami)\n+--help')
-  expect(await run({ before, after: before })).toEqual({ stdout: '' })
-  await expect(run({ before, after, args: ['--help'] })).rejects.toThrow()
-  await expect(run({ before, after: 'a'.repeat(16384) })).rejects.toThrow()
-  await expect(run({ before, after }, AbortSignal.abort())).rejects.toThrow()
-})
-test.runIf(process.platform === 'darwin' && ['/opt/homebrew/bin/jq', '/usr/local/bin/jq'].some(existsSync))(
-  'jq 只格式化单个 JSON，不解释用户过滤器',
-  async () => {
-    const run = (json: string) => runPluginTool({ kind: 'cli', program: 'jq' }, { json }, new AbortController().signal)
-    expect(await run('{"z":1,"a":"$HOME"}')).toEqual({ stdout: '{\n  "a": "$HOME",\n  "z": 1\n}\n' })
-    await expect(run('{} {}')).rejects.toThrow()
-    await expect(run('['.repeat(100) + '0,'.repeat(500) + '1' + ']'.repeat(100))).rejects.toThrow()
-  },
-)
-test.runIf(process.platform === 'darwin')(
-  '直连 CLI 即使关闭普通审批也只许逐次执行并回传真实差异',
-  async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'aria-cli-test-'))
-    const key = randomBytes(32)
-    const lib = new Library(dir, undefined, key, 'desktop')
-    const raw = await cliExample()
-    const { digest } = await lib.previewLocal(raw)
-    await lib.installLocal('main', raw, digest)
-    await lib.change('main', { kind: 'enable', digest })
-    const db = await testDatabase()
-    const runner = vi.fn(runPluginTool)
-    const model: Provider = {
-      ...demoProvider,
-      async request(purpose, messages, max, signal, tools, preview) {
-        if (purpose !== 'decision') return demoProvider.request(purpose, messages, max, signal, tools, preview)
-        const last = messages.at(-1)!
-        if (last.role === 'tool') return { kind: 'finish', text: JSON.parse(last.content).stdout }
-        return {
-          kind: 'call',
-          toolId: 'localcli.git',
-          providerCallId: randomUUID(),
-          params: { before: 'hello\n', after: 'world\n' },
-        }
-      },
-    }
-    const r = await createRuntime(db, model, '../../plugins', [], {
-      installedSkills: lib.skills,
-      receiptKey: key,
-      runPluginTool: runner,
-    })
-    try {
-      await r.start()
-      const scope = { ...owner, conversationId: await r.commands.create(owner) }
-      expect((await r.devices.status(owner)).enabled).toBe(false)
-      for (const choice of ['deny', 'once'] as const) {
-        await r.commands.submit(scope, randomUUID(), '比较文本 hello 和 world')
-        await r.idle()
-        const card = (await r.queries.snapshot(scope)).task?.permission
-        expect(card).toMatchObject({ onceOnly: true, toolId: 'localcli.git' })
-        expect(card!.resource).toContain('git diff --no-index')
-        expect(card!.arguments).toContain('hello')
-        expect(card!.destination).toContain('隔离')
-        await expect(
-          r.commands.decide(scope, {
-            requestId: card!.requestId,
-            revision: card!.revision,
-            actionId: randomUUID(),
-            choice: 'always',
-          }),
-        ).rejects.toThrow('INVALID_MESSAGE')
-        expect(runner).not.toHaveBeenCalled()
-        await r.commands.decide(scope, {
-          requestId: card!.requestId,
-          revision: card!.revision,
-          actionId: randomUUID(),
-          choice,
-        })
-        await r.idle()
-      }
-      expect(runner).toHaveBeenCalledTimes(1)
-      expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toContain('-hello\n+world')
-    } finally {
-      await r.stop()
-      await db.close()
-      await rm(dir, { recursive: true, force: true })
-    }
-  },
-  30000,
-)

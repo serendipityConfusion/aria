@@ -40,7 +40,7 @@ export const reasons: Record<string, string> = {
   INVALID_SEARCH: '请在 grep 或 find 后输入 1 至 128 个字符的单行关键词',
   NOT_TEXT: '此文件不是可读取的 UTF-8 文本，可按名称查找并复制路径',
   INVALID_INPUT: '工具或参数不符合契约',
-  PLUGIN_CLI_FAILED: '本机命令失败，请检查程序安装、权限、输入和执行时限',
+  PLUGIN_SHELL_FAILED: '本机命令失败，请检查程序安装、权限、输入和执行时限',
   PLUGIN_SCRIPT_FAILED: '脚本执行失败，请检查运行环境、依赖和资源限制',
   EXTERNAL_TOOL_FAILED: '外部工具请求失败，请检查接口地址与响应格式',
   INVALID_OUTPUT: '工具返回的数据无效',

@@ -26,12 +26,10 @@ export type Egress = Readonly<{ kind: 'none' } | { kind: 'third_party'; hosts: r
 export type LocalImplementation =
   | { kind: 'script' | 'codex'; path: string; source: string }
   | { kind: 'https'; url: string }
-  | { kind: 'cli'; program: 'git' | 'jq' }
   // Synthesized only by the desktop host, never parsed from a package.
   | {
-      kind: 'cli'
-      program: 'trusted'
-      command: import('../../../platform/project.js').TrustedCommand
+      kind: 'shell'
+      command: import('../../../platform/project.js').ShellPolicy
       directory?: import('@aria/contracts').DirectoryTarget
     }
 export type ToolDecl = Readonly<{
@@ -81,7 +79,7 @@ export type LoadedSkill = SkillSummary &
     /** Host-only v2 snapshot. Never serialized into model tool schemas. */
     binding?: string
     toolDigests?: Readonly<Record<string, string>>
-    cliPicker?: true
+    shell?: true
     optionalTools?: readonly string[]
     toolVersions?: Readonly<Record<string, string>>
     tools: readonly ToolDecl[]

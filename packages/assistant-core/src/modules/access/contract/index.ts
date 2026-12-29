@@ -16,8 +16,8 @@ export type AccessCheck = Readonly<
         toolId: string
         permission: string
         target: 'server' | 'device'
-        localTool?: 'script' | 'codex' | 'https' | 'cli'
-        cliMode?: import('../../../platform/project.js').TrustedCommand['mode']
+        localTool?: 'script' | 'codex' | 'https' | 'shell'
+        shellMode?: import('../../../platform/project.js').ShellPolicy['mode']
         resource?: Resource
       }
   )
@@ -63,11 +63,10 @@ export type Resource = {
   writePlan?: { expiresAt: number }
   sessionFile?: { id: string }
   recipient?: string
-  localTool?: 'script' | 'codex' | 'https' | 'cli'
-  cliProgram?: 'git' | 'jq' | 'trusted'
-  cliMode?: import('../../../platform/project.js').TrustedCommand['mode']
-  cliLabel?: string
-  cliScope?: number
+  localTool?: 'script' | 'codex' | 'https' | 'shell'
+  shellMode?: import('../../../platform/project.js').ShellPolicy['mode']
+  shellLabel?: string
+  shellScope?: number
   endpoint?: string
   taskId: string
   callId: string

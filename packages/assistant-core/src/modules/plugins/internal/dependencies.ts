@@ -64,15 +64,11 @@ export class DependencyResolver {
           references.push({ ...ref, status: this.installed.has(id) ? 'disabled' : 'missing' })
           continue
         }
-        const cliVersion = plugin.cliVersions?.[dep.tool]
-        const current = { ...ref, version: plugin.version, ...(cliVersion ? { cliVersion } : {}) }
+        const current = { ...ref, version: plugin.version }
         if (!matchesVersion(plugin.version, dep.range)) references.push({ ...current, status: 'version' })
         else if (!plugin.tools.some((tool) => tool.id === dep.tool)) references.push({ ...current, status: 'missing' })
         else if (!plugin.exports?.includes(dep.tool)) references.push({ ...current, status: 'private' })
-        else if (id === 'trustedcli' && !plugin.cliPicker) references.push({ ...current, status: 'private' })
-        else if (dep.cliRange && !cliVersion) references.push({ ...current, status: 'cliUnknown' })
-        else if (dep.cliRange && cliVersion && !matchesVersion(cliVersion, dep.cliRange))
-          references.push({ ...current, status: 'cliVersion' })
+        else if (id === 'shell' && !plugin.shell) references.push({ ...current, status: 'private' })
         else {
           if (!cycles.has(id)) cycles.set(id, this.cycle(candidate, plugin))
           const cycle = cycles.get(id)

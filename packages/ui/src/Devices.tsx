@@ -556,6 +556,15 @@ export function WritePreview({ preview }: { preview: NonNullable<PermissionCard[
     </section>
   )
 }
+function shellPreview(args?: string) {
+  if (!args) return
+  try {
+    const { command, stdin } = JSON.parse(args)
+    if (typeof command === 'string' && command.trim() && typeof stdin === 'string') return { command, stdin }
+  } catch {
+    return
+  }
+}
 export function Approval({
   card,
   id,
@@ -567,6 +576,7 @@ export function Approval({
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const shell = card.shellRequest ? shellPreview(card.arguments) : undefined
   const ids = useRef(new Map<PermissionChoice, string>())
   async function decide(choice: PermissionChoice) {
     const actionId = ids.current.get(choice) ?? crypto.randomUUID()
@@ -623,8 +633,26 @@ export function Approval({
         ) : (
           <p role="alert">脚本预览已失效，请重新提交。</p>
         ))}
-      {card.cliRequest && <strong>命令参数与标准输入</strong>}
-      {card.arguments && <pre className="approval-params">{card.arguments}</pre>}
+      {card.shellRequest ? (
+        shell ? (
+          <>
+            <strong>完整 Shell 命令</strong>
+            <pre dir="ltr" className="approval-params">
+              {shell.command}
+            </pre>
+            <strong>标准输入 · {new TextEncoder().encode(shell.stdin).length} 字节</strong>
+            {shell.stdin && (
+              <pre dir="ltr" className="approval-params">
+                {JSON.stringify(shell.stdin)}
+              </pre>
+            )}
+          </>
+        ) : (
+          <p role="alert">命令预览已失效，请重新提交。</p>
+        )
+      ) : (
+        card.arguments && <pre className="approval-params">{card.arguments}</pre>
+      )}
       <p>
         {card.purpose} · {card.operationId ?? card.toolId}
       </p>
@@ -642,6 +670,7 @@ export function Approval({
               className={i === 0 ? 'grant' : ''}
               disabled={
                 busy ||
+                (card.shellRequest && (!shell || Date.now() >= card.expiresAt) && choice !== 'deny') ||
                 (card.scriptRequest &&
                   (!card.scriptPreview || !card.writeDigest || Date.now() >= card.expiresAt) &&
                   choice !== 'deny') ||
@@ -651,7 +680,7 @@ export function Approval({
             >
               {
                 {
-                  once: card.cliRequest
+                  once: card.shellRequest
                     ? '运行一次'
                     : card.scriptRequest
                       ? '确认运行'

@@ -32,7 +32,7 @@ import type {
 } from '../contract/index.js'
 import { digestText, fileArguments, fileCapabilities, writeArguments, writeHandler } from './session-files.js'
 import { execute, type Registry } from './builtins.js'
-type Dispatch = ProposedRead & Pick<ReadSpec, 'sessionFile' | 'writePlan' | 'cliScope'>
+type Dispatch = ProposedRead & Pick<ReadSpec, 'sessionFile' | 'writePlan' | 'shellScope'>
 function searchTool(id: string): id is 'files.search' | 'reports.search' {
   return id === 'files.search' || id === 'reports.search'
 }
@@ -138,17 +138,15 @@ export class ToolService implements ToolExecution {
     const decl = result.skill.tools.find((t) => t.id === (writing ? 'files.read' : toolId))
     const toolVersion = result.skill.toolVersions?.[toolId] ?? result.skill.version
     const impl = decl?.implementation
-    const command = impl?.kind === 'cli' && impl.program === 'trusted' ? impl.command : undefined
+    const command = impl?.kind === 'shell' ? impl.command : undefined
     const workspace = command?.mode === 'read' || command?.mode === 'scratch'
     const selection = workspace ? await this.access.fileScope(scope) : undefined
     const directory =
       selection?.state === 'selected' && selection.directories?.length === 1 ? selection.directories[0] : undefined
-    if (workspace && (!directory || (input.cliScope !== undefined && input.cliScope !== selection?.version)))
+    if (workspace && (!directory || (input.shellScope !== undefined && input.shellScope !== selection?.version)))
       return { code: 'PERMISSION_DENIED', policyRevision: 0 } as const
     const resolved =
-      decl && directory && impl?.kind === 'cli' && impl.program === 'trusted'
-        ? { ...decl, implementation: { ...impl, directory } }
-        : decl
+      decl && directory && impl?.kind === 'shell' ? { ...decl, implementation: { ...impl, directory } } : decl
     const handler = writing ? writeHandler : resolved && this.registry.resolve(resolved, toolVersion)
     if (impl?.kind === 'codex') {
       const active = await this.catalog.load({ assistant: scope, skillId })
@@ -158,9 +156,8 @@ export class ToolService implements ToolExecution {
     const meta = {
       toolVersion,
       ...(impl ? { localTool: impl.kind } : {}),
-      ...(command ? { cliMode: command.mode, cliLabel: command.executable + ' · ' + command.timeoutMs + ' ms' } : {}),
-      ...(selection ? { cliScope: selection.version } : {}),
-      ...(impl?.kind === 'cli' ? { cliProgram: impl.program } : {}),
+      ...(command ? { shellMode: command.mode, shellLabel: '/bin/bash · ' + command.timeoutMs + ' ms' } : {}),
+      ...(selection ? { shellScope: selection.version } : {}),
       ...(impl?.kind === 'https' ? { endpoint: impl.url } : {}),
     }
     if (!decl || !handler || !handler.validate(params)) return { code: 'INVALID_INPUT', policyRevision: 0 } as const
@@ -173,7 +170,7 @@ export class ToolService implements ToolExecution {
       permission: writing ? 'file.write' : decl.permission,
       target: decl.target,
       ...(impl ? { localTool: impl.kind } : {}),
-      ...(command ? { cliMode: command.mode } : {}),
+      ...(command ? { shellMode: command.mode } : {}),
       resource: { ...input, ...meta, recipient: this.route(scope).recipient },
     })
     if (input.binding) {
@@ -281,7 +278,7 @@ export class ToolService implements ToolExecution {
   }
   async eligible(scope: Scope, skill: import('../../plugins/contract/index.js').LoadedSkill) {
     const candidates = await scanTools(this.access, [{ scope, ...this.route(scope), skill }])
-    if (skill.cliPicker) return candidates.some(({ access }) => access.decision !== 'deny')
+    if (skill.shell) return candidates.some(({ access }) => access.decision !== 'deny')
     return candidates.every(({ tool, access }) => access.decision !== 'deny' || skill.optionalTools?.includes(tool.id))
   }
   async available(
@@ -517,10 +514,9 @@ export class ToolService implements ToolExecution {
             ...(checked.localTool
               ? { localTool: checked.localTool, parameterCount: Object.keys(input.params).length }
               : {}),
-            ...(checked.cliMode ? { cliMode: checked.cliMode } : {}),
-            ...(checked.cliLabel ? { cliLabel: checked.cliLabel } : {}),
-            ...(checked.cliScope !== undefined ? { cliScope: checked.cliScope } : {}),
-            ...(checked.cliProgram ? { cliProgram: checked.cliProgram } : {}),
+            ...(checked.shellMode ? { shellMode: checked.shellMode } : {}),
+            ...(checked.shellLabel ? { shellLabel: checked.shellLabel } : {}),
+            ...(checked.shellScope !== undefined ? { shellScope: checked.shellScope } : {}),
             ...(checked.endpoint ? { endpoint: checked.endpoint } : {}),
           }
         : {}),
@@ -1011,24 +1007,18 @@ export class ToolService implements ToolExecution {
       if (check.code !== 'OK' || check.policyRevision !== call.policyRevision)
         return this.finish(call, { code: 'PERMISSION_DENIED' }, true)
       if (!outcome.data || !check.handler.output(outcome.data)) return this.finish(call, { code: 'INVALID_OUTPUT' })
-      if (call.cliScope !== undefined) {
+      if (call.shellScope !== undefined) {
         const files = await this.access.fileScope(scope)
-        if (!files?.root || files.version !== call.cliScope)
+        if (!files?.root || files.version !== call.shellScope)
           return this.finish(call, { code: 'PERMISSION_DENIED' }, true)
         await this.access.localData(scope, call.policyRevision, [files.root.id])
       }
-      const summary = call.cliMode
+      const summary = call.shellMode
         ? {
             exitCode: outcome.data.exitCode,
             truncated: outcome.data.truncated,
             stdoutBytes: Buffer.byteLength(String(outcome.data.stdout)),
             stderrBytes: Buffer.byteLength(String(outcome.data.stderr)),
-            argc: Array.isArray(call.params.argv) ? call.params.argv.length : 0,
-            ...(Array.isArray(call.params.argv) &&
-            call.params.argv.length === 1 &&
-            ['--version', '--help'].includes(call.params.argv[0])
-              ? { inspection: call.params.argv[0] }
-              : {}),
           }
         : {}
       outcome = {
@@ -1169,7 +1159,7 @@ export class ToolService implements ToolExecution {
         if (typeof value === 'string' || typeof value === 'number') result[field] = value
       }
     }
-    if (spec.cliMode && code === 'OK' && typeof row.result?.exitCode === 'number') {
+    if (spec.shellMode && code === 'OK' && typeof row.result?.exitCode === 'number') {
       result = {
         退出码: row.result.exitCode,
         标准输出字节: Number(row.result.stdoutBytes),
@@ -1184,7 +1174,7 @@ export class ToolService implements ToolExecution {
           ? attempts.length
             ? 'retrying'
             : 'pending'
-          : spec.cliMode && typeof row.result?.exitCode === 'number' && row.result.exitCode !== 0
+          : spec.shellMode && typeof row.result?.exitCode === 'number' && row.result.exitCode !== 0
             ? 'failed'
             : code === 'OK'
               ? 'succeeded'
@@ -1205,22 +1195,16 @@ export class ToolService implements ToolExecution {
         ? { scope: '当前会话授权目录', ...spec.sessionFile.args }
         : spec.localTool
           ? {
-              执行方式: spec.cliProgram
-                ? '本机 CLI · ' + (spec.cliLabel ?? spec.cliProgram)
+              执行方式: spec.shellMode
+                ? '本机 Shell · ' + spec.shellLabel
                 : spec.localTool === 'codex'
                   ? '隔离运行技能脚本'
                   : spec.endpoint
                     ? '外部 HTTPS 查询'
                     : '本机隔离脚本',
               ...(spec.endpoint ? { 地址: spec.endpoint } : {}),
-              ...(spec.cliMode && typeof row.result?.inspection === 'string' ? { 操作: row.result.inspection } : {}),
-              ...(spec.cliMode
-                ? {
-                    权限: spec.cliMode,
-                    参数数量: Number(
-                      row.result?.argc ?? (Array.isArray(spec.params.argv) ? spec.params.argv.length : 0),
-                    ),
-                  }
+              ...(spec.shellMode
+                ? { 权限: spec.shellMode }
                 : { 参数数量: spec.parameterCount ?? Object.keys(spec.params).length }),
             }
           : params,

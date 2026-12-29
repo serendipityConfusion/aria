@@ -1,5 +1,7 @@
+import { protect } from '../platform/sealed.js'
+import { fingerprint } from '../platform/hash.js'
 import { test, expect } from 'vitest'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
@@ -308,4 +310,39 @@ test('直连按当前助手解析 v2 外部导出，绑定双方摘要，不使�
   expect(second.ok && second.skill.binding).not.toEqual(first.ok && first.skill.binding)
   active = [consumer, provider, { ...provider, digest: 'conflict' }]
   await expect(catalog.load(req)).rejects.toThrow('DUPLICATE_PLUGIN')
+})
+
+test('已退役的本机工具不再加载，也不影响其他包；损坏的记录仍拒绝读取', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-incompatible-'))
+  try {
+    const key = randomBytes(32)
+    const open = () => new Library(dir, undefined, key, 'desktop')
+    const lib = open()
+    const raw = JSON.stringify(pack('usable', true))
+    const current = await lib.previewLocal(raw)
+    await lib.installLocal('main', raw, current.digest)
+    await lib.change('main', { kind: 'enable', digest: current.digest })
+    const file = join(dir, 'library.json')
+    const state = JSON.parse(await readFile(file, 'utf8'))
+    const old = pack('retired', true)
+    old.files[1]!.text = JSON.stringify({ ...contract, implementation: { kind: 'cli', program: 'git' } })
+    old.files.pop()
+    const digest = fingerprint(old)
+    const installedAt = new Date().toISOString()
+    const record = { digest, installedAt, package: protect(key, digest + ':' + installedAt, JSON.stringify(old)) }
+    state.local.push(record)
+    state.active.main.push(digest)
+    await writeFile(file, JSON.stringify(state))
+    const restored = open()
+    await restored.load()
+    expect(restored.panel('main')).toMatchObject({ damaged: false, incompatibleLocal: 1 })
+    expect(restored.skills('main').map((p) => p.id)).toEqual(['usable'])
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(state)
+    record.package.sealed = ''
+    await writeFile(file, JSON.stringify(state))
+    await restored.load()
+    expect(restored.panel('main').damaged).toBe(true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

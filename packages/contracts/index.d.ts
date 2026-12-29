@@ -274,7 +274,7 @@ export type PermissionAction = {
 }
 export type FileWritePreview = { mode: 'create' | 'replace' | 'append'; before: string | null; after: string }
 export type PermissionCard = {
-  cliRequest?: true
+  shellRequest?: true
   writeDigest?: string
   scriptPreview?: { path: string; source: string; version: string }
   scriptRequest?: boolean
@@ -481,13 +481,12 @@ export type CodexPackage = {
   files: { path: string; text: string }[]
   scripts: string[]
 }
-export type ToolDependency = Readonly<{ tool: string; range: string; optional?: boolean; cliRange?: string }>
+export type ToolDependency = Readonly<{ tool: string; range: string; optional?: boolean }>
 export type PluginDiagnostics = {
   exports: string[]
   references: (ToolDependency & {
     skill: string
-    status: 'missing' | 'disabled' | 'version' | 'private' | 'cycle' | 'restricted' | 'cliUnknown' | 'cliVersion'
-    cliVersion?: string
+    status: 'missing' | 'disabled' | 'version' | 'private' | 'cycle' | 'restricted'
     version?: string
     cycle?: string[]
   })[]
@@ -503,10 +502,7 @@ export type LocalPluginPreview = {
   tools: {
     id: string
     description: string
-    implementation:
-      | { kind: 'script' | 'codex'; path: string; source: string }
-      | { kind: 'https'; url: string }
-      | { kind: 'cli'; program: 'git' | 'jq' }
+    implementation: { kind: 'script' | 'codex'; path: string; source: string } | { kind: 'https'; url: string }
   }[]
   skills: {
     id: string
@@ -517,20 +513,9 @@ export type LocalPluginPreview = {
     toolIds: readonly string[]
   }[]
 }
-export type CliReport = {
-  status: 'empty' | 'invalid' | 'ready' | 'conflict'
-  entries: {
-    id: string
-    program: string
-    mode: 'isolated' | 'read' | 'scratch' | 'network'
-    timeoutMs: number
-    cliVersion?: string
-    shared?: boolean
-    available: boolean
-  }[]
-}
 export type RegistryPanel = {
-  cli?: CliReport
+  shell?: 'ready' | 'conflict'
+  incompatibleLocal?: number
   damaged?: boolean
   source: { origin: string; publicKey: string; revision: number; checkedAt: string } | null
   releases: RegistryRelease[]

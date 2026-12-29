@@ -1,6 +1,6 @@
 import { Library } from '@aria/assistant-core/distribution/client'
 import { test, expect, vi } from 'vitest'
-import { mkdtemp, rm, writeFile, chmod, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID, randomBytes } from 'node:crypto'
@@ -8,54 +8,13 @@ import { createRuntime, owner } from '@aria/assistant-core'
 import { testDatabase } from '@aria/assistant-core/platform/testing'
 import { demoProvider, type Provider } from '@aria/assistant-core/providers'
 import type { ProjectRequest } from '@aria/assistant-core/platform/project'
-import { TrustedCli } from './trusted-cli.js'
+import { LocalShell } from './local-shell.js'
 
-const entry = { assistant: 'main', id: 'count', description: '按行统计', program: 'wc', mode: 'read' }
-test('仅发现当前助手私有配置内的可信程序，忽略 PATH，配置变更撤销旧注册', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'aria-trust-'))
-  const config = join(dir, 'cli.json')
-  const bridge = vi.fn()
-  const cli = new TrustedCli(bridge, config)
-  try {
-    expect(cli.plugins('main')).toEqual([])
-    const save = (...v: unknown[]) => writeFile(config, JSON.stringify(v), { mode: 0o600 })
-    await save(entry)
-    const first = cli.plugins('main')[0]!
-    expect(first.tools[0]?.implementation).toMatchObject({
-      program: 'trusted',
-      command: { executable: '/usr/bin/wc', mode: 'read' },
-    })
-    expect(cli.plugins('life')).toEqual([])
-    await save({ ...entry, mode: 'network' })
-    expect(cli.plugins('main')[0]?.digest).not.toBe(first.digest)
-    for (const patch of [
-      { program: './wc' },
-      { program: '/tmp/wc' },
-      { mode: 'write' },
-      { args: ['-e'] },
-      { timeoutMs: 0 },
-    ]) {
-      await save({ ...entry, ...patch })
-      expect(cli.plugins('main')).toEqual([])
-    }
-    await save(entry, entry)
-    expect(cli.plugins('main')).toEqual([])
-    await save(entry)
-    await chmod(config, 0o644)
-    expect(cli.plugins('main')).toEqual([])
-    expect(bridge).not.toHaveBeenCalled()
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-test('可信 CLI 对话授权绑定程序、助手及单一会话目录，换目录或改配置后不能执行旧卡', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'aria-trust-'))
-  const config = join(dir, 'cli.json')
-  const save = (mode: string) => writeFile(config, JSON.stringify([{ ...entry, mode }]), { mode: 0o600 })
+test('Shell 目录权限绑定单一会话目录，换目录后不能执行旧卡', async () => {
   const bridge = vi.fn(async (_req: ProjectRequest) =>
     JSON.stringify({ stdout: '3', stderr: '', exitCode: 0, truncated: false }),
   )
-  const cli = new TrustedCli(bridge, config)
+  const shell = new LocalShell(bridge)
   const db = await testDatabase()
   const offered: string[][] = []
   const model: Provider = {
@@ -65,20 +24,19 @@ test('可信 CLI 对话授权绑定程序、助手及单一会话目录，换目
       offered.push(tools?.map((t) => t.id) ?? [])
       const last = messages.at(-1)!
       if (last.role === 'tool') return { kind: 'finish', text: '结果 ' + JSON.parse(last.content).stdout }
-      if (!tools?.some((t) => t.id === 'trustedcli.count')) return { kind: 'finish', text: '不可用' }
+      if (!tools?.some((t) => t.id === 'shell.read')) return { kind: 'finish', text: '不可用' }
       return {
         kind: 'call',
-        toolId: 'trustedcli.count',
+        toolId: 'shell.read',
         providerCallId: randomUUID(),
-        params: { argv: ['-l', 'data'], stdin: '' },
+        params: { command: 'wc -l data', stdin: '' },
       }
     },
   }
-  await save('read')
   const r = await createRuntime(db, model, '../../plugins', ['files'], {
     bindings: ['files.read', 'files.search'],
-    installedSkills: (id) => cli.plugins(id),
-    runPluginTool: cli.run,
+    installedSkills: (id) => shell.plugins(id),
+    runPluginTool: shell.run,
     receiptKey: randomBytes(32),
   })
   try {
@@ -88,8 +46,7 @@ test('可信 CLI 对话授权绑定程序、助手及单一会话目录，换目
       .query("UPDATE access_policies SET device_id='mac',root=$1,bound=true", [
         JSON.stringify({ id: 'root', alias: '项目' }),
       ])
-    for (const action of ['absent', 'network', 'multiple', 'config', 'scope', 'approve']) {
-      await save(action === 'network' ? 'network' : 'read')
+    for (const action of ['absent', 'multiple', 'scope', 'deny', 'approve']) {
       const scope = { ...owner, conversationId: await r.commands.create(owner) }
       if (action !== 'absent')
         await db
@@ -104,7 +61,7 @@ test('可信 CLI 对话授权绑定程序、助手及单一会话目录，换目
               JSON.stringify(action === 'multiple' ? [{ rootId: 'root', identity: 'two', path: 'other' }] : []),
             ],
           )
-      if (action === 'approve') await r.commands.submit(scope, randomUUID(), '/skill trustedcli.count', undefined, 1)
+      if (action === 'approve') await r.commands.submit(scope, randomUUID(), '/skill shell.run', undefined, 1)
       await r.commands.submit(
         scope,
         randomUUID(),
@@ -116,26 +73,32 @@ test('可信 CLI 对话授权绑定程序、助手及单一会话目录，换目
       const snapshot = await r.queries.snapshot(scope)
       const card = snapshot.task?.permission
       expect(bridge).not.toHaveBeenCalled()
-      if (['absent', 'network', 'multiple'].includes(action)) {
+      if (['absent', 'multiple'].includes(action)) {
         expect(card).toBeFalsy()
-        expect(offered.at(-1) ?? []).not.toContain('trustedcli.count')
+        expect(offered.at(-1) ?? []).not.toContain('shell.read')
         continue
       }
       expect(card, JSON.stringify({ action, offered, task: snapshot.task })).toMatchObject({
         onceOnly: true,
-        toolId: 'trustedcli.count',
+        toolId: 'shell.read',
       })
-      expect(card!.resource).toContain('/usr/bin/wc')
+      expect(offered.at(-1)).not.toContain('shell.network')
+      expect(card!.resource).toContain('/bin/bash')
       expect(card!.resource).toContain('项目/src')
       expect(card!.arguments).toContain('data')
-      const decide = () =>
+      const decide = (choice: 'once' | 'deny' = 'once') =>
         r.commands.decide(scope, {
           requestId: card!.requestId,
           revision: card!.revision,
           actionId: randomUUID(),
-          choice: 'once',
+          choice,
         })
-      if (action === 'config') await save('scratch')
+      if (action === 'deny') {
+        await decide('deny')
+        await r.idle()
+        expect(bridge).not.toHaveBeenCalled()
+        continue
+      }
       if (action === 'scope')
         await db.sql().query('UPDATE access_directories SET version=2 WHERE conversation_id=$1', [scope.conversationId])
       if (action !== 'approve') {
@@ -146,9 +109,9 @@ test('可信 CLI 对话授权绑定程序、助手及单一会话目录，换目
       await r.idle()
       expect(bridge).toHaveBeenCalledTimes(1)
       expect(bridge.mock.calls[0]?.[0]).toMatchObject({
-        kind: 'cli',
+        kind: 'localShell',
         mode: 'read',
-        argv: ['-l', 'data'],
+        command: 'wc -l data',
         directory: { rootId: 'root', identity: 'original', path: 'src' },
       })
       expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toBe('结果 3')
@@ -156,27 +119,15 @@ test('可信 CLI 对话授权绑定程序、助手及单一会话目录，换目
   } finally {
     await r.stop()
     await db.close()
-    await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
 
-test('CLI 自动选择、帮助、非零退出修正和连续调用都要独立审批，保留脱敏回执', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'aria-select-'))
-  const config = join(dir, 'cli.json')
-  await writeFile(
-    config,
-    JSON.stringify([
-      { ...entry, mode: 'isolated' },
-      { ...entry, program: 'sort', id: 'sort', description: '排序', mode: 'isolated' },
-      { ...entry, id: 'project' },
-    ]),
-    { mode: 0o600 },
-  )
+test('Shell 自动选择、帮助、非零退出修正和连续调用都要独立审批，保留脱敏回执', async () => {
   const calls = [
     ['sort', '--help'],
     ['sort', '-bad'],
     ['sort', '-r'],
-    ['count', '-l'],
+    ['wc', '-l'],
   ]
   const receipts = [
     ['usage: sort -r', '', 0],
@@ -186,11 +137,11 @@ test('CLI 自动选择、帮助、非零退出修正和连续调用都要独立�
   ]
   let n = 0
   const bridge = vi.fn(async (req: ProjectRequest) => {
-    if (req.kind !== 'cli') throw Error()
+    if (req.kind !== 'localShell') throw Error()
     const [stdout, stderr, exitCode] = receipts[n++]!
     return JSON.stringify({ stdout, stderr, exitCode, truncated: false })
   })
-  const cli = new TrustedCli(bridge, config)
+  const shell = new LocalShell(bridge)
   const db = await testDatabase()
   const seen: string[][] = []
   const evidence: unknown[] = []
@@ -205,28 +156,44 @@ test('CLI 自动选择、帮助、非零退出修正和连续调用都要独立�
       const [name, arg] = calls[n]!
       return {
         kind: 'call',
-        toolId: 'trustedcli.' + name,
+        toolId: 'shell.isolated',
         providerCallId: randomUUID(),
-        params: { argv: [arg], stdin: n ? 'a\nb\n' : '' },
+        params: { command: name + ' ' + arg, stdin: n ? 'a\nb\n' : '' },
       }
     },
   }
   const r = await createRuntime(db, model, '../../plugins', [], {
-    installedSkills: (id) => cli.plugins(id),
-    runPluginTool: cli.run,
+    installedSkills: (id) => shell.plugins(id),
+    runPluginTool: shell.run,
     receiptKey: randomBytes(32),
   })
   try {
     await r.start()
+    for (const projectMode of ['plan', 'explain'] as const) {
+      const only = { ...owner, conversationId: await r.commands.create(owner) }
+      await r.commands.submit(only, randomUUID(), '用 Shell 排序', undefined, undefined, undefined, undefined, {
+        projectMode,
+      })
+      await r.idle()
+      expect(seen.at(-1)).toEqual([])
+      expect((await r.queries.snapshot(only)).task?.permission).toBeFalsy()
+    }
+    const negative = { ...owner, conversationId: await r.commands.create(owner) }
+    await r.commands.submit(negative, randomUUID(), '不要使用 CLI，只解释按行统计是什么意思。')
+    await r.idle()
+    expect(seen.flat()).not.toContain('shell.isolated')
+    expect(bridge).not.toHaveBeenCalled()
+    expect((await r.queries.snapshot(negative)).task?.permission).toBeFalsy()
+    seen.length = 0
     const scope = { ...owner, conversationId: await r.commands.create(owner) }
     await r.commands.submit(scope, randomUUID(), '请用本机命令行先排序再统计行数')
     const ids: string[] = []
-    for (const [i, [name, arg]] of calls.entries()) {
+    for (const [i, [, arg]] of calls.entries()) {
       await r.idle()
       const s = await r.queries.snapshot(scope)
       const card = s.task?.permission
       expect(card, JSON.stringify({ seen, task: s.task, msg: s.messages.at(-1) })).toMatchObject({
-        toolId: 'trustedcli.' + name,
+        toolId: 'shell.isolated',
         onceOnly: true,
       })
       expect(card!.arguments).toContain(arg)
@@ -241,46 +208,34 @@ test('CLI 自动选择、帮助、非零退出修正和连续调用都要独立�
     }
     await r.idle()
     expect(seen).toHaveLength(5)
-    for (const tools of seen) expect(tools).toEqual(['trustedcli.count', 'trustedcli.sort'])
+    for (const tools of seen) expect(tools).toEqual(['shell.isolated', 'shell.network'])
     expect(evidence[1]).toMatchObject({ exitCode: 2, stderr: 'bad option' })
     expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toBe('共 2 行')
     const trace = await r.queries.toolCall(scope, ids[1]!)
     expect(trace.status).toBe('failed')
-    expect((await r.queries.toolCall(scope, ids[0]!)).params).toMatchObject({ 操作: '--help' })
+    expect((await r.queries.toolCall(scope, ids[0]!)).params).toMatchObject({ 权限: 'isolated' })
     expect(trace.result).toMatchObject({ 退出码: 2, 错误输出字节: 10 })
     expect(JSON.stringify(trace)).not.toMatch(/bad option|-bad/)
   } finally {
     await r.stop()
     await db.close()
-    await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
 
-test('技能引用本机 CLI 必须显式共享，版本核验只复用同一程序，预览不运行', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'aria-skillcli-'))
-  const config = join(dir, 'cli.json')
+test('技能可声明 Shell 权限，预览不执行，停用技能后旧卡失效', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-shell-'))
   const key = randomBytes(32)
-  const save = (share: boolean) =>
-    writeFile(config, JSON.stringify([{ ...entry, id: 'lines', mode: 'isolated', share }]), { mode: 0o600 })
-  const bridge = vi.fn(async (req: ProjectRequest) =>
+  const bridge = vi.fn(async () =>
     JSON.stringify({
-      stdout: req.kind === 'cli' && req.argv[0] === '--version' ? 'wc 2.3.1\n' : '2',
+      stdout: '2',
       stderr: '',
       exitCode: 0,
       truncated: false,
     }),
   )
-  const cli = new TrustedCli(bridge, config)
-  const lib = new Library(dir, undefined, key, 'desktop', (id) => cli.plugins(id))
-  const raw = await readFile('examples/cli-skill.json', 'utf8')
-  const pkg = JSON.parse(raw)
-  const manifest = JSON.parse(pkg.files[0].text)
-  const versioned = (cliRange: string) => {
-    manifest.skills[0].dependencies[0].cliRange = cliRange
-    pkg.files[0].text = JSON.stringify(manifest)
-    return JSON.stringify(pkg)
-  }
-  const status = async (raw: string) => (await lib.previewLocal(raw)).diagnostics?.references[0]?.status
+  const shell = new LocalShell(bridge)
+  const lib = new Library(dir, undefined, key, 'desktop', (id) => shell.plugins(id))
+  const raw = await readFile('examples/shell-skill.json', 'utf8')
   const db = await testDatabase()
   const model: Provider = {
     ...demoProvider,
@@ -288,62 +243,32 @@ test('技能引用本机 CLI 必须显式共享，版本核验只复用同一程
       if (purpose !== 'decision') return demoProvider.request(purpose, messages, max, signal, tools, preview)
       const last = messages.at(-1)!
       if (last.role === 'tool') return { kind: 'finish', text: '行数 ' + JSON.parse(last.content).stdout }
-      if (!bridge.mock.calls.length)
-        return {
-          kind: 'call',
-          toolId: 'trustedcli.lines',
-          providerCallId: randomUUID(),
-          params: { argv: ['--version'], stdin: '' },
-        }
       return {
         kind: 'call',
-        toolId: 'trustedcli.lines',
+        toolId: 'shell.isolated',
         providerCallId: randomUUID(),
-        params: { argv: ['-l'], stdin: 'a\nb\n' },
+        params: { command: 'wc -l', stdin: 'a\nb\n' },
       }
     },
   }
   const r = await createRuntime(db, model, '../../plugins', [], {
-    installedSkills: (id, v) => [...lib.skills(id, v), ...cli.plugins(id)],
-    runPluginTool: cli.run,
+    installedSkills: (id, v) => [...lib.skills(id, v), ...shell.plugins(id)],
+    runPluginTool: shell.run,
     receiptKey: key,
   })
   try {
-    expect(await status(raw)).toBe('missing')
-    await save(false)
-    expect(await status(raw)).toBe('private')
-    await save(true)
-    expect(await status(raw)).toBe('restricted')
-    const required = versioned('^2.2.0')
-    expect(await status(required)).toBe('cliUnknown')
+    const { digest, diagnostics } = await lib.previewLocal(raw)
+    expect(diagnostics?.references[0]?.status).toBe('restricted')
     expect(bridge).not.toHaveBeenCalled()
     await r.start()
-    const versionScope = { ...owner, conversationId: await r.commands.create(owner) }
-    await r.commands.submit(versionScope, randomUUID(), '/skill trustedcli.lines')
-    await r.commands.submit(versionScope, randomUUID(), '只查看 --version')
-    await r.idle()
-    const probe = (await r.queries.snapshot(versionScope)).task?.permission
-    expect(probe?.arguments).toContain('--version')
-    expect(bridge).not.toHaveBeenCalled()
-    await r.commands.decide(versionScope, {
-      requestId: probe!.requestId,
-      revision: probe!.revision,
-      actionId: randomUUID(),
-      choice: 'once',
-    })
-    await r.idle()
-    expect((await r.queries.snapshot(versionScope)).messages.at(-1)?.content).toContain('2.3.1')
-    expect(await status(versioned('^3.0.0'))).toBe('cliVersion')
-    expect(await status(required)).toBe('restricted')
-    const { digest } = await lib.previewLocal(required)
-    await lib.installLocal('main', required, digest)
+    await lib.installLocal('main', raw, digest)
     await lib.change('main', { kind: 'enable', digest })
     const scope = { ...owner, conversationId: await r.commands.create(owner) }
     await r.commands.submit(scope, randomUUID(), '核对文本行数 a\nb\n')
     await r.idle()
     const card = (await r.queries.snapshot(scope)).task?.permission
-    expect(card).toMatchObject({ toolId: 'trustedcli.lines', onceOnly: true })
-    expect(bridge).toHaveBeenCalledTimes(1)
+    expect(card).toMatchObject({ toolId: 'shell.isolated', onceOnly: true })
+    expect(bridge).not.toHaveBeenCalled()
     await r.commands.decide(scope, {
       requestId: card!.requestId,
       revision: card!.revision,
@@ -351,14 +276,14 @@ test('技能引用本机 CLI 必须显式共享，版本核验只复用同一程
       choice: 'once',
     })
     await r.idle()
-    expect(bridge).toHaveBeenCalledTimes(2)
+    expect(bridge).toHaveBeenCalledTimes(1)
     expect((await r.queries.snapshot(scope)).messages.at(-1)?.content).toBe('行数 2')
     const next = { ...owner, conversationId: await r.commands.create(owner) }
     await r.commands.submit(next, randomUUID(), '核对文本行数 a\nb\n')
     await r.idle()
     const stale = (await r.queries.snapshot(next)).task!.permission!
     expect(stale.resource).toContain('linecheck.report')
-    await save(false)
+    await lib.change('main', { kind: 'disable', digest })
     await expect(
       r.commands.decide(next, {
         requestId: stale.requestId,
@@ -367,10 +292,77 @@ test('技能引用本机 CLI 必须显式共享，版本核验只复用同一程
         choice: 'once',
       }),
     ).rejects.toThrow('STALE_REVISION')
-    expect(bridge).toHaveBeenCalledTimes(2)
+    expect(bridge).toHaveBeenCalledTimes(1)
   } finally {
     await r.stop()
     await db.close()
     await rm(dir, { recursive: true, force: true })
+  }
+}, 30000)
+
+test('计划、解释和拒绝执行时保留混合技能的普通只读工具', async () => {
+  const shell = new LocalShell(vi.fn())
+  const db = await testDatabase()
+  const seen: string[][] = []
+  const model: Provider = {
+    ...demoProvider,
+    async request(purpose, messages, max, signal, tools, preview) {
+      if (purpose !== 'decision') return demoProvider.request(purpose, messages, max, signal, tools, preview)
+      seen.push(tools?.map((t) => t.id) ?? [])
+      return { kind: 'finish', text: '说明' }
+    },
+  }
+  const plugin = shell.plugins('main')[0]!
+  const mixed = {
+    ...plugin,
+    id: 'mixed',
+    shell: undefined,
+    skills: [
+      {
+        ...plugin.skills[0]!,
+        id: 'mixed.inspect',
+        name: '混合查询',
+        toolIds: ['mixed.lookup'],
+        dependencies: [{ tool: 'shell.isolated', range: '^1.0.0' }],
+      },
+    ],
+    exports: [],
+    tools: [
+      {
+        ...plugin.tools[0]!,
+        id: 'mixed.lookup',
+        permission: 'mixed.lookup',
+        implementation: { kind: 'script' as const, path: 'scripts/query.js', source: 'function run(){return {}}' },
+      },
+    ],
+  }
+  const { shell: _, ...consumer } = mixed
+  const runtime = await createRuntime(db, model, '../../plugins', [], {
+    installedSkills: (id) => [...shell.plugins(id), consumer],
+    runPluginTool: shell.run,
+    receiptKey: randomBytes(32),
+  })
+  try {
+    await runtime.start()
+    for (const mode of ['explain', 'plan', 'auto'] as const) {
+      const scope = { ...owner, conversationId: await runtime.commands.create(owner) }
+      await runtime.commands.submit(scope, randomUUID(), '/skill mixed.inspect')
+      await runtime.commands.submit(
+        scope,
+        randomUUID(),
+        mode === 'auto' ? '不要使用 Shell，查询内容' : '查询内容',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { projectMode: mode },
+      )
+      await runtime.idle()
+      expect(seen.at(-1)).toEqual(['mixed.lookup'])
+    }
+    expect(seen).toHaveLength(3)
+  } finally {
+    await runtime.stop()
+    await db.close()
   }
 }, 30000)
