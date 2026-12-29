@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { hybridPersonal, recallPersonal } from '@aria/contracts/personal'
 import { bm25Model, createMemorySearch, lexicalModel, metadataModel } from '@aria/contracts/retrieval'
-import { synthetic, evaluate } from './synthetic.mjs'
+import { synthetic, evaluate, compareEvidence } from './synthetic.mjs'
 import { annotated, expanded } from './annotations.mjs'
 import { meetsRecallGate, measure, rankStats, scanThresholds, scoreThreshold } from './metrics.mjs'
 
@@ -135,8 +135,11 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
   async function combine(metadata, pool = items) {
     const service = createMemorySearch('draft', [lexicalModel, bm25Model(), metadata, candidate])
     const rankings = []
+    const candidates = []
     for (const { text } of cases) {
-      const ids = (await service.search(pool, text)).map((item) => item.id)
+      const hits = await service.search(pool, text)
+      candidates.push(hits)
+      const ids = hits.map((item) => item.id)
       rankings.push(ids)
       if (ids.length) {
         const next = await service.search(pool, text, { exclude: ids })
@@ -148,7 +151,7 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
       const shared = cases.filter(({ text }, i) => defaultNegative.has(text) && rankings[i].length).length
       stats.vsDefault = { shared, added: stats.falseShows - shared, removed: defaultNegative.size - shared }
     }
-    return { ...stats, passed: meetsRecallGate(stats) }
+    return { ...stats, passed: meetsRecallGate(stats), evidence: compareEvidence(items, cases, candidates) }
   }
   return {
     model,

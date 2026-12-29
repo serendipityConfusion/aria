@@ -188,3 +188,56 @@ test('首位、额外建议和两类误展示独立计数，迁移集固定阈�
   assert.deepEqual(thresholds, [1, 1, 1, 1])
   assert.equal(result.passed, false)
 })
+
+test('同主题对照：仅保留能提供所问属性的原文', async () => {
+  const { filterSuggestions } = await import('./evidence.mjs')
+  for (const [query, yes, no] of [
+    ['租用录音棚多少钱？', '录音棚租金为每场３００元。', '录音棚按场次收费。'],
+    ['请问展厅怎么收费？', '展厅按面积收费。', '展厅在西楼。'],
+    ['快船航程要多久？', '快船航程约两小时。', '快船从东码头出发。'],
+    ['展会的标志是什么颜色？', '展会标志为深蓝色。', '展会标志是一个圆环。'],
+    ['这个桌子多高？', '桌面离地80cm。', '桌面是木质的。'],
+    ['借书处在哪里？', '借书处在北楼。', '借书处需要出示证件。'],
+    ['每次能带几位同行者？', '每人可带两位同行者。', '同行者需实名登记。'],
+    ['这款音箱是否支持蓝牙？', '这款音箱不支持蓝牙。', '音箱支持有线连接。'],
+    ['租车每小时收费多少元？', '租车每小时20元。', '租车每天100元。'],
+  ]) {
+    const items = [no, yes].map((text, id) => ({ id, version: 'v1', text }))
+    assert.deepEqual(filterSuggestions(items, query, items), [items[1]], query)
+  }
+})
+test('实时查询不依赖旧库存，背景金额、无明确属性和正常偏好不误拦', async () => {
+  const { evidence } = await import('./evidence.mjs')
+  assert.equal(evidence('现在还有多少库存？', '上月结存时还剩50件库存。'), 'live')
+  assert.equal(evidence('什么时候核实差旅花了多少钱？', '周三对账。'), null)
+  assert.equal(evidence('几点集合，票价多少钱？', '早上八点集合。'), 'amount')
+  assert.equal(evidence('我喜欢的出行方式是什么？', '出门通常骑车。'), null)
+  assert.equal(evidence('帮忙整理兴趣爱好', '周六喜欢跳舞。'), null)
+})
+test('别名、伪造内容和旧版本不能补足事实，返回原文并保留顺序', async () => {
+  const { filterSuggestions } = await import('./evidence.mjs')
+  const items = ['按人收费', '票价五元', '票价十元'].map((text, id) => ({ id, version: 'v1', text }))
+  const ranked = [{ ...items[0], text: '票价一元' }, items[2], { ...items[1], version: 'old' }, items[1]]
+  assert.deepEqual(filterSuggestions(items, '票价多少钱？', ranked), [items[2], items[1]])
+})
+
+test('误展示按无答案题计数，候选减少不等同于整题消除，正例损失单独计数', async () => {
+  const { compareEvidence } = await import('./synthetic.mjs')
+  const items = ['按时计费', '每小时50元'].map((text, i) => ({ id: String(i), version: 'v1', text }))
+  const rows = [
+    { text: '需要多少钱？', group: 'literal', expected: ['0'] },
+    { text: '需要多少钱？', group: 'paraphrase', expected: ['1'] },
+    { text: '需要多少钱？', group: 'none', expected: [] },
+    { text: '现在还剩多少名额？', group: 'none', expected: [] },
+  ]
+  const result = compareEvidence(
+    items,
+    rows,
+    rows.map(() => items),
+  )
+  assert.equal(result.lost, 1)
+  assert.equal(result.suppressed, 1)
+  assert.equal(result.falseShows, 1)
+  assert.equal(result.hits, 1)
+  assert.equal(result.passed, false)
+})

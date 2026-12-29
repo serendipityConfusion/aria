@@ -1,3 +1,4 @@
+import { filterSuggestions } from './evidence.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { items, queries } from './recall.mjs'
@@ -5,7 +6,7 @@ import { negatives } from './negatives.mjs'
 import { items as fresh } from './transfer-items.mjs'
 import { cases } from './transfer-cases.mjs'
 import { labels } from './annotations.mjs'
-import { validateHoldout, measure } from './metrics.mjs'
+import { validateHoldout, measure, meetsRecallGate } from './metrics.mjs'
 
 const dev = {
   items,
@@ -50,4 +51,20 @@ export function evaluate(cases, rankings) {
     assert.equal(stats.falseShows, stats.negativeBreakdown.near + stats.negativeBreakdown.unrelated)
   }
   return stats
+}
+
+export function compareEvidence(items, cases, rankings) {
+  const filtered = rankings.map((hits, i) => filterSuggestions(items, cases[i].text, hits))
+  const ids = (rows) => rows.map((hits) => hits.map((h) => h.id))
+  const before = ids(rankings)
+  const after = ids(filtered)
+  const stats = evaluate(cases, after)
+  const hit = (row, i) => row[i].slice(0, 3).some((id) => cases[i].expected.includes(id))
+  return {
+    ...stats,
+    passed: meetsRecallGate(stats),
+    lost: cases.filter((_, i) => hit(before, i) && !hit(after, i)).length,
+    gained: cases.filter((_, i) => !hit(before, i) && hit(after, i)).length,
+    suppressed: cases.filter((c, i) => !c.expected.length && before[i].length && !after[i].length).length,
+  }
 }

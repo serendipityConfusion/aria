@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { bm25Model, createMemorySearch, lexicalModel, metadataModel } from '@aria/contracts/retrieval'
 import { annotated, expanded } from './annotations.mjs'
 import { relatedPersonal, searchPersonal } from '@aria/contracts/personal'
-import { synthetic, evaluate } from './synthetic.mjs'
+import { synthetic, evaluate, compareEvidence } from './synthetic.mjs'
 import { parseArgs } from 'node:util'
 import { meetsRecallGate } from './metrics.mjs'
 
@@ -48,9 +48,12 @@ for (const [label, models, pool = items] of [
   const service = createMemorySearch(context, models)
   const timings = []
   const rankings = []
+  const candidates = []
   for (const { text } of cases) {
     const start = performance.now()
-    const ids = (await service.search(pool, text)).map((item) => item.id)
+    const hits = await service.search(pool, text)
+    candidates.push(hits)
+    const ids = hits.map((item) => item.id)
     timings.push(performance.now() - start)
     if (models.length === 1 && models[0] === lexicalModel)
       assert.deepEqual(
@@ -65,6 +68,14 @@ for (const [label, models, pool = items] of [
   }
   const stats = evaluate(cases, rankings)
   const { hits, groups, falseShows } = stats
+  if (context === 'draft') {
+    const checked = compareEvidence(items, cases, candidates)
+    console.log(label + '-checked', JSON.stringify(checked))
+    if (label === 'baseline' || label === 'expanded-alias') {
+      assert.equal(checked.lost, 0)
+      assert(checked.falseShows <= 2)
+    }
+  }
   console.log(label, {
     ...(values.transfer
       ? { negativeBreakdown: stats.negativeBreakdown, top1: stats.top1, extraSuggestions: stats.extraSuggestions }
