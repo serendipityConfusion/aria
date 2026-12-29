@@ -1889,7 +1889,7 @@ test('独立仓库验签，Web 安装、按助手启用和离线运行，模板�
         await button('启用此版').click()
         await expect(button('停用')).toBeVisible()
         await button('已安装插件').click()
-        const installed = page.getByRole('region', { name: '已安装技能' })
+        const installed = page.getByRole('region', { name: '已安装扩展' })
         await expect(installed).toContainText('会议纪要')
         await expect(installed).toContainText('已启用')
         await button('资源中心').click()

@@ -687,3 +687,12 @@
     margin: 0;
   }
 }
+
+.library .dependency-report {
+  margin-block: 8px;
+  border-radius: var(--r-m);
+  background: var(--soft);
+  padding: var(--panel-padding);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}

@@ -110,3 +110,22 @@ export interface ConversationPlugin {
   context(scope: Scope, seq: number, recipient: string): Promise<string | undefined>
   clear(scope: Scope): Promise<void>
 }
+
+/** One host-selected snapshot. A skill references tools by qualified id, never by short name. */
+export type RegisteredTool = Readonly<{ pluginId: string; version: string; digest: string; tool: ToolDecl }>
+export type RegisteredSkill = SkillSummary &
+  Readonly<{
+    instructions: string
+    keywords: readonly string[]
+    examples: readonly string[]
+    toolIds: readonly string[]
+    dependencies?: readonly import('@aria/contracts').ToolDependency[]
+    facts?: readonly SkillFact[]
+  }>
+export interface ToolRegistry {
+  get(id: string): RegisteredTool | undefined
+  all(): readonly RegisteredTool[]
+}
+export interface SkillRegistry {
+  all(): readonly RegisteredSkill[]
+}

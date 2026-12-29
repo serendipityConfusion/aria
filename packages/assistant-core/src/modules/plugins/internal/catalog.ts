@@ -1,3 +1,4 @@
+import { registerPlugins } from './registries.js'
 import { join } from 'node:path'
 import { readPlugin, type InstalledSkill, type InstalledPlugin } from './manifest.js'
 import type { AssistantRef, LoadedSkill, SkillCatalog, SkillHit } from '../contract/index.js'
@@ -76,8 +77,9 @@ export async function loadCatalog(
   disabled: (a: AssistantRef) => Promise<readonly string[]> = async () => [],
   installed: (assistant: string, version?: string) => InstalledPlugin[] = () => [],
 ): Promise<SkillCatalog & { inventory: Inventory; textSkills(assistant: AssistantRef): Promise<LoadedSkill[]> }> {
+  const plugins: InstalledPlugin[] = []
   const inventory: Inventory = []
-  const entries = new Map<string, { skill: InstalledSkill; loaded: LoadedSkill }>()
+  const entries = new Map<string, { skill: InstalledSkill; loaded: LoadedSkill; required?: boolean }>()
   for (const id of enabled) {
     if (!/^[a-z][a-z0-9_]{0,31}$/.test(id)) throw new Error('INVALID_PLUGIN_ID')
     const result = await readPlugin(join(root, id))
@@ -89,43 +91,69 @@ export async function loadCatalog(
       version: plugin.version,
       skills: plugin.skills.map(({ id, name, description }) => ({ id, name, description })),
     })
-    const tools = new Map(plugin.tools.map((t) => [t.id, t]))
-    for (const tool of plugin.tools) {
-      if (!supported?.(tool, plugin.version)) throw Error('UNSUPPORTED_TOOL')
-    }
-    for (const skill of plugin.skills) {
-      if (entries.has(skill.id)) throw new Error('DUPLICATE_SKILL')
-      const { name, description, instructions, facts } = skill
-      entries.set(skill.id, {
-        skill,
-        loaded: {
-          id: skill.id,
-          name,
-          description,
-          instructions,
-          version: plugin.version,
-          pluginId: id,
-          ...(facts ? { facts } : {}),
-          tools: skill.toolIds.map((id) => tools.get(id)!),
-        },
-      })
-    }
+    plugins.push(plugin)
   }
-  const builtins = new Map(
-    [...entries.values()].flatMap(({ loaded }) =>
-      loaded.tools.map((tool) => [tool.id, { tool, version: loaded.version }] as const),
-    ),
-  )
+  const { tools: builtins, skills } = registerPlugins(plugins, (tool, version) => !!supported?.(tool, version))
+  for (const skill of skills.all()) {
+    const { id, name, description, instructions, pluginId, version, facts } = skill
+    entries.set(id, {
+      skill,
+      loaded: {
+        id,
+        name,
+        description,
+        instructions,
+        pluginId,
+        version,
+        ...(facts ? { facts } : {}),
+        tools: skill.toolIds.map((ref) => builtins.get(ref)!.tool),
+      },
+    })
+  }
+  // v2 packages are immutable after validation. Keep each version separate;
+  // never combine registrations across assistants or fall back to another owner.
+  const snapshots = new WeakMap<InstalledPlugin, ReturnType<typeof registerPlugins>>()
   function available(a: AssistantRef, version?: string) {
     const list = installed(a.assistantId, version)
     if (!list.length) return entries
     const merged = new Map(entries)
     for (const plugin of list) {
       if (enabled.includes(plugin.id)) continue
+      if (plugin.exports) {
+        let snapshot = snapshots.get(plugin)
+        if (!snapshot) {
+          snapshot = registerPlugins([plugin], (tool) => !!tool.implementation)
+          snapshots.set(plugin, snapshot)
+        }
+        for (const skill of snapshot.skills.all()) {
+          if (skill.dependencies?.some((ref) => !ref.optional)) continue
+          const { id, name, description, instructions, pluginId, version, facts } = skill
+          const tools = skill.toolIds.map((ref) => snapshot.tools.get(ref)!.tool)
+          merged.set(id, {
+            skill,
+            required: true,
+            loaded: {
+              id,
+              name,
+              description,
+              instructions,
+              pluginId,
+              version,
+              ...(facts ? { facts } : {}),
+              tools,
+              toolVersions: Object.fromEntries(tools.map((t) => [t.id, version])),
+            },
+          })
+        }
+        continue
+      }
       const own = new Map(
         plugin.tools.filter((t) => t.implementation && t.id.startsWith(plugin.id + '.')).map((t) => [t.id, t]),
       )
       for (const skill of plugin.skills) {
+        // No cross-package execution before T3. Never downgrade a required
+        // dependency to an unguarded text skill, including during resume.
+        if (skill.dependencies?.some((ref) => !ref.optional)) continue
         const { id, name, description, instructions, facts } = skill
         const tools = skill.toolIds.flatMap((ref) => {
           const tool = own.get(ref) ?? builtins.get(ref)?.tool
@@ -168,8 +196,12 @@ export async function loadCatalog(
   }
   const allowed = (a: AssistantRef) => a.userId === owner.userId && assistants.includes(a.assistantId)
   const on = (id: string, off: readonly string[]) => !off.includes(id) && !off.includes(id.split('.')[0]!)
-  function usable(skill: LoadedSkill, off: readonly string[]) {
-    return !off.includes(skill.pluginId) && (!skill.tools.length || skill.tools.some((t) => on(t.id, off)))
+  function usable(skill: LoadedSkill, off: readonly string[], required = false) {
+    return (
+      !off.includes(skill.pluginId) &&
+      (!skill.tools.length ||
+        (required ? skill.tools.every((t) => on(t.id, off)) : skill.tools.some((t) => on(t.id, off))))
+    )
   }
   return {
     inventory,
@@ -189,9 +221,7 @@ export async function loadCatalog(
     },
     installedTools(assistant) {
       if (!allowed(assistant)) return []
-      return structuredClone([
-        ...new Map([...entries.values()].flatMap((e) => e.loaded.tools).map((t) => [t.id, t])).values(),
-      ])
+      return structuredClone(builtins.all().map(({ tool }) => tool))
     },
     async codex(assistant, query) {
       if (!allowed(assistant)) return []
@@ -214,8 +244,8 @@ export async function loadCatalog(
       let tokens: Set<string> | undefined
       const off = allowed(assistant) ? await disabled(assistant) : []
       if (allowed(assistant))
-        for (const { skill, loaded } of available(assistant).values()) {
-          if (!usable(loaded, off) || skill.codex?.implicit === false) continue
+        for (const { skill, loaded, required } of available(assistant).values()) {
+          if (!usable(loaded, off, required) || skill.codex?.implicit === false) continue
           let rank = Math.max(...queries.map((q) => score(skill, q)))
           if (skill.codex) {
             if (keywords.includes('$' + skill.codex.name)) rank = 100
@@ -240,7 +270,7 @@ export async function loadCatalog(
       const entry = available(assistant, version).get(skillId)
       if (!entry) return { ok: false, code: 'NOT_FOUND' }
       const off = await disabled(assistant)
-      if (!usable(entry.loaded, off)) return { ok: false, code: 'DISABLED' }
+      if (!usable(entry.loaded, off, entry.required)) return { ok: false, code: 'DISABLED' }
       if (version && version !== entry.loaded.version) return { ok: false, code: 'VERSION_CHANGED' }
       return {
         ok: true,

@@ -237,7 +237,9 @@ pub fn snapshot(path: &Path, directory: bool) -> Result<String> {
         return codex(selected, true);
     }
     if !entries_at_root.iter().any(|name| name == "manifest.yaml")
-        || !entries_at_root.iter().any(|name| name == "skills")
+        || !entries_at_root
+            .iter()
+            .any(|name| name == "skills" || name == "tools")
     {
         return Err(BAD);
     }
@@ -327,6 +329,17 @@ mod tests {
         assert!(existing(home.path(), ".agents", "link").is_err());
         symlink(dir.join("scripts/test.py"), dir.join("references/link.md")).unwrap();
         assert!(snapshot(&dir, true).is_err());
+    }
+    #[test]
+    fn snapshots_tool_only_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("tools_only");
+        fs::create_dir_all(dir.join("tools")).unwrap();
+        fs::write(dir.join("manifest.yaml"), "schemaVersion: 2").unwrap();
+        fs::write(dir.join("tools/example.read.json"), "{}").unwrap();
+        assert!(snapshot(&dir, true)
+            .unwrap()
+            .contains("tools/example.read.json"));
     }
     #[test]
     fn reads_bounded_packages_and_rejects_links_and_extra_files() {

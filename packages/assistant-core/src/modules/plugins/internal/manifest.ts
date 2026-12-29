@@ -15,7 +15,48 @@ type AjvLike = {
   ): ((data: unknown) => boolean) & { errors?: { instancePath: string; message?: string }[] | null }
 }
 const Ajv2020 = require('ajv/dist/2020.js') as new (opts: Record<string, unknown>) => AjvLike
-const manifestSchema = require('./manifest.schema.json') as object
+const manifestSchema = require('./manifest.schema.json') as {
+  properties: { skills: { items: { properties: object } } }
+}
+// Reuse all v1 field constraints. Only the offline package reader opts into v2.
+const skillSchema = manifestSchema.properties.skills.items
+const localV2 = {
+  ...manifestSchema,
+  required: ['schemaVersion', 'id', 'version'],
+  properties: {
+    ...manifestSchema.properties,
+    schemaVersion: { const: 2 },
+    exports: { type: 'array', uniqueItems: true, maxItems: 16, items: { $ref: '#/$defs/qualifiedId' } },
+    skills: {
+      ...manifestSchema.properties.skills,
+      minItems: 0,
+      maxItems: 64,
+      items: {
+        ...skillSchema,
+        properties: {
+          ...skillSchema.properties,
+          dependencies: {
+            type: 'array',
+            maxItems: 32,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['tool', 'range'],
+              properties: {
+                tool: { $ref: '#/$defs/qualifiedId' },
+                range: {
+                  type: 'string',
+                  pattern: '^[~^]?(0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})[.](0|[1-9][0-9]{0,8})$',
+                },
+                optional: { type: 'boolean' },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+}
 
 export const MAX_MANIFEST_BYTES = 256 * 1024
 export const MAX_SKILL_BYTES = 128 * 1024
@@ -46,10 +87,12 @@ export type InstalledSkill = Readonly<{
   examples: readonly string[]
   keywords: readonly string[]
   facts?: readonly SkillFact[]
+  dependencies?: readonly import('@aria/contracts').ToolDependency[]
   toolIds: readonly string[]
 }>
 
 export type InstalledPlugin = Readonly<{
+  exports?: readonly string[]
   id: string
   version: string
   /** 清单、正文和工具契约的整体摘要。同 ID 同版本内容不同时拒绝安装。 */
@@ -159,7 +202,8 @@ export async function parsePlugin(
   }
   const manifest = doc.toJS() as unknown
   const ajv = new Ajv2020({ allErrors: true, strict: false })
-  const validate = ajv.compile(manifestSchema)
+  const v2 = local && (manifest as { schemaVersion?: unknown } | null)?.schemaVersion === 2
+  const validate = ajv.compile(v2 ? localV2 : manifestSchema)
   if (!validate(manifest)) return { ok: false, errors: ajvErrors('manifest.yaml', validate.errors) }
 
   type RawTool = {
@@ -178,9 +222,10 @@ export async function parsePlugin(
     examples?: string[]
     keywords?: string[]
     facts?: SkillFact[]
+    dependencies?: import('@aria/contracts').ToolDependency[]
     tools?: string[]
   }
-  const m = manifest as { id: string; version: string; skills: RawSkill[]; tools?: RawTool[] }
+  const m = manifest as { id: string; version: string; skills?: RawSkill[]; exports?: string[]; tools?: RawTool[] }
   if (local && (m.tools?.length ?? 0) > 16) throw Error('INVALID_LOCAL_PLUGIN')
   const prefix = `${m.id}.`
   const toolIds = new Set<string>()
@@ -192,9 +237,11 @@ export async function parsePlugin(
     toolIds.add(t.id)
   }
 
+  if (v2 && ((!m.skills?.length && !toolIds.size) || m.exports?.some((id) => !toolIds.has(id))))
+    throw Error('INVALID_LOCAL_PLUGIN')
   const skillIds = new Set<string>()
   const skills: InstalledSkill[] = []
-  for (const [i, s] of m.skills.entries()) {
+  for (const [i, s] of (m.skills ?? []).entries()) {
     const at = `/skills/${i}`
     if (!s.id.startsWith(prefix))
       errors.push({ file: 'manifest.yaml', field: `${at}/id`, message: `skill id must start with ${prefix}` })
@@ -211,7 +258,7 @@ export async function parsePlugin(
       }
     }
     for (const [j, ref] of (s.tools ?? []).entries()) {
-      if (!toolIds.has(ref) && !(local && reusable.has(ref)))
+      if (!toolIds.has(ref) && !(local && !v2 && reusable.has(ref)))
         errors.push({ file: 'manifest.yaml', field: `${at}/tools/${j}`, message: `unknown tool ${ref}` })
     }
     if (local && s.tools?.some((id) => id.startsWith('calendar.')) && s.tools.some((id) => !id.startsWith('calendar.')))
@@ -220,6 +267,11 @@ export async function parsePlugin(
       throw Error('INVALID_LOCAL_PLUGIN')
     if (local && s.tools?.includes('reports.search') && !s.tools.includes('reports.read'))
       throw Error('INVALID_LOCAL_PLUGIN')
+    const refs = new Set<string>()
+    for (const dep of s.dependencies ?? []) {
+      if (dep.tool.startsWith(prefix) || refs.has(dep.tool)) throw Error('INVALID_LOCAL_PLUGIN')
+      refs.add(dep.tool)
+    }
     const instructions = await read(s.instructions, MAX_SKILL_BYTES)
     if (instructions !== null && !text(instructions))
       errors.push({ file: s.instructions, message: 'skill instructions are empty' })
@@ -231,6 +283,7 @@ export async function parsePlugin(
       examples: s.examples ?? [],
       keywords: s.keywords ?? [],
       toolIds: s.tools ?? [],
+      ...(s.dependencies ? { dependencies: s.dependencies } : {}),
       ...(s.facts ? { facts: s.facts } : {}),
     })
   }
@@ -255,7 +308,7 @@ export async function parsePlugin(
     const known = ['description', 'permissionReason', 'inputSchema', 'outputSchema']
     if (local) {
       if (
-        !skills.some((s) => s.toolIds.includes(t.id)) ||
+        (!v2 && !skills.some((s) => s.toolIds.includes(t.id))) ||
         !localSchema(contract.inputSchema) ||
         !localSchema(contract.outputSchema) ||
         String(contract.description).length > 512 ||
@@ -309,5 +362,15 @@ export async function parsePlugin(
   }
 
   if (errors.length > 0) return { ok: false, errors }
-  return { ok: true, plugin: { id: m.id, version: m.version, digest: fingerprint(sources), skills, tools } }
+  return {
+    ok: true,
+    plugin: {
+      id: m.id,
+      version: m.version,
+      digest: fingerprint(sources),
+      skills,
+      tools,
+      ...(v2 ? { exports: m.exports ?? [] } : {}),
+    },
+  }
 }

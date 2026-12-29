@@ -1,6 +1,13 @@
 import { useState, useEffect, type ReactNode } from 'react'
 import { Blocks, Download, RefreshCw, PackageCheck, Server, ArrowRight, FolderOpen, FileJson } from 'lucide-react'
-import type { LocalPluginPreview, RegistryPanel, RegistryAction, RegistryResult, ModelTemplate } from '@aria/contracts'
+import type {
+  PluginDiagnostics,
+  LocalPluginPreview,
+  RegistryPanel,
+  RegistryAction,
+  RegistryResult,
+  ModelTemplate,
+} from '@aria/contracts'
 import type { SpacePage } from './space'
 import { CodexDetails, CodexImport, type Candidate } from './CodexSkills'
 import { codexPackages } from './codex-import'
@@ -80,7 +87,11 @@ export function PluginResources({
           setStatus(
             '已安装' +
               (previews.length === 1 ? '「' + preview.name + '」' : chosen.length + ' 个技能') +
-              (enable ? '，已为' + assistantName + '启用。' : '。点击「启用此版」后，' + assistantName + '即可使用。'),
+              (preview.diagnostics
+                ? '。默认未启用，请先核对依赖和可用技能。'
+                : enable
+                  ? '，已为' + assistantName + '启用。'
+                  : '。点击「启用此版」后，' + assistantName + '即可使用。'),
           )
         }
         setPreviews([])
@@ -172,7 +183,7 @@ export function PluginResources({
         setOrigin('')
         setKey('')
         setStatus('已断开。仍可在「已安装插件」管理下载的技能。')
-      } else if (action.kind === 'enable' || action.kind === 'disable') setStatus('已更新当前助手的技能。')
+      } else if (action.kind === 'enable' || action.kind === 'disable') setStatus('已更新当前助手的插件。')
       else setStatus('已验证签名并更新资源目录。')
     } catch (e) {
       setError(message(e))
@@ -285,7 +296,7 @@ export function PluginResources({
             ) : (
               <>
                 <p>
-                  选择 JSON 插件包、SKILL.md 或包含 manifest.yaml 和 skills 的文件夹。单独选 SKILL.md
+                  选择 JSON 插件包、SKILL.md 或包含 manifest.yaml 和 skills 或 tools 的文件夹。单独选 SKILL.md
                   不含参考资料和调用策略，建议选择完整技能文件夹。支持纯文本技能、内置工具、隔离脚本和 HTTPS 查询，最大
                   1 MiB。
                 </p>
@@ -389,9 +400,9 @@ export function PluginResources({
           </p>
         )}
         {!resources && !!panel?.installed.length && (
-          <section aria-label="已安装技能">
-            <h3>已安装技能</h3>
-            <p>同一技能只能启用一个版本。切换版本仅影响{assistant === 'main' ? '工作助手' : '生活助手'}的新任务。</p>
+          <section aria-label="已安装扩展">
+            <h3>已安装扩展</h3>
+            <p>同一插件只能启用一个版本。切换版本仅影响{assistant === 'main' ? '工作助手' : '生活助手'}的新任务。</p>
             {panel.installed.map((item) => (
               <div className="release" key={item.digest}>
                 <div>
@@ -401,6 +412,7 @@ export function PluginResources({
                   <p>
                     {item.active ? '已启用' : '未启用'} · {item.origin}
                   </p>
+                  {item.diagnostics && <Dependencies data={item.diagnostics} />}
                   {item.codex && (
                     <>
                       <p>{item.description}</p>
@@ -465,6 +477,38 @@ export function PluginResources({
   )
 }
 
+const dependencyLabels = {
+  missing: '缺少插件或工具，请核对完整工具名',
+  disabled: '提供方未启用',
+  version: '当前版本不符合要求',
+  private: '工具未公开导出',
+  cycle: '循环依赖',
+  restricted: '已匹配，跨插件调用尚未开放',
+}
+
+function Dependencies({ data }: { data: PluginDiagnostics }) {
+  if (!data.exports.length && !data.references.length) return null
+  const blocked = new Set(data.references.filter((ref) => !ref.optional).map((ref) => ref.skill))
+  return (
+    <div className="dependency-report" role="group" aria-label="本机依赖诊断">
+      {!!data.exports.length && <p>导出工具 · {data.exports.join('、')}（仅声明，不授予调用权限）</p>}
+      {!!data.references.length && (
+        <>
+          <p>按当前助手已启用的版本核对。跨插件工具暂不可调用。</p>
+          {data.references.map((ref) => (
+            <p key={ref.skill + ':' + ref.tool}>
+              <strong>{ref.skill}</strong> → {ref.tool} {ref.range}
+              {ref.version && '（当前 ' + ref.version + '）'} · {dependencyLabels[ref.status]}
+              {ref.cycle && ' · ' + ref.cycle.join(' → ')} · {ref.optional ? '可选，跳过此工具' : '必需，此技能不可用'}
+            </p>
+          ))}
+          {!!blocked.size && <p>受影响的技能不会参与匹配或执行。其他技能可独立使用。</p>}
+        </>
+      )}
+    </div>
+  )
+}
+
 function PackageDetails({ preview }: { preview: LocalPluginPreview }) {
   return (
     <>
@@ -474,6 +518,7 @@ function PackageDetails({ preview }: { preview: LocalPluginPreview }) {
       <p>
         {preview.id} · {preview.skills.length} 个技能 · {preview.bytes.toLocaleString()} 字节
       </p>
+      {preview.diagnostics && <Dependencies data={preview.diagnostics} />}
       {preview.codex && <CodexDetails info={preview.codex} />}
       {preview.skills.map((skill) => (
         <details key={skill.id} open={preview.codex ? true : undefined}>
@@ -484,7 +529,7 @@ function PackageDetails({ preview }: { preview: LocalPluginPreview }) {
           <pre>{skill.instructions}</pre>
         </details>
       ))}
-      {preview.skills.some((s) => s.toolIds.length > 0) && (
+      {(preview.tools.length > 0 || preview.skills.some((s) => s.toolIds.length > 0)) && (
         <>
           <h4>工具与权限</h4>
           {[...new Set(preview.skills.flatMap((s) => s.toolIds))]

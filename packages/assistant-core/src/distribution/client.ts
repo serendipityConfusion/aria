@@ -1,3 +1,4 @@
+import { DependencyResolver } from '../modules/plugins/internal/dependencies.js'
 import type {
   LocalPluginPreview,
   RegistryAction,
@@ -146,7 +147,17 @@ export class Library {
       await rm(tmp, { force: true })
     }
   }
+  private resolver(assistant: string) {
+    const active = new Set(this.state.active[assistant] ?? [])
+    return new DependencyResolver(
+      [...this.plugins].map(([digest, { plugin }]) => ({
+        plugin,
+        active: active.has(digest) && !this.state.withdrawn?.[digest],
+      })),
+    )
+  }
   panel(assistant: string): RegistryPanel {
+    const resolver = this.resolver(assistant)
     const s = this.state.source
     const releases = s?.data.catalog.releases ?? []
     return {
@@ -157,10 +168,14 @@ export class Library {
       releases,
       installed: [...this.plugins.values()].map(({ release, origin, registry, plugin }) => ({
         ...release,
+        ...(plugin.exports ? { diagnostics: resolver.inspect(plugin) } : {}),
         ...(plugin.skills[0]?.codex ? { codex: structuredClone(plugin.skills[0].codex) } : {}),
         origin,
         ...(registry === localOrigin
-          ? { local: true as const, tools: [...new Set(plugin.skills.flatMap((s) => s.toolIds))] }
+          ? {
+              local: true as const,
+              tools: [...new Set([...plugin.skills.flatMap((s) => s.toolIds), ...plugin.tools.map((t) => t.id)])],
+            }
           : {}),
         ...(this.state.withdrawn?.[release.digest] ? { withdrawn: this.state.withdrawn[release.digest] } : {}),
         active: this.state.active[assistant]?.includes(release.digest) ?? false,
@@ -186,7 +201,7 @@ export class Library {
       const input = JSON.parse(raw)
       const { meta, plugin } =
         input?.kind === 'codex-skill' ? parseCodex(input, this.platform) : await validateArtifact('plugin', input, true)
-      if (!plugin) throw Error()
+      if (!plugin || (plugin.exports && this.platform !== 'desktop')) throw Error()
       return {
         plugin,
         registry: localOrigin,
@@ -206,7 +221,7 @@ export class Library {
       if (other.plugin.version === entry.plugin.version) throw Error('IMMUTABLE_VERSION')
     }
   }
-  async previewLocal(raw: string): Promise<LocalPluginPreview> {
+  async previewLocal(raw: string, assistant = 'main'): Promise<LocalPluginPreview> {
     if (this.damaged) throw Error('INVALID_PACKAGE')
     const entry = await this.localEntry(raw, new Date().toISOString())
     this.checkLocal(entry)
@@ -217,6 +232,7 @@ export class Library {
       name,
       bytes,
       digest,
+      ...(entry.plugin.exports ? { diagnostics: this.resolver(assistant).inspect(entry.plugin) } : {}),
       ...(entry.plugin.skills[0]?.codex ? { codex: entry.plugin.skills[0].codex } : {}),
       tools: entry.plugin.tools.map((t) => ({
         id: t.id,

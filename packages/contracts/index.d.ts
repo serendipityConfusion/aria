@@ -480,7 +480,18 @@ export type CodexPackage = {
   files: { path: string; text: string }[]
   scripts: string[]
 }
+export type ToolDependency = Readonly<{ tool: string; range: string; optional?: boolean }>
+export type PluginDiagnostics = {
+  exports: string[]
+  references: (ToolDependency & {
+    skill: string
+    status: 'missing' | 'disabled' | 'version' | 'private' | 'cycle' | 'restricted'
+    version?: string
+    cycle?: string[]
+  })[]
+}
 export type LocalPluginPreview = {
+  diagnostics?: PluginDiagnostics
   codex?: CodexInfo
   id: string
   version: string
@@ -509,6 +520,7 @@ export type RegistryPanel = {
     active: boolean
     origin: string
     local?: true
+    diagnostics?: PluginDiagnostics
     tools?: string[]
     codex?: CodexInfo
   })[]

@@ -1,0 +1,16 @@
+{
+  "files": [
+    {
+      "path": "manifest.yaml",
+      "text": "schemaVersion: 2\nid: rates\nversion: \"1.2.0\"\nexports: [rates.multiply]\ntools:\n  - id: rates.multiply\n    target: server\n    permission: rates.multiply\n    effect: read\n    egress: { kind: none }\n"
+    },
+    {
+      "path": "tools/rates.multiply.json",
+      "text": "{\n  \"description\": \"计算总费用，保留两位小数\",\n  \"permissionReason\": \"在本机隔离环境中计算工时与单价的乘积\",\n  \"implementation\": { \"kind\": \"script\", \"path\": \"scripts/multiply.js\" },\n  \"inputSchema\": {\n    \"type\": \"object\",\n    \"additionalProperties\": false,\n    \"required\": [\"hours\", \"rate\"],\n    \"properties\": {\n      \"hours\": { \"type\": \"number\", \"minimum\": 0, \"maximum\": 10000 },\n      \"rate\": { \"type\": \"number\", \"minimum\": 0, \"maximum\": 1000000 }\n    }\n  },\n  \"outputSchema\": {\n    \"type\": \"object\",\n    \"additionalProperties\": false,\n    \"required\": [\"total\"],\n    \"properties\": { \"total\": { \"type\": \"number\" } }\n  }\n}\n"
+    },
+    {
+      "path": "scripts/multiply.js",
+      "text": "function run({ hours, rate }) {\n  return { total: Math.round(hours * rate * 100) / 100 }\n}\n"
+    }
+  ]
+}

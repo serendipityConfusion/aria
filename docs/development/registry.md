@@ -18,6 +18,6 @@ pnpm registry:publish plugin apps/registry/examples/minutes.json
 pnpm registry:publish model-template apps/registry/examples/model.json
 ```
 
-默认地址 `http://127.0.0.1:3211`，数据目录 `.aria-registry`，分别用 `ARIA_REGISTRY_PORT` 和 `ARIA_REGISTRY_DATA_DIR` 覆盖。两个运行端分别在「插件管理 → 资源中心」输入地址与签名公钥，点击「验证并连接」。Web 还需在 `ARIA_REGISTRY_ORIGINS` 放行来源，默认只允许本机 3211。安装技能后按助手启用版本，切换到已有旧版可回退。断开资源中心后仍可在「已安装插件」下的「已安装技能」中切换。模板新建本机配置副本，核对地址、填写密钥后再选用。检测到下架时停用对应技能，已经导入的模型不会被改写。
+默认地址 `http://127.0.0.1:3211`，数据目录 `.aria-registry`，分别用 `ARIA_REGISTRY_PORT` 和 `ARIA_REGISTRY_DATA_DIR` 覆盖。两个运行端分别在「插件管理 → 资源中心」输入地址与签名公钥，点击「验证并连接」。Web 还需在 `ARIA_REGISTRY_ORIGINS` 放行来源，默认只允许本机 3211。安装技能后按助手启用版本，切换到已有旧版可回退。断开资源中心后仍可在「已安装插件」下的「已安装扩展」中切换。模板新建本机配置副本，核对地址、填写密钥后再选用。检测到下架时停用对应技能，已经导入的模型不会被改写。
 
 资源中心当前支持纯文本技能和无密钥模板，不安装可执行代码或新工具。版本不可覆盖，内容和目录各限 1 MiB。写入日志 `audit.jsonl` 记录操作、版本、摘要及提交状态。发布和下架 API 见[仓库协议](../superpowers/specs/2026-12-15-aria-desktop-runtime-design.md#42-仓库最小-api)。检查更新和下载由用户触发。无需常驻运行仓库。

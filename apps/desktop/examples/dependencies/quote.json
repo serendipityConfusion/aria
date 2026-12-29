@@ -1,0 +1,16 @@
+{
+  "files": [
+    {
+      "path": "manifest.yaml",
+      "text": "schemaVersion: 2\nid: quote\nversion: \"1.0.0\"\nskills:\n  - id: quote.total\n    name: 报价合计\n    description: 按工时和单价计算合计\n    instructions: skills/total.md\n    dependencies:\n      - tool: rates.multiply\n        range: \"^1.0.0\"\n  - id: quote.notes\n    name: 报价备注\n    description: 整理报价备注\n    instructions: skills/notes.md\n    dependencies:\n      - tool: rates.multiply\n        range: \"~1.2.0\"\n        optional: true\n"
+    },
+    {
+      "path": "skills/total.md",
+      "text": "根据工时和单价核对合计。"
+    },
+    {
+      "path": "skills/notes.md",
+      "text": "整理用户提供的报价说明。没有计算工具时仅整理文字，不推测金额。"
+    }
+  ]
+}

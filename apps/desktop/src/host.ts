@@ -233,7 +233,7 @@ export async function openHost(
     switch (method + ' ' + url) {
       case 'POST library/preview': {
         if (typeof body?.raw !== 'string') return invalid()
-        const preview = await library.previewLocal(body.raw)
+        const preview = await library.previewLocal(body.raw, assistantId)
         connection.assertWorkspace()
         pending.add(assistantId, 'local', preview, body.raw, body.batch ?? undefined)
         return preview

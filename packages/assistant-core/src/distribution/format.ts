@@ -96,7 +96,7 @@ export async function validateArtifact(kind: string, payload: Artifact, local = 
   const digest = fingerprint(payload)
   if (kind === 'plugin') {
     const plugin: InstalledPlugin = await validatePlugin(payload as PluginPackage, local)
-    const first = plugin.skills[0]!
+    const first = plugin.skills[0] ?? { name: plugin.id, description: plugin.tools[0]!.description }
     check(version.test(plugin.version) && label(first.name))
     return {
       meta: {
