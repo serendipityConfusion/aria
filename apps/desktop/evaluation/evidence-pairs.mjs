@@ -40,10 +40,29 @@ const mixed = [
   ['初级班从六岁开始招生，提高班要面试。', '初级班几岁可以报名？', '提高班几岁可以报名？'],
   ['大厅有四台打印机，扫描仪在服务台。', '大厅有几台打印机？', '大厅有几台扫描仪？'],
 ]
+// Written after the count rules. Report separately and do not tune against these rows.
+const inventory = [
+  ['野餐篮里有四只纸杯和备用勺子。', '野餐篮里有几只纸杯？', '野餐篮里有几只勺子？'],
+  ['前台存着纪念册以及两本签名簿。', '前台有几本签名簿？', '前台有几本纪念册？'],
+  ['花房有六盆兰花和月季。', '花房有几盆兰花？', '花房有几盆月季？'],
+  ['书店寄存了三件外套、围巾和帽子。', '书店寄存了几件外套？', '书店寄存了几件帽子？'],
+  ['活动物料有胸卡与贴纸各八张，海报待印。', '活动物料有几张胸卡？', '活动物料有几张海报？'],
+  ['相机包里有一台相机及备用闪光灯。', '相机包有几台相机？', '相机包有几台闪光灯？'],
+]
+const shifts = [
+  ['中班配四名厨师，早班按需排班。', '中班配几名厨师？', '早班配几名厨师？'],
+  ['夜班有两位保洁员，白班有三位接待员。', '夜班有几位保洁员？', '白班有几位保洁员？'],
+  ['检票员早班三人，晚班未定。', '早班有几名检票员？', '晚班有几名检票员？'],
+  ['A班有五名操作员和两名组长。', 'A班有几名组长？', 'B班有几名组长？'],
+  ['巡逻队日班有两名队员，夜班有一名队长。', '巡逻队日班有几名队员？', '巡逻队夜班有几名队员？'],
+  ['早班与中班各有三名店员，晚班未排。', '早班有几名店员？', '晚班有几名店员？'],
+]
 const service = createMemorySearch('draft', [lexicalModel])
-for (const [dataset, samples, size] of [
-  ['original', rows, 20],
-  ['mixed', mixed, 12],
+for (const [dataset, samples, size, maxLost, maxRemaining] of [
+  ['original', rows, 20, 1, 3],
+  ['mixed', mixed, 12, 0, 0],
+  ['inventory', inventory, 6, 0, 1],
+  ['shifts', shifts, 6, 0, 0],
 ]) {
   assert.equal(samples.length, size)
   assert.equal(new Set(samples.map(([text]) => text)).size, samples.length)
@@ -69,7 +88,7 @@ for (const [dataset, samples, size] of [
     const baseline = dataset === 'original' && mode === 'lexical' ? 19 : size
     assert.equal(result.hit, baseline)
     assert.equal(result.falseShows, baseline)
-    assert(lost <= (dataset === 'original' ? 1 : 0))
-    assert(result.remaining <= (dataset === 'original' ? 3 : 2))
+    assert(lost <= maxLost)
+    assert(result.remaining <= maxRemaining)
   }
 }

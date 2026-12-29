@@ -56,7 +56,59 @@ function localSources(question, clauses) {
   }
   return candidates
 }
-function quantity(question, clauses) {
+const shift = /(?:早|中|晚|夜|白|日|前夜|后夜|上午|下午|通宵|[A-Z])班/gi
+const conjunction = /以及|还有|另外|和|与|及|、/
+const countBoundary = /[。!?;,\n]+|而|但|则由/
+function countSources(question, source, count) {
+  const requested = question.match(shift)?.[0]?.toUpperCase()
+  const scopes = source.toUpperCase().split(countBoundary)
+  const parts = []
+  for (const scope of scopes) {
+    if (requested && !scope.includes(requested)) continue
+    const list = scope.split(conjunction)
+
+    // Distributive quantities belong to every member. A combined total
+    // cannot establish an individual count.
+    if (list.length > 1 && /各|分别|均/.test(list.at(-1))) {
+      parts.push(scope)
+      continue
+    }
+    if (list.length > 1 && /共|合计/.test(scope)) {
+      if (/共|合计/.test(question)) parts.push(scope)
+      continue
+    }
+    let activeShift = ''
+    for (const part of list) {
+      if (!requested) {
+        parts.push(part)
+        continue
+      }
+      // Adjacent shifts may have no punctuation. Retain a leading role
+      // and let subsequent list entries inherit the most recent shift.
+      const shifts = Array.from(part.matchAll(shift))
+      if (!shifts.length && activeShift === requested) parts.push(part)
+      for (const [i, match] of shifts.entries()) {
+        activeShift = match[0]
+        if (activeShift === requested) parts.push(part.slice(i ? match.index : 0, shifts[i + 1]?.index))
+      }
+    }
+  }
+  // A role can be implicit in a parallel schedule ("司机早班两人，晚班三人").
+  // An explicitly different role after the classifier overrides that inheritance.
+  if (requested && /名|位|个/.test(count[1])) {
+    const role = question
+      .slice(count.index + count[0].length)
+      .replace(/(?:在岗|上班|值班|当班|到岗|执勤|出勤|呢|啊)+$/, '')
+      .match(/^[\p{Script=Han}]{2,}/u)?.[0]
+    if (role) {
+      if (!source.includes(role)) return []
+      const implicit = /^(?:有|需|安排|共计)?\s*[0-9零一二三四五六七八九十百两]+(?:人|名|位)\s*$/
+      return parts.filter((part) => part.includes(role) || implicit.test(part.split(requested)[1] ?? ''))
+    }
+  }
+  return localSources(question, parts)
+}
+function quantity(question, clauses, source) {
   const price = /多少钱|多少元|单价|价格(?:是|为)?多少|费用(?:是|为)?多少|价钱|报价/.test(question)
   const billing = /收费标准|怎么收费|如何收费|怎么计费|定价方式/.test(question)
   if (price || billing) {
@@ -67,11 +119,11 @@ function quantity(question, clauses) {
     if (!supported.length) return price ? 'amount' : 'billing'
     if (unit && !supported.some((c) => rateUnit(c) === unit)) return 'unit'
   }
-  const count = question.match(countQuestion)?.[1]
+  const count = question.match(countQuestion)
   if (count) {
-    const classifier = /人|位|名/.test(count) ? '(?:个人|位|人|名)' : count
+    const classifier = /人|位|名/.test(count[1]) ? '(?:个人|位|人|名)' : count[1]
     const value = new RegExp('[0-9零一二三四五六七八九十百千万两半] *' + classifier + '|不限|若干')
-    if (!localSources(question, clauses).some((c) => value.test(c))) return 'count'
+    if (!countSources(question, source, count).some((c) => value.test(c))) return 'count'
   }
 }
 const words = new Intl.Segmenter('zh', { granularity: 'word' })
@@ -103,7 +155,7 @@ export function evidence(query, text) {
       question,
     )
     if (!background) {
-      const missing = quantity(question, clauses)
+      const missing = quantity(question, clauses, source)
       if (missing) return missing
     }
     for (const [kind, ask, support] of checks) {

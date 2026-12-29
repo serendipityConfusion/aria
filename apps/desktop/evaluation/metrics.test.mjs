@@ -271,3 +271,42 @@ test('重复候选只展示一次，原文 ID 冲突时跳过', async () => {
   assert.deepEqual(filterSuggestions([item], '年费多少钱', [item, item]), [item])
   assert.deepEqual(filterSuggestions([item, { ...item, text: '年费80元' }], '年费多少钱', [item]), [])
 })
+
+test('并列数量只归属对应物品，保留共享数量和带修饰语的正例', async () => {
+  const { evidence } = await import('./evidence.mjs')
+  for (const [query, yes, no] of [
+    ['工具室有几台风扇？', '工具室有两台水泵和三台备用风扇。', '工具室有两台水泵和备用风扇。'],
+    ['风扇有几台？', '风扇与水泵各两台。', '风扇与水泵共两台。'],
+    ['储藏室有几张折椅？', '折椅三张以及桌子若干。', '折椅待补充以及三张桌子。'],
+    ['维修包有几件雨衣？', '维修包有雨衣、雨裤各两件。', '维修包有雨衣、雨裤共两件。'],
+    ['仓库有几台发电机？', '仓库有两台发电机和油桶。', '仓库有发电机和两台水泵。'],
+  ]) {
+    assert.equal(evidence(query, yes), null, yes)
+    assert.equal(evidence(query, no), 'count', no)
+  }
+})
+test('同一职位的数量需要对应班次，不能借用其他班次或其他职位', async () => {
+  const { evidence } = await import('./evidence.mjs')
+  assert.equal(evidence('晚班有几名司机值班？', '晚班安排两名司机。'), null)
+  assert.equal(evidence('晚班有几名司机？', '早班司机两名，晚班保安三名。'), 'count')
+  const query = '晚班有几名司机？'
+  for (const text of [
+    '晚班有三名保安。',
+    '早班三名司机晚班待定。',
+    '晚班有司机和三名保安。',
+    '早班两名司机，晚班待定。',
+    '早班两名司机。',
+    '早班两名司机，晚班三名调度员。',
+    '晚班待定而早班有两名司机。',
+  ]) {
+    assert.equal(evidence(query, text), 'count', text)
+  }
+  for (const text of [
+    '早班待定，晚班有两位司机。',
+    '晚班有一名调度员和三名司机。',
+    '司机早班两人，晚班三人。',
+    '早班和晚班各有两名司机。',
+  ]) {
+    assert.equal(evidence(query, text), null, text)
+  }
+})
