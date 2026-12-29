@@ -30,7 +30,29 @@ const checks = [
   ],
 ]
 const boundary = /[。!?;,、\n]+/
-const countQuestion = /(?:几|多少)(个人|个(?!月)|位|本|首|张|台|人|次|条|只|件|份|名)/
+// Recognize the grammatical slot first. A Han character after 多少 can
+// also start a noun, so only infer unfamiliar classifiers with numeric evidence.
+const countQuestion =
+  /(?:(?<![哪这那前后每第])几|多少)\s*(?!个月|块钱|小时|分钟|公斤|千克|公里|厘米|毫米|平方米)(个人|\p{Script=Han})/gu
+const classifiers = new Set([
+  '个人',
+  ...'个位名人本首张台次条只件份',
+  ...'箱袋盒包瓶罐桶杯碗盘盆壶筐篮捆束卷摞叠批',
+  ...'双对副套组排列辆艘架间栋座家所门场节堂趟段页册篇封项种类',
+  ...'把支枝朵棵株颗粒枚根块片盏顶床幅部款匹头尾羽',
+])
+const numeral = '[0-9零一二三四五六七八九十百千万两半]'
+function countPattern(unit) {
+  if (/人|位|名/.test(unit)) return '(?:个人|位|人|名)'
+  return unit === '个' ? '个(?!\\s*月)' : unit
+}
+function counts(question, source) {
+  return Array.from(question.matchAll(countQuestion)).filter(([, unit]) => {
+    if (classifiers.has(unit)) return true
+    if (/[年月日天周点时分秒号楼岁度元钱米斤吨克何]/.test(unit)) return false
+    return new RegExp(numeral + '\\s*' + unit).test(source)
+  })
+}
 const bases = /(?:每|一|按|\/)\s*(公斤|千克|小时|分钟|公里|平方米|天|日|件|次|斤)/
 const rateUnit = (text) => text.match(bases)?.[1].replace('日', '天').replace('千克', '公斤')
 
@@ -42,7 +64,6 @@ function localSources(question, clauses) {
   // predicate repeated beside a value is not evidence that it belongs to the subject.
   const subject = question
     .replace(bases, ' ')
-    .replace(countQuestion, ' ')
     .replace(/(?:多少|几)(?:公斤|千克|小时|分钟|厘米|毫米|米|元|钱)?/g, ' ')
     .replace(/每.|怎么|什么|请问|需要|收费|价格|费用|租金|单价|限[高宽长重]|颜色|材质|多久|多[高宽长重厚]/g, ' ')
     .replace(/[的是有要能]/g, ' ')
@@ -106,7 +127,8 @@ function countSources(question, source, count) {
       return parts.filter((part) => part.includes(role) || implicit.test(part.split(requested)[1] ?? ''))
     }
   }
-  return localSources(question, parts)
+  const subject = question.slice(0, count.index) + ' ' + question.slice(count.index + count[0].length)
+  return localSources(subject, parts)
 }
 function quantity(question, clauses, source) {
   const price = /多少钱|多少元|单价|价格(?:是|为)?多少|费用(?:是|为)?多少|价钱|报价/.test(question)
@@ -119,11 +141,20 @@ function quantity(question, clauses, source) {
     if (!supported.length) return price ? 'amount' : 'billing'
     if (unit && !supported.some((c) => rateUnit(c) === unit)) return 'unit'
   }
-  const count = question.match(countQuestion)
-  if (count) {
-    const classifier = /人|位|名/.test(count[1]) ? '(?:个人|位|人|名)' : count[1]
-    const value = new RegExp('[0-9零一二三四五六七八九十百千万两半] *' + classifier + '|不限|若干')
-    if (!countSources(question, source, count).some((c) => value.test(c))) return 'count'
+  // Enumeration asks for names, not just a total. Look for a list, including
+  // unnumbered coordinated items, without converting 哪几 into a count.
+  if (/哪几/.test(question) && !/、|[^\s,]和[^\s,]|以及|与|》\s*《|[^,]+,[^,]+,/.test(source)) return 'enumeration'
+  const matches = counts(question, source)
+  if (!matches.length) return
+  const parts = matches.length > 1 ? question.split(conjunction) : [question]
+  for (const part of parts) {
+    for (const count of parts.length === 1 ? matches : counts(part, source)) {
+      const unit = countPattern(count[1])
+      const value = new RegExp('(?:' + numeral + '|若干)\\s*' + unit + '|数量不限|不限量')
+      // Two requests with the same classifier must not reuse the only object.
+      const noun = parts.length > 1 && part.slice(count.index + count[0].length).match(/^\p{Script=Han}{2}/u)?.[0]
+      if (!countSources(part, source, count).some((c) => (!noun || c.includes(noun)) && value.test(c))) return 'count'
+    }
   }
 }
 const words = new Intl.Segmenter('zh', { granularity: 'word' })

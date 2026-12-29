@@ -57,12 +57,28 @@ const shifts = [
   ['巡逻队日班有两名队员，夜班有一名队长。', '巡逻队日班有几名队员？', '巡逻队夜班有几名队员？'],
   ['早班与中班各有三名店员，晚班未排。', '早班有几名店员？', '晚班有几名店员？'],
 ]
+// New themes after classifier design. Keep unfamiliar units in the report.
+const measures = [
+  ['救援站有三艘快艇和备用帆船。', '救援站有几艘快艇？', '救援站有几艘帆船？'],
+  ['茶铺备了六罐乌龙，绿茶散装。', '茶铺备了多少罐乌龙？', '茶铺备了多少罐绿茶？'],
+  ['剧院备了两顶礼帽和草帽。', '剧院备了几顶礼帽？', '剧院备了几顶草帽？'],
+  ['花店库存有八枝百合，玫瑰需预订。', '花店有几枝百合？', '花店有几枝玫瑰？'],
+  ['剧组租了三架无人机，摄像机自带。', '剧组租了几架无人机？', '剧组租了几架摄像机？'],
+  ['展厅收藏了九幅油画与素描。', '展厅收藏了几幅油画？', '展厅收藏了几幅素描？'],
+  ['救助站领到五袋猫粮和狗粮。', '救助站领到几袋猫粮？', '救助站领到几袋狗粮？'],
+  ['工具柜里有四柄长剑与短剑。', '工具柜里有几柄长剑？', '工具柜里有几柄短剑？'],
+  ['纺织室有三绞棉线，毛线待领。', '纺织室有几绞棉线？', '纺织室有几绞毛线？'],
+  ['茶楼备有两壶热茶，咖啡按杯卖。', '茶楼备有几壶热茶？', '茶楼备有几壶咖啡？'],
+  ['旅店订了两间套房，标间现场登记。', '旅店订了几间套房？', '旅店订了几间标间？'],
+  ['画室有五支铅笔，炭笔按盒售卖。', '画室有几支铅笔？', '画室有几盒炭笔？'],
+]
 const service = createMemorySearch('draft', [lexicalModel])
 for (const [dataset, samples, size, maxLost, maxRemaining] of [
   ['original', rows, 20, 1, 3],
   ['mixed', mixed, 12, 0, 0],
-  ['inventory', inventory, 6, 0, 1],
+  ['inventory', inventory, 6, 0, 0],
   ['shifts', shifts, 6, 0, 0],
+  ['measures', measures, 12, 0, 0],
 ]) {
   assert.equal(samples.length, size)
   assert.equal(new Set(samples.map(([text]) => text)).size, samples.length)
