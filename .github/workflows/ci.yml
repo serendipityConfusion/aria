@@ -33,6 +33,7 @@ jobs:
       - run: node apps/desktop/evaluation/retrieval.mjs
       - run: node apps/desktop/evaluation/retrieval.mjs --transfer
       - run: node apps/desktop/evaluation/evidence-pairs.mjs
+      - run: node apps/desktop/evaluation/fragment-check.mjs
       - run: pnpm typecheck
       - run: pnpm test
 

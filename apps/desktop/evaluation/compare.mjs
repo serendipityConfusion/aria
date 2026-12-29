@@ -1,5 +1,6 @@
 // Only frozen synthetic sets can enter this process.
 import assert from 'node:assert/strict'
+import { withFragments } from './fragments.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -132,8 +133,9 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
     for (const { text, group } of cases)
       if (group === 'none' && (await baseline.search(items, text)).length) defaultNegative.add(text)
   }
-  async function combine(metadata, pool = items) {
-    const service = createMemorySearch('draft', [lexicalModel, bm25Model(), metadata, candidate])
+  async function combine(metadata, pool = items, fallback = false) {
+    const primary = createMemorySearch('draft', [lexicalModel, bm25Model(), metadata, candidate])
+    const service = fallback ? withFragments(primary, items) : primary
     const rankings = []
     const candidates = []
     for (const { text } of cases) {
@@ -153,6 +155,12 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
     }
     return { ...stats, passed: meetsRecallGate(stats), evidence: compareEvidence(items, cases, candidates) }
   }
+  const expandedAliasFusion = await combine(annotated(items, ['aliases']), expanded(items))
+  const fragmentFallback = await combine(annotated(items, ['aliases']), expanded(items), true)
+  // The fallback only fills empty rankings. A drop in recall indicates a regression.
+  assert(fragmentFallback.evidence.hits >= expandedAliasFusion.evidence.hits)
+  fragmentFallback.addedHits = fragmentFallback.evidence.hits - expandedAliasFusion.evidence.hits
+  fragmentFallback.addedFalseShows = fragmentFallback.evidence.falseShows - expandedAliasFusion.evidence.falseShows
   return {
     model,
     ...(values.transfer ? { dataset: 'transfer' } : {}),
@@ -164,7 +172,8 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
     fusion: await combine(metadataModel()),
     aliasFusion: await combine(annotated(items, ['aliases'])),
     // Keep each run’s vector matrix fixed when expanding lexical fields.
-    expandedAliasFusion: await combine(annotated(items, ['aliases']), expanded(items)),
+    expandedAliasFusion,
+    fragmentFallback,
     expandedFusion: await combine(metadataModel(), expanded(items)),
     labeledFusion: await combine(annotated(items)),
     excludedLeaks: 0,

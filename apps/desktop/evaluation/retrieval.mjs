@@ -1,5 +1,6 @@
 // Offline ablation. Do not derive metadata from the expected answers.
 import assert from 'node:assert/strict'
+import { withFragments } from './fragments.mjs'
 import { bm25Model, createMemorySearch, lexicalModel, metadataModel } from '@aria/contracts/retrieval'
 import { annotated, expanded } from './annotations.mjs'
 import { relatedPersonal, searchPersonal } from '@aria/contracts/personal'
@@ -39,6 +40,7 @@ for (const [label, models, pool = items] of [
   ['labeled-fusion', [lexicalModel, bm25, labeled]],
   ['expanded', [lexicalModel, bm25], extended],
   ['expanded-alias', [lexicalModel, bm25, aliases], extended],
+  ['fragment-fallback', [lexicalModel, bm25, aliases], extended],
   ['sent-expanded-alias', [sent, bm25, aliases], extended],
   ['sent-expanded', [sent, bm25], extended],
   ['sent-baseline', [sent]],
@@ -46,7 +48,8 @@ for (const [label, models, pool = items] of [
   ['sent-fusion', [sent, bm25, labeled]],
 ]) {
   const context = models.includes(sent) ? 'manual' : 'draft'
-  const service = createMemorySearch(context, models)
+  const primary = createMemorySearch(context, models)
+  const service = label === 'fragment-fallback' ? withFragments(primary, items) : primary
   const timings = []
   const rankings = []
   const candidates = []
@@ -74,7 +77,7 @@ for (const [label, models, pool = items] of [
     const checked = compareEvidence(items, cases, candidates, filterTimes)
     checked.filterP95ms = p95(filterTimes)
     console.log(label + '-checked', JSON.stringify(checked))
-    if (label === 'baseline' || label === 'expanded-alias') {
+    if (label === 'baseline' || label === 'expanded-alias' || label === 'fragment-fallback') {
       assert.equal(checked.lost, 0)
       assert(checked.falseShows <= 2)
     }

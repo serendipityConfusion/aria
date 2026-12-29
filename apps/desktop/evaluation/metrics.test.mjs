@@ -383,3 +383,63 @@ test('尺寸要对应方向，联系方式要有可用的号码，地点支持�
     assert.ok(evidence(q, no), q)
   }
 })
+
+test('属性列举要求原文涉及所问属性，保留主题偏好与明确的否定', async () => {
+  const { evidence } = await import('./evidence.mjs')
+  assert.equal(evidence('相机的传输接口有哪些？', '相机的传输接口包括 USB-C。'), null)
+  assert.equal(evidence('相机的传输接口有哪些？', '相机拍摄时关闭闪光灯。'), 'attribute')
+  assert.equal(evidence('车票有哪些退改规则？', '车票只能改签一次。'), null)
+  assert.equal(evidence('门锁的联网方式有哪些？', '门锁不支持联网。'), null)
+  assert.equal(evidence('门锁的联网方式有哪些？', '门锁用钥匙打开。'), 'attribute')
+})
+
+test('别名片段仅在主检索为空时启用，不改变已有排名或排除项', async () => {
+  const { withFragments } = await import('./fragments.mjs')
+  const { synthetic } = await import('./synthetic.mjs')
+  const { items } = synthetic(false)
+  const primary = { search: async () => [] }
+  const service = withFragments(primary, items)
+  const query = '例会上记了什么？'
+  const [hit] = await service.search(items, query)
+  assert.ok(hit)
+  assert.deepEqual(await service.search(items, query, { exclude: [hit.id] }), [])
+  for (const patch of [{ version: 'stale' }, { kind: 'todo' }, { done: true }]) {
+    assert.deepEqual(await service.search([{ ...hit, ...patch }], query), [])
+  }
+  const preferred = [items[4], items[2]]
+  primary.search = async () => preferred
+  assert.equal(await service.search(items, query), preferred)
+})
+
+test('片段不能跨别名拼接、复用版本或凭公共字符猜测，也不能把普通倒序词当作改写', async () => {
+  const { fragmentModel } = await import('./fragments.mjs')
+  const items = ['归档合同后放进文件柜', '上海出行去虹桥', '机票在邮箱里'].map((text, id) => ({
+    text,
+    id,
+    version: '1',
+  }))
+  const model = fragmentModel(items, [['合同归档 文件整理'], ['上海旅行'], ['订机票 航班信息']])
+  const search = (query) => model.search({ items, query }).map((hit) => hit.id)
+  assert.deepEqual(search('合同如何归类'), [0])
+  assert.deepEqual(search('合同文件'), [])
+  assert.deepEqual(search('给机票订哪天'), [2])
+  assert.deepEqual(search('合同，归谁负责'), [])
+  assert.deepEqual(model.search({ items: [{ ...items[0], version: '2' }], query: '合同归类' }), [])
+  assert.deepEqual(search('海上风浪大吗'), [])
+  assert.deepEqual(search('机票在哪里订'), [2])
+  assert.deepEqual(search('合同归档和上海旅行'), [])
+})
+
+test('简短能力问句与品牌要有对应对象的原文依据', async () => {
+  const { evidence } = await import('./evidence.mjs')
+  for (const [query, yes, no] of [
+    ['相机能防水吗？', '相机能防水。', '相机只能防尘，手表防水。'],
+    ['音响能串联吗？', '音响不支持串联。', '音响能调音量。'],
+    ['雨衣可以机洗吗？', '雨衣可机洗。', '雨衣是蓝色的。'],
+    ['电池是什么品牌？', '电池牌子是星舟。', '电池一年换一次。'],
+    ['望远镜用哪个牌子？', '望远镜品牌为星舟。', '望远镜品牌是待定。'],
+  ]) {
+    assert.equal(evidence(query, yes), null, query)
+    assert.ok(evidence(query, no), query)
+  }
+})

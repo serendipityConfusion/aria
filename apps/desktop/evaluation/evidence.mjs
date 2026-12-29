@@ -160,12 +160,16 @@ function quantity(question, clauses, source) {
 // Keep the whole capability: tokenizers can split short compounds into
 // single characters, or reduce two distinct features to their shared suffix.
 function capability(question) {
-  const match = question.match(/(?:能不能|能否|可以不可以|可不可以|支持不支持|是否支持|支持(?=.+[吗么]$))(.+)/u)
-  return match?.[1]
+  const match = question.match(
+    /(?:能不能|能否|可以不可以|可不可以|支持不支持|是否支持|支持(?=.+[吗么]$)|(?:能|可以)(?=\p{Script=Han}{2,3}[吗么]$))(.+)/u,
+  )
+  if (!match) return
+  const feature = match[1]
     .trim()
     .replace(/(?:吗|呢|么)$/, '')
     .replace(/(?:功能|特性)$/, '')
     .trim()
+  if (feature) return { subject: question.slice(0, match.index), feature }
 }
 const compact = (text) => text.toLowerCase().replace(/\s+/g, '')
 const phone = /电话|手机号|联系号码|热线|座机/
@@ -179,9 +183,9 @@ const axes = [
   [/厚度|多厚/, /厚/],
 ]
 function missingAttribute(question, source, clauses) {
-  const feature = capability(question)
-  if (feature) {
-    const subject = question.split(/能不能|能否|可不可以|可以不可以|是否支持|支持/)[0]
+  const request = capability(question)
+  if (request) {
+    const { subject, feature } = request
     const candidates = localSources(subject, clauses)
     if (candidates.some((c) => compact(c).includes(compact(feature)))) return null
     // An explicit personal-use restriction answers a request to share access.
@@ -191,6 +195,17 @@ function missingAttribute(question, source, clauses) {
     )
       return null
     return 'attribute'
+  }
+  if (/(?:什么|哪个|哪种)(?:品牌|牌子)|(?:品牌|牌子)是/.test(question)) {
+    const candidates = localSources(question.replace(/品牌|牌子/g, ''), clauses)
+    const named = candidates.some((c) => {
+      const value = c.split(/品牌|牌子/)[1]?.replace(/^\s*(?:为|是|:)?\s*/, '')
+      return (
+        (value && !/^(?:待定|未知|不详|未定)/.test(value) && /^[\p{L}\d]{2,}/u.test(value)) ||
+        /[\p{L}\d]{2,}牌的/u.test(c)
+      )
+    })
+    return named ? null : 'brand'
   }
   if (phone.test(question) && /多少|什么|几号|号码|给我|查一下/.test(question)) {
     const candidates = localSources(question.replace(/咨询电话|联系电话|电话|手机号|联系号码|热线|座机/g, ''), clauses)
@@ -205,6 +220,12 @@ function missingAttribute(question, source, clauses) {
     if (!supported) return 'dimensions'
   }
   if (axes.some(([ask]) => ask.test(question))) return null
+  // In "X 的 Y 有哪些", X alone cannot substantiate a list of Y.
+  const listed = question.match(/的([\p{Script=Han}A-Za-z0-9-]{2,16}?)(?:有哪些|包括哪些|有什么|有哪几种)/u)?.[1]
+  if (listed) {
+    const topic = listed.replace(/(?:方式|方法|类型|种类|选项|功能|规则)$/, '')
+    if (topic.length >= 2 && !compact(source).includes(compact(topic))) return 'attribute'
+  }
   // Match the earliest question suffix so 是 is not swallowed by the noun.
   const noun = question.match(/的([\p{Script=Han}]{2,6}?)(?:怎么样|怎样|如何|是多少|有多少|多少|在哪|是什么)/u)?.[1]
   if (
