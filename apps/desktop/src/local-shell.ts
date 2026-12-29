@@ -42,7 +42,7 @@ function shellPlugin(assistant: string): InstalledPlugin {
     return {
       id,
       permission: id,
-      description: 'Bash · ' + modes[mode],
+      description: id + ' · Bash · ' + modes[mode],
       permissionReason: '核对完整命令、输入和访问范围后仅运行一次。',
       target: 'server',
       effect: 'read',

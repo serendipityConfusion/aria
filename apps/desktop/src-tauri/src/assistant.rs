@@ -699,6 +699,7 @@ mod tests {
             let mut snapshot = Value::Null;
             for (request_id, query) in [
                 ("estimate-test", "工时估价，7小时，每小时6元"),
+                ("shell-test", "用 Shell 对 b、a、b 三行排序去重"),
                 ("project-test", "帮我分析这个项目的结构"),
                 ("write-test", "在乙的文档目录中新建一份变更记录：写入前先确认"),
                 ("standalone-test", "grep 龙井茶"),
@@ -761,6 +762,37 @@ mod tests {
                                     .map(|f| &f["index"])
                                     .collect();
                                 ("aria_select_files", json!({"indices":indices}))
+                            }
+                            _ if request_id == "shell-test" => {
+                                let tools = body["tools"].as_array().unwrap();
+                                // Two directories are selected, so only the offline empty environment is eligible.
+                                let shell: Vec<_> = tools
+                                    .iter()
+                                    .filter(|t| {
+                                        t["function"]["description"]
+                                            .as_str()
+                                            .is_some_and(|d| d.starts_with("shell."))
+                                    })
+                                    .collect();
+                                assert_eq!(shell.len(), 1, "{tools:?}");
+                                assert!(shell[0]["function"]["description"]
+                                    .as_str()
+                                    .unwrap()
+                                    .starts_with("shell.isolated"));
+                                let last = messages.last().unwrap();
+                                if last["role"] == "tool" {
+                                    let result: Value =
+                                        serde_json::from_str(last["content"].as_str().unwrap())
+                                            .unwrap();
+                                    assert_eq!(result["stdout"], "a\nb\n");
+                                    assert_eq!(result["exitCode"], 0);
+                                    ("aria_finish", json!({"text":"管道已返回两行"}))
+                                } else {
+                                    (
+                                        shell[0]["function"]["name"].as_str().unwrap(),
+                                        json!({"command":"sort | uniq","stdin":"b\na\nb\n"}),
+                                    )
+                                }
                             }
                             _ if request_id == "write-test" => {
                                 let tools = body["tools"].as_array().unwrap();
@@ -909,6 +941,19 @@ mod tests {
                         call(&host,&format!("{job}/result"),json!({"ticket":claimed["ticket"],"seq":0,"status":200,"stream":false,"done":true,"data":data})).await;
                     }
                     snapshot = call(&host, &path, Value::Null).await;
+                    if request_id == "shell-test"
+                        && snapshot["task"]["status"] == "waiting_permission"
+                    {
+                        let card = &snapshot["task"]["permission"];
+                        assert_eq!(card["onceOnly"], true);
+                        assert_eq!(card["shellRequest"], true);
+                        assert_eq!(card["toolId"], "shell.isolated");
+                        let args: Value =
+                            serde_json::from_str(card["arguments"].as_str().unwrap()).unwrap();
+                        assert_eq!(args, json!({"command":"sort | uniq","stdin":"b\na\nb\n"}));
+                        let confirm = json!({"requestId":card["requestId"],"actionId":"shell-once","revision":card["revision"],"choice":"once"});
+                        call(&host, &format!("{path}/permission"), confirm).await;
+                    }
                     if request_id == "write-test"
                         && snapshot["task"]["status"] == "waiting_permission"
                     {
@@ -932,6 +977,10 @@ mod tests {
                     request_id, snapshot["task"]
                 );
                 assert!(snapshot["messages"].to_string().contains("总费用为42元"));
+                if request_id == "shell-test" {
+                    assert!(snapshot["messages"].to_string().contains("管道已返回两行"));
+                    assert!(!snapshot["events"].to_string().contains("sort | uniq"));
+                }
                 if request_id == "project-test" {
                     assert!(snapshot["messages"].to_string().contains("版本是 25"));
                     assert!(snapshot["task"]["fileChoices"].is_null());
