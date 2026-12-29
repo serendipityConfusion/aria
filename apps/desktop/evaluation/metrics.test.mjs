@@ -146,3 +146,45 @@ test('别名扩展只生成离线副本，原始正文与版本不变', async ()
   }
   assert.throws(() => expanded([...items].reverse()), /合成资料版本已变化/)
 })
+
+test('迁移集冻结资料及题目，检测别名冲突、错误版本和跨资料复用', async () => {
+  const { synthetic } = await import('./synthetic.mjs')
+  const { annotated, expanded } = await import('./annotations.mjs')
+  const { createMemorySearch } = await import('@aria/contracts/retrieval')
+  const { items, cases } = synthetic(true)
+  assert.equal(items.length, 25)
+  assert.equal(cases.length, 70)
+  const changed = structuredClone(items)
+  changed[0].text += 'new'
+  assert.throws(() => expanded(changed), /合成资料版本已变化/)
+  const lookup = createMemorySearch('draft', [annotated(items, ['aliases'])])
+  const hits = await lookup.search(items, '查找乐器维护')
+  assert.deepEqual(hits.map((i) => i.id).sort(), ['transfer-piano', 'transfer-violin'])
+  const blocked = hits[0].id
+  assert.deepEqual(await lookup.search(items, '查找乐器维护', { exclude: [blocked] }), [hits[1]])
+  assert.deepEqual(await lookup.search([{ ...hits[0], version: 'other' }], '查找乐器维护'), [])
+  assert.deepEqual(await lookup.search(synthetic(false).items, '查找乐器维护'), [])
+})
+
+test('首位、额外建议和两类误展示独立计数，迁移集固定阈值不扫描', async () => {
+  const { evaluate } = await import('./synthetic.mjs')
+  const { scoreThreshold } = await import('./metrics.mjs')
+  const rows = [...cases.slice(0, 1), cases[2], { ...cases[1], near: true }, { ...cases[1], near: false }]
+  const ranks = [['x', 'a'], ['b'], ['x'], []]
+  const stats = evaluate(rows, ranks)
+  assert.equal(stats.hits, 2)
+  assert.equal(stats.top1, 1)
+  assert.equal(stats.extraSuggestions, 1)
+  assert.deepEqual(stats.negativeBreakdown, { near: 1, unrelated: 0 })
+  const thresholds = []
+  const result = scoreThreshold(
+    rows,
+    (_, i, t) => {
+      thresholds.push(t)
+      return ranks[i]
+    },
+    1,
+  )
+  assert.deepEqual(thresholds, [1, 1, 1, 1])
+  assert.equal(result.passed, false)
+})

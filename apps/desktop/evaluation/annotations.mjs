@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { metadataModel } from '@aria/contracts/retrieval'
 
+import { rows as transferRows } from './transfer-items.mjs'
 const rows = [
   ['每周汇报 工作周报 周总结 周工作报告 周度报告', '周报 项目经理'],
   ['例会记录 会议纪要 周例会 会议笔记 共享文件夹', '周会 共享盘 会议记录'],
@@ -29,22 +30,29 @@ const rows = [
   ['买猫粮 猫食 猫咪口粮 宠物食品 猫的粮食', '猫粮 宠物店'],
   ['家庭记账 家庭账单 家庭支出 每月对账 月度开销 家用开支', '家庭开支 账单'],
 ]
-function validate(items) {
+export function labels(items) {
+  if (
+    createHash('sha256')
+      .update(JSON.stringify([items, transferRows]))
+      .digest('hex') === 'be671191a1f1a49e23d1fea15671e5348de4f758f3d197e901e4fa389adc2ee7'
+  )
+    return transferRows
   if (
     createHash('sha256').update(JSON.stringify(items)).digest('hex') !==
       'e6c09129ac1f9c7f5f43ba95e09f4a51a67225820cb643ab7c9fd0ce78b4c09c' ||
     rows.length !== items.length
   )
     throw Error('合成资料版本已变化，请独立复核标注')
+  return rows
 }
 
 export function expanded(items) {
-  validate(items)
+  const rows = labels(items)
   return items.map((item, i) => ({ ...item, text: item.text + ' ' + rows[i][0] }))
 }
 
 export function annotated(items, fields = ['aliases', 'entities']) {
-  validate(items)
+  const rows = labels(items)
   const index = new Map(
     items.map(({ id, version }, i) => {
       const [aliases, entities] = rows[i]

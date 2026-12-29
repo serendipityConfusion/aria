@@ -109,22 +109,22 @@ export function meetsRecallGate({ hits, positives, negatives, falseShows, groups
   )
 }
 
+export function scoreThreshold(cases, rank, threshold) {
+  const stats = measure(cases, (text, index) => rank(text, index, threshold))
+  const {
+    hits,
+    falseShows,
+    groups: { literal, paraphrase },
+  } = stats
+  return {
+    threshold,
+    hits,
+    literal: literal.hits,
+    paraphrase: paraphrase.hits,
+    falseShows,
+    passed: meetsRecallGate(stats),
+  }
+}
 export function scanThresholds(cases, rank) {
-  return Array.from({ length: 21 }, (_, step) => {
-    const threshold = step / 20
-    const stats = measure(cases, (text, index) => rank(text, index, threshold))
-    const {
-      hits,
-      falseShows,
-      groups: { literal, paraphrase },
-    } = stats
-    return {
-      threshold,
-      hits,
-      literal: literal.hits,
-      paraphrase: paraphrase.hits,
-      falseShows,
-      passed: meetsRecallGate(stats),
-    }
-  })
+  return Array.from({ length: 21 }, (_, step) => scoreThreshold(cases, rank, step / 20))
 }

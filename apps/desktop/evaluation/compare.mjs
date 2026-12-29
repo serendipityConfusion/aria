@@ -1,4 +1,4 @@
-// Only the frozen synthetic development set can enter this process.
+// Only frozen synthetic sets can enter this process.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
@@ -7,23 +7,19 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { hybridPersonal, recallPersonal } from '@aria/contracts/personal'
 import { bm25Model, createMemorySearch, lexicalModel, metadataModel } from '@aria/contracts/retrieval'
-import { items, queries } from './recall.mjs'
+import { synthetic, evaluate } from './synthetic.mjs'
 import { annotated, expanded } from './annotations.mjs'
-import { negatives } from './negatives.mjs'
-import { meetsRecallGate, measure, rankStats, scanThresholds } from './metrics.mjs'
+import { meetsRecallGate, measure, rankStats, scanThresholds, scoreThreshold } from './metrics.mjs'
 
 const { values } = parseArgs({
-  options: { bge: { type: 'string' }, qwen: { type: 'string' }, python: { type: 'string' } },
+  options: {
+    transfer: { type: 'boolean' },
+    bge: { type: 'string' },
+    qwen: { type: 'string' },
+    python: { type: 'string' },
+  },
 })
-const cases = [
-  ...queries.map(({ text, id, paraphrase }) => ({
-    text,
-    expected: [id],
-    group: paraphrase ? 'paraphrase' : 'literal',
-  })),
-  ...negatives,
-]
-assert.deepEqual([items.length, queries.length, negatives.length], [25, 50, 20])
+const { items, cases } = synthetic(values.transfer)
 const batch = (pool) =>
   JSON.stringify({
     ids: items.map(({ id }) => id),
@@ -67,17 +63,19 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
       .map(({ id }) => id)
   const hybrid = (text, i) => ids(hybridPersonal(items, text, scores[i], { limit: items.length }))
   const display = (text, i, threshold) => ids(recallPersonal(items, text, scores[i], { threshold }))
-  const sweep = scanThresholds(cases, display)
-  const selected = sweep
-    .filter((r) => r.falseShows <= 2)
-    .sort(
-      (a, b) =>
-        Number(b.passed) - Number(a.passed) ||
-        b.paraphrase - a.paraphrase ||
-        b.hits - a.hits ||
-        a.falseShows - b.falseShows ||
-        b.threshold - a.threshold,
-    )[0]
+  const sweep = values.transfer ? [] : scanThresholds(cases, display)
+  const selected = values.transfer
+    ? scoreThreshold(cases, display, 1)
+    : sweep
+        .filter((r) => r.falseShows <= 2)
+        .sort(
+          (a, b) =>
+            Number(b.passed) - Number(a.passed) ||
+            b.paraphrase - a.paraphrase ||
+            b.hits - a.hits ||
+            a.falseShows - b.falseShows ||
+            b.threshold - a.threshold,
+        )[0]
   assert(selected, 'no threshold satisfies the false display limit')
   const shown = (text, i) => display(text, i, selected.threshold)
   const summary = (rank) => {
@@ -128,6 +126,12 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
       return filtered.map(({ item }, i) => ({ id: item.id, version: item.version, score: filtered.length - i }))
     },
   }
+  const defaultNegative = new Set()
+  if (values.transfer) {
+    const baseline = createMemorySearch('draft', [lexicalModel])
+    for (const { text, group } of cases)
+      if (group === 'none' && (await baseline.search(items, text)).length) defaultNegative.add(text)
+  }
   async function combine(metadata, pool = items) {
     const service = createMemorySearch('draft', [lexicalModel, bm25Model(), metadata, candidate])
     const rankings = []
@@ -139,11 +143,16 @@ async function report(model, { scores, ...profile }, fixedThreshold) {
         assert(!next.some((item) => ids.includes(item.id)))
       }
     }
-    const stats = measure(cases, (_, i) => rankings[i])
+    const stats = evaluate(cases, rankings)
+    if (values.transfer) {
+      const shared = cases.filter(({ text }, i) => defaultNegative.has(text) && rankings[i].length).length
+      stats.vsDefault = { shared, added: stats.falseShows - shared, removed: defaultNegative.size - shared }
+    }
     return { ...stats, passed: meetsRecallGate(stats) }
   }
   return {
     model,
+    ...(values.transfer ? { dataset: 'transfer' } : {}),
     profile,
     fusionThreshold: fixedThreshold ?? selected.threshold,
     semantic: summary(semantic),

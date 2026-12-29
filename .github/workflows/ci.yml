@@ -31,6 +31,7 @@ jobs:
       - run: node --test packages/assistant-core/evaluation/projects.test.mjs
       - run: pnpm eval:tasks
       - run: node apps/desktop/evaluation/retrieval.mjs
+      - run: node apps/desktop/evaluation/retrieval.mjs --transfer
       - run: pnpm typecheck
       - run: pnpm test
 

@@ -3,18 +3,12 @@ import assert from 'node:assert/strict'
 import { bm25Model, createMemorySearch, lexicalModel, metadataModel } from '@aria/contracts/retrieval'
 import { annotated, expanded } from './annotations.mjs'
 import { relatedPersonal, searchPersonal } from '@aria/contracts/personal'
-import { queries, items } from './recall.mjs'
-import { negatives } from './negatives.mjs'
-import { meetsRecallGate, measure } from './metrics.mjs'
+import { synthetic, evaluate } from './synthetic.mjs'
+import { parseArgs } from 'node:util'
+import { meetsRecallGate } from './metrics.mjs'
 
-const cases = [
-  ...queries.map(({ text, id, paraphrase }) => ({
-    text,
-    expected: [id],
-    group: paraphrase ? 'paraphrase' : 'literal',
-  })),
-  ...negatives,
-]
+const { values } = parseArgs({ options: { transfer: { type: 'boolean' } } })
+const { items, cases } = synthetic(values.transfer)
 const extended = expanded(items)
 const bm25 = bm25Model()
 const metadata = metadataModel()
@@ -69,9 +63,12 @@ for (const [label, models, pool = items] of [
     }
     rankings.push(ids)
   }
-  const stats = measure(cases, (_, i) => rankings[i])
+  const stats = evaluate(cases, rankings)
   const { hits, groups, falseShows } = stats
   console.log(label, {
+    ...(values.transfer
+      ? { negativeBreakdown: stats.negativeBreakdown, top1: stats.top1, extraSuggestions: stats.extraSuggestions }
+      : {}),
     ...(context === 'draft' ? { passed: meetsRecallGate(stats) } : {}),
     positives: stats.positives,
     negatives: groups.none.total,
