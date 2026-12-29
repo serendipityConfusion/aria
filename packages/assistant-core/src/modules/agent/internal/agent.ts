@@ -12,6 +12,7 @@ import {
 } from '../../../platform/project.js'
 import {
   asksWritePreview,
+  writePreviewInstruction,
   conflictingProjectActions,
   isProjectContinuation,
   development,
@@ -1707,13 +1708,7 @@ export class Agent implements AgentCommands, AgentQueries {
       }[mode]
       f.projectNote = [boundary, f.projectNote].filter(Boolean).join('\n')
     }
-    if (requirePreview && canWrite)
-      f.projectNote = [
-        f.projectNote,
-        '本轮写入需先预览。目标和内容明确时，请调用 files.write 提交候选内容，由宿主展示差异并等待用户确认。不要用文字询问代替预览。',
-      ]
-        .filter(Boolean)
-        .join('\n')
+    if (requirePreview && canWrite) f.projectNote = [f.projectNote, writePreviewInstruction].filter(Boolean).join('\n')
     const freshResults = project
       ? (extra.length ? results.slice(-20) : results).filter(
           (r, i, all) =>

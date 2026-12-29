@@ -945,7 +945,7 @@ directTest('双击模型立即切换，单击保留选择和推理强度，再�
   expect(requests).toHaveLength(before)
 })
 
-directTest('交接后双击模型直接改选，只提交一次，保留草稿和删减后的摘要', async ({ page, direct }) => {
+directTest('交接后双击跨提供方模型先确认，只提交一次，保留草稿和删减后的摘要', async ({ page, direct }) => {
   const { button, field, open, picker, requests, host, send } = direct
   const before = requests.length
   await open('乙')
@@ -961,6 +961,11 @@ directTest('交接后双击模型直接改选，只提交一次，保留草稿�
   await button('选择会话模型').click()
   const row = picker.getByRole('button', { name: /alternate · 本机 · 丙/ })
   await row.dblclick({ delay: 50 })
+  await expect(preview).toContainText('接收方 · alternate')
+  await expect(preview.locator('pre')).not.toContainText('回复完成')
+  await expect(preview).not.toContainText('尚未发送的内容')
+  expect(host.calls.filter((c) => c.url === 'handoff/start')).toHaveLength(1)
+  await button('确认更换接收方').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(button('选择会话模型')).toContainText('alternate')
   await expect(button('选择会话模型')).toHaveAttribute('title', /丙/)
@@ -1031,7 +1036,7 @@ directTest('空白对话双击列表末尾的模型不会因说明区域变化�
 })
 
 for (const draft of ['', '已有新草稿']) {
-  test('旧网关首轮失败双击同名本机模型，等待手动发送 · ' + (draft || '回填原文'), async ({ page }) => {
+  test('旧网关首轮失败双击同名本机模型，确认后等待手动发送 · ' + (draft || '回填原文'), async ({ page }) => {
     const id = randomUUID()
     const gateway = {
       id: 'old',
@@ -1126,6 +1131,9 @@ for (const draft of ['', '已有新草稿']) {
       await expect(page.getByRole('button', { name: '确认切换', exact: true })).toBeEnabled()
       await expect(page.locator('.picker-notices')).toContainText('沿用本机 Codex 配置 · Codex · mock')
       await row.dblclick()
+      await expect(page.getByRole('dialog', { name: '选择会话模型' })).toBeVisible()
+      expect(host.calls.some((c) => c.url === 'agent/recover')).toBe(false)
+      await page.getByRole('button', { name: '确认切换', exact: true }).click()
       await expect(page.getByRole('dialog', { name: '选择会话模型' })).toHaveCount(0)
       await expect(field).toHaveValue(draft)
       expect(host.calls.filter((c) => c.url === 'agent/recover').map((c) => c.body)).toMatchObject([

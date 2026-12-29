@@ -504,9 +504,7 @@ h2 {
 .controls > span {
   margin-right: auto;
 }
-.room:has(.agent-state) .task-hint {
-  visibility: hidden;
-}
+
 .send,
 .stop {
   border-radius: var(--r-m);
@@ -668,20 +666,6 @@ h2 {
 }
 .controls .compact-action svg {
   width: 15px;
-}
-.retry-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 10px;
-}
-.retry-actions button {
-  font-size: var(--fs-sm);
-  background: var(--soft);
-}
-.retry-actions button:first-child:not(:only-child) {
-  background: var(--accent);
-  color: var(--on-accent);
 }
 .room > header .status {
   white-space: nowrap;

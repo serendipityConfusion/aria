@@ -1,6 +1,7 @@
 import { maxTimeoutSeconds, timedModelFetch } from '@aria/contracts/model-timeout'
 import type { ReasoningEffort } from '@aria/contracts'
 import { effortFields } from '@aria/contracts/reasoning'
+import { writePreviewInstruction } from '../../../platform/file-write-request.js'
 import { asksDirectoryScope } from '../../../platform/directory-scope.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { validUsage, type Usage, InvalidResponse, readDecision, readResponses } from './stream.js'
@@ -587,7 +588,11 @@ export const demoProvider: Provider = {
     const browse = tools.find((t) => t.id === 'files.list')
     const last = messages.at(-1)
     const writing = tools.some((t) => t.id === 'files.write')
-    const proposal = user.match(/^(?:写入前先确认[，, ]*)?(新建|修改|追加)文件\s+([^：:\n]+)[：:]([\s\S]+)$/u)
+    // Only peel off the exact host preview instruction. Never scan history,
+    // quoted commands or arbitrary reference material for a write request.
+    const prefix = writePreviewInstruction + '\n\n本轮请求\n'
+    const request = user.startsWith(prefix) ? user.slice(prefix.length) : user
+    const proposal = request.match(/^(?:写入前先确认[，, ]*)?(新建|修改|追加)文件\s+([^：:\n]+)[：:]([\s\S]+)$/u)
     if (writing && proposal) {
       const [, verb, path, content] = proposal
       const relativePath = path!.trim()

@@ -127,13 +127,14 @@ export function refusal(events: readonly TimelineEvent[], stepId?: string) {
   return tool?.data.toolId === 'files.write' ? '已拒绝本次写入，文件未修改' : '已拒绝本次授权，操作未执行'
 }
 
-function failureTitle(events: TimelineEvent[]) {
+export function failureTitle(events: TimelineEvent[]) {
   const last = events.at(-1)!
   const result = events.find((e) => e.type === 'tool.result')
   const tool = events.find((e) => e.type === 'tool.call')
   const calendar = events.some((e) => String(e.data.toolId).startsWith('calendar.'))
   if (events[0]?.data.phase === 'file_selection') return selectionTitle(last, Number(last.data.read ?? 0))
   const reason = result?.data.code === 'WRITE_UNCERTAIN' ? 'WRITE_UNCERTAIN' : String(last.data.reason)
+  if (reason === 'TIMEOUT' && events.some((e) => e.data.phase === 'project.shell')) return '项目命令执行超时'
   const declined = reason === 'PERMISSION_DENIED' && refusal(events, last.stepId)
   if (declined) return declined
   const blockedReport = events.find((e) => e.type === 'tool.denied' && e.data.target === 'device')
@@ -409,9 +410,11 @@ function Progress({ events, requests }: { events: TimelineEvent[]; requests: Mod
 
 export function Timeline({
   events,
+  activeFailure,
   renderMessage,
 }: {
   events: readonly TimelineEvent[]
+  activeFailure: number | undefined
   renderMessage: (n: number) => React.ReactNode
 }) {
   const steps = Map.groupBy(events, (e) => e.stepId)
@@ -429,6 +432,9 @@ export function Timeline({
           模型入口已变更，自动恢复已暂停。继续发送消息会将相关历史交给当前入口。若不希望传递历史，请新建对话。
         </p>
       )
+    // The dock shows the current retry reason. Keep the historical notice
+    // when the task resumes or the user moves on.
+    if (e.seq === activeFailure) return null
     if (e.stepId && e.type === 'step.failed')
       return (
         <p key={e.seq} className="notice">

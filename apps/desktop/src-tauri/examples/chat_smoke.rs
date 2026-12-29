@@ -1635,6 +1635,28 @@ fn standalone(app: &AppHandle, port: u16) {
     expect(&chat,"document.querySelector('.picker-list button') && !document.querySelector('.picker-mode') && !document.querySelector('.picker-list').innerText.includes('aria-test-model')");
     chat.eval("document.querySelector('.model-picker [aria-label=关闭模型选择]').click()")
         .unwrap();
+    // Exercise the actual dock in a temporary workspace with the demo clock.
+    chat.eval("document.querySelector('.step-trigger').click()")
+        .unwrap();
+    expect(&chat, "document.querySelector('.step-dialog[open] input')");
+    chat.eval(
+        r#"{
+        const input=document.querySelector('.step-dialog[open] input')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input,'1')
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+    }"#,
+    )
+    .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.step-dialog[open] input')?.value==='1'",
+    );
+    chat.eval("document.querySelector('.step-dialog[open] .primary').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.step-trigger')?.title.includes('1 步')",
+    );
     chat.eval(r#"{
         const input = document.querySelector('.composer textarea')
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input,'伦敦现在几点了')
@@ -1643,6 +1665,47 @@ fn standalone(app: &AppHandle, port: u16) {
     expect(&chat, "document.querySelector('.send:enabled')");
     chat.eval("document.querySelector('.send').click()")
         .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.step-pause')?.innerText.includes('任务已暂停')",
+    );
+    chat.eval(r#"{
+        const input=document.querySelector('.composer textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'保留暂停草稿')
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+    }"#).unwrap();
+    expect(&chat, "document.querySelector('.send:enabled')");
+    chat.eval("document.querySelector('.send').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.send-confirm[open]')?.innerText.includes('结束暂停的任务')",
+    );
+    chat.eval("document.querySelector('.send-confirm button').click()")
+        .unwrap();
+    expect(&chat, "!document.querySelector('.send-confirm') && document.querySelector('.composer textarea')?.value==='保留暂停草稿' && document.querySelector('.step-pause')");
+    chat.eval("document.querySelector('.step-trigger').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.step-dialog[open] .step-presets button')",
+    );
+    chat.eval("document.querySelector('.step-dialog[open] .step-presets button').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.step-dialog[open] input')?.value===''",
+    );
+    chat.eval("document.querySelector('.step-dialog[open] .primary').click()")
+        .unwrap();
+    expect(
+        &chat,
+        "document.querySelector('.step-trigger')?.title.includes('自动')",
+    );
+    chat.eval("document.querySelector('.step-pause .primary').click()")
+        .unwrap();
+    expect(&chat, "!document.querySelector('.step-pause') && document.querySelector('.composer textarea')?.value==='保留暂停草稿' && document.querySelectorAll('article .user').length===1");
+    eprintln!("WKWebView 已验证步数暂停、取消发送、保留草稿与继续执行。");
     expect(&chat, "document.body.innerText.includes('伦敦当地时间为')");
     open_quick_menu(&chat, ".sidebar-settings");
     expect(&chat, "!document.querySelector('.chat-source,.device-window,.memory-link,.memory-badge,.memory-save,.memory-pending')");

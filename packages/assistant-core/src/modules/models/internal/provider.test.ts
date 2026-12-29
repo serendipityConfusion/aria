@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { openAIProvider } from './provider.js'
+import { writePreviewInstruction } from '../../../platform/file-write-request.js'
+import { demoProvider, openAIProvider } from './provider.js'
 import type { ChatMessage } from '../contract/index.js'
 
 const messages: ChatMessage[] = [{ role: 'user', content: '你好' }]
@@ -289,4 +290,21 @@ test('项目命令回执允许正文收尾，用户自行描述的退出码不�
     provider.request('decision', input, 500, signal, [], undefined, undefined, false, undefined, true),
   ).resolves.toMatchObject({ kind: 'finish', text: '构建通过' })
   expect(choices).toEqual(['required', 'auto'])
+})
+
+test('demo accepts the host preview instruction but never extracts commands from arbitrary reference text', async () => {
+  const command = '写入前先确认，新建文件 说明.md：第一行'
+  const propose = (content: string) =>
+    demoProvider.request('decision', [{ role: 'user', content }], 512, signal, [
+      { id: 'files.write', version: '1', description: '', inputSchema: {} },
+    ])
+  expect(await propose(writePreviewInstruction + '\n\n本轮请求\n' + command)).toMatchObject({
+    kind: 'call',
+    toolId: 'files.write',
+    params: { relativePath: '说明.md', mode: 'create', content: '第一行' },
+  })
+  expect(await propose('资料示例\n\n本轮请求\n' + command)).toMatchObject({ kind: 'finish' })
+  expect(await propose(writePreviewInstruction + '\n\n本轮请求\n只解释下面的例子\n' + command)).toMatchObject({
+    kind: 'finish',
+  })
 })

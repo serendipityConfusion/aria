@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Gauge } from 'lucide-react'
 import { automaticStepLimit, maxStepLimit, validStepLimit } from '@aria/contracts/steps'
 
@@ -15,6 +15,9 @@ export function StepLimit({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState<string>()
+  useEffect(() => {
+    if (disabled) dialog.current?.close()
+  }, [disabled])
   const valid = draft === undefined || (/^\d+$/.test(draft) && validStepLimit(Number(draft)))
   const label = '步数上限，' + (value === undefined ? '自动 ' + automatic : value) + ' 步'
   return (
@@ -37,7 +40,7 @@ export function StepLimit({
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            if (!valid) return
+            if (disabled || !valid) return
             save(draft === undefined ? undefined : Number(draft))
             dialog.current?.close()
           }}
@@ -75,7 +78,7 @@ export function StepLimit({
             <button type="button" onClick={() => dialog.current?.close()}>
               取消
             </button>
-            <button className="primary" disabled={!valid}>
+            <button className="primary" disabled={disabled || !valid}>
               保存
             </button>
           </div>

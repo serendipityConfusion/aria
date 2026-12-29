@@ -1,5 +1,36 @@
 import { expect, test } from '@playwright/test'
 import { localHost } from './local-host.js'
+import type { ChatSnapshot, ProjectCommand } from '../packages/contracts/index.js'
+import { uncertainCommand } from '../packages/ui/src/chat/task-prompt.js'
+
+test('只按当前任务最新命令判断回执，普通追问、运行中及旧结果不会误锁输入', () => {
+  const command: ProjectCommand = { id: 'cmd', command: 'make test', state: 'pending', stale: false }
+  const task = { taskId: 't', mode: 'general', skill: null, status: 'waiting_input', retryAvailable: false } as const
+  const project = { needsCheck: false, changes: [], commands: [command] }
+  const snapshot: ChatSnapshot = {
+    task,
+    project,
+    events: [],
+    messages: [{ seq: 1, role: 'assistant', content: '命令结果未知', time: new Date(0).toISOString() }],
+    lastEventSeq: 0,
+  }
+  expect(uncertainCommand(snapshot)).toBe(command)
+  expect(uncertainCommand({ ...snapshot, task: { ...task, status: 'running' } })).toBeUndefined()
+  expect(uncertainCommand({ ...snapshot, project: { ...project, commands: [] } })).toBeUndefined()
+  expect(
+    uncertainCommand({
+      ...snapshot,
+      project: {
+        ...project,
+        commands: [
+          { ...command, id: 'next', state: 'succeeded' },
+          { ...command, state: 'unknown' },
+        ],
+      },
+    }),
+  ).toBeUndefined()
+})
+
 test('项目计划、命令状态和逐条撤销，冲突时保留预览', async ({ page }) => {
   const id = 'project-fixture'
   const path = 'conversations/' + id
@@ -87,7 +118,10 @@ test('命令回执未知时刷新不重放，用户可以结束任务并保留�
         task: stopped
           ? null
           : { taskId: 'pending', status: 'waiting_input', retryAvailable: false, projectMode: 'verify' },
-        project: { commands: [{ command: 'make test', result: '命令结果未知' }], changes: [] },
+        project: {
+          commands: [{ id: 'current', command: 'make test', state: 'unknown', result: '命令结果未知' }],
+          changes: [],
+        },
       }
     if (url === path + '/requests' || url === path + '/audit') return []
     if (url === path + '/messages') {
@@ -104,12 +138,20 @@ test('命令回执未知时刷新不重放，用户可以结束任务并保留�
     await page.reload()
     await expect(page.getByRole('button', { name: '项目任务模式，只测试' })).toBeVisible()
     await expect(panel).toContainText('make test')
+    const status = page.getByRole('region', { name: '任务状态' })
+    await expect(status).toContainText('命令回执未知')
+    await expect(status).toContainText('make test')
+    await expect(status.locator('.task-hint')).toBeInViewport()
+    await expect(page.getByRole('button', { name: /^步数上限/ })).toBeDisabled()
     await expect(end).toBeInViewport()
     await expect(page.getByRole('button', { name: /重试当前步骤|继续执行/ })).toHaveCount(0)
     const sends = () => host.calls.filter((c) => c.url === path + '/messages').map((c) => c.body)
     expect(sends()).toHaveLength(0)
     const draft = page.locator('textarea').first()
     await draft.fill('先检查构建日志')
+    await draft.press('Enter')
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
+    expect(sends()).toHaveLength(0)
     await end.click()
     await expect.poll(sends).toEqual([expect.objectContaining({ text: '/stop' })])
     await expect(end).toHaveCount(0)
@@ -161,8 +203,14 @@ test('项目任务模式切换后需恢复原模式才能重试', async ({ page 
     if (url === 'conversations/' + id)
       return {
         messages: [{ seq: 1, role: 'user', content: '修复项目代码' }],
-        events: [{ seq: 1, type: 'message.created', data: { messageSeq: 1, role: 'user' } }],
-        lastEventSeq: 1,
+        events: [
+          { seq: 1, type: 'message.created', data: { messageSeq: 1, role: 'user' } },
+          { seq: 2, type: 'step.started', taskId: 'pending', stepId: 's', data: { phase: 'project.shell' } },
+          { seq: 3, type: 'step.failed', taskId: 'pending', stepId: 's', data: { reason: 'TIMEOUT' } },
+          { seq: 4, type: 'task.waiting_input', taskId: 'pending', data: { reason: 'TIMEOUT', retry: true } },
+        ],
+        project: { plan: { steps: ['修改', '测试'], completed: 1 }, commands: [], changes: [] },
+        lastEventSeq: 4,
         task: { taskId: 'pending', status: 'waiting_input', retryAvailable: true, projectMode: 'modify' },
       }
     if (url.endsWith('/requests') || url.endsWith('/audit')) return []
@@ -171,6 +219,11 @@ test('项目任务模式切换后需恢复原模式才能重试', async ({ page 
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await page.goto('http://localhost/?chat=' + id)
     await expect(button('重试当前步骤')).toBeEnabled()
+    const bar = page.getByRole('region', { name: '任务状态' })
+    await expect(bar).toContainText('项目命令失败')
+    await expect(bar).toContainText('计划已完成 1/2')
+    await expect(bar).toContainText('超时')
+    await expect(page.locator('article .notice')).toHaveCount(0)
     await page.reload()
     await button('项目任务模式，允许修改').click()
     await page.getByRole('button', { name: /^解释/ }).click()
@@ -522,6 +575,114 @@ for (const upgrade of ['verify', 'modify']) {
         .poll(() => host.calls.filter((c) => c.url === path + '/messages').map((c) => c.body))
         .toEqual([expect.objectContaining({ text: '继续', projectMode: upgrade, modePromptSeq: 2 })])
       await expect(draft).toHaveValue('未提交的草稿')
+    } finally {
+      await host.close()
+    }
+  })
+}
+
+for (const scenario of ['文件写入', '日程创建', '步数暂停', '日程核对']) {
+  test('窄屏任务状态、定位与新消息保护 · ' + scenario, async ({ page }) => {
+    const path = 'conversations/guard'
+    const file = scenario === '文件写入'
+    const paused = scenario === '步数暂停'
+    const reconciling = scenario === '日程核对'
+    const now = Date.now()
+    const common = { callId: 'call', revision: 1, policyRevision: 1, expiresAt: now + 60000 }
+    const state = file
+      ? {
+          status: 'waiting_permission',
+          permission: {
+            ...common,
+            requestId: 'req',
+            toolId: 'files.write',
+            purpose: '更新',
+            resource: 'app.txt',
+            destination: '本机项目',
+            onceOnly: true,
+            writeDigest: 'digest',
+            writePreview: { mode: 'replace', before: 'alpha', after: 'beta' },
+          },
+        }
+      : paused
+        ? { status: 'waiting_input', stepBudget: { used: 8, limit: 8, continueId: 'paused' } }
+        : {
+            status: reconciling ? 'reconciling' : 'waiting_confirmation',
+            write: {
+              ...common,
+              manualAfter: now + 60000,
+              device: 'Mac',
+              calendar: '工作',
+              title: '评审会',
+              start: now + 200000,
+              end: now + 3600000,
+              phase: reconciling ? 'reconciling' : 'prepared',
+            },
+          }
+    let sent = false
+    const host = await localHost(page, ({ url }) => {
+      if (url === path)
+        return {
+          conversationModel: {
+            id: 'demo',
+            name: '验收模型',
+            model: 'demo',
+            profile: 'demo',
+            modelRouteId: 'test',
+            destinations: [],
+          },
+          messages: [{ seq: 1, role: 'user', content: '准备操作' }],
+          events: [{ seq: 1, type: 'message.created', data: { messageSeq: 1, role: 'user' } }],
+          lastEventSeq: sent ? 2 : 1,
+          task: sent ? null : { ...state, taskId: 't', retryAvailable: false },
+        }
+      if (url === path + '/messages') {
+        sent = true
+        return { taskId: 'new', messageSeq: 2 }
+      }
+      if (url === path + '/requests' || url === path + '/audit') return []
+    })
+    try {
+      await page.setViewportSize({ width: 320, height: 640 })
+      await page.goto('http://localhost/?chat=guard')
+      const button = (name: string) => page.getByRole('button', { name, exact: true })
+      const box = page.getByRole('textbox', { name: '发送消息' })
+      const posts = () =>
+        host.calls.filter((c) => c.method === 'POST' && c.url.startsWith(path + '/') && c.url !== path + '/poll')
+      const bar = page.locator('.step-pause')
+      await expect(bar).toBeInViewport()
+      await expect(page.getByRole('button', { name: /^项目任务模式/ })).toBeDisabled()
+      await expect(page.getByRole('button', { name: /^步数上限/ })).toBeEnabled({ enabled: paused })
+      expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+      if (!paused) {
+        await expect(bar).toContainText(file ? 'app.txt' : 'Mac')
+        await button(file ? '查看差异' : reconciling ? '前往核对' : '查看日程').click()
+        await expect(page.locator('article [data-pending]')).toBeFocused()
+      }
+      if (reconciling) {
+        await expect(bar).toContainText('只查询原调用')
+        await expect(button('核对回执')).toBeVisible()
+        await expect(box).toBeDisabled()
+        expect(posts()).toHaveLength(0)
+        return
+      }
+      await box.fill('保留草稿')
+      await box.press('Enter')
+      const dialog = page.getByRole('dialog')
+      await expect(dialog).toContainText(file ? 'app.txt' : paused ? '结束暂停的任务' : '评审会')
+      await expect(button('返回编辑')).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(box).toHaveValue('保留草稿')
+      await expect(box).toBeFocused()
+      await expect(bar).toBeVisible()
+      expect(posts()).toHaveLength(0)
+      await button('发送').click()
+      await button('确认发送').click()
+      await expect.poll(() => posts().length).toBe(1)
+      expect(posts()[0]?.body).toMatchObject({ text: '保留草稿' })
+      await expect(bar).toHaveCount(0)
+      expect(posts()).toHaveLength(1)
     } finally {
       await host.close()
     }

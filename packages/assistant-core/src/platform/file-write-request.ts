@@ -1,3 +1,6 @@
+export const writePreviewInstruction =
+  '本轮写入需先预览。目标和内容明确时，请调用 files.write 提交候选内容，由宿主展示差异并等待用户确认。不要用文字询问代替预览。'
+
 // Only inspect the user's request. A tool result or model proposal cannot authorize a write.
 export function asksWritePreview(query: string) {
   return /(?:(?:写入|修改|保存)前(?:请)?(?:先)?(?:让我)?确认|先(?:让我|给我)?(?:预览|确认)|(?:确认|同意)后再(?:写|改|保存)|\b(?:ask before writing|preview first)\b)/iu.test(

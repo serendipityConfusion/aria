@@ -1,4 +1,5 @@
-import { taskPrompt } from './task-prompt'
+import { SendConfirm } from './SendConfirm'
+import { sendImpact, taskPrompt, uncertainCommand } from './task-prompt'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
@@ -707,7 +708,14 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     !['/stop', '/new'].includes(input.trim()) &&
     !(profile === 'unconfigured' && !remote && countExtension(input) !== null)
   const regular = (value: string) => !value.trim().startsWith('/') && !choices && countExtension(value.trim()) === null
-  const send = async (value: string, upgrade?: 'modify' | 'verify') => {
+  const impact = sendImpact(snapshot)
+  const [pendingSend, setPendingSend] = useState<{ id: string; key: string; value: string }>()
+  const confirming =
+    pendingSend && pendingSend.id === id && pendingSend.key === impact?.key && !page && !transfer.frozen && !sending
+  useEffect(() => {
+    if (pendingSend && !confirming) setPendingSend(undefined)
+  }, [pendingSend, confirming])
+  const send = async (value: string, upgrade?: 'modify' | 'verify', confirmed?: string) => {
     if (
       locked ||
       (transfer.frozen && !(transfer.status?.status === 'pending' && value === '/stop')) ||
@@ -717,6 +725,14 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       return
     const content = value.trim()
     if (!content || sending) return
+    if (uncertainCommand(snapshot) && content !== '/stop' && content !== '/new') {
+      setError('命令回执未知，请先核对结果并结束任务。')
+      return
+    }
+    if (content === '/retry' && !canRetry) {
+      setError('当前没有可重试的步骤。')
+      return
+    }
     if (content === '/retry' && projectMode !== (activeMode ?? 'auto')) {
       setError('重试会沿用原任务模式。请恢复原模式后重试，或发送新消息使用所选模式。')
       return
@@ -730,6 +746,15 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       setError(
         profile === 'unavailable' && isLocal(conversationModel?.id) ? unavailableLocalModel : '请先选择会话模型。',
       )
+      return
+    }
+    if (
+      impact &&
+      !upgrade &&
+      !['/stop', '/continue', '/retry', '/compact', '/new'].includes(content) &&
+      confirmed !== impact.key
+    ) {
+      setPendingSend({ id, key: impact.key, value })
       return
     }
     setSending(true)
@@ -851,7 +876,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const deviceWaiting = snapshot?.task?.status === 'waiting_device'
   const card = snapshot?.task?.permission
   const choices = snapshot?.task?.fileChoices
-  const canRetry = (waiting || deviceWaiting) && snapshot?.task?.retryAvailable
+  const canRetry = (waiting || deviceWaiting) && snapshot?.task?.retryAvailable && !uncertainCommand(snapshot)
   const available = (id: string) => {
     if (id === 'calendar' && conversationModel?.deviceAllowed === false) return false
     if (
@@ -1148,6 +1173,16 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   bottom={bottom}
                 />
               </div>
+              {confirming && impact && (
+                <SendConfirm
+                  impact={impact}
+                  cancel={() => setPendingSend(undefined)}
+                  confirm={() => {
+                    setPendingSend(undefined)
+                    void send(pendingSend.value, undefined, pendingSend.key)
+                  }}
+                />
+              )}
               <ChatComposer
                 inspectHandoff={trace.inspectHandoff}
                 prompt={prompt}

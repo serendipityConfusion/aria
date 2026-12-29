@@ -172,7 +172,7 @@ export function ModelPicker({
     !startDirect && eligible && !awaiting && !blank && !!(codex ? snapshot?.entries.length : direct?.hasHistory)
   // A local model binding identifies one model. The provider owns the connection.
   // Resolve the assistant alias to the same ID as its concrete server entry.
-  const provider = (row: Option | undefined) =>
+  const provider = (row: { providerId: string } | undefined) =>
     row?.providerId === 'assistant' ? 'server:' + panel?.effective.main : row?.providerId
   const crossDirect = !!(
     canTransfer &&
@@ -196,6 +196,8 @@ export function ModelPicker({
   const offerSwitch = crossDirect && !active && !needsAttention && !control.transfer.frozen
   const switching = offerSwitch && keepHistory
   const retarget = awaiting && eligible && (retired || pending?.provider.engine === (codex ? 'codex' : 'direct'))
+  const sameProvider = !!selected && !retired && provider(selected) === provider(pending)
+  const quickRetarget = retarget && sameProvider
   const attached =
     (retarget || recoverProfile || canTransfer) && codex?.hasAttachments && selected?.providerId !== pending?.providerId
   const handoff = retarget || (canTransfer && (blocked || (crossDirect && !switching)))
@@ -209,6 +211,7 @@ export function ModelPicker({
       if (snapshot?.failureUncertain || snapshot?.status === 'interrupted')
         return '任务中断或执行结果未确认。请核对原任务，暂时无法交接。'
       if (blockedHandoff) return '请先处理审批、写入或未完成的任务。'
+      if (retarget && !quickRetarget) return '更换提供方前，请先预览并确认要发送的摘要。'
       if (retarget) return '双击直接更换接收方，保留已选摘要和当前草稿。也可先预览再确认。'
       if (offerSwitch) return '交接会沿用目录授权，仅附带确认的摘要。要保留完整历史，请选「原地切换」。'
       return '在当前对话继续。沿用目录授权，仅附带确认的摘要。'
@@ -370,13 +373,18 @@ export function ModelPicker({
       setError('')
       return
     }
-    if (handoff && !retarget) return preview(row)
+    if (handoff && !quickRetarget) return preview(row)
+    // Recovery and workspaces without handoff still have a review button.
+    if (!blank && !sameProvider && changed) {
+      dialog.current?.querySelector<HTMLButtonElement>('.apply-model:enabled')?.focus()
+      return
+    }
     if (!showApply && !reason) return setOpen(false)
     void apply(row, 'double')
   }
   async function apply(target: Option, mode: 'repair' | 'default' | 'double' | 'switch' = 'switch') {
     const asDefault = mode === 'default' || mode === 'repair'
-    const quick = mode === 'double' && retarget
+    const quick = mode === 'double' && quickRetarget
     if (busy || disabled || (!asDefault && reason && !quick)) return
     setBusy(true)
     setError('')

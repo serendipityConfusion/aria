@@ -1,3 +1,4 @@
+import { retryFailure } from './task-prompt'
 import { ExecutionResults, type Results } from '../trace/ExecutionResults'
 import { ProjectProgress } from './ProjectProgress'
 import type { RefObject, ReactNode } from 'react'
@@ -68,6 +69,7 @@ export function ChatMessages({
         <article aria-live="polite">
           <HandoffHistory transfer={transfer} summary={summary} />
           <Timeline
+            activeFailure={transfer.frozen ? undefined : retryFailure(snapshot)?.seq}
             key={id}
             events={snapshot.events}
             renderMessage={(seq) => {
@@ -112,18 +114,6 @@ export function ChatMessages({
             <ExecutionResults results={results} />
           )}
           {draft && <Answer text={draft} streaming />}
-          {!draft && !card && !write && (running || deviceWaiting) && (
-            <span className="agent-state" role="status">
-              <LoaderCircle className="spin" />
-              {deviceWaiting ? '等待电脑上线' : '正在处理'}
-              {running && snapshot.task?.stepBudget && (
-                <span>
-                  {' '}
-                  · {snapshot.task.stepBudget.used} / {snapshot.task.stepBudget.limit} 步
-                </span>
-              )}
-            </span>
-          )}
           {choices && <FilePicker key={choices.callId} choices={choices} send={send} sending={sending} />}
           {waiting && canRetry && hasSettings && !choices && (
             <FileRecovery

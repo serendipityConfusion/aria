@@ -1,4 +1,5 @@
-import type { TaskPrompt } from './task-prompt'
+import { TaskStatus } from './TaskStatus'
+import { uncertainCommand, type TaskPrompt } from './task-prompt'
 import type { ComponentProps, RefObject } from 'react'
 import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle, Square, X } from 'lucide-react'
 import type {
@@ -152,7 +153,16 @@ export function ChatComposer({
   const pickerDisabled = sending || loading || (!!id && !snapshot) || transfer.pickerLocked
   const input = text.trim()
   const missingModel = !!input && needsModel(input)
-  const sendDisabled = frozen || sending || loading || locked || (!!id && !snapshot) || !input || missingModel
+  const unknown = uncertainCommand(snapshot)
+  const sendDisabled =
+    (!!unknown && !['/stop', '/new'].includes(input)) ||
+    frozen ||
+    sending ||
+    loading ||
+    locked ||
+    (!!id && !snapshot) ||
+    !input ||
+    missingModel
 
   function modelNote() {
     if (loading) return '正在核对新对话默认模型…'
@@ -186,6 +196,8 @@ export function ChatComposer({
   const readable = enabled?.includes('files.read')
   const writable = readable && enabled?.includes('files.search')
   const paused = budget?.continueId
+  const taskLocked = running || deviceWaiting || !!choices || !!write || !!card || !!unknown
+  const settingsLocked = frozen || sending || loading || taskLocked || (!!id && !snapshot)
   const automatic = automaticStepLimit(files?.state === 'selected')
   return (
     <div className="dock">
@@ -282,35 +294,31 @@ export function ChatComposer({
         <div className="step-pause" data-pending={prompt.id} role="group" aria-label={prompt.label}>
           <div role="status">
             <strong>已达到 {budget.limit} 步上限，任务已暂停</strong>
-            <span>继续后最多再执行 {stepLimit ?? automatic} 步，可在下方调整。</span>
+            <span>
+              继续后最多再执行 {stepLimit ?? automatic} 步，可在下方调整。
+              {localCore && !remote && '暂停期间模式已锁定。'}发送新消息将结束原任务。
+            </span>
           </div>
           <div className="step-actions">
             <button disabled={sending} onClick={() => void send('/stop')}>
               结束任务
             </button>
-            <button className="primary" disabled={sending || noModel} onClick={() => void send('/continue')}>
+            <button className="primary" disabled={settingsLocked || noModel} onClick={() => void send('/continue')}>
               继续执行
             </button>
           </div>
         </div>
       )}
-      {!upgrade && !frozen && !paused && (canRetry || ((waiting || deviceWaiting) && !card && !write)) && (
-        <div className="retry-actions">
-          {canRetry && projectMode !== savedMode ? (
-            <button disabled={sending} onClick={() => changeMode(savedMode)}>
-              恢复原模式以重试
-            </button>
-          ) : (
-            canRetry && (
-              <button disabled={sending} onClick={() => void send('/retry')}>
-                {deviceWaiting ? '电脑已连接，继续' : choices ? '重新检索' : '重试当前步骤'}
-              </button>
-            )
-          )}
-          <button disabled={sending || loading || locked} onClick={() => void send('/stop')}>
-            结束任务
-          </button>
-        </div>
+      {!page && !upgrade && !frozen && !paused && snapshot && (
+        <TaskStatus
+          snapshot={snapshot}
+          busy={sending || loading || locked}
+          local={localCore && !remote}
+          locked={taskLocked}
+          retry={() => void send('/retry')}
+          stop={() => void send('/stop')}
+          restore={projectMode !== savedMode ? () => changeMode(savedMode) : undefined}
+        />
       )}
       {!frozen && !remote && directoryVersion !== undefined && panel && (
         <FilePluginNotice
@@ -333,15 +341,17 @@ export function ChatComposer({
           value={text}
           rows={2}
           placeholder={
-            paused
-              ? '发送新消息将结束已暂停的任务…'
-              : choices
-                ? '输入 grep 关键词，或从上方选择文件…'
-                : waiting
-                  ? '补充信息，继续刚才的任务…'
-                  : remote
-                    ? '输入消息，或输入 / 查看命令'
-                    : '输入消息，按 / 查看命令'
+            unknown
+              ? '请先核对命令结果，草稿会保留…'
+              : paused
+                ? '发送新消息将结束已暂停的任务…'
+                : choices
+                  ? '输入 grep 关键词，或从上方选择文件…'
+                  : waiting
+                    ? '补充信息，继续刚才的任务…'
+                    : remote
+                      ? '输入消息，或输入 / 查看命令'
+                      : '输入消息，按 / 查看命令'
           }
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -360,7 +370,7 @@ export function ChatComposer({
             }}
           />
         )}
-        {!frozen && text === '/' && (
+        {!frozen && !unknown && text === '/' && (
           <div className="commands">
             {[
               ['/new', '结束当前任务'],
@@ -436,48 +446,16 @@ export function ChatComposer({
               key={'mode-' + id}
               value={projectMode}
               change={changeMode}
-              disabled={
-                frozen ||
-                sending ||
-                loading ||
-                running ||
-                deviceWaiting ||
-                !!paused ||
-                !!choices ||
-                !!write ||
-                !!card ||
-                (!!id && !snapshot)
-              }
+              disabled={settingsLocked || !!paused}
             />
           )}
           {!page && (
-            <StepLimit
-              value={stepLimit}
-              automatic={automatic}
-              disabled={frozen || sending || loading}
-              save={saveStepLimit}
-            />
+            <StepLimit value={stepLimit} automatic={automatic} disabled={settingsLocked} save={saveStepLimit} />
           )}
-          <span className={running || card || write || deviceWaiting || waiting ? 'task-hint' : 'key-hint'}>
-            {write
-              ? write.phase === 'prepared'
-                ? '等待确认'
-                : write.phase === 'reconciling'
-                  ? '待核对'
-                  : '等待回执'
-              : card
-                ? '等待授权'
-                : deviceWaiting
-                  ? '等待电脑上线'
-                  : paused
-                    ? '已暂停'
-                    : waiting
-                      ? '等待补充'
-                      : running
-                        ? '正在处理'
-                        : 'Shift + Enter 换行'}
-          </span>
-          {!frozen && id && !noModel && !write && !running && !card && !deviceWaiting && (
+          {!running && !card && !write && !deviceWaiting && !waiting && (
+            <span className="key-hint">Shift + Enter 换行</span>
+          )}
+          {!frozen && id && !noModel && !unknown && !write && !running && !card && !deviceWaiting && (
             <button
               aria-label="压缩上下文"
               title="压缩上下文"
