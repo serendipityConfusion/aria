@@ -72,13 +72,29 @@ const measures = [
   ['旅店订了两间套房，标间现场登记。', '旅店订了几间套房？', '旅店订了几间标间？'],
   ['画室有五支铅笔，炭笔按盒售卖。', '画室有几支铅笔？', '画室有几盒炭笔？'],
 ]
+// Post-change checks on different subjects. Keep separate from the original diagnostics.
+const attributes = [
+  ['录音笔支持声控录音。', '录音笔是否支持声控录音？', '录音笔是否支持转写？'],
+  ['投影机不支持无线投屏。', '投影机是否支持无线投屏？', '投影机是否支持有线投屏？'],
+  ['电子表支持计步功能。', '电子表是否支持计步？', '电子表是否支持定位？'],
+  ['门铃支持夜视，门锁只支持指纹。', '门铃是否支持夜视？', '门锁是否支持夜视？'],
+  ['展柜高一米。', '展柜的高度是多少？', '展柜的厚度是多少？'],
+  ['地毯宽度为180厘米。', '地毯有多宽？', '地毯有多长？'],
+  ['玻璃厚8毫米，玻璃宽度需现场测量。', '玻璃厚度是多少？', '玻璃宽度是多少？'],
+  ['帆布长3米。', '帆布的长度是多少？', '帆布的宽度是多少？'],
+  ['维修部电话 010-00000001，客服部请发邮件。', '维修部的联系电话是多少？', '客服部的联系电话是多少？'],
+  ['票务中心热线 400-000-0000，退票窗口暂未开通热线。', '票务中心热线是多少？', '退票窗口热线是多少？'],
+  ['接待处在二楼，电话尚未公布。', '接待处在几楼？', '接待处的电话是多少？'],
+  ['服务中心单次收费十元，编号12345678。', '服务中心单次收费多少钱？', '服务中心的联系电话是多少？'],
+]
 const service = createMemorySearch('draft', [lexicalModel])
-for (const [dataset, samples, size, maxLost, maxRemaining] of [
-  ['original', rows, 20, 1, 3],
-  ['mixed', mixed, 12, 0, 0],
-  ['inventory', inventory, 6, 0, 0],
-  ['shifts', shifts, 6, 0, 0],
-  ['measures', measures, 12, 0, 0],
+for (const [dataset, samples, size, lexicalBaseline = size] of [
+  ['original', rows, 20, 19],
+  ['mixed', mixed, 12],
+  ['inventory', inventory, 6],
+  ['shifts', shifts, 6],
+  ['measures', measures, 12],
+  ['attributes', attributes, 12, 9],
 ]) {
   assert.equal(samples.length, size)
   assert.equal(new Set(samples.map(([text]) => text)).size, samples.length)
@@ -101,10 +117,10 @@ for (const [dataset, samples, size, maxLost, maxRemaining] of [
     const suppressed = result.falseShows - result.remaining
     console.log({ ...result, lost, suppressed })
     // Detect changes in retrieval separately from the filter's effect.
-    const baseline = dataset === 'original' && mode === 'lexical' ? 19 : size
+    const baseline = mode === 'lexical' ? lexicalBaseline : size
     assert.equal(result.hit, baseline)
     assert.equal(result.falseShows, baseline)
-    assert(lost <= maxLost)
-    assert(result.remaining <= maxRemaining)
+    assert.equal(lost, 0)
+    assert.equal(result.remaining, 0)
   }
 }

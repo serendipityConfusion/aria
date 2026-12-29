@@ -26,7 +26,7 @@ const checks = [
   [
     'location',
     /在哪|哪里|哪儿|何处|地址是|什么地方|哪个地方|几楼/,
-    /(?<!现)在|到|去|找|放|地址|位置|旁|附近|楼|室|路|街|站|柜|盘|目录|文件夹|系统|网站|平台|入口|酒店|宾馆|民宿|餐厅/,
+    /从[^\s,。]{2,20}(?:出发|启程|上车|发车|起飞)|(?<!现)在|到|去|找|放|地址|位置|旁|附近|楼|室|路|街|站|柜|盘|目录|文件夹|系统|网站|平台|入口|酒店|宾馆|民宿|餐厅/,
   ],
 ]
 const boundary = /[。!?;,、\n]+/
@@ -157,22 +157,63 @@ function quantity(question, clauses, source) {
     }
   }
 }
+// Keep the whole capability: tokenizers can split short compounds into
+// single characters, or reduce two distinct features to their shared suffix.
+function capability(question) {
+  const match = question.match(/(?:能不能|能否|可以不可以|可不可以|支持不支持|是否支持|支持(?=.+[吗么]$))(.+)/u)
+  return match?.[1]
+    .trim()
+    .replace(/(?:吗|呢|么)$/, '')
+    .replace(/(?:功能|特性)$/, '')
+    .trim()
+}
+const compact = (text) => text.toLowerCase().replace(/\s+/g, '')
+const phone = /电话|手机号|联系号码|热线|座机/
+const dial =
+  /(?:电话|手机(?:号)?|联系号码|热线|座机|致电|拨打)(?:号码|是|为|请拨打|拨打)?[\s:(]*\+?\d(?:[\s()-]*\d){4,14}(?!\d)/
 const words = new Intl.Segmenter('zh', { granularity: 'word' })
-// Requests for a specific attribute or capability need support for the
-// attribute, even if the subject is an exact match.
-function attribute(query) {
-  const feature = query.match(/(?:能不能|能否|可不可以|是否支持|支持不支持|可以不可以)(.+)/u)?.[1]
+const axes = [
+  [/长度|多长(?!时间)/, /长(?!期)/],
+  [/高度|身高|多高/, /高|离地/],
+  [/宽度|多宽/, /宽/],
+  [/厚度|多厚/, /厚/],
+]
+function missingAttribute(question, source, clauses) {
+  const feature = capability(question)
   if (feature) {
-    const terms = Array.from(words.segment(feature)).filter((w) => w.isWordLike && w.segment.length >= 2)
-    return terms.at(-1)?.segment
+    const subject = question.split(/能不能|能否|可不可以|可以不可以|是否支持|支持/)[0]
+    const candidates = localSources(subject, clauses)
+    if (candidates.some((c) => compact(c).includes(compact(feature)))) return null
+    // An explicit personal-use restriction answers a request to share access.
+    if (
+      /^(?:转借|外借|借给别人|借给他人|他人使用|给别人用)$/.test(feature) &&
+      candidates.some((c) => /(?:仅限|只限|限于|仅供|只能由)本人(?:使用|享用|持有|$)/.test(c))
+    )
+      return null
+    return 'attribute'
   }
-  const noun = query.match(/的([\p{Script=Han}]{2,6})(?:怎样|怎么样|如何|是多少|有多少|多少|在哪|是什么)/u)?.[1]
+  if (phone.test(question) && /多少|什么|几号|号码|给我|查一下/.test(question)) {
+    const candidates = localSources(question.replace(/咨询电话|联系电话|电话|手机号|联系号码|热线|座机/g, ''), clauses)
+    return candidates.some((c) => dial.test(c)) ? null : 'phone'
+  }
+  for (const [ask, label] of axes) {
+    if (!ask.test(question)) continue
+    const candidates = localSources(question.replace(ask, ''), clauses)
+    const supported = candidates.some((c) =>
+      c.split(/以及|和|与|但|而/).some((part) => label.test(part) && lengthValue.test(part)),
+    )
+    if (!supported) return 'dimensions'
+  }
+  if (axes.some(([ask]) => ask.test(question))) return null
+  // Match the earliest question suffix so 是 is not swallowed by the noun.
+  const noun = question.match(/的([\p{Script=Han}]{2,6}?)(?:怎么样|怎样|如何|是多少|有多少|多少|在哪|是什么)/u)?.[1]
   if (
     !noun ||
     /流程|步骤|方法|习惯|偏好|要求|安排|规则|时间|地点|位置|地址|颜色|价格|费用|方式|标准|规定|用途|内容/.test(noun)
   )
-    return
-  return Array.from(words.segment(noun)).at(-1)?.segment
+    return null
+  const term = Array.from(words.segment(noun)).at(-1)?.segment
+  return term?.length >= 2 && !source.includes(term) ? 'attribute' : null
 }
 export function evidence(query, text) {
   const q = query.normalize('NFKC').trim()
@@ -195,8 +236,8 @@ export function evidence(query, text) {
       const candidates = kind === 'location' ? clauses : localSources(question, clauses)
       if (!candidates.some((c) => support.test(c))) return kind
     }
-    const term = attribute(question)
-    if (term?.length >= 2 && !source.includes(term)) return 'attribute'
+    const missing = missingAttribute(question, source, clauses)
+    if (missing) return missing
   }
   return null
 }
