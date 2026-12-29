@@ -92,6 +92,7 @@ export async function createRuntime(
     assistants,
     async (principal) => (await access.preferences(principal)).disabled,
     options.installedSkills,
+    !!options.runPluginTool,
   )
   await migrate(db, [
     ...conversationsMigrations,

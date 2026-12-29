@@ -24,6 +24,7 @@ type State = {
   source: Source | null
   installed: Installation[]
   active: Record<string, string[]>
+  activations?: Record<string, string>
   seen: Record<string, { revision: number; digest: string }>
 }
 const localOrigin = 'local'
@@ -67,6 +68,7 @@ async function validate(source: Source, digest: string, artifact: Artifact) {
 // a synchronous, read-only view of already checked local versions.
 export class Library {
   private state: State = { source: null, installed: [], active: {}, seen: {} }
+  private activated = new WeakMap<InstalledPlugin, Map<string, InstalledPlugin>>()
   private plugins = new Map<string, Cache>()
   private busy = false
   private damaged = false
@@ -187,6 +189,17 @@ export class Library {
     return active.flatMap((digest) => {
       const current = this.plugins.get(digest)
       if (!current || this.state.withdrawn?.[digest]) return []
+      if (current.plugin.exports) {
+        if (version && version !== current.plugin.version) return []
+        const activation = this.state.activations?.[assistant + ':' + current.plugin.id] ?? digest
+        const cache = this.activated.get(current.plugin) ?? new Map<string, InstalledPlugin>()
+        this.activated.set(current.plugin, cache)
+        const prior = cache.get(assistant)
+        if (prior?.activation === activation) return [prior]
+        const snapshot = { ...current.plugin, activation }
+        cache.set(assistant, snapshot)
+        return [snapshot]
+      }
       if (!version || current.plugin.version === version) return [current.plugin]
       const previous = [...this.plugins.values()].find(
         (p) => p.registry === current.registry && p.plugin.id === current.plugin.id && p.plugin.version === version,
@@ -368,6 +381,9 @@ export class Library {
         if (action.kind === 'enable') other.push(action.digest)
         else if (!current.includes(action.digest)) throw Error('STALE_REVISION')
         next.active = { ...next.active, [assistant]: other }
+        // Revoking and re-enabling even the same release invalidates pending approvals.
+        if (item.plugin.exports)
+          next.activations = { ...next.activations, [assistant + ':' + item.plugin.id]: randomUUID() }
       } else throw Error('INVALID_MESSAGE')
       await this.persist(next)
       return { panel: this.panel(assistant) }

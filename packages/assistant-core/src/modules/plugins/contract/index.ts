@@ -24,7 +24,9 @@ export type SkillFact = Readonly<{
 export type Egress = Readonly<{ kind: 'none' } | { kind: 'third_party'; hosts: readonly string[] }>
 
 export type LocalImplementation =
-  { kind: 'script' | 'codex'; path: string; source: string } | { kind: 'https'; url: string }
+  | { kind: 'script' | 'codex'; path: string; source: string }
+  | { kind: 'https'; url: string }
+  | { kind: 'cli'; program: 'git' | 'jq' }
 export type ToolDecl = Readonly<{
   /** Private immutable text from the selected Codex skill. Never part of a model schema. */
   references?: Readonly<Record<string, string>>
@@ -57,6 +59,7 @@ export type SearchSkills = Readonly<{
   query: string
   /** 意图识别给出的检索词。 */
   keywords?: readonly string[]
+  eligible?: (skill: LoadedSkill) => Promise<boolean>
   limit?: number
 }>
 
@@ -68,6 +71,10 @@ export type LoadedSkill = SkillSummary &
   Readonly<{
     instructions: string
     facts?: readonly SkillFact[]
+    /** Host-only v2 snapshot. Never serialized into model tool schemas. */
+    binding?: string
+    toolDigests?: Readonly<Record<string, string>>
+    optionalTools?: readonly string[]
     toolVersions?: Readonly<Record<string, string>>
     tools: readonly ToolDecl[]
   }>

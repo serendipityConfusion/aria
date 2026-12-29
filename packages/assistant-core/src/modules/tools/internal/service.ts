@@ -1,3 +1,4 @@
+import { scanTools } from './eligibility.js'
 import { requestsFileWrite } from '../../../platform/file-write-request.js'
 import { protect, unprotect } from '../../../platform/sealed.js'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -121,6 +122,18 @@ export class ToolService implements ToolExecution {
       ? await this.catalog.load({ assistant: scope, skillId: 'files.lookup', version: '1.0.0' })
       : current
     if (!result?.ok) return { code: 'VERSION_MISMATCH', policyRevision: 0 } as const
+    if (input.binding !== result.skill.binding) return { code: 'VERSION_MISMATCH', policyRevision: 0 } as const
+    if (input.binding) {
+      const { skill } = result
+      const checked = await scanTools(this.access, [{ scope, ...this.route(scope), skill }])
+      if (
+        checked.some(
+          ({ tool, access }) =>
+            access.decision === 'deny' && (tool.id === toolId || !skill.optionalTools?.includes(tool.id)),
+        )
+      )
+        return { code: 'PERMISSION_DENIED', policyRevision: 0 } as const
+    }
     const writing = toolId === 'files.write' && input.sessionFile?.id === toolId
     const decl = result.skill.tools.find((t) => t.id === (writing ? 'files.read' : toolId))
     const toolVersion = result.skill.toolVersions?.[toolId] ?? result.skill.version
@@ -134,6 +147,7 @@ export class ToolService implements ToolExecution {
     const meta = {
       toolVersion,
       ...(impl ? { localTool: impl.kind } : {}),
+      ...(impl?.kind === 'cli' ? { cliProgram: impl.program } : {}),
       ...(impl?.kind === 'https' ? { endpoint: impl.url } : {}),
     }
     if (!decl || !handler || !handler.validate(params)) return { code: 'INVALID_INPUT', policyRevision: 0 } as const
@@ -148,6 +162,11 @@ export class ToolService implements ToolExecution {
       ...(impl ? { localTool: impl.kind } : {}),
       resource: { ...input, ...meta, recipient: this.route(scope).recipient },
     })
+    if (input.binding) {
+      const active = await this.catalog.load({ assistant: scope, skillId })
+      if (!active.ok || active.skill.binding !== input.binding || active.skill.version !== version)
+        return { code: 'VERSION_MISMATCH', policyRevision: 0 } as const
+    }
     if (access.decision === 'request')
       return {
         code: 'PERMISSION_REQUIRED',
@@ -246,7 +265,17 @@ export class ToolService implements ToolExecution {
     if (filter || requestedTextFile(query)) return 'files.lookup'
     if (/^(?:grep|find)(?:\s|$)/iu.test(query.trim())) throw Error('INVALID_SEARCH')
   }
-  async available(ctx: ToolContext, query: string, hasResults: boolean, sessionFiles = false) {
+  async eligible(scope: Scope, skill: import('../../plugins/contract/index.js').LoadedSkill) {
+    const candidates = await scanTools(this.access, [{ scope, ...this.route(scope), skill }])
+    return candidates.every(({ tool, access }) => access.decision !== 'deny' || skill.optionalTools?.includes(tool.id))
+  }
+  async available(
+    ctx: ToolContext,
+    query: string,
+    hasResults: boolean,
+    sessionFiles = false,
+    expectedBinding?: string,
+  ) {
     const result = await this.catalog.load({ assistant: ctx.scope, skillId: ctx.skillId, version: ctx.version })
     if (!result.ok) throw Error('SKILL_UNAVAILABLE')
     const ids: string[] = []
@@ -262,19 +291,25 @@ export class ToolService implements ToolExecution {
             ? reportSearch(query)
             : null
     const search = !!filter
-    for (const t of result.skill.tools) {
-      if (sessionFiles && t.id.startsWith('files.')) continue
-      if (searchTool(t.id) !== search) continue
-      const d = await this.access.check({
+    const skill = result.skill
+    if (skill.binding !== expectedBinding) throw Error('SKILL_UNAVAILABLE')
+    const eligible = await scanTools(this.access, [
+      {
         scope: ctx.scope,
-        operation: t.effect === 'write' ? 'tool_write' : 'tool_read',
-        profileId: this.route(ctx.scope).profileId,
-        toolId: t.id,
-        ...(t.implementation ? { localTool: t.implementation.kind } : {}),
-        permission: t.permission,
-        target: t.target,
-      })
-      if (d.decision === 'allow') {
+        ...this.route(ctx.scope),
+        skill: {
+          ...skill,
+          tools: skill.tools.filter((t) => !(sessionFiles && t.id.startsWith('files.')) && searchTool(t.id) === search),
+        },
+      },
+    ])
+    if (
+      skill.optionalTools &&
+      eligible.some(({ tool, access }) => access.decision === 'deny' && !skill.optionalTools?.includes(tool.id))
+    )
+      throw Error('PERMISSION_DENIED')
+    for (const { tool: t, access: d } of eligible) {
+      if (d.decision !== 'deny') {
         if (search && d.rootId) {
           const update = await this.register({
             ...ctx,
@@ -456,6 +491,7 @@ export class ToolService implements ToolExecution {
     const spec: ReadSpec = {
       ...(input.slot !== undefined && { slot: input.slot }),
       ...(!valid && fileDisplay(input.toolId) ? { toolVersion: '1.0.0' } : {}),
+      ...(valid && input.binding ? { binding: input.binding } : {}),
       ...(valid && input.writePlan ? { writePlan: input.writePlan } : {}),
       ...(valid && input.sessionFile ? { sessionFile: input.sessionFile } : {}),
       ...(selected ? { selected } : {}),
@@ -465,6 +501,7 @@ export class ToolService implements ToolExecution {
             ...(checked.localTool
               ? { localTool: checked.localTool, parameterCount: Object.keys(input.params).length }
               : {}),
+            ...(checked.cliProgram ? { cliProgram: checked.cliProgram } : {}),
             ...(checked.endpoint ? { endpoint: checked.endpoint } : {}),
           }
         : {}),
@@ -1116,8 +1153,13 @@ export class ToolService implements ToolExecution {
         ? { scope: '当前会话授权目录', ...spec.sessionFile.args }
         : spec.localTool
           ? {
-              执行方式:
-                spec.localTool === 'codex' ? '隔离运行技能脚本' : spec.endpoint ? '外部 HTTPS 查询' : '本机隔离脚本',
+              执行方式: spec.cliProgram
+                ? '本机 CLI · ' + spec.cliProgram
+                : spec.localTool === 'codex'
+                  ? '隔离运行技能脚本'
+                  : spec.endpoint
+                    ? '外部 HTTPS 查询'
+                    : '本机隔离脚本',
               ...(spec.endpoint ? { 地址: spec.endpoint } : {}),
               参数数量: spec.parameterCount ?? Object.keys(spec.params).length,
             }

@@ -6,7 +6,12 @@ test('本机插件预览、取消与启停按助手重新诊断，不执行工�
   let file = 'quote'
   const host = await localHost(page, async (payload, forward) => {
     if (payload.url === 'library/preview') {
-      payload.body = { raw: await readFile('apps/desktop/examples/dependencies/' + file + '.json', 'utf8') }
+      payload.body = {
+        raw: await readFile(
+          'apps/desktop/examples/' + (file === 'local-cli' ? '' : 'dependencies/') + file + '.json',
+          'utf8',
+        ),
+      }
     }
     return forward()
   })
@@ -35,12 +40,19 @@ test('本机插件预览、取消与启停按助手重新诊断，不执行工�
     await expect(installed).toContainText('提供方未启用')
     const provider = installed.locator('.release').filter({ hasText: '导出工具' })
     await provider.getByRole('button', { name: '启用此版' }).click()
-    await expect(installed).toContainText('已匹配，跨插件调用尚未开放')
+    await expect(installed).toContainText('已匹配，调用前逐次确认')
+    await expect(installed).not.toContainText('此技能不可用')
     expect(await installed.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.reload()
     await expect(installed).toContainText('已匹配')
     await page.goto('http://localhost/?assistant=life&page=plugins')
     await expect(installed).toContainText('提供方未启用')
+    file = 'local-cli'
+    await choose.click()
+    await expect(install).toContainText('git diff --no-index')
+    await expect(install).toContainText('jq -S .')
+    await expect(install).toContainText('逐次确认')
+    await install.getByRole('button', { name: '取消' }).click()
     expect(host.calls.filter((c) => c.method === 'POST' && !c.url.startsWith('library')).map((c) => c.url)).toEqual([])
   } finally {
     await host.close()

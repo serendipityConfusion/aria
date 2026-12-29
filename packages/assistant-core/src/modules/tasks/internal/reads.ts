@@ -43,7 +43,7 @@ export class Reads implements ReadLedger {
   async register(input: ReadSpec): Promise<ReadCall> {
     const policy = policyFor(this.config, input.scope.assistantId, input.toolId)
     // A single confirmation covers a single external dispatch, including after process recovery.
-    if (input.localTool === 'codex' || input.localTool === 'https' || input.toolId === 'files.write')
+    if (input.binding || input.localTool === 'codex' || input.localTool === 'https' || input.toolId === 'files.write')
       policy.maxRetries = 0
     await this.sql().query(
       `INSERT INTO task_reads(call_id,task_id,conversation_id,step_id,message_seq,spec,policy,state,due,slot)

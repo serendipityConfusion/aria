@@ -214,6 +214,7 @@ export async function localPolicy(
     return all.find((root) => root.id === s.root_id) ?? null
   }
   function resourceHash(p: Policy, tool: string, r: Resource, s?: Selection) {
+    if (r.binding) return fingerprint([tool, r.binding, r.recipient, r.callId, r.params])
     if (r.localTool === 'codex') return fingerprint([tool, r.version, r.callId, r.params])
     if (r.localTool) return fingerprint([tool, r.localTool, r.endpoint ?? null, r.callId, r.params])
     if (s?.directory && /^(files|reports)\./.test(tool))
@@ -241,7 +242,17 @@ export async function localPolicy(
         ? ['Codex 技能 · 隔离脚本', p.name, resolveRoot(p, s)?.alias, s.directory?.path].filter(Boolean).join(' / ')
         : 'Codex 技能 · 隔离脚本'
     }
-    if (r.localTool) return r.endpoint ? 'GET ' + r.endpoint : '本机隔离脚本 · ' + tool
+    if (r.localTool) {
+      const target =
+        r.localTool === 'cli'
+          ? r.cliProgram === 'git'
+            ? 'git diff --no-index · 比较两段文本'
+            : 'jq -S . · 格式化 JSON'
+          : r.endpoint
+            ? 'GET ' + r.endpoint
+            : '本机隔离脚本 · ' + tool
+      return r.binding ? r.skillId + '@' + r.version + ' → ' + tool + '@' + r.toolVersion + ' · ' + target : target
+    }
     const folder = s?.additional.length
       ? sources(p, s)
           .map((d) => d.prefix.slice(0, -1))
@@ -797,6 +808,7 @@ export async function localPolicy(
       } else if (input.localTool) {
         if (
           permission !== toolId ||
+          (input.localTool === 'cli' && resource && (!resource.binding || !resource.cliProgram)) ||
           target !== 'server' ||
           (input.localTool === 'https' && sensitive) ||
           (resource && resource.localTool !== input.localTool)
@@ -826,7 +838,10 @@ export async function localPolicy(
                 : {}),
             }
           : allow
-      if (!resource || (!p.enabled && input.localTool !== 'https' && input.localTool !== 'codex' && !fileWrite))
+      if (
+        !resource ||
+        (!p.enabled && !resource.binding && input.localTool !== 'https' && input.localTool !== 'codex' && !fileWrite)
+      )
         return permitted
       const granted = await db.sql().query<{ grant_id: string }>(
         `SELECT grant_id FROM access_grants WHERE user_id=$1 AND assistant_id=$2 AND tool_id=$3 AND resource_hash=$4
@@ -848,7 +863,7 @@ export async function localPolicy(
     async request(scope, toolId, r, revision, policyRevision, purpose) {
       const p = await current(true)
       if (
-        (!p.enabled && r.localTool !== 'https' && r.localTool !== 'codex' && toolId !== 'files.write') ||
+        (!p.enabled && !r.binding && r.localTool !== 'https' && r.localTool !== 'codex' && toolId !== 'files.write') ||
         p.revision !== policyRevision
       )
         throw Error('STALE_REVISION')
@@ -897,24 +912,26 @@ export async function localPolicy(
                     : '将相对路径、类型、大小等元数据提供给对话模型。') + destination
               : r.localTool === 'codex'
                 ? '仅在隔离环境中运行一次，输出会提供给当前对话模型。'
-                : r.localTool === 'https'
-                  ? '以上参数会发送至所示网址，响应会提供给当前对话模型。'
-                  : r.localTool === 'script'
-                    ? '本机隔离脚本，结果会提供给当前对话模型。'
-                    : toolId === 'files.search' &&
-                        (r.params.filter as import('@aria/contracts').FileFilter)?.mode === 'count'
-                      ? '仅返回统计数字，不读取正文，不传输文件名'
-                      : toolId.startsWith('calendar.')
-                        ? '配对 Mac 的系统日历，首次使用时请求系统权限，创建前需单独确认'
-                        : toolId === 'reports.search' || toolId === 'files.search'
-                          ? toolId === 'files.search' &&
-                            (!available('files.read') || preferences(p, scope).includes('files.read'))
-                            ? 'Aria 服务端与当前对话页面，仅检索，不交给模型'
-                            : '检索后可将可读候选的相对路径等元数据交给对话模型自动选择，读取正文另行授权。' +
-                              destination
-                          : toolId === 'weather.query'
-                            ? 'Open-Meteo · ' + destination
-                            : destination,
+                : r.localTool === 'cli'
+                  ? '仅在本机隔离运行一次，无法联网或读取项目目录。输出会提供给当前对话模型。'
+                  : r.localTool === 'https'
+                    ? '以上参数会发送至所示网址，响应会提供给当前对话模型。'
+                    : r.localTool === 'script'
+                      ? '本机隔离脚本，结果会提供给当前对话模型。'
+                      : toolId === 'files.search' &&
+                          (r.params.filter as import('@aria/contracts').FileFilter)?.mode === 'count'
+                        ? '仅返回统计数字，不读取正文，不传输文件名'
+                        : toolId.startsWith('calendar.')
+                          ? '配对 Mac 的系统日历，首次使用时请求系统权限，创建前需单独确认'
+                          : toolId === 'reports.search' || toolId === 'files.search'
+                            ? toolId === 'files.search' &&
+                              (!available('files.read') || preferences(p, scope).includes('files.read'))
+                              ? 'Aria 服务端与当前对话页面，仅检索，不交给模型'
+                              : '检索后可将可读候选的相对路径等元数据交给对话模型自动选择，读取正文另行授权。' +
+                                destination
+                            : toolId === 'weather.query'
+                              ? 'Open-Meteo · ' + destination
+                              : destination,
         ...(toolId === 'reports.read' || toolId === 'files.read'
           ? { relativePath: String(r.params.relativePath) }
           : {}),
@@ -926,7 +943,13 @@ export async function localPolicy(
       if (inherited && (card.toolId !== 'files.write' || r.sessionFile?.id !== 'files.write' || choice !== 'once'))
         throw Error('INVALID_MESSAGE')
       const p = await current(true)
-      if (!p.enabled && r.localTool !== 'https' && r.localTool !== 'codex' && card.toolId !== 'files.write')
+      if (
+        !p.enabled &&
+        !r.binding &&
+        r.localTool !== 'https' &&
+        r.localTool !== 'codex' &&
+        card.toolId !== 'files.write'
+      )
         throw Error('PERMISSIONS_DISABLED')
       if ((r.localTool || card.toolId === 'files.write') && (!card.onceOnly || !['deny', 'once'].includes(choice)))
         throw Error('INVALID_MESSAGE')

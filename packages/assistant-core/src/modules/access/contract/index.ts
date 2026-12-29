@@ -16,7 +16,7 @@ export type AccessCheck = Readonly<
         toolId: string
         permission: string
         target: 'server' | 'device'
-        localTool?: 'script' | 'codex' | 'https'
+        localTool?: 'script' | 'codex' | 'https' | 'cli'
         resource?: Resource
       }
   )
@@ -55,11 +55,15 @@ import type {
   PluginPanel,
 } from '@aria/contracts'
 export type Resource = {
+  skillId?: string
+  toolVersion?: string
+  binding?: string
   version?: string
   writePlan?: { expiresAt: number }
   sessionFile?: { id: string }
   recipient?: string
-  localTool?: 'script' | 'codex' | 'https'
+  localTool?: 'script' | 'codex' | 'https' | 'cli'
+  cliProgram?: 'git' | 'jq'
   endpoint?: string
   taskId: string
   callId: string

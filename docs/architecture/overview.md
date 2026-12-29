@@ -42,7 +42,7 @@ Mac 不依赖本机 Web 端口。登录远端切换整个工作区，不能让�
 - **模型**提出动作，**Agent** 负责推进任务，**工具**完成具体操作，**技能**给出任务做法。**插件**组织并提供这些能力。安装技能不会同时批准执行。
 - 可安装包遵循 [v1 规范](../superpowers/specs/2026-12-13-aria-plugin-spec.md)和[运行时 Schema](../../packages/assistant-core/src/modules/plugins/internal/manifest.schema.json)。本机插件和资源中心允许的内容不同，见[安装指南](../user-guide/plugins.md)。
 - 个人记忆是随宿主编译的[可信对话插件](../superpowers/specs/2026-12-19-aria-conversation-plugin.md)。导入包不能借此取得宿主密钥或回复钩子。
-- MCP 和原生多代理取决于 Codex 的配置和能力。内置工作流模板填充可编辑草稿。通用工作流调度、工具跨包复用和直连子 Agent 仍属[规划](../roadmap.md)。
+- MCP 和原生多代理取决于 Codex 的配置和能力。内置工作流模板填充可编辑草稿。Mac 本机直连技能可逐次确认调用 v2 插件显式导出的只读工具。通用工作流调度和直连子 Agent 仍属[规划](../roadmap.md)。
 
 ## 演进约束
 

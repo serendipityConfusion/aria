@@ -170,6 +170,12 @@ test('只读预览、按助手和活动版本重算；必需引用不能执行�
     const restarted = open()
     await restarted.load()
     expect(status(restarted)).toBe('version')
+    const activation = (library: Library, id = 'main') => library.skills(id).find((p) => p.id === 'source')?.activation
+    expect(activation(lib)).toBeTruthy()
+    expect(activation(restarted)).toBe(activation(lib))
+    await restarted.change('life', { kind: 'enable', digest: next })
+    expect(activation(restarted, 'life')).not.toBe(activation(lib))
+    expect(activation(restarted)).toBe(activation(lib))
     const catalog = await loadCatalog('../../plugins', assistant, [], undefined, undefined, undefined, restarted.skills)
     for (const version of [undefined, '1.2.3']) {
       expect(
@@ -248,4 +254,58 @@ test('循环检查用预览候选版本替代旧版，不经过私有或版本�
     expect(resolver.inspect(await candidate(extra)).references[0]?.status).toBe('restricted')
   }
   expect(resolver.inspect(old).references[0]?.status).toBe('cycle')
+})
+
+test('直连按当前助手解析 v2 外部导出，绑定双方摘要，不使用历史提供方', async () => {
+  const provider = await read(pack('source', true))
+  const consumer = await read(
+    pack(
+      'buyer',
+      false,
+      [
+        skill('buyer.required', { dependencies: [dep('source.get')] }),
+        skill('buyer.optional', { dependencies: [dep('source.get', '^1.0.0', true)] }),
+      ],
+      { version: '1.0.0' },
+    ),
+  )
+  let active = [provider, consumer]
+  let off: string[] = []
+  const catalog = await loadCatalog(
+    '../../plugins',
+    assistant,
+    [],
+    () => true,
+    ['main', 'life'],
+    async () => off,
+    (id, version) => (id === 'life' || version ? [consumer] : active),
+    true,
+  )
+  const req = { assistant, skillId: 'buyer.required', version: '1.0.0' }
+  const query = { assistant, query: 'buyer.required' }
+  expect(await catalog.search(query)).toMatchObject({ hits: [{ id: 'buyer.required' }] })
+  expect(await catalog.search({ ...query, eligible: async () => false })).toMatchObject({ hits: [] })
+  const first = await catalog.load(req)
+  expect(first).toMatchObject({
+    ok: true,
+    skill: { tools: [{ id: 'source.get' }], toolVersions: { 'source.get': '1.2.3' } },
+  })
+  expect(await catalog.load({ ...req, assistant: { ...assistant, assistantId: 'life' } })).toMatchObject({ ok: false })
+  expect(await catalog.textSkills(assistant)).toEqual([])
+  for (const id of ['source', 'source.get', 'buyer']) {
+    off = [id]
+    expect(await catalog.load(req)).toMatchObject({ ok: false })
+  }
+  off = []
+  for (const replacement of [[], [{ ...provider, exports: [] }], [{ ...provider, version: '2.0.0' }]]) {
+    active = [consumer, ...replacement]
+    expect(await catalog.load(req)).toMatchObject({ ok: false })
+    expect(await catalog.load({ ...req, skillId: 'buyer.optional' })).toMatchObject({ ok: true, skill: { tools: [] } })
+  }
+  active = [consumer, { ...provider, digest: 'different' }]
+  const second = await catalog.load(req)
+  expect(first.ok && first.skill.binding).toBeTruthy()
+  expect(second.ok && second.skill.binding).not.toEqual(first.ok && first.skill.binding)
+  active = [consumer, provider, { ...provider, digest: 'conflict' }]
+  await expect(catalog.load(req)).rejects.toThrow('DUPLICATE_PLUGIN')
 })

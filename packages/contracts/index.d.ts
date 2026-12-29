@@ -501,7 +501,10 @@ export type LocalPluginPreview = {
   tools: {
     id: string
     description: string
-    implementation: { kind: 'script' | 'codex'; path: string; source: string } | { kind: 'https'; url: string }
+    implementation:
+      | { kind: 'script' | 'codex'; path: string; source: string }
+      | { kind: 'https'; url: string }
+      | { kind: 'cli'; program: 'git' | 'jq' }
   }[]
   skills: {
     id: string

@@ -297,8 +297,8 @@ export function PluginResources({
               <>
                 <p>
                   选择 JSON 插件包、SKILL.md 或包含 manifest.yaml 和 skills 或 tools 的文件夹。单独选 SKILL.md
-                  不含参考资料和调用策略，建议选择完整技能文件夹。支持纯文本技能、内置工具、隔离脚本和 HTTPS 查询，最大
-                  1 MiB。
+                  不含参考资料和调用策略，建议选择完整技能文件夹。支持纯文本技能、内置工具、隔离脚本、本机 CLI 和 HTTPS
+                  查询，最大 1 MiB。
                 </p>
                 <div>
                   <button disabled={busy} onClick={() => void local('file')}>
@@ -483,23 +483,32 @@ const dependencyLabels = {
   version: '当前版本不符合要求',
   private: '工具未公开导出',
   cycle: '循环依赖',
-  restricted: '已匹配，跨插件调用尚未开放',
+  restricted: '已匹配，调用前逐次确认',
 }
 
 function Dependencies({ data }: { data: PluginDiagnostics }) {
   if (!data.exports.length && !data.references.length) return null
-  const blocked = new Set(data.references.filter((ref) => !ref.optional).map((ref) => ref.skill))
+  const blocked = new Set(
+    data.references.filter((ref) => !ref.optional && ref.status !== 'restricted').map((ref) => ref.skill),
+  )
   return (
     <div className="dependency-report" role="group" aria-label="本机依赖诊断">
       {!!data.exports.length && <p>导出工具 · {data.exports.join('、')}（仅声明，不授予调用权限）</p>}
       {!!data.references.length && (
         <>
-          <p>按当前助手已启用的版本核对。跨插件工具暂不可调用。</p>
+          <p>按当前助手已启用的版本核对。本机直连模型调用跨插件工具时需单独确认。</p>
           {data.references.map((ref) => (
             <p key={ref.skill + ':' + ref.tool}>
               <strong>{ref.skill}</strong> → {ref.tool} {ref.range}
               {ref.version && '（当前 ' + ref.version + '）'} · {dependencyLabels[ref.status]}
-              {ref.cycle && ' · ' + ref.cycle.join(' → ')} · {ref.optional ? '可选，跳过此工具' : '必需，此技能不可用'}
+              {ref.cycle && ' · ' + ref.cycle.join(' → ')} ·{' '}
+              {ref.status === 'restricted'
+                ? ref.optional
+                  ? '可选'
+                  : '必需'
+                : ref.optional
+                  ? '可选，跳过此工具'
+                  : '必需，此技能不可用'}
             </p>
           ))}
           {!!blocked.size && <p>受影响的技能不会参与匹配或执行。其他技能可独立使用。</p>}
@@ -553,10 +562,21 @@ function PackageDetails({ preview }: { preview: LocalPluginPreview }) {
               <strong>
                 {impl.kind === 'codex'
                   ? impl.path + ' · 隔离运行'
-                  : id + ' · ' + (impl.kind === 'script' ? '本机隔离脚本' : '外部 HTTPS 查询')}
+                  : id +
+                    ' · ' +
+                    (impl.kind === 'cli'
+                      ? '本机 CLI · ' + impl.program
+                      : impl.kind === 'script'
+                        ? '本机隔离脚本'
+                        : '外部 HTTPS 查询')}
               </strong>
               <p>{description}</p>
-              {impl.kind === 'https' ? (
+              {impl.kind === 'cli' ? (
+                <p>
+                  {impl.program === 'git' ? 'git diff --no-index · 比较两段文本' : 'jq -S . · 格式化 JSON'}
+                  。逐次确认，仅处理提交的文本，不访问项目目录或网络。
+                </p>
+              ) : impl.kind === 'https' ? (
                 <p>
                   每次请求都需确认发送的参数。
                   <br />

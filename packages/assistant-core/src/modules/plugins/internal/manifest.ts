@@ -92,6 +92,8 @@ export type InstalledSkill = Readonly<{
 }>
 
 export type InstalledPlugin = Readonly<{
+  /** Host-only activation identity, not a manifest field. */
+  activation?: string
   exports?: readonly string[]
   id: string
   version: string
@@ -346,8 +348,24 @@ export async function parsePlugin(
     for (const p of params.filter((p) => RESERVED_PARAMS.includes(p))) {
       errors.push({ file, field: `inputSchema/properties/${p}`, message: 'host-reserved parameter' })
     }
+    const impl = local ? await implementation(contract.implementation, t, read) : undefined
+    if (impl?.kind === 'cli') {
+      const fields = (schema: unknown, names: string[]) => {
+        const { properties, required } = schema as { properties: Record<string, { type: string }>; required: string[] }
+        return (
+          Object.keys(properties).length === names.length &&
+          names.every((n) => properties[n]?.type === 'string' && required.includes(n))
+        )
+      }
+      if (
+        !v2 ||
+        !fields(contract.inputSchema, impl.program === 'git' ? ['before', 'after'] : ['json']) ||
+        !fields(contract.outputSchema, ['stdout'])
+      )
+        throw Error('INVALID_LOCAL_PLUGIN')
+    }
     tools.push({
-      ...(local ? { implementation: await implementation(contract.implementation, t, read) } : {}),
+      ...(impl ? { implementation: impl } : {}),
       id: t.id,
       target: t.target,
       effect: t.effect,

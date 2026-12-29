@@ -1502,7 +1502,12 @@ export class Agent implements AgentCommands, AgentQueries {
     let skillId = f.forced ?? direct ?? saved?.id
     if (!skillId && !results.length) {
       const combined = replace || f.task.originMessageSeq === f.seq ? query : f.task.goal + ' ' + query
-      const result = await this.catalog.search({ assistant: scope, query: combined, keywords: intent.keywords })
+      const result = await this.catalog.search({
+        assistant: scope,
+        query: combined,
+        keywords: intent.keywords,
+        eligible: (skill) => this.tools.eligible(scope, skill),
+      })
       if (!result.ok) throw new Error(result.code)
       if (!result.ambiguous) skillId = result.hits[0]?.id
     }
@@ -1568,6 +1573,7 @@ export class Agent implements AgentCommands, AgentQueries {
           t.id.startsWith('reports.') ||
           t.effect === 'write' ||
           t.egress.kind !== 'none' ||
+          t.implementation?.kind === 'cli' ||
           t.implementation?.kind === 'https',
       )
     const writeRequest = projectRequest(query, history.messages, f.task.originMessageSeq, f.seq)
@@ -1621,7 +1627,7 @@ export class Agent implements AgentCommands, AgentQueries {
       let searching = false
       let schemas: Record<string, Record<string, unknown>> = {}
       const active = await this.checkpoint(f, async (s) => {
-        const available = await this.tools.available(ctx, query, results.length > 0, sessionFiles)
+        const available = await this.tools.available(ctx, query, results.length > 0, sessionFiles, skill?.binding)
         if (available.search) {
           await this.applyTool(scope, s, available.search)
           searching = true
@@ -1633,7 +1639,8 @@ export class Agent implements AgentCommands, AgentQueries {
         await this.notices(scope, { taskId: ctx.taskId, stepId, notices: available.notices })
       })
       if (!active || searching) return
-      if (!ids.length && !sessionFiles) throw Error('PERMISSION_DENIED')
+      if (!ids.length && !sessionFiles && !skill.tools.every((t) => skill?.optionalTools?.includes(t.id)))
+        throw Error('PERMISSION_DENIED')
       skill = {
         ...skill,
         tools: skill.tools
@@ -2171,6 +2178,7 @@ export class Agent implements AgentCommands, AgentQueries {
         const update = await this.tools.plan(
           {
             ...ctx,
+            ...(!sessionFile && offered && skill?.binding ? { binding: skill.binding } : {}),
             toolId: decision.toolId,
             params: decision.params,
             providerCallId: decision.providerCallId,

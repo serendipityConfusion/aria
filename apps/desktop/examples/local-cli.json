@@ -1,0 +1,24 @@
+{
+  "files": [
+    {
+      "path": "manifest.yaml",
+      "text": "{\n  \"schemaVersion\": 2,\n  \"id\": \"localcli\",\n  \"version\": \"1.0.0\",\n  \"skills\": [\n    {\n      \"id\": \"localcli.gittask\",\n      \"name\": \"比较文本\",\n      \"description\": \"用 Git 比较 before 和 after 两段原文，返回统一差异。\",\n      \"instructions\": \"skills/git.md\",\n      \"tools\": [\n        \"localcli.git\"\n      ]\n    },\n    {\n      \"id\": \"localcli.jqtask\",\n      \"name\": \"格式化JSON\",\n      \"description\": \"用 jq 格式化单个 JSON 字符串并按键名排序。\",\n      \"instructions\": \"skills/jq.md\",\n      \"tools\": [\n        \"localcli.jq\"\n      ]\n    }\n  ],\n  \"tools\": [\n    {\n      \"id\": \"localcli.git\",\n      \"target\": \"server\",\n      \"permission\": \"localcli.git\",\n      \"effect\": \"read\",\n      \"egress\": {\n        \"kind\": \"none\"\n      }\n    },\n    {\n      \"id\": \"localcli.jq\",\n      \"target\": \"server\",\n      \"permission\": \"localcli.jq\",\n      \"effect\": \"read\",\n      \"egress\": {\n        \"kind\": \"none\"\n      }\n    }\n  ],\n  \"exports\": [\n    \"localcli.git\",\n    \"localcli.jq\"\n  ]\n}"
+    },
+    {
+      "path": "skills/git.md",
+      "text": "用 Git 比较 before 和 after 两段原文，返回统一差异。只处理用户提供的文本。输入不完整时请用户补充。按 stdout 原样展示结果，差异为空表示两段文本相同。"
+    },
+    {
+      "path": "tools/localcli.git.json",
+      "text": "{\n  \"description\": \"用 Git 比较 before 和 after 两段原文，返回统一差异。\",\n  \"permissionReason\": \"本机隔离运行 git，只使用本次输入。\",\n  \"implementation\": {\n    \"kind\": \"cli\",\n    \"program\": \"git\"\n  },\n  \"inputSchema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"before\": {\n        \"type\": \"string\"\n      },\n      \"after\": {\n        \"type\": \"string\"\n      }\n    },\n    \"required\": [\n      \"before\",\n      \"after\"\n    ],\n    \"additionalProperties\": false\n  },\n  \"outputSchema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"stdout\": {\n        \"type\": \"string\"\n      }\n    },\n    \"required\": [\n      \"stdout\"\n    ],\n    \"additionalProperties\": false\n  }\n}"
+    },
+    {
+      "path": "skills/jq.md",
+      "text": "用 jq 格式化单个 JSON 字符串并按键名排序。只处理用户提供的文本。输入不完整时请用户补充。按 stdout 原样展示结果，差异为空表示两段文本相同。"
+    },
+    {
+      "path": "tools/localcli.jq.json",
+      "text": "{\n  \"description\": \"用 jq 格式化单个 JSON 字符串并按键名排序。\",\n  \"permissionReason\": \"本机隔离运行 jq，只使用本次输入。\",\n  \"implementation\": {\n    \"kind\": \"cli\",\n    \"program\": \"jq\"\n  },\n  \"inputSchema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"json\": {\n        \"type\": \"string\"\n      }\n    },\n    \"required\": [\n      \"json\"\n    ],\n    \"additionalProperties\": false\n  },\n  \"outputSchema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"stdout\": {\n        \"type\": \"string\"\n      }\n    },\n    \"required\": [\n      \"stdout\"\n    ],\n    \"additionalProperties\": false\n  }\n}"
+    }
+  ]
+}

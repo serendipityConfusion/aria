@@ -1,3 +1,5 @@
+import { DependencyResolver } from './dependencies.js'
+import { fingerprint } from '../../../platform/hash.js'
 import { registerPlugins } from './registries.js'
 import { join } from 'node:path'
 import { readPlugin, type InstalledSkill, type InstalledPlugin } from './manifest.js'
@@ -76,6 +78,7 @@ export async function loadCatalog(
   assistants = [owner.assistantId],
   disabled: (a: AssistantRef) => Promise<readonly string[]> = async () => [],
   installed: (assistant: string, version?: string) => InstalledPlugin[] = () => [],
+  crossPackage = false,
 ): Promise<SkillCatalog & { inventory: Inventory; textSkills(assistant: AssistantRef): Promise<LoadedSkill[]> }> {
   const plugins: InstalledPlugin[] = []
   const inventory: Inventory = []
@@ -113,22 +116,57 @@ export async function loadCatalog(
   // v2 packages are immutable after validation. Keep each version separate;
   // never combine registrations across assistants or fall back to another owner.
   const snapshots = new WeakMap<InstalledPlugin, ReturnType<typeof registerPlugins>>()
-  function available(a: AssistantRef, version?: string) {
-    const list = installed(a.assistantId, version)
+  function available(a: AssistantRef, off: readonly string[], version?: string) {
+    // A pinned consumer version must never select a historical provider.
+    const current = installed(a.assistantId)
+    const list = version ? installed(a.assistantId, version) : current
     if (!list.length) return entries
     const merged = new Map(entries)
+    const active = new Map<string, InstalledPlugin>()
+    for (const plugin of current) {
+      if (active.has(plugin.id)) throw Error('DUPLICATE_PLUGIN')
+      if (!enabled.includes(plugin.id)) active.set(plugin.id, plugin)
+    }
+    const resolver = new DependencyResolver(
+      [...active.values()].map((plugin) => ({ plugin, active: !off.includes(plugin.id) })),
+    )
+    function registry(plugin: InstalledPlugin) {
+      let snapshot = snapshots.get(plugin)
+      if (!snapshot) {
+        snapshot = registerPlugins([plugin], (tool) => !!tool.implementation)
+        snapshots.set(plugin, snapshot)
+      }
+      return snapshot
+    }
     for (const plugin of list) {
       if (enabled.includes(plugin.id)) continue
       if (plugin.exports) {
-        let snapshot = snapshots.get(plugin)
-        if (!snapshot) {
-          snapshot = registerPlugins([plugin], (tool) => !!tool.implementation)
-          snapshots.set(plugin, snapshot)
-        }
+        if (active.get(plugin.id)?.digest !== plugin.digest) continue
+        const snapshot = registry(plugin)
+        const refs = resolver.inspect(plugin).references
         for (const skill of snapshot.skills.all()) {
-          if (skill.dependencies?.some((ref) => !ref.optional)) continue
           const { id, name, description, instructions, pluginId, version, facts } = skill
-          const tools = skill.toolIds.map((ref) => snapshot.tools.get(ref)!.tool)
+          const selected = skill.toolIds.map((ref) => snapshot.tools.get(ref)!)
+          const optionalTools: string[] = []
+          let blocked = false
+          for (const ref of refs.filter((r) => r.skill === id)) {
+            const provider = active.get(ref.tool.split('.')[0]!)
+            const entry =
+              crossPackage && ref.status === 'restricted' && provider?.exports && on(ref.tool, off)
+                ? registry(provider).tools.get(ref.tool)
+                : undefined
+            if (
+              !entry ||
+              !['script', 'https', 'cli'].includes(entry.tool.implementation?.kind ?? '') ||
+              !supported?.(entry.tool, entry.version)
+            ) {
+              if (!ref.optional) blocked = true
+              continue
+            }
+            selected.push(entry)
+            if (ref.optional) optionalTools.push(ref.tool)
+          }
+          if (blocked) continue
           merged.set(id, {
             skill,
             required: true,
@@ -140,8 +178,22 @@ export async function loadCatalog(
               pluginId,
               version,
               ...(facts ? { facts } : {}),
-              tools,
-              toolVersions: Object.fromEntries(tools.map((t) => [t.id, version])),
+              tools: selected.map((t) => t.tool),
+              toolVersions: Object.fromEntries(selected.map((t) => [t.tool.id, t.version])),
+              optionalTools,
+              toolDigests: Object.fromEntries(selected.map((t) => [t.tool.id, t.digest])),
+              ...(skill.dependencies?.length || selected.some((t) => t.tool.implementation?.kind === 'cli')
+                ? {
+                    binding: fingerprint([
+                      a.userId,
+                      a.assistantId,
+                      id,
+                      plugin.digest,
+                      plugin.activation ?? null,
+                      selected.map((t) => [t.tool.id, t.version, t.digest, active.get(t.pluginId)?.activation ?? null]),
+                    ]),
+                  }
+                : {}),
             },
           })
         }
@@ -151,8 +203,7 @@ export async function loadCatalog(
         plugin.tools.filter((t) => t.implementation && t.id.startsWith(plugin.id + '.')).map((t) => [t.id, t]),
       )
       for (const skill of plugin.skills) {
-        // No cross-package execution before T3. Never downgrade a required
-        // dependency to an unguarded text skill, including during resume.
+        // Legacy packages cannot acquire external references.
         if (skill.dependencies?.some((ref) => !ref.optional)) continue
         const { id, name, description, instructions, facts } = skill
         const tools = skill.toolIds.flatMap((ref) => {
@@ -209,7 +260,7 @@ export async function loadCatalog(
       if (!allowed(assistant)) return []
       const off = await disabled(assistant)
       // Tool-backed skills must retain their own execution and authorization flow.
-      return [...available(assistant).values()].flatMap(({ loaded, skill }) =>
+      return [...available(assistant, off).values()].flatMap(({ loaded, skill }) =>
         !loaded.tools.length &&
         !skill.codex?.references.length &&
         !skill.codex?.externalTools &&
@@ -226,7 +277,7 @@ export async function loadCatalog(
     async codex(assistant, query) {
       if (!allowed(assistant)) return []
       const off = await disabled(assistant)
-      const candidates = [...available(assistant).values()].flatMap(({ skill, loaded }) =>
+      const candidates = [...available(assistant, off).values()].flatMap(({ skill, loaded }) =>
         skill.codex && usable(loaded, off)
           ? [{ id: skill.id, name: skill.codex.name, implicit: skill.codex.implicit, description: skill.description }]
           : [],
@@ -238,13 +289,13 @@ export async function loadCatalog(
         .sort((a, b) => b.score - a.score)
         .map((item) => item.c)
     },
-    async search({ assistant, query, keywords = [], limit = 3 }) {
+    async search({ assistant, query, keywords = [], limit = 3, eligible }) {
       const hits: SkillHit[] = []
       const queries = [query, ...keywords].map(normalize)
       let tokens: Set<string> | undefined
       const off = allowed(assistant) ? await disabled(assistant) : []
       if (allowed(assistant))
-        for (const { skill, loaded, required } of available(assistant).values()) {
+        for (const { skill, loaded, required } of available(assistant, off).values()) {
           if (!usable(loaded, off, required) || skill.codex?.implicit === false) continue
           let rank = Math.max(...queries.map((q) => score(skill, q)))
           if (skill.codex) {
@@ -256,7 +307,8 @@ export async function loadCatalog(
             }
           }
           const { id, name, pluginId, version, description } = loaded
-          if (rank > 0) hits.push({ id, name, pluginId, version, description, score: rank })
+          if (rank > 0 && (!required || !eligible || (await eligible(loaded))))
+            hits.push({ id, name, pluginId, version, description, score: rank })
         }
       hits.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
       return {
@@ -267,9 +319,9 @@ export async function loadCatalog(
     },
     async load({ assistant, skillId, version }) {
       if (!allowed(assistant)) return { ok: false, code: 'DISABLED' }
-      const entry = available(assistant, version).get(skillId)
-      if (!entry) return { ok: false, code: 'NOT_FOUND' }
       const off = await disabled(assistant)
+      const entry = available(assistant, off, version).get(skillId)
+      if (!entry) return { ok: false, code: 'NOT_FOUND' }
       if (!usable(entry.loaded, off, entry.required)) return { ok: false, code: 'DISABLED' }
       if (version && version !== entry.loaded.version) return { ok: false, code: 'VERSION_CHANGED' }
       return {

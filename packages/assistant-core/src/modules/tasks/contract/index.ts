@@ -101,10 +101,12 @@ export interface TaskManager {
 
 export type ReadPolicy = { dispatchTimeoutMs: number; executionTimeoutMs: number; maxRetries: number }
 export type ReadSpec = Readonly<{
+  binding?: string
   slot?: number
   toolVersion?: string
-  localTool?: 'script' | 'codex' | 'https'
+  localTool?: 'script' | 'codex' | 'https' | 'cli'
   parameterCount?: number
+  cliProgram?: 'git' | 'jq'
   endpoint?: string
   writePlan?: { sealed: string; bytes: number; expiresAt: number }
   sessionFile?: { id: string; scopeVersion?: number; args: Record<string, string> }

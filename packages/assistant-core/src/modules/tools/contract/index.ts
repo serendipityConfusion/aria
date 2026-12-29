@@ -18,6 +18,7 @@ export type ToolContext = Readonly<{
   version: string
 }>
 export type ProposedRead = ToolContext & {
+  binding?: string
   slot?: number
   toolId: string
   params: Record<string, unknown>
@@ -57,7 +58,11 @@ export type PriorRead = {
   params: Record<string, unknown>
   content: string
 }
-export interface ToolExecution {
+export interface ToolExecutor {
+  execute(scope: Scope, ticket: Ticket, signal: AbortSignal, onAccepted: () => Promise<void>): Promise<Receipt>
+}
+export interface ToolExecution extends ToolExecutor {
+  eligible(scope: Scope, skill: import('../../plugins/contract/index.js').LoadedSkill): Promise<boolean>
   fileReceipts(scope: Scope): Promise<import('@aria/contracts').FileReceipt[]>
   writePreview(
     scope: Scope,
@@ -81,6 +86,7 @@ export interface ToolExecution {
     query: string,
     hasResults: boolean,
     sessionFiles?: boolean,
+    expectedBinding?: string,
   ): Promise<{
     /** Host-only bindings for read tools. Never part of the model schema. */
     readRoots: ReadonlyMap<string, string>
@@ -116,7 +122,6 @@ export interface ToolExecution {
     readRoot?: string,
   ): Promise<ToolUpdate>
   next(scope: Scope, epoch: number, stop?: boolean): Promise<NextRead | null>
-  execute(scope: Scope, ticket: Ticket, signal: AbortSignal, onAccepted: () => Promise<void>): Promise<Receipt>
   recordBatch(
     scope: Scope,
     results: { ticket: Ticket; outcome: Receipt }[],

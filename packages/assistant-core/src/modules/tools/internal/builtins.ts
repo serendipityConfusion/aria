@@ -175,7 +175,14 @@ export function builtinRegistry(
             const data = await runPluginTool(impl, params, signal, files)
             return { code: 'OK', data }
           } catch {
-            return { code: impl.kind !== 'https' ? 'PLUGIN_SCRIPT_FAILED' : 'EXTERNAL_TOOL_FAILED' }
+            return {
+              code:
+                impl.kind === 'cli'
+                  ? 'PLUGIN_CLI_FAILED'
+                  : impl.kind !== 'https'
+                    ? 'PLUGIN_SCRIPT_FAILED'
+                    : 'EXTERNAL_TOOL_FAILED',
+            }
           }
         },
       }
