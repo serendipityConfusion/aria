@@ -25,23 +25,51 @@ const rows = [
   ['采摘园提供免费停车。', '采摘园停车多少钱？', '采摘园的草莓多少钱一斤？'],
   ['自助洗衣房一次可洗五公斤。', '自助洗衣房一次能洗多重？', '自助洗衣房每次洗多久？'],
 ]
+// Multi-object development diagnostic. Keep distinct from the original 20 pairs.
+const mixed = [
+  ['东区寄存柜每天8元，西区寄存柜需刷卡。', '东区寄存柜每天多少钱？', '西区寄存柜每天多少钱？'],
+  ['城际快线六点出发，到站后换乘公交。', '城际快线几点出发？', '城际快线几点到站？'],
+  ['器乐课每节四十分钟，美术课自备画纸。', '器乐课每节多久？', '美术课每节多久？'],
+  ['双人房含早餐，单人房每晚260元。', '单人房多少钱？', '双人房多少钱？'],
+  ['急救包内有两只口罩和备用手套。', '急救包里有几只口罩？', '急救包里有几只手套？'],
+  ['北塔限高四米，南塔从侧门进入。', '北塔限高多少米？', '南塔限高多少米？'],
+  ['白班安排三名护士，夜班轮值。', '白班有几名护士？', '夜班有几名护士？'],
+  ['纸箱限重八公斤。背包只允许随身携带。', '纸箱限重多少公斤？', '背包限重多少公斤？'],
+  ['主会场座椅是红色，分会场座椅按排编号。', '主会场座椅是什么颜色？', '分会场座椅是什么颜色？'],
+  ['铜版纸每张两元，牛皮纸可以裁切。', '铜版纸多少钱一张？', '牛皮纸多少钱一张？'],
+  ['初级班从六岁开始招生，提高班要面试。', '初级班几岁可以报名？', '提高班几岁可以报名？'],
+  ['大厅有四台打印机，扫描仪在服务台。', '大厅有几台打印机？', '大厅有几台扫描仪？'],
+]
 const service = createMemorySearch('draft', [lexicalModel])
-for (const mode of ['given-candidate', 'lexical']) {
-  const result = { mode, pairs: rows.length, hit: 0, kept: 0, falseShows: 0, remaining: 0 }
-  for (const [text, yes, no] of rows) {
-    const items = [
-      { id: 'note', version: '1', kind: 'knowledge', text, done: false, pinned: false, updated: 1, created: 1 },
-    ]
-    for (const query of [yes, no]) {
-      const ranked = mode === 'lexical' ? await service.search(items, query) : items
-      const filtered = filterSuggestions(items, query, ranked)
-      assert(filtered.length <= ranked.length)
-      result[query === yes ? 'hit' : 'falseShows'] += ranked.length
-      result[query === yes ? 'kept' : 'remaining'] += filtered.length
+for (const [dataset, samples, size] of [
+  ['original', rows, 20],
+  ['mixed', mixed, 12],
+]) {
+  assert.equal(samples.length, size)
+  assert.equal(new Set(samples.map(([text]) => text)).size, samples.length)
+  assert.equal(new Set(samples.flatMap(([, yes, no]) => [yes, no])).size, samples.length * 2)
+  for (const mode of ['given-candidate', 'lexical']) {
+    const result = { dataset, mode, pairs: samples.length, hit: 0, kept: 0, falseShows: 0, remaining: 0 }
+    for (const [text, yes, no] of samples) {
+      const items = [
+        { id: 'note', version: '1', kind: 'knowledge', text, done: false, pinned: false, updated: 1, created: 1 },
+      ]
+      for (const query of [yes, no]) {
+        const ranked = mode === 'lexical' ? await service.search(items, query) : items
+        const filtered = filterSuggestions(items, query, ranked)
+        assert(filtered.length <= ranked.length)
+        result[query === yes ? 'hit' : 'falseShows'] += ranked.length
+        result[query === yes ? 'kept' : 'remaining'] += filtered.length
+      }
     }
+    const lost = result.hit - result.kept
+    const suppressed = result.falseShows - result.remaining
+    console.log({ ...result, lost, suppressed })
+    // Detect changes in retrieval separately from the filter's effect.
+    const baseline = dataset === 'original' && mode === 'lexical' ? 19 : size
+    assert.equal(result.hit, baseline)
+    assert.equal(result.falseShows, baseline)
+    assert(lost <= (dataset === 'original' ? 1 : 0))
+    assert(result.remaining <= (dataset === 'original' ? 3 : 2))
   }
-  console.log(result)
-  // Regression bounds, not release criteria. Reject both pass-through and blanket suppression.
-  assert(result.kept >= (mode === 'lexical' ? 17 : 18))
-  assert(result.remaining <= (mode === 'lexical' ? 8 : 9))
 }

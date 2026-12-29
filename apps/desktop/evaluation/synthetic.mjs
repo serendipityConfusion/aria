@@ -53,8 +53,13 @@ export function evaluate(cases, rankings) {
   return stats
 }
 
-export function compareEvidence(items, cases, rankings) {
-  const filtered = rankings.map((hits, i) => filterSuggestions(items, cases[i].text, hits))
+export function compareEvidence(items, cases, rankings, timings) {
+  const filtered = rankings.map((hits, i) => {
+    const start = performance.now()
+    const result = filterSuggestions(items, cases[i].text, hits)
+    timings?.push(performance.now() - start)
+    return result
+  })
   const ids = (rows) => rows.map((hits) => hits.map((h) => h.id))
   const before = ids(rankings)
   const after = ids(filtered)

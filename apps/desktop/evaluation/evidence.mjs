@@ -1,40 +1,79 @@
 // Offline only. Rank by all retrieval signals, but check facts against original
 // text. Aliases, labels, query groups and expected answers are not evidence.
+const amount = /[0-9零一二三四五六七八九十百千万两]+\s*(?:元|块(?:钱|(?=\s|$))|角钱|美元|人民币)|免费|免收|[¥$]\s*\d/
+const lengthValue = /[0-9零一二三四五六七八九十百千万两半]\s*(?:厘米|毫米|米|公分|cm|mm|m\b)/i
 const checks = [
-  // Static notes alone cannot establish availability at the time of the question.
+  ['clock', /几点(?!建议|意见|要求)/, /[0-9零一二三四五六七八九十两](?:点|时(?!间|长)|:\d{2})|正午|午夜/],
   [
-    'live',
-    /实时|还剩|剩余|(?:现在|今天|目前|今日|当前|此时).{0,10}(?:还有|可用|余量|库存|空闲|多少|是否开放|满了)/,
-    null,
+    'weight',
+    /多重|重量|体重|(?:几|多少)(?:公斤|千克|斤|吨)/,
+    /[0-9零一二三四五六七八九十百千万两半]\s*(?:公斤|千克|斤|吨|kg|克)/i,
   ],
+  ['dimensions', /多高|多宽|多长(?!时间)|尺寸|身高|多厚|(?:几|多少)(?:厘米|毫米|米)/, lengthValue],
+  ['size', /多大码|几码/, /\d+\s*码|[SML]码/i],
+  ['age', /几岁|多少岁|年龄多大/, /[0-9零一二三四五六七八九十百两]岁|年龄不限/],
   [
-    'amount',
-    /多少钱|多少元|单价|价格(?:是|为)?多少|费用(?:是|为)?多少|价钱|报价/,
-    /[0-9零一二三四五六七八九十百千万两]+\s*(元|块|角|美元|人民币)|免费|免收|[¥$]\s*\d/,
+    'material',
+    /什么材质|哪种材料|什么材料/,
+    /材质(?:为|是|:)(?!待定|未知|不详)\S|木质|塑料|不锈钢|合金|纯棉|涤纶|玻璃|陶瓷/,
   ],
-  ['billing', /收费标准|怎么收费|如何收费|怎么计费|定价方式/, /收费|计费|免费|价格|单价|按.+费|元|[¥$]/],
   [
     'duration',
     /多久|多长时间|(?:几|多少)(?:天|年|周|个月|小时|分钟|秒)(?!假)/,
-    /[0-9零一二三四五六七八九十百千万两半每隔]+个?(?:天|年|周|月|小时|分钟|秒|日|季度|钟头)|时长|每隔|工作日/,
+    /[0-9零一二三四五六七八九十百千万两半每隔]+个?(?:天|年|周|月|小时|分钟|秒|日|季度|钟头)|工作日/,
   ],
   ['color', /什么颜色|哪种颜色|啥颜色|什么色|配色|色号/, /色号|[红黄绿蓝黑白紫棕灰橙粉青金银]色|#[0-9a-f]{6}/i],
   [
-    'dimensions',
-    /多高|多宽|多长(?!时间)|多重|尺寸|身高|体重|重量限制|多大码/,
-    /厘米|毫米|公斤|千克|米高|米宽|米长|尺寸|身高|体重|[0-9] *(mm|cm|kg|码)/i,
-  ],
-  [
     'location',
     /在哪|哪里|哪儿|何处|地址是|什么地方|哪个地方|几楼/,
-    /在|到|去|找|放|地址|位置|旁|附近|楼|室|路|街|站|柜|盘|目录|文件夹|系统|网站|平台|入口|酒店|宾馆|民宿|餐厅/,
-  ],
-  [
-    'count',
-    /(?:几|多少)(?:个(?!月)|位|本|首|张|台|人|次|条|只|件|份|名)/,
-    /[0-9零一二三四五六七八九十百千万两半]+ *(个|位|本|首|张|台|人|次|条|只|件|份|名)|不限|若干/,
+    /(?<!现)在|到|去|找|放|地址|位置|旁|附近|楼|室|路|街|站|柜|盘|目录|文件夹|系统|网站|平台|入口|酒店|宾馆|民宿|餐厅/,
   ],
 ]
+const boundary = /[。!?;,、\n]+/
+const countQuestion = /(?:几|多少)(个人|个(?!月)|位|本|首|张|台|人|次|条|只|件|份|名)/
+const bases = /(?:每|一|按|\/)\s*(公斤|千克|小时|分钟|公里|平方米|天|日|件|次|斤)/
+const rateUnit = (text) => text.match(bases)?.[1].replace('日', '天').replace('千克', '公斤')
+
+// A shared specific term in another clause is a reason to distrust a value.
+// Do not require verbatim subjects for paraphrases with no lexical overlap.
+function localSources(question, clauses) {
+  if (clauses.length === 1) return clauses
+  // Separate the subject from the requested measure before matching. A unit or
+  // predicate repeated beside a value is not evidence that it belongs to the subject.
+  const subject = question
+    .replace(bases, ' ')
+    .replace(countQuestion, ' ')
+    .replace(/(?:多少|几)(?:公斤|千克|小时|分钟|厘米|毫米|米|元|钱)?/g, ' ')
+    .replace(/每.|怎么|什么|请问|需要|收费|价格|费用|租金|单价|限[高宽长重]|颜色|材质|多久|多[高宽长重厚]/g, ' ')
+    .replace(/[的是有要能]/g, ' ')
+  const terms = Array.from(subject.matchAll(/(?=(\p{Script=Han}{2}))/gu), (m) => m[1])
+  // Resolve a shared suffix (e.g. multiple ticket types) using preceding modifiers.
+  let candidates = clauses
+  for (const term of terms.reverse()) {
+    const matched = candidates.filter((c) => c.includes(term))
+    if (matched.length) candidates = matched
+    if (candidates.length === 1) break
+  }
+  return candidates
+}
+function quantity(question, clauses) {
+  const price = /多少钱|多少元|单价|价格(?:是|为)?多少|费用(?:是|为)?多少|价钱|报价/.test(question)
+  const billing = /收费标准|怎么收费|如何收费|怎么计费|定价方式/.test(question)
+  if (price || billing) {
+    const unit = rateUnit(question)
+    const supported = localSources(question, clauses).filter(
+      (c) => amount.test(c) || (!price && /按.+费|计费|收费标准/.test(c)),
+    )
+    if (!supported.length) return price ? 'amount' : 'billing'
+    if (unit && !supported.some((c) => rateUnit(c) === unit)) return 'unit'
+  }
+  const count = question.match(countQuestion)?.[1]
+  if (count) {
+    const classifier = /人|位|名/.test(count) ? '(?:个人|位|人|名)' : count
+    const value = new RegExp('[0-9零一二三四五六七八九十百千万两半] *' + classifier + '|不限|若干')
+    if (!localSources(question, clauses).some((c) => value.test(c))) return 'count'
+  }
+}
 const words = new Intl.Segmenter('zh', { granularity: 'word' })
 // Requests for a specific attribute or capability need support for the
 // attribute, even if the subject is an exact match.
@@ -55,22 +94,37 @@ function attribute(query) {
 export function evidence(query, text) {
   const q = query.normalize('NFKC').trim()
   const source = text.normalize('NFKC')
-  // A leading time/person question can describe a quantity without asking for it.
-  const background = /(?:什么时候|何时|几点|谁来|找谁|跟谁|向谁)[^，。？！,?!]*(?:多少|几)/.test(q)
-  for (const [kind, ask, support] of checks) {
-    if (background && (kind === 'amount' || kind === 'duration' || kind === 'count')) continue
-    if (ask.test(q) && !support?.test(source)) return kind
+  if (/实时|还剩|剩余|(?:现在|今天|目前|今日|当前|此时).{0,10}(?:还有|可用|余量|库存|空闲|多少|是否开放|满了)/.test(q))
+    return 'live'
+  const clauses = source.split(boundary).filter(Boolean)
+  for (const question of q.split(boundary)) {
+    // A subordinate quantity in a scheduling question is background.
+    const background = /(?:什么时候|何时|几点|谁来|找谁|跟谁|向谁).*(?:核实|核对|确认|查明|统计).*(?:多少|几)/.test(
+      question,
+    )
+    if (!background) {
+      const missing = quantity(question, clauses)
+      if (missing) return missing
+    }
+    for (const [kind, ask, support] of checks) {
+      if (background && kind === 'duration') continue
+      if (!ask.test(question)) continue
+      const candidates = kind === 'location' ? clauses : localSources(question, clauses)
+      if (!candidates.some((c) => support.test(c))) return kind
+    }
+    const term = attribute(question)
+    if (term?.length >= 2 && !source.includes(term)) return 'attribute'
   }
-  const unit = q.match(/每(公斤|千克|小时|分钟|公里|平方米|天|件|次)/)?.[1]
-  if (unit && /费|钱|价|元/.test(q) && !source.includes(unit)) return 'unit'
-  const term = attribute(q)
-  if (term?.length >= 2 && !source.includes(term)) return 'attribute'
   return null
 }
 export function filterSuggestions(items, query, ranked) {
-  const original = new Map(items.map((item) => [item.id, item]))
+  // Ambiguous originals cannot verify a hit. A stale hit must not hide a later valid version.
+  const original = new Map()
+  for (const item of items) original.set(item.id, original.has(item.id) ? null : item)
   return ranked.flatMap((hit) => {
     const item = original.get(hit.id)
-    return item && item.version === hit.version && !evidence(query, item.text) ? [item] : []
+    if (!item || item.version !== hit.version) return []
+    original.delete(hit.id)
+    return evidence(query, item.text) ? [] : [item]
   })
 }

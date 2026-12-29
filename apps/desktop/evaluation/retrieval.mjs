@@ -9,6 +9,7 @@ import { meetsRecallGate } from './metrics.mjs'
 
 const { values } = parseArgs({ options: { transfer: { type: 'boolean' } } })
 const { items, cases } = synthetic(values.transfer)
+const p95 = (samples) => +samples.toSorted((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1].toFixed(3)
 const extended = expanded(items)
 const bm25 = bm25Model()
 const metadata = metadataModel()
@@ -69,7 +70,9 @@ for (const [label, models, pool = items] of [
   const stats = evaluate(cases, rankings)
   const { hits, groups, falseShows } = stats
   if (context === 'draft') {
-    const checked = compareEvidence(items, cases, candidates)
+    const filterTimes = []
+    const checked = compareEvidence(items, cases, candidates, filterTimes)
+    checked.filterP95ms = p95(filterTimes)
     console.log(label + '-checked', JSON.stringify(checked))
     if (label === 'baseline' || label === 'expanded-alias') {
       assert.equal(checked.lost, 0)
@@ -83,7 +86,7 @@ for (const [label, models, pool = items] of [
     ...(context === 'draft' ? { passed: meetsRecallGate(stats) } : {}),
     positives: stats.positives,
     negatives: groups.none.total,
-    p95ms: +timings.sort((a, b) => a - b)[Math.ceil(timings.length * 0.95) - 1].toFixed(3),
+    p95ms: p95(timings),
     hits,
     literal: groups.literal.hits,
     paraphrase: groups.paraphrase.hits,

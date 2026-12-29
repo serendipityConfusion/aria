@@ -241,3 +241,33 @@ test('误展示按无答案题计数，候选减少不等同于整题消除，�
   assert.equal(result.hits, 1)
   assert.equal(result.passed, false)
 })
+
+test('数值必须对应所问对象、计量单位和时间类型', async () => {
+  const { evidence } = await import('./evidence.mjs')
+  for (const [query, yes, no] of [
+    ['儿童门票多少钱？', '儿童门票十块，成人门票待定。', '成人门票40元，儿童门票需登记。'],
+    ['展位每平方米多少钱？', '展位80元/平方米。', '展位80元/小时。'],
+    ['行李每公斤多少钱？', '行李每千克5元。', '行李每斤5元。'],
+    ['场馆门票多少钱？', '场馆停车需预约，门票20元。', '场馆停车20元，门票需预约。'],
+    ['仓库有几台叉车？', '仓库有三台叉车。', '仓库有六个人。'],
+    ['展会怎么收费？', '展会按天计费。', '展会分三个单元。'],
+    ['快艇几点靠岸？', '快艇17:30靠岸。', '快艇航程两小时。'],
+    ['库房有多高？', '库房高三米。', '库房限重三吨。'],
+    ['包裹重多少斤？', '包裹重两公斤。', '包裹长60厘米。'],
+    ['展车一天租金多少钱？', '展车每天租金200元。', '展车每小时50元。'],
+    ['展车每小时多少钱？', '展车每小时50元。', '展车每天200元，每小时检查一次。'],
+    ['几点开门，参观要多久？', '八点开门，参观要半小时。', '八点开门。'],
+    ['展板是什么材质？', '展板材质为铝合金。', '展板为蓝色，材质待定。'],
+    ['仓库能容纳几个人？', '仓库能容纳五人。', '仓库有五个货架。'],
+  ]) {
+    assert.equal(evidence(query, yes), null, query)
+    assert.ok(evidence(query, no), query)
+  }
+})
+
+test('重复候选只展示一次，原文 ID 冲突时跳过', async () => {
+  const { filterSuggestions } = await import('./evidence.mjs')
+  const item = { id: 'a', version: '1', text: '年费50元' }
+  assert.deepEqual(filterSuggestions([item], '年费多少钱', [item, item]), [item])
+  assert.deepEqual(filterSuggestions([item, { ...item, text: '年费80元' }], '年费多少钱', [item]), [])
+})
