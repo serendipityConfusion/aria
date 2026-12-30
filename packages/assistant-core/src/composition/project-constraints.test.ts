@@ -284,12 +284,31 @@ test('authorized projects enforce the current user boundary through restart, ret
         steps: ['检查配置'],
         note: '先列出缺失的依赖',
       }
+      const [run] = await runtime.runs(owner)
+      expect(run?.taskId).toBe(input.taskId)
+      const paused = await runtime.control(scope, { ...run, action: 'pause' })
+      await expect(runtime.control(scope, { ...run, action: 'resume' })).rejects.toThrow('STALE_REVISION')
+      expect(paused.paused).toBeTruthy()
       const guide = await runtime.guide(scope, input)
       saved = guide.id
       await expect(runtime.guide(scope, input)).rejects.toThrow('STALE_REVISION')
       await expect(runtime.guide(scope, { ...input, version: 2, previous: saved })).rejects.toThrow('STALE_REVISION')
     }
     const guided = await send('运行 make test', 'project.shell', 'verify')
+    const [paused] = await runtime.runs(owner)
+    expect(paused?.paused).toBe('手动暂停')
+    await runtime.stop()
+    runtime = await boot()
+    await runtime.idle()
+    expect((await runtime.runs(owner))[0]?.paused).toBe('手动暂停')
+    const limits = await runtime.control(scope, { ...paused, action: 'limits', priority: 2, tokens: 1 })
+    await runtime.control(scope, { ...limits, action: 'resume' })
+    await runtime.idle()
+    const [budgetStop] = await runtime.runs(owner)
+    expect(budgetStop?.paused).toMatch(/预算/)
+    const unlimited = await runtime.control(scope, { ...budgetStop, action: 'limits', tokens: 0 })
+    await runtime.control(scope, { ...unlimited, action: 'resume' })
+    await runtime.idle()
     expect(saved).toBeTruthy()
     expect(guided.project?.guidance?.id).toBe(saved)
     expect(prompt).toContain('先列出缺失的依赖')

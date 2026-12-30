@@ -640,7 +640,7 @@ mod tests {
             if progress["stdout"] == "updated" && !live {
                 let jobs = call(host, "shell/jobs", Value::Null).await;
                 assert_eq!(jobs[0]["conversationId"], created["conversationId"]);
-                assert_eq!(jobs[0]["timeoutMs"], 97000);
+                assert_eq!(jobs[0]["timeoutMs"], 96000);
                 assert!(jobs[0].get("stdout").is_none());
                 live = true;
             }
@@ -705,6 +705,13 @@ mod tests {
                 std::fs::read_to_string(root.join("example.txt")).unwrap(),
                 "updated"
             );
+            let checkpoint = call(
+                host,
+                &format!("{project}/project"),
+                json!({"version":1,"taskId":snapshot["task"]["taskId"],"action":"checkpoint"}),
+            )
+            .await;
+            assert_eq!(checkpoint["changes"].as_array().unwrap().len(), 2);
             let undo = written["batches"][0]["id"].as_str().unwrap();
             call(host, &format!("{project}/scratch/{undo}/undo"), confirm).await;
             assert!(!root.join("extra.txt").exists());
@@ -1202,8 +1209,45 @@ mod tests {
             .unwrap();
             let root = dir.path().join(alias);
             std::fs::write(root.join("example.txt"), "original").unwrap();
-            let settings=json!({"path":"system","env":{"CI":"true"},"timeout":97});
-            assert_eq!(call(&host,"shell/settings",settings.clone()).await,settings);
+            let settings = json!({"path":"system","env":{"CI":"true"},"timeout":97});
+            assert_eq!(
+                call(&host, "shell/settings", settings.clone()).await,
+                settings
+            );
+            let workspace = format!("{project}/project");
+            let inventory = call(&host, "shell/tools", Value::Null).await;
+            assert!(inventory["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "git"));
+            let listing = call(&host, &workspace, json!({"action":"list","version":1})).await;
+            assert!(
+                listing["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["path"] == "example.txt"),
+                "{listing}"
+            );
+            let preview = call(
+                &host,
+                &workspace,
+                json!({"action":"read","path":"example.txt","version":1}),
+            )
+            .await;
+            assert_eq!(preview["text"], "original");
+            let options = json!({"timeout":96,"env":{"CI":"true"},"path":"system","build":true});
+            call(
+                &host,
+                &workspace,
+                json!({"action":"save","version":1,"settings":options,"confirm":true}),
+            )
+            .await;
+            assert_eq!(
+                call(&host, &workspace, json!({"action":"options","version":1})).await["settings"],
+                options
+            );
             scratch_write(&host, &dirs[0], id, &root, true, true).await;
             for approve in [false, true] {
                 scratch_write(&host, &dirs[0], id, &root, approve, false).await;

@@ -18,6 +18,7 @@ export function ScratchReview({
 }) {
   const [preview, show] = useState<ScratchPreview>()
   const [selected, select] = useState<string[]>([])
+  const [parts, setParts] = useState(new Map<string, number[]>())
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const undo = batch.applied
@@ -37,8 +38,14 @@ export function ScratchReview({
       if (op === 'preview') {
         const value = await api<ScratchPreview>(url, {})
         select(undo ? value.changes.map((x) => x.name) : [])
+        setParts(new Map())
         show(value)
-      } else update(await api<ProjectStatus>(url, { names: selected, confirm: true }))
+      } else {
+        const selections = [...parts].filter(([name]) => selected.includes(name)).map(([name, ids]) => ({ name, ids }))
+        update(
+          await api<ProjectStatus>(url, { names: selected, confirm: true, ...(selections.length && { selections }) }),
+        )
+      }
     } catch {
       setError('未确认操作成功。请核对目录授权、文件现状及任务状态，刷新后再试。')
     } finally {
@@ -70,14 +77,56 @@ export function ScratchReview({
                   <input
                     type="checkbox"
                     disabled={undo || pending || !modify}
+                    ref={(el) => {
+                      if (el)
+                        el.indeterminate =
+                          !!parts.get(row.name)?.length && parts.get(row.name)?.length !== row.hunks?.length
+                    }}
                     checked={selected.includes(row.name)}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setParts((old) => {
+                        const next = new Map(old)
+                        next.delete(row.name)
+                        return next
+                      })
                       select(e.target.checked ? [...selected, row.name] : selected.filter((n) => n !== row.name))
-                    }
+                    }}
                   />
                   <bdi>{row.name}</bdi>
                 </label>
-                {after === null ? (
+                {!!row.hunks?.length && (
+                  <details>
+                    <summary>
+                      {parts.has(row.name) ? '已选 ' + parts.get(row.name)!.length + ' 段' : '逐段选择'} · 共{' '}
+                      {row.hunks.length} 段
+                    </summary>
+                    {row.hunks.map((h, i) => {
+                      const ids =
+                        parts.get(row.name) ?? (selected.includes(row.name) ? row.hunks!.map((_, index) => index) : [])
+                      return (
+                        <div key={i}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              disabled={pending || !modify}
+                              checked={ids.includes(i)}
+                              onChange={(e) => {
+                                const next = e.target.checked ? [...ids, i] : ids.filter((x) => x !== i)
+                                setParts(new Map(parts).set(row.name, next))
+                                select([...selected.filter((x) => x !== row.name), ...(next.length ? [row.name] : [])])
+                              }}
+                            />
+                            第 {h.line} 行起
+                          </label>
+                          <WritePreview preview={{ mode: 'replace', before: h.before, after: h.after }} />
+                        </div>
+                      )
+                    })}
+                  </details>
+                )}
+                {parts.has(row.name) ? (
+                  <small>仅写回勾选的段落</small>
+                ) : after === null ? (
                   <>
                     <strong>删除文件</strong>
                     <pre className="approval-params">{before}</pre>

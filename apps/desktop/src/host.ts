@@ -257,6 +257,9 @@ export async function openHost(
       if (shell) panel.shell = library.skills(assistantId).some((p) => p.id === 'shell') ? 'conflict' : 'ready'
       return panel
     }
+    if (projectBridge && method === 'GET' && url === 'runs') return runtime.runs(principal)
+    if (projectBridge && method === 'GET' && url === 'shell/tools')
+      return JSON.parse(await projectBridge({ kind: 'toolInventory' }))
     if (shell && url === 'shell/jobs' && method === 'GET') return shell.jobs(assistantId)
     if (shell && url === 'shell/settings') {
       if (method === 'GET') return shell.config(assistantId)
@@ -339,10 +342,15 @@ export async function openHost(
       if (mutation) await handoff.check({ ...principal, conversationId }, path === 'model')
       if (parent === 'conversations' && isId(conversationId) && !extra.length && method === 'POST') {
         const scope = { ...principal, conversationId }
+        if (path === 'control' && !arg && projectBridge && body) return runtime.control(scope, body)
+        if (path === 'project' && !arg && shell && body) {
+          if (body.action === 'save') body.settings = settings(body.settings)
+          return runtime.projectWorkspace(scope, body)
+        }
         if (path === 'guidance' && !arg) return runtime.guide(scope, body as import('@aria/contracts').ProjectGuidance)
         if (path === 'scratch' && isId(arg) && (op === 'preview' || op === 'apply' || op === 'undo')) {
           if (op !== 'preview' && body?.confirm !== true) invalid()
-          return runtime.scratchBatch(scope, arg, op, body?.names as string[])
+          return runtime.scratchBatch(scope, arg, op, body?.names as string[], body?.selections)
         }
         if (path === 'commands' && isId(arg) && op === 'receipt') return runtime.projectReceipt(scope, arg)
         if (path === 'changes' && isId(arg) && (op === 'preview' || op === 'undo'))

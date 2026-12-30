@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { RunCenter } from './RunCenter'
+import { WorkspacePanel } from './WorkspacePanel'
 import { ShellProgress } from './ShellProgress'
 import { localCore, remote } from '../api'
 import { retryFailure } from './task-prompt'
@@ -64,6 +67,7 @@ export function ChatMessages({
   summary: (turn: string) => ReactNode
   bottom: RefObject<HTMLDivElement | null>
 }) {
+  const [updated, setUpdated] = useState<{ source: ChatSnapshot; status: import('@aria/contracts').ProjectStatus }>()
   const attempt =
     localCore && !remote && running
       ? snapshot?.events.findLast((e) => e.taskId === snapshot.task?.taskId && e.type.startsWith('tool.'))
@@ -109,6 +113,21 @@ export function ChatMessages({
               )
             }}
           />
+          {localCore && !remote && running && <RunCenter items={[]} current={id} select={() => {}} />}
+          {localCore &&
+            !remote &&
+            snapshot.project &&
+            snapshot.fileScope?.state === 'selected' &&
+            snapshot.fileScope.directories?.length === 1 && (
+              <WorkspacePanel
+                update={(status) => setUpdated({ source: snapshot, status })}
+                key={id + ':' + snapshot.fileScope.version + ':' + snapshot.task?.taskId}
+                id={id}
+                version={snapshot.fileScope.version}
+                taskId={snapshot.task?.taskId}
+                root={snapshot.fileScope.directories[0]!.alias + '/' + snapshot.fileScope.directories[0]!.path}
+              />
+            )}
           {snapshot.project &&
             snapshot.fileScope &&
             snapshot.task &&
@@ -128,7 +147,7 @@ export function ChatMessages({
             <ProjectProgress
               key={id + ':' + snapshot.task?.taskId + ':' + snapshot.fileScope?.version}
               id={id}
-              status={snapshot.project}
+              status={updated?.source === snapshot ? updated.status : snapshot.project}
               modify={snapshot.task?.projectMode === 'modify' && snapshot.task.status === 'completed'}
               results={results}
               busy={running || waiting || deviceWaiting || !!card || !!write || sending}

@@ -133,6 +133,34 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
   async recover() {
     await this.db.sql().query("UPDATE model_requests SET status='interrupted', ended_at=now() WHERE status='sent'")
   }
+  async taskUsage(
+    owner: Pick<Scope, 'userId' | 'assistantId'>,
+    tasks: readonly { conversationId: string; taskId: string }[],
+  ) {
+    const usage = new Map<string, { used: number; unknown: number; elapsed: number }>()
+    if (!tasks.length) return usage
+    const rows = await this.db
+      .sql()
+      .query<{ conversation_id: string; used: string; unknown: string; started: string | null }>(
+        `SELECT conversation_id,coalesce(sum(input_tokens::bigint+output_tokens),0) AS used,
+       count(*) FILTER (WHERE (input_tokens IS NULL OR output_tokens IS NULL) AND status<>'sent') AS unknown,
+       min(started_at) AS started FROM model_requests WHERE user_id=$1 AND assistant_id=$2
+       AND (conversation_id,task_id) IN (SELECT * FROM jsonb_to_recordset($3::jsonb) AS active(c text,t text))
+       GROUP BY conversation_id`,
+        [
+          owner.userId,
+          owner.assistantId,
+          JSON.stringify(tasks.map(({ conversationId, taskId }) => ({ c: conversationId, t: taskId }))),
+        ],
+      )
+    for (const row of rows.rows)
+      usage.set(row.conversation_id, {
+        used: Number(row.used),
+        unknown: Number(row.unknown),
+        elapsed: row.started ? Math.max(0, Date.now() - new Date(row.started).getTime()) : 0,
+      })
+    return usage
+  }
   async search(scope: Scope) {
     const rows = await this.db.sql().query<ModelAttempt>(
       `SELECT id AS "requestId", started_at AS "startedAt", error_code AS "errorCode", step_id AS "stepId", profile_id AS "profileId", model, status, manifest->>'purpose' AS purpose, attempt, action, destination,

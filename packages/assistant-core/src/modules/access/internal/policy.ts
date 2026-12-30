@@ -74,6 +74,7 @@ function reusable(r: Resource) {
     r.skillId === 'shell.run' &&
     r.localTool === 'shell' &&
     r.shellMode === 'read' &&
+    !r.managedShell &&
     !!r.binding &&
     r.params.stdin === '' &&
     typeof r.params.command === 'string' &&

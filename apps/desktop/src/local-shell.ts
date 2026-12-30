@@ -64,7 +64,26 @@ export function settings(input: unknown): ShellSettings {
       throw Error('INVALID_INPUT')
     env[key] = value
   }
-  return { timeout: v.timeout, path: v.path, env }
+  if (
+    v.managed !== undefined &&
+    (!Array.isArray(v.managed) ||
+      v.managed.length > 7 ||
+      v.managed.some(
+        (id) =>
+          typeof id !== 'string' ||
+          !/^(?:nvm|pyenv|java|maven|gradle|rustup|corepack)\/[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]{0,119}$/.test(id),
+      ) ||
+      new Set(v.managed.map((s) => s.split('/')[0])).size !== v.managed.length)
+  )
+    throw Error('INVALID_INPUT')
+  return {
+    timeout: v.timeout,
+    path: v.path,
+    env,
+    ...(v.managed?.length && { managed: v.managed }),
+    ...(v.build === true && { build: true }),
+    ...(v.gradle === true && { gradle: true }),
+  }
 }
 function shellPlugin(assistant: string, config: ShellSettings = defaults): InstalledPlugin {
   const tools = (Object.keys(modes) as ShellPolicy['mode'][]).map((mode): InstalledPlugin['tools'][number] => {

@@ -25,7 +25,7 @@ pub(super) fn index(work: &Path, cancel: &AtomicBool) -> Result<Index> {
             let Ok(name) = e.file_name().to_str() else {
                 continue;
             };
-            if !visible(name) || matches!(name, "target" | "coverage") {
+            if !visible(name) || matches!(name, "target" | "coverage" | "node_modules") {
                 continue;
             }
             let path = format!("{prefix}{name}");

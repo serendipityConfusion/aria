@@ -66,6 +66,7 @@ export type Resource = {
   localTool?: 'script' | 'codex' | 'https' | 'shell'
   shellMode?: import('../../../platform/project.js').ShellPolicy['mode']
   shellLabel?: string
+  managedShell?: boolean
   shellScope?: number
   endpoint?: string
   taskId: string

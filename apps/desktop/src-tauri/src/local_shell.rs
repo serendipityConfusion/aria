@@ -7,6 +7,9 @@ const PROFILE: &str = r#"(version 1)
 (deny default)
 (import "dyld-support.sb")
 (allow process-fork)
+(allow file-read* (literal "/private/var/select/sh"))
+(allow sysctl-read (sysctl-name "kern.argmax"))
+(allow process-exec file-read* file-map-executable (regex #"^/(opt/homebrew|usr/local)/Cellar/go/[^/]+/libexec(/|$)"))
 (allow process-exec (regex #"^/(opt/homebrew|usr/local)/(Cellar/node[^/]*/[^/]+/)?lib/node_modules/(npm/bin/npm-cli[.]js|corepack/dist/pnpm[.]js|pnpm/bin/pnpm[.]cjs)$"))
 (allow file-read* (regex #"^/(opt/homebrew|usr/local)/(Cellar/python[^/]*/[^/]+/)?lib/python[0-9.]+/site-packages$"))
 (allow file-read-metadata (subpath "/opt/homebrew/lib") (subpath "/usr/local/lib"))
@@ -25,7 +28,7 @@ const PROFILE: &str = r#"(version 1)
 (allow file-read* file-map-executable
  (regex #"^/(opt/homebrew|usr/local)/Cellar/python(@[0-9.]+)?/[^/]+/Frameworks/Python[.]framework/Versions/[^/]+/lib/python[0-9.]+(/|$)"))
 (allow process-exec
- (regex #"^/(opt/homebrew|usr/local)/Cellar/(maven/[^/]+/libexec/bin/mvn|openjdk(@[0-9]+)?/[^/]+/libexec/openjdk[.]jdk/Contents/Home/bin/java)$"))
+ (regex #"^/(opt/homebrew|usr/local)/Cellar/(maven/[^/]+/libexec/bin/mvn|openjdk(@[0-9]+)?/[^/]+/libexec/openjdk[.]jdk/Contents/Home/(bin/java|lib/jspawnhelper))$"))
 (allow file-read* file-map-executable
  (regex #"^/(opt/homebrew|usr/local)/Cellar/(maven|openjdk(@[0-9]+)?)/[^/]+/libexec(/|$)"))
 (allow file-read* file-map-executable (subpath "/System/Library") (subpath "/usr/lib") (subpath "/usr/share"))
@@ -208,8 +211,7 @@ fn stream(file: &File) -> Result<(String, bool)> {
     file.read_exact_at(&mut bytes, 0).map_err(|_| DENIED)?;
     Ok((String::from_utf8_lossy(&bytes).into_owned(), size > 12000))
 }
-#[cfg(test)]
-fn execute_shell(work: &Path, req: &Value, cancel: &AtomicBool) -> Result<String> {
+pub(super) fn execute_shell(work: &Path, req: &Value, cancel: &AtomicBool) -> Result<String> {
     execute_streaming(work, req, cancel, |_| {})
 }
 fn tail(file: &File) -> String {
@@ -226,7 +228,7 @@ fn execute_streaming(
     cancel: &AtomicBool,
     progress: impl Fn(Value),
 ) -> Result<String> {
-    let profile = rules(req["mode"].as_str().ok_or(DENIED)?)?;
+    let mut profile = rules(req["mode"].as_str().ok_or(DENIED)?)?;
     let command = req["command"]
         .as_str()
         .filter(|s| !s.trim().is_empty() && !s.contains('\0'))
@@ -254,12 +256,36 @@ fn execute_streaming(
     let out = tempfile::tempfile().map_err(|_| DENIED)?;
     let err = tempfile::tempfile().map_err(|_| DENIED)?;
     let config = &req["settings"];
-    let path = if config["path"] == "system" {
-        "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"
-    } else {
-        "/opt/homebrew/bin:/usr/local/bin:/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin"
-    };
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    cmd.env_clear();
+    if !config.is_null() && !matches!(req["mode"].as_str(), Some("read" | "scratch")) {
+        return Err(DENIED);
+    }
+    dev_tools::configure(&mut cmd, config, &mut profile, work)?;
+    if config["gradle"] == true && req["mode"] == "scratch" {
+        profile.push_str(
+            r#"
+(allow sysctl-read (sysctl-name-prefix "net."))
+(allow system-socket (socket-domain AF_ROUTE))
+(allow network-bind (local udp "*:*"))
+"#,
+        );
+    }
+    if config["gradle"] == true && req["mode"] == "scratch" {
+        cmd.env("ARIA_GRADLE", "1");
+    }
+    let wrapped = format!(
+        r#"if [[ -n "$ARIA_PNPM" ]]; then pnpm() {{ if [[ "$ARIA_PNPM" = *.mjs ]]; then node "$ARIA_PNPM" "$@"; else "$ARIA_PNPM" "$@"; fi; }}; fi
+if [[ "$ARIA_GRADLE" = 1 ]]; then
+ gradle() {{
+ local home="${{GRADLE_HOME:-/opt/homebrew/opt/gradle/libexec}}" java="${{JAVA_HOME:-/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home}}/bin/java"
+ local jars=("$home"/lib/gradle-gradle-cli-main-*.jar)
+ if [[ ! -f "${{jars[0]}}" || ! -x "$java" ]]; then echo "请安装 Gradle 9 和 JDK 或选择对应工具链" >&2; return 127; fi
+ "$java" -Dorg.gradle.native=false -Dorg.gradle.internal.instrumentation.agent=false -jar "${{jars[0]}}" --offline --no-daemon -Dorg.gradle.jvmargs= "$@"
+ }}
+fi
+{command}"#
+    );
     cmd.args([
         "-D",
         &format!("WORK={}", work.display()),
@@ -271,12 +297,10 @@ fn execute_streaming(
         "-o",
         "pipefail",
         "-c",
-        command,
+        &wrapped,
         "aria",
     ])
     .current_dir(work)
-    .env_clear()
-    .env("PATH", path)
     .env("TMPDIR", work)
     .env("LANG", "C")
     .env("OPENSSL_CONF", "/dev/null")
@@ -307,11 +331,16 @@ fn execute_streaming(
         }
     }
     // SAFETY: only async-signal-safe setrlimit runs between fork and exec.
+    let max_file = if req["mode"] == "scratch" && config["build"] == true {
+        64 * 1024 * 1024
+    } else {
+        4 * 1024 * 1024
+    };
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             let limit = libc::rlimit {
-                rlim_cur: 4 * 1024 * 1024,
-                rlim_max: 4 * 1024 * 1024,
+                rlim_cur: max_file,
+                rlim_max: max_file,
             };
             if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
                 return Err(std::io::Error::last_os_error());
@@ -331,6 +360,11 @@ fn execute_streaming(
             break Err("CANCELLED");
         }
         let elapsed = start.elapsed();
+        if out.metadata().is_ok_and(|m| m.len() > 4194304)
+            || err.metadata().is_ok_and(|m| m.len() > 4194304)
+        {
+            break Ok(153);
+        }
         if elapsed >= Duration::from_millis(timeout) {
             timed_out = true;
             break Ok(124);
@@ -437,27 +471,25 @@ mod tests {
         }
         fs::write(work.join("settings.gradle"), "rootProject.name='demo'").unwrap();
         let mut failed = Vec::new();
-        let gradle = concat!(
-            "JAVA_HOME=/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home ",
-            "GRADLE_USER_HOME=$PWD/cache bash ./gradle-9.2.1/bin/gradle ",
-            "--offline --no-daemon -Dorg.gradle.native=false verify"
-        );
+        let gradle = "GRADLE_HOME=$PWD/gradle-9.2.1 gradle verify";
         for name in [
             "npm test",
             "node ./pnpm-js/bin/pnpm.mjs test",
             "python3 -m pip check --disable-pip-version-check",
             gradle,
         ] {
-            let req =
-                serde_json::json!({"mode":"scratch","command":name,"stdin":"","timeoutMs":30000});
+            let req = serde_json::json!({"mode":"scratch","command":name,"stdin":"","timeoutMs":30000,"settings":{"gradle":true,"build":true}});
             let result = execute_shell(&work, &req, &AtomicBool::new(false)).unwrap();
             let value: Value = serde_json::from_str(&result).unwrap();
             eprintln!("{name}: {}", result.chars().take(800).collect::<String>());
-            // Offline Gradle can require local sockets even without a daemon.
-            let stderr = value["stderr"].as_str().unwrap();
-            if name == gradle && stderr.contains("Could not determine a usable wildcard IP") {
-                assert_ne!(value["exitCode"], 0);
-                continue;
+            if name == gradle {
+                assert!(
+                    value["stdout"]
+                        .as_str()
+                        .unwrap()
+                        .contains("BUILD SUCCESSFUL"),
+                    "{value}"
+                );
             }
             if value["exitCode"] != 0 {
                 failed.push(name);

@@ -311,3 +311,135 @@ test('等待目录命令时可补充计划，限时授权可选且不会自动�
     await host.close()
   }
 })
+
+test('本机项目浏览、Git 信任确认、逐段写回与任务预算', async ({ page }) => {
+  const url = 'conversations/work'
+  const state = { commands: [], changes: [], needsCheck: false }
+  const run = {
+    taskId: 'queued',
+    conversationId: 'job',
+    active: true,
+    paused: '',
+    used: 23,
+    elapsed: 2000,
+    unknown: 0,
+    tokens: 0,
+    cost: 0,
+    rate: 0,
+    minutes: 0,
+    priority: 0,
+    revision: 0,
+  }
+  const host = await localHost(page, ({ url: path, body }) => {
+    if (path === 'runs') return [run]
+    if (path === 'conversations/job/control') {
+      Object.assign(run, body)
+      return run
+    }
+    if (path === url)
+      return {
+        conversationModel: {
+          id: 'demo',
+          name: '验收模型',
+          model: 'demo',
+          profile: 'demo',
+          modelRouteId: 'test',
+          destinations: [],
+        },
+        messages: [{ seq: 1, role: 'user', content: '修改项目' }],
+        events: [{ seq: 1, type: 'message.created', data: { messageSeq: 1, role: 'user' } }],
+        lastEventSeq: 1,
+        fileScope: {
+          state: 'selected',
+          version: 1,
+          root: { id: 'root', alias: '项目' },
+          directories: [{ rootId: 'root', identity: 'dir', path: 'src', alias: '项目' }],
+        },
+        task: { taskId: 't', retryAvailable: false, status: 'completed', projectMode: 'modify' },
+        project: { ...state, batches: [{ id: 'patch', count: 1, applied: false, skipped: 0 }] },
+      }
+    if (path === url + '/project') {
+      const action = (body as { action: string }).action
+      if (action === 'list') return { files: [{ path: 'README.md' }], truncated: false }
+      if (action === 'read') return { text: '项目介绍' }
+      if (action === 'git')
+        return {
+          head: '1234567890abcd',
+          branch: 'main',
+          remote: 'https://example.invalid/repo',
+          cleanIndex: true,
+          status: ' M a.txt',
+          history: '初始化',
+        }
+      if (action === 'checkpoint')
+        return { changes: [{ name: 'a.txt', before: 'a\nb\nc', after: 'a\nb\nC' }], digest: 'patch-digest' }
+      if (action === 'commit' || action === 'push') return { head: 'abcdef12345678' }
+    }
+    if (path === url + '/scratch/patch/preview')
+      return {
+        changes: [
+          {
+            name: 'a.txt',
+            before: 'a\nb\nc',
+            after: 'A\nb\nC',
+            hunks: [
+              { line: 1, before: 'a\n', after: 'A\n' },
+              { line: 3, before: 'c', after: 'C' },
+            ],
+          },
+        ],
+        skipped: 0,
+      }
+    if (path === url + '/scratch/patch/apply') return state
+    if (path === url + '/requests' || path === url + '/audit') return []
+  })
+  try {
+    await page.goto('http://localhost/?chat=work')
+    await page.getByText(/项目工作区 ·/).click()
+    const panel = page.locator('.project-panel')
+    await panel.getByRole('button', { name: '文件', exact: true }).click()
+    await panel.getByRole('button', { name: 'README.md' }).click()
+    await expect(panel).toContainText('项目介绍')
+    await panel.getByRole('button', { name: 'Git', exact: true }).click()
+    expect(host.calls.filter((x) => x.url === url + '/project')).toHaveLength(2)
+    await panel.getByText('信任并查看 Git').click()
+    await expect(panel).toContainText('main · 1234567890')
+    await page.getByText('逐文件查看差异').click()
+    await page.getByText(/逐段选择/).click()
+    await page.getByRole('checkbox', { name: '第 3 行起' }).check()
+    await page.getByRole('button', { name: /确认写回/ }).click()
+    await expect
+      .poll(() => host.calls.find((x) => x.url.endsWith('/patch/apply'))?.body)
+      .toEqual({ confirm: true, names: ['a.txt'], selections: [{ name: 'a.txt', ids: [1] }] })
+    await panel.getByRole('button', { name: '任务检查点', exact: true }).click()
+    const sent = (action: string) =>
+      host.calls.filter((x) => x.url === url + '/project' && (x.body as { action: string }).action === action)
+    await panel.getByText('提交本轮写回').click()
+    expect(sent('commit')).toHaveLength(0)
+    await panel.getByText('确认提交').click()
+    await expect(panel).toContainText('已提交 abcdef12345678')
+    expect(sent('commit')[0]?.body).toMatchObject({
+      confirm: true,
+      branch: 'main',
+      head: '1234567890abcd',
+      digest: 'patch-digest',
+    })
+    await panel.getByText('推送此提交').click()
+    expect(sent('push')).toHaveLength(0)
+    await panel.getByText('确认推送').click()
+    await expect(panel).toContainText('已推送 abcdef12345678')
+    expect(sent('push')[0]?.body).toMatchObject({
+      confirm: true,
+      branch: 'main',
+      head: 'abcdef12345678',
+      remote: 'https://example.invalid/repo',
+    })
+    await page.getByRole('button', { name: /待处理/ }).click()
+    await page.getByText('预算与优先级').click()
+    await page.getByLabel('Token 上限').fill('1000')
+    await page.getByText('保存预算').click()
+    await expect.poll(() => run.tokens).toBe(1000)
+  } finally {
+    await host.close()
+  }
+})

@@ -432,6 +432,7 @@ export async function createRuntime(
     () => gateway.resync(),
     {
       profile,
+      taskUsage: models.taskUsage.bind(models),
       async removeConversation(scope) {
         await options.handoff?.clear(scope)
         await conversationPlugin?.clear(scope)
@@ -686,6 +687,9 @@ export async function createRuntime(
   }
   let expiry: NodeJS.Timeout | undefined
   return {
+    runs: agent.runs.bind(agent),
+    control: agent.control.bind(agent),
+    projectWorkspace: agent.workspace.bind(agent),
     guide: agent.guide.bind(agent),
     scratchBatch: agent.scratchBatch.bind(agent),
     projectChange: agent.projectChange.bind(agent),

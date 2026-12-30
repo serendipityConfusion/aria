@@ -43,6 +43,7 @@ export const agentMigrations: Migration[] = [
   },
   { id: 'agent/010_project_mode', statements: ['ALTER TABLE agent_queue ADD COLUMN project_mode text'] },
   { id: 'agent/011_project_mode_seq', statements: ['ALTER TABLE agent_queue ADD COLUMN project_mode_seq int'] },
+  { id: 'agent/012_control', statements: ['ALTER TABLE agent_queue ADD COLUMN control jsonb'] },
 ]
 
 export type State = {
@@ -97,11 +98,11 @@ export class Queue {
         WHEN permission->>'toolId'='files.write' THEN 'write'
         WHEN permission IS NOT NULL THEN 'permission'
         WHEN offline THEN 'device'
-        WHEN step_pause IS NOT NULL THEN 'paused'
+        WHEN step_pause IS NOT NULL OR (pending_seq IS NOT NULL AND control->>'taskId'=task_id AND control->>'paused'<>'') THEN 'paused'
         WHEN retry_seq IS NOT NULL THEN 'retry'
         ELSE 'files' END AS kind
       FROM agent_queue WHERE user_id=$1 AND assistant_id=$2 AND task_id IS NOT NULL AND
-      (permission IS NOT NULL OR offline OR step_pause IS NOT NULL OR retry_seq IS NOT NULL OR
+      (permission IS NOT NULL OR offline OR step_pause IS NOT NULL OR retry_seq IS NOT NULL OR (pending_seq IS NOT NULL AND control->>'taskId'=task_id AND control->>'paused'<>'') OR
       (search_call IS NOT NULL AND NOT (search_call ? 'mode')))`,
         [owner.userId, owner.assistantId],
       )
@@ -127,7 +128,7 @@ export class Queue {
   }
   async save(scope: Scope, s: State) {
     await this.sql().query(
-      `UPDATE agent_queue SET task_id=$2,pending_seq=$3,through_seq=$4,
+      `UPDATE agent_queue SET control=CASE WHEN task_id IS DISTINCT FROM $2 THEN NULL ELSE control END, task_id=$2,pending_seq=$3,through_seq=$4,
       compact=$5,forced_skill=$6,epoch=$7,step_id=$8,steps=$9,recipient=$10,retry_seq=$11,permission=$12,offline=$13,search_call=$14,reasoning_effort=$15,device_call=$16,step_limit=$17,step_pause=$18,project_mode=$19,project_mode_seq=$20 WHERE conversation_id=$1`,
       [
         scope.conversationId,
@@ -194,10 +195,57 @@ export class Queue {
       )
     ).rows
   }
+  async runs(owner: Pick<Scope, 'userId' | 'assistantId'>) {
+    const rows = await this.db.sql().query<{
+      conversationId: string
+      taskId: string
+      control: import('@aria/contracts').RunItem | null
+      active: boolean
+    }>(
+      `SELECT conversation_id AS "conversationId", task_id AS "taskId", control,
+          lease IS NOT NULL AND expires_at>now() AS active
+         FROM agent_queue WHERE user_id=$1 AND assistant_id=$2 AND task_id IS NOT NULL
+          AND (pending_seq IS NOT NULL OR step_id IS NOT NULL OR permission IS NOT NULL OR step_pause IS NOT NULL OR retry_seq IS NOT NULL)
+          AND conversation_id NOT LIKE 'codex:%'
+         ORDER BY coalesce((control->>'priority')::int,0) DESC,conversation_id`,
+      [owner.userId, owner.assistantId],
+    )
+    return rows.rows
+  }
+  async priority(scope: Scope) {
+    return (
+      (
+        await this.db
+          .sql()
+          .query<{ priority: number }>(
+            "SELECT (control->>'priority')::int AS priority FROM agent_queue WHERE conversation_id=$1 AND control->>'taskId'=task_id",
+            [scope.conversationId],
+          )
+      ).rows[0]?.priority ?? 0
+    )
+  }
+  async control(scope: Scope, task: string) {
+    const row = (
+      await this.sql().query<{ control: import('@aria/contracts').RunItem | null }>(
+        'SELECT control FROM agent_queue WHERE conversation_id=$1 AND task_id=$2',
+        [scope.conversationId, task],
+      )
+    ).rows[0]
+    return row?.control?.taskId === task ? row.control : null
+  }
+  async setControl(scope: Scope, task: string, value: unknown) {
+    await this.sql().query('UPDATE agent_queue SET control=$3 WHERE conversation_id=$1 AND task_id=$2', [
+      scope.conversationId,
+      task,
+      JSON.stringify(value),
+    ])
+  }
   async due() {
     const r = await this.db.sql()
       .query<Scope>(`SELECT conversation_id AS "conversationId",user_id AS "userId",assistant_id AS "assistantId"
-      FROM agent_queue WHERE (pending_seq IS NOT NULL OR compact) AND (lease IS NULL OR expires_at < now())`)
+      FROM agent_queue WHERE (pending_seq IS NOT NULL OR compact) AND (lease IS NULL OR expires_at < now())
+      AND (step_id IS NOT NULL OR control IS NULL OR control->>'taskId' IS DISTINCT FROM task_id OR coalesce(control->>'paused','')='')
+      ORDER BY coalesce((control->>'priority')::int,0) DESC`)
     return r.rows
   }
   async claim(scope: Scope, token: string) {

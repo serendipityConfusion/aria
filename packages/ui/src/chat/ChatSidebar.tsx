@@ -1,3 +1,4 @@
+import { RunCenter } from './RunCenter'
 import { ShellJobs } from './ShellJobs'
 import { localCore, remote } from '../api'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -160,6 +161,7 @@ export function ChatSidebar({
         </div>
         {inbox ? (
           <nav aria-label="待处理事项" className="inbox-list">
+            {localCore && !remote && <RunCenter items={items} select={select} />}
             {localCore && !remote && <ShellJobs items={items} select={select} />}
             {agents.error && <small role="alert">{agents.error}</small>}
             {!pendingRows.length && <small className="empty-chats">暂无需要确认或恢复的事项</small>}

@@ -40,6 +40,7 @@ export class Worker {
   constructor(
     private queue: Queue,
     private handle: Handle,
+    private limited = false,
   ) {}
   start() {
     const scan = async () => {
@@ -89,7 +90,50 @@ export class Worker {
       .finally(() => {
         this.jobs.delete(key)
         if (job.rerun) this.wake(scope)
+        else this.priorities.delete(key)
       })
+  }
+  waitingForSlot(id: string) {
+    return this.waiting.some((job) => job.id === id)
+  }
+  private slots = 0
+  private waiting: { priority: number; id: string; resolve: () => void }[] = []
+  private priorities = new Map<string, number>()
+  prioritize(id: string, priority: number) {
+    this.priorities.set(id, priority)
+    for (const job of this.waiting) if (job.id === id) job.priority = priority
+  }
+  // Yield a slot after every step, including a batch of independent reads.
+  private async execute(scope: Scope, token: string, signal: AbortSignal) {
+    if (!this.limited) return this.handle(scope, token, signal)
+    const id = scope.conversationId
+    if (this.slots >= 2) {
+      const acquired = await new Promise<boolean>((resolve) => {
+        const waiter = {
+          priority: this.priorities.get(id) ?? 0,
+          id,
+          resolve: () => {
+            signal.removeEventListener('abort', abort)
+            resolve(true)
+          },
+        }
+        const abort = () => {
+          this.waiting = this.waiting.filter((item) => item !== waiter)
+          resolve(false)
+        }
+        this.waiting.push(waiter)
+        signal.addEventListener('abort', abort, { once: true })
+        if (signal.aborted) abort()
+      })
+      if (!acquired) return false
+    } else this.slots++
+    try {
+      return !signal.aborted && (await this.handle(scope, token, signal))
+    } finally {
+      const next = this.waiting.sort((a, b) => b.priority - a.priority).shift()
+      if (next) next.resolve()
+      else this.slots--
+    }
   }
   private async run(scope: Scope, job: Job) {
     const token = randomUUID()
@@ -103,9 +147,13 @@ export class Worker {
         .catch(() => job.controller.abort())
     }, 10_000)
     try {
+      if (this.limited && !this.priorities.has(scope.conversationId)) {
+        const priority = await this.queue.priority(scope)
+        if (!this.priorities.has(scope.conversationId)) this.prioritize(scope.conversationId, priority)
+      }
       while (!job.controller.signal.aborted) {
         job.rerun = false
-        if (!(await this.handle(scope, token, job.controller.signal))) break
+        if (!(await this.execute(scope, token, job.controller.signal))) break
       }
     } finally {
       clearInterval(heartbeat)

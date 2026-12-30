@@ -383,6 +383,10 @@ test('目录运行环境限制变量名、值和时间', () => {
   expect(settings(valid)).toEqual(valid)
   for (const patch of [
     { path: 'custom' },
+    { managed: ['nvm/../../bin'] },
+    { managed: ['pyenv/3', 'pyenv/2'] },
+    { managed: ['unlisted/bin'] },
+    { managed: 'nvm/22' },
     { timeout: 601 },
     { timeout: 4 },
     { timeout: 5.5 },
@@ -419,6 +423,8 @@ test('只读命令按项目和期限复用，变更参数、目录、过期和�
     bindings: ['files.read', 'files.search'],
     installedSkills: (id) => shell.plugins(id),
     runPluginTool: shell.run,
+    projectBridge: bridge,
+    localDeviceKey: 'a'.repeat(64),
     receiptKey: randomBytes(32),
   })
   try {
@@ -442,6 +448,7 @@ test('只读命令按项目和期限复用，变更参数、目录、过期和�
       const card = (await r.queries.snapshot(scope)).task?.permission
       return {
         card,
+        scope,
         decide: async (choice: 'task' | 'always' | 'deny') => {
           await r.commands.decide(scope, {
             requestId: card!.requestId,
@@ -490,6 +497,23 @@ test('只读命令按项目和期限复用，变更参数、目录、过期和�
     await (await run()).decide('deny')
     expect(bridge).toHaveBeenCalledTimes(4)
     expect((await r.devices.status(owner)).grants).toHaveLength(0)
+    const projectSettings = { path: 'system', env: { CI: 'true' }, timeout: 30, managed: ['nvm/22'] }
+    await r.projectWorkspace(first.scope, { action: 'save', version: 1, settings: projectSettings, confirm: true })
+    const managed = await run()
+    expect(managed.card?.resource).toContain('nvm/22')
+    expect(managed.card?.reusableShell).toBeFalsy()
+    await expect(managed.decide('always')).rejects.toThrow()
+    await r.projectWorkspace(first.scope, { action: 'reset', version: 1, confirm: true })
+    await expect(
+      r.commands.decide(managed.scope, {
+        requestId: managed.card!.requestId,
+        revision: managed.card!.revision,
+        actionId: randomUUID(),
+        choice: 'once',
+      }),
+    ).rejects.toThrow('STALE_REVISION')
+    await r.idle()
+    expect(bridge).toHaveBeenCalledTimes(4)
   } finally {
     await r.stop()
     await db.close()

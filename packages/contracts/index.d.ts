@@ -102,8 +102,41 @@ export type ShellJob = {
   elapsedMs: number
   timeoutMs: number
 }
-export type ShellSettings = { timeout: number; path: 'brew' | 'system'; env: Record<string, string> }
-export type ScratchChange = { name: string; before: string | null; after: string | null }
+export type RunLimit = { tokens: number; minutes: number; cost: number; rate: number; priority: number }
+export type RunItem = RunLimit & {
+  taskId: string
+  conversationId: string
+  paused: string
+  active: boolean
+  used: number
+  unknown: number
+  elapsed: number
+  revision: number
+}
+export type ToolInventory = { tools: { name: string; paths: string[] }[]; managed: string[] }
+export type RepoState = {
+  branch: string
+  head: string
+  history: string
+  status: string
+  remote: string
+  cleanIndex: boolean
+}
+export type ProjectOptions = { settings?: ShellSettings; instructions?: boolean }
+export type ShellSettings = {
+  managed?: string[]
+  build?: boolean
+  gradle?: boolean
+  timeout: number
+  path: 'brew' | 'system'
+  env: Record<string, string>
+}
+export type ScratchChange = {
+  hunks?: { line: number; before: string; after: string }[]
+  name: string
+  before: string | null
+  after: string | null
+}
 export type ScratchPreview = { changes: ScratchChange[]; skipped: number }
 export type ScratchBatch = { expires?: number; id: string; applied: boolean; count: number; skipped: number }
 export type ProjectGuidance = { taskId: string; version: number; previous: string; steps: string[]; note: string }
@@ -115,7 +148,7 @@ export type ProjectStatus = {
   needsCheck: boolean
   lastCheck?: ProjectCommand
   failedCheck?: ProjectCommand
-  plan?: { steps: string[]; completed: number }
+  plan?: { steps: string[]; completed: number; dependencies?: number[][] }
   commands: ProjectCommand[]
   changes: { id: string; name: string; callId?: string }[]
   undoneCalls?: string[]

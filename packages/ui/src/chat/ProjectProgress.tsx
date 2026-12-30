@@ -238,6 +238,7 @@ export function ProjectProgress({
               <li key={i} aria-current={i === plan.completed && busy ? 'step' : undefined}>
                 {i < plan.completed ? '✓ ' : ''}
                 {step}
+                {!!plan.dependencies?.[i]?.length && <small> · 依赖步骤 {plan.dependencies[i]!.join('、')}</small>}
               </li>
             ))}
           </ol>

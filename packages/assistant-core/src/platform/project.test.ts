@@ -10,6 +10,8 @@ import { expect, test } from 'vitest'
 import {
   chainedCheck,
   repeatedCommand,
+  planDependencies,
+  repeatedCycle,
   projectStatus,
   commandPause,
   unknownCommand,
@@ -301,6 +303,33 @@ test('scratch previews are local, single-use, scope-bound and superseded even by
     const undone = await log.batch('thread', files, 'task', written.batches[0].id, 'undo', ['a'])
     expect(sent[1]).toMatchObject({ changes: [{ name: 'a', before: 'private update', after: 'private original' }] })
     expect(undone).not.toHaveProperty('batches')
+    const partial = await add([{ name: 'a', before: 'a\nb\nc', after: 'A\nb\nC' }])
+    await expect(
+      log.batch('thread', files, 'task', partial, 'apply', ['a'], [{ name: 'a', ids: [2] }]),
+    ).rejects.toThrow('INVALID_MESSAGE')
+    await log.batch('thread', files, 'task', partial, 'apply', ['a'], [{ name: 'a', ids: [1] }])
+    expect(sent[2]).toMatchObject({ changes: [{ name: 'a', before: 'a\nb\nc', after: 'a\nb\nC' }] })
+    await log.add('thread', 1, 'task', 'model', {
+      kind: 'write',
+      name: 'a',
+      preview: { mode: 'replace', before: 'a\nb\nC', after: 'final' },
+    })
+    const checkpoint = await log.checkpoint('thread', 1, 'task')
+    expect(checkpoint).toEqual([{ name: 'a', before: 'a\nb\nc', after: 'final' }])
+    await log.rollback('thread', 1, 'task', files.directories[0]!, checkpoint)
+    expect(sent[3]).toMatchObject({ changes: [{ name: 'a', before: 'final', after: 'a\nb\nc' }] })
+    expect(await log.checkpoint('thread', 1, 'task')).toEqual([])
+    await log.add('thread', 1, 'task', 'model', {
+      kind: 'write',
+      name: 'b',
+      preview: { mode: 'replace', before: 'a', after: 'b' },
+    })
+    await log.add('thread', 1, 'task', 'model', {
+      kind: 'write',
+      name: 'b',
+      preview: { mode: 'replace', before: 'external', after: 'final' },
+    })
+    await expect(log.checkpoint('thread', 1, 'task')).rejects.toThrow('FILE_CHANGED')
   } finally {
     await db.close()
   }
@@ -329,4 +358,16 @@ test('automatic outlines reflect failure, edits and retests without replacing us
   expect(projectStatus([pass, edit, fail, plan], 't').plan?.completed).toBe(3)
   const guide = { id: 'g', task: 't', body: { kind: 'guidance' as const, note: '', steps: ['我指定的步骤'] } }
   expect(projectStatus([guide, fail, plan], 't').plan?.steps).toEqual(guide.body.steps)
+})
+
+test('plans permit independent branches, reject cycles and recognize repeated tool pairs', () => {
+  expect(planDependencies([[], [], [1, 2]], 3)).toEqual([[], [], [1, 2]])
+  for (const invalid of [[[1], []], [[], [2]], [[], [1, 1]], [[], [0]], ['a'], null])
+    expect(() => planDependencies(invalid, 2)).toThrow()
+  const a = { content: 'original', toolId: 'files.read', params: { relativePath: 'a' } }
+  const b = { content: 'saved', toolId: 'files.write', params: { relativePath: 'a', content: 'new' } }
+  expect(repeatedCycle([a, b, a, b], a)).toBe(true)
+  expect(repeatedCycle([a, b, { ...a, content: 'updated' }, b], a)).toBe(false)
+  expect(repeatedCycle([a, b, a, b], b)).toBe(false)
+  expect(repeatedCycle([a, b, a, { ...b, params: { ...b.params, content: 'changed' } }], a)).toBe(false)
 })

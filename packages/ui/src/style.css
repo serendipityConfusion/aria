@@ -1510,3 +1510,65 @@ button.grant:hover:not(:disabled) {
   max-height: 260px;
   overflow: auto;
 }
+.project-panel,
+.run-center {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-base);
+}
+.project-panel summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding: 8px 0;
+}
+.project-panel fieldset,
+.run-center fieldset,
+.run-center section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  padding: 12px;
+  margin: 8px 0;
+}
+.project-panel button,
+.run-center button {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  text-align: left;
+}
+.project-panel button:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.work-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.work-tree,
+.project-panel pre {
+  max-height: 22rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.work-tree button {
+  display: block;
+  width: 100%;
+  border: none;
+}
+.project-panel textarea,
+.run-center select,
+.project-panel select {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: inherit;
+}

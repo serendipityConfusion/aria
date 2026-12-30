@@ -1,7 +1,11 @@
+#[path = "dev_tools.rs"]
+mod dev_tools;
 #[path = "local_shell.rs"]
 mod local_shell;
 #[path = "scratch_changes.rs"]
 mod scratch_changes;
+#[path = "workspace.rs"]
+mod workspace;
 use super::*;
 use crate::{
     client::{lock, Shared},
@@ -135,6 +139,9 @@ pub(crate) fn run_project(
     cache: &ScratchCache,
     progress: impl Fn(Value),
 ) -> Result<String> {
+    if request["kind"] == "toolInventory" {
+        return Ok(dev_tools::info().to_string());
+    }
     if request["kind"] == "localShell" {
         return local_shell::run(local, request, cancel, cache, progress);
     }
@@ -159,6 +166,9 @@ pub(crate) fn run_project(
     let get = || lock(local)?.project_folder(target);
     let folder = get()?;
     folder.root()?;
+    if request["kind"] == "workspace" {
+        return workspace::request(&folder, request, cancel);
+    }
     if request["kind"] == "publishScratch" {
         return scratch_changes::publish(get, request, cancel);
     }
@@ -218,6 +228,33 @@ pub(crate) fn run_project(
         return Ok(format!("无法创建隔离副本：{code}"));
     }
     get()?.root()?;
+    if let Some(settings) = request.get("settings") {
+        let timeout = settings["timeout"]
+            .as_u64()
+            .filter(|n| (5..=600).contains(n))
+            .ok_or(DENIED)?;
+        let args = serde_json::json!({"mode":"scratch","stdin":"","command":cmd,"timeoutMs":timeout*1000,"settings":settings});
+        let result: Value =
+            serde_json::from_str(&local_shell::execute_shell(&work, &args, cancel)?)
+                .map_err(|_| DENIED)?;
+        let status = if result["timedOut"] == true {
+            "已停止，命令超时".to_owned()
+        } else {
+            format!("退出码 {}", result["exitCode"])
+        };
+        let text = format!(
+            "{}\n{}{}\n{}",
+            status,
+            if result["truncated"] == true {
+                "[输出已截断]\n"
+            } else {
+                ""
+            },
+            result["stdout"].as_str().unwrap_or(""),
+            result["stderr"].as_str().unwrap_or("")
+        );
+        return Ok(text.replace(dir.to_str().ok_or(DENIED)?, "$WORK"));
+    }
     execute(&dir, cmd, cancel)
 }
 struct CopyBudget<'a> {

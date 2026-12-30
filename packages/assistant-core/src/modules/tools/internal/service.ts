@@ -140,19 +140,24 @@ export class ToolService implements ToolExecution {
     const decl = result.skill.tools.find((t) => t.id === (writing ? 'files.read' : toolId))
     const toolVersion = result.skill.toolVersions?.[toolId] ?? result.skill.version
     const impl = decl?.implementation
-    const command = impl?.kind === 'shell' ? impl.command : undefined
+    let command = impl?.kind === 'shell' ? impl.command : undefined
     const workspace = command?.mode === 'read' || command?.mode === 'scratch'
     const selection = workspace ? await this.access.fileScope(scope) : undefined
     const directory =
       selection?.state === 'selected' && selection.directories?.length === 1 ? selection.directories[0] : undefined
     if (workspace && (!directory || (input.shellScope !== undefined && input.shellScope !== selection?.version)))
       return { code: 'PERMISSION_DENIED', policyRevision: 0 } as const
+    if (directory && this.project && command) {
+      const { settings } = await this.project.environment(scope.assistantId, directory)
+      if (settings) command = { ...command, settings, timeoutMs: settings.timeout * 1000 }
+    }
     const resolved =
-      decl && impl?.kind === 'shell'
+      decl && impl?.kind === 'shell' && command
         ? {
             ...decl,
             implementation: {
               ...impl,
+              command,
               ...(directory ? { directory } : {}),
               execution: {
                 assistantId: scope.assistantId,
@@ -163,6 +168,7 @@ export class ToolService implements ToolExecution {
                   scope,
                   input.taskId,
                   input.binding,
+                  command.settings,
                   this.route(scope).recipient,
                   selection?.version,
                   directory,
@@ -183,23 +189,33 @@ export class ToolService implements ToolExecution {
       ...(command
         ? {
             shellMode: command.mode,
-            shellLabel:
-              '/bin/bash · ' +
-              command.timeoutMs / 1000 +
-              ' 秒' +
-              (command.settings
-                ? ' · PATH ' +
-                  (command.settings.path === 'brew' ? 'Homebrew 优先' : '系统优先') +
-                  ' · ' +
-                  Object.entries(command.settings.env)
-                    .map(([k, v]) => k + '=' + v)
-                    .join(' ')
-                : ''),
+            managedShell: !!command.settings?.managed?.length,
+            shellLabel: [
+              '/bin/bash',
+              command.timeoutMs / 1000 + ' 秒',
+              ...(command.settings
+                ? [
+                    'PATH ' + (command.settings.path === 'brew' ? 'Homebrew 优先' : '系统优先'),
+                    ...(command.settings.managed ?? []),
+                    command.mode === 'scratch' && command.settings.build ? '构建文件上限 64 MiB' : '',
+                    command.mode === 'scratch' && command.settings.gradle
+                      ? '允许 Gradle 绑定 UDP 文件锁端口，禁止外联'
+                      : '',
+                    Object.entries(command.settings.env)
+                      .map(([k, v]) => k + '=' + v)
+                      .join(' '),
+                  ]
+                : []),
+            ]
+              .filter(Boolean)
+              .join(' · '),
           }
         : {}),
       ...(selection ? { shellScope: selection.version } : {}),
       ...(impl?.kind === 'https' ? { endpoint: impl.url } : {}),
     }
+    if ('shellLabel' in input && input.shellLabel && input.shellLabel !== meta.shellLabel)
+      return { code: 'PERMISSION_DENIED', policyRevision: 0 } as const
     if (!decl || !handler || !handler.validate(params)) return { code: 'INVALID_INPUT', policyRevision: 0 } as const
     const files = impl?.kind === 'codex' ? await this.scriptInputs(input) : undefined
     const access = await this.access.check({
@@ -556,6 +572,7 @@ export class ToolService implements ToolExecution {
               ? { localTool: checked.localTool, parameterCount: Object.keys(input.params).length }
               : {}),
             ...(checked.shellMode ? { shellMode: checked.shellMode } : {}),
+            ...(checked.managedShell ? { managedShell: true } : {}),
             ...(checked.shellLabel ? { shellLabel: checked.shellLabel } : {}),
             ...(checked.shellScope !== undefined ? { shellScope: checked.shellScope } : {}),
             ...(checked.endpoint ? { endpoint: checked.endpoint } : {}),
@@ -1127,6 +1144,13 @@ export class ToolService implements ToolExecution {
               (data.timedOut ? '已超时 · ' : data.exitCode === 0 ? '已完成 · ' : '命令失败 · ') +
               '退出码 ' +
               data.exitCode +
+              (data.exitCode === 127
+                ? ' · 未找到命令，请核对项目运行环境与 PATH'
+                : data.exitCode === 126
+                  ? ' · 请核对可执行权限和工具链'
+                  : data.timedOut
+                    ? ' · 请检查是否需要交互或调整项目超时'
+                    : '') +
               (data.truncated ? ' · 输出已截断' : ''),
           }
         : undefined

@@ -92,6 +92,10 @@ export type FileSelectionInput = Pick<ModelInput, 'reasoningEffort' | 'ref' | 's
   read: readonly { callId: string; attempt: number; path: string; text: string; line?: number }[]
 }
 export interface ModelPort {
+  taskUsage(
+    owner: Pick<ConversationScope, 'userId' | 'assistantId'>,
+    tasks: readonly { conversationId: string; taskId: string }[],
+  ): Promise<Map<string, { used: number; unknown: number; elapsed: number }>>
   selectFiles(input: FileSelectionInput): Promise<number[]>
   removeConversation(scope: Omit<ModelRef, 'profileId'>): Promise<void>
   profile(scope: Omit<ModelRef, 'profileId'>): {
