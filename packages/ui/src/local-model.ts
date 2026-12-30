@@ -144,7 +144,7 @@ function connectionError(status: number) {
   if (status === 429) return '模型请求受限（HTTP 429），请检查使用额度或稍后重试。'
   return '本机模型连接失败 · HTTP ' + status
 }
-function direct(
+export function direct(
   profile: ModelDraft,
   request: LocalRequest,
   signal: AbortSignal,

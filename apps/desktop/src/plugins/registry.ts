@@ -1,3 +1,5 @@
+import { workflowProvider } from './workflow.js'
+import { owner, type Runtime } from '@aria/assistant-core'
 import { packageProvider } from './packages.js'
 import { systemPlugins } from '@aria/contracts/system-plugins'
 import type { Database } from '@aria/assistant-core/platform/db'
@@ -55,6 +57,7 @@ export function registerProviders(providers: Provider[], library: Pick<Library, 
 }
 
 export async function registerDesktopPlugins({
+  runtime,
   db,
   derive,
   usage,
@@ -63,6 +66,7 @@ export async function registerDesktopPlugins({
   projectBridge,
   assertWorkspace,
 }: {
+  runtime: () => Runtime
   db: Database
   derive: (name: string) => Buffer
   usage: Usage
@@ -77,6 +81,14 @@ export async function registerDesktopPlugins({
   if (shell && projectBridge) providers.push(await shellProvider(db, derive('shell-settings'), shell, projectBridge))
   const registry = registerProviders(providers, library)
   const packages = packageProvider(library, registry.settings, assertWorkspace)
+  const workflows = await workflowProvider(
+    db,
+    derive('workflows'),
+    assertWorkspace,
+    (assistantId, conversationId) => runtime().queries.snapshot({ ...owner, assistantId, conversationId }),
+    (assistantId, conversationId) => runtime().log.search({ ...owner, assistantId, conversationId }),
+    (assistant) => runtime().workflowSkills(assistant),
+  )
   const management = [packages]
   return {
     conversation: memory,
@@ -84,6 +96,12 @@ export async function registerDesktopPlugins({
     localRoute: (url: string) => management.find((p) => p.matches(url))?.request,
     ...registry,
     route(url: string, tools: import('@aria/assistant-core').Runtime['codexTools']): Route | undefined {
+      if (url === 'workflows/skills')
+        return ({ assistant, method }) => {
+          if (method !== 'GET') throw Error('INVALID_MESSAGE')
+          return runtime().workflowSkills(assistant)
+        }
+      if (workflows.matches(url)) return workflows.request
       if (memory.matches(url)) return (request) => memory.request(request, tools)
       const handler = registry.routes.get(url)
       // Local-only management endpoints stay reserved even without a native bridge.

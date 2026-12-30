@@ -726,6 +726,7 @@ export async function createRuntime(
       }
     },
     plugins: management,
+    workflowSkills: (assistantId: string) => catalog.workflowSkills({ ...owner, assistantId }),
     textSkills: (assistantId: string) => catalog.textSkills({ ...owner, assistantId }),
     async settingsFor(assistantId: string): Promise<RuntimeSettings> {
       const { disabled } = await access.preferences({ ...owner, assistantId })

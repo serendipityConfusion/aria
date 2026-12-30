@@ -2,7 +2,7 @@ import { RunCenter } from './RunCenter'
 import { ShellJobs } from './ShellJobs'
 import { localCore, remote } from '../api'
 import { useEffect, useState, type ReactNode } from 'react'
-import { ListChecks, Archive, Ellipsis, MessageCircle, PanelLeft, Plus } from 'lucide-react'
+import { Workflow, ListChecks, Archive, Ellipsis, MessageCircle, PanelLeft, Plus } from 'lucide-react'
 import type { CodexSummary, ConversationItem } from '@aria/contracts'
 import { AgentButton, working } from '../CodexAgent'
 import { QuickMenu } from '../QuickMenu'
@@ -27,6 +27,7 @@ export function ChatSidebar({
   sending,
   locked,
   controls,
+  flows,
   settingsMenu,
   permissions,
   refresh,
@@ -47,6 +48,7 @@ export function ChatSidebar({
   permissions: (() => void) | undefined
   refresh: () => void
   locatePending: (id: string, agent: boolean) => void
+  flows: (() => void) | undefined
   settingsMenu: ReactNode
 }) {
   const [inbox, setInbox] = useState(false)
@@ -138,6 +140,12 @@ export function ChatSidebar({
           <ListChecks />
           待处理<span>{pendingRows.length}</span>
         </button>
+        {flows && (
+          <button className="inbox-toggle" onClick={flows}>
+            <Workflow />
+            工作流
+          </button>
+        )}
         <div className="history-tabs" role="group" aria-label="对话列表">
           <button
             aria-pressed={!inbox && !archived}

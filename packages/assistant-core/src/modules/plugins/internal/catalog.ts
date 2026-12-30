@@ -80,7 +80,13 @@ export async function loadCatalog(
   disabled: (a: AssistantRef) => Promise<readonly string[]> = async () => [],
   installed: (assistant: string, version?: string) => InstalledPlugin[] = () => [],
   crossPackage = false,
-): Promise<SkillCatalog & { inventory: Inventory; textSkills(assistant: AssistantRef): Promise<LoadedSkill[]> }> {
+): Promise<
+  SkillCatalog & {
+    inventory: Inventory
+    workflowSkills(assistant: AssistantRef): Promise<{ id: string; name: string; version: string }[]>
+    textSkills(assistant: AssistantRef): Promise<LoadedSkill[]>
+  }
+> {
   const plugins: InstalledPlugin[] = []
   const inventory: Inventory = []
   const entries = new Map<string, { skill: InstalledSkill; loaded: LoadedSkill; required?: boolean }>()
@@ -260,6 +266,14 @@ export async function loadCatalog(
   }
   return {
     inventory,
+    async workflowSkills(assistant) {
+      if (!allowed(assistant)) return []
+      const off = await disabled(assistant)
+      return [...available(assistant, off).values()].flatMap(({ loaded, required }) => {
+        const { id, name, version } = loaded
+        return usable(loaded, off, required) ? [{ id, name, version }] : []
+      })
+    },
     async textSkills(assistant) {
       if (!allowed(assistant)) return []
       const off = await disabled(assistant)

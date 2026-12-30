@@ -1,3 +1,4 @@
+import { retrieveTools } from './retrieve.js'
 import { dispatchWorkspace } from '../../../platform/workspace/index.js'
 import { patchTool } from '../../../platform/workspace/files.js'
 import { runProjectCommand, shellTool } from '../../../platform/workspace/toolchain.js'
@@ -851,7 +852,8 @@ export class Agent implements AgentCommands, AgentQueries {
       if (prior) return prior
       if (reasoningEffort !== undefined && !effortsFor(this.models.profile(scope).profileId).includes(reasoningEffort))
         throw Error('INVALID_MESSAGE')
-      if (!command && text.includes('$')) {
+      // A previously confirmed /skill selection takes precedence over mentions in quoted data.
+      if (!command && !state.forced_skill && text.includes('$')) {
         const mentions = [
           ...text
             .trim()
@@ -1896,6 +1898,12 @@ export class Agent implements AgentCommands, AgentQueries {
         }
       }
     }
+    if (skill)
+      skill = retrieveTools(
+        skill,
+        query + ' ' + f.task.goal,
+        results.map((r) => r.toolId),
+      )
     if (calendarSkill) {
       const first = history?.messages.find((m) => m.seq === f.task.originMessageSeq)
       if (first) f.calendarOrigin = new Date(first.time).toISOString()

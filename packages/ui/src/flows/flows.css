@@ -1,0 +1,92 @@
+.flow-center {
+  width: min(680px, 95vw);
+  max-height: 90dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 20px;
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-2);
+}
+.flow-center::backdrop {
+  background: var(--scrim);
+}
+.flow-center :is(fieldset, article, details, section) {
+  min-width: 0;
+  display: block;
+  margin: 12px 0;
+  padding: 0;
+  border: none;
+}
+.flow-center article {
+  padding: var(--panel-padding);
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+}
+.flow-center small {
+  color: var(--muted);
+  line-height: 1.6;
+}
+.flow-center h2 {
+  margin: 0;
+  font-size: var(--fs-xl);
+}
+.flow-center summary {
+  cursor: pointer;
+  padding: 8px 0;
+  color: var(--accent);
+}
+.flow-center :is(select, textarea, pre) {
+  max-width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  padding: 8px;
+}
+.flow-center textarea,
+.flow-center pre {
+  width: 100%;
+  min-height: 80px;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  margin: 10px 0;
+}
+.flow-center button {
+  padding: 9px 12px;
+  font-size: var(--fs-message);
+  border-radius: var(--r-m);
+}
+.flow-center button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.flow-center .flow-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0;
+}
+.flow-row label {
+  min-width: 0;
+  flex: 1 1 110px;
+}
+.flow-center [role='alert'] {
+  color: var(--danger);
+}
+.flow-center label {
+  display: block;
+  margin: 8px 0;
+}
+.flow-center select {
+  max-width: calc(100% - 4px);
+  margin-left: 4px;
+}

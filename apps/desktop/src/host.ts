@@ -52,6 +52,7 @@ export async function openHost(
   const usage = new Usage(db)
   await usage.init()
   const system = await registerDesktopPlugins({
+    runtime: (): import('@aria/assistant-core').Runtime => runtime,
     db,
     derive,
     usage,

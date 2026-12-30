@@ -36,3 +36,12 @@ test('助手或用户未启用时不能搜到或直接加载', async () => {
   const disabled = await loadCatalog('../../plugins', assistant, [])
   expect(await disabled.load({ assistant, skillId: 'writing.polish' })).toMatchObject({ ok: false })
 })
+
+test('workflow choices expose metadata only and track enabled skills per assistant', async () => {
+  const disabled: string[] = []
+  const c = await loadCatalog('../../plugins', assistant, ['writing'], undefined, ['main'], async () => disabled)
+  expect(await c.workflowSkills(assistant)).toEqual([{ id: 'writing.polish', name: '邮件润色', version: '1.0.0' }])
+  expect(await c.workflowSkills({ ...assistant, assistantId: 'life' })).toEqual([])
+  disabled.push('writing')
+  expect(await c.workflowSkills(assistant)).toEqual([])
+})

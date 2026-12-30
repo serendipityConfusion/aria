@@ -1,3 +1,4 @@
+import { FlowCenter } from '../flows/FlowCenter'
 import { composing } from '../dialog'
 import { SendConfirm } from './SendConfirm'
 import { sendImpact, taskPrompt, uncertainCommand } from './task-prompt'
@@ -92,6 +93,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const sourceDrafts = useRef(new Map<string, string>())
   const [agentId, setAgentId] = useState(agentFromUrl)
   const onMac = localCore && !remote
+  const [flows, openFlows] = useState(0)
   const agents = useAgentHistory(onMac)
   const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
   // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
@@ -1087,6 +1089,21 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   return (
     <>
       <MemoryOverlays personal={personal} />
+      {onMac && (
+        <FlowCenter
+          opened={flows}
+          projectVersion={snapshot?.fileScope?.version}
+          select={select}
+          project={
+            !codex &&
+            snapshot?.fileScope?.state === 'selected' &&
+            snapshot.fileScope.directories?.length === 1 &&
+            !snapshot.fileScope.pruned
+              ? id
+              : ''
+          }
+        />
+      )}
       {page && settings && (
         <Suspense fallback={<LoaderCircle className="spin loading" />}>
           <Settings
@@ -1109,6 +1126,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       <main hidden={!!page && !!settings} className={'workspace ' + (side ? 'open' : '')}>
         {!page && editing && <HistoryDialog action={editing} cancel={() => setEditing(null)} done={edited} />}
         <ChatSidebar
+          flows={onMac ? () => openFlows((v) => v + 1) : undefined}
           side={side}
           close={() => setSide(false)}
           create={() => select('')}
