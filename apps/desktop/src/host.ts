@@ -1,3 +1,5 @@
+import { bundledPlugins, desktopBindings } from '@aria/contracts/system-plugins'
+import { registerDesktopPlugins } from './plugins/registry.js'
 import { Coordinator } from './handoff/coordinator.js'
 import { CodexDelivery } from './handoff/codex.js'
 import { directContext, directSource, directTarget } from './handoff/direct.js'
@@ -14,11 +16,9 @@ import type { WorkspaceRequest, DeviceChange, ModelDraft } from '@aria/contracts
 import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
 import { Library, ImportPreviews } from '@aria/assistant-core/distribution/client'
-import { LocalShell, settings } from './local-shell.js'
-import { runPluginTool } from './plugin-tools.js'
+import { LocalShell } from './local-shell.js'
 import { CodexHost } from './codex/host.js'
 import type { NativeCodex } from './codex/rpc.js'
-import { MemoryPlugin } from './plugins/memory/index.js'
 import { Connection } from './connection.js'
 
 type Draft = { localId: string; version: string; profile: ModelDraft }
@@ -51,41 +51,19 @@ export async function openHost(
   const pending = new ImportPreviews()
   await library.load()
   const db = new Database(await createPgliteDriver(join(directory, 'postgres')))
-  if (shell) {
-    await db
-      .sql()
-      .query('CREATE TABLE IF NOT EXISTS desktop_shell_settings(assistant text PRIMARY KEY,payload jsonb NOT NULL)')
-    for (const row of (
-      await db
-        .sql()
-        .query<{ assistant: string; payload: Record<string, unknown> }>('SELECT * FROM desktop_shell_settings')
-    ).rows)
-      shell.configure(row.assistant, JSON.parse(unprotect(derive('shell-settings'), row.assistant, row.payload)))
-  }
   const usage = new Usage(db)
   await usage.init()
-  const memory = new MemoryPlugin(db, derive('personal-context'), usage)
+  const system = await registerDesktopPlugins({ db, derive, usage, library, shell, projectBridge })
+  const { conversation } = system
   const draftsKey = derive('model-drafts')
   let handoffs: Coordinator
   const handoff = directContext(() => handoffs)
-  const runtime = await createRuntime(db, noModel, plugins, ['writing', 'clock', 'reports', 'files', 'calendar'], {
+  const runtime = await createRuntime(db, noModel, plugins, bundledPlugins, {
     handoff,
-    conversationPlugin: memory,
-    bindings: [
-      'clock.now',
-      'reports.read',
-      'reports.search',
-      'files.search',
-      'files.read',
-      'calendar.free_busy',
-      'calendar.create',
-    ],
-    installedSkills: (assistant, version) => {
-      const plugins = library.skills(assistant, version)
-      if (!shell || library.skills(assistant).some((p) => p.id === 'shell')) return plugins
-      return [...plugins, ...shell.plugins(assistant)]
-    },
-    runPluginTool: shell?.run ?? runPluginTool,
+    conversationPlugin: conversation,
+    bindings: desktopBindings,
+    installedSkills: system.skills,
+    runPluginTool: system.run,
     receiptKey: derive('receipts'),
     localDeviceKey: publicKey,
     ...(projectBridge && { projectBridge }),
@@ -132,7 +110,7 @@ export async function openHost(
       return (['files.read', 'files.search'] as const).filter((id) => tools.some((t) => t.id === id && t.bound))
     },
     source: (a, id, queued) => codex.handoffSource(a, id, queued),
-    directSource: directSource(runtime, (scope) => memory.hasReferences(scope)),
+    directSource: directSource(runtime, (scope) => conversation.hasReferences(scope)),
     codex,
     resolve: recipients(runtime, drafts),
     ...directTarget(runtime),
@@ -217,11 +195,11 @@ export async function openHost(
       return counts
     }
     const selection = (input.body as { personal?: unknown } | undefined)?.personal
-    const memoryRequest = memory.matches(url)
-    if (memoryRequest || selection !== undefined) {
+    const handler = system.route(url, runtime.codexTools)
+    if (handler || selection !== undefined) {
       if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
-      if (memoryRequest) {
-        const result = await memory.request(input, runtime.codexTools)
+      if (handler) {
+        const result = await handler(input)
         connection.assertWorkspace()
         return result
       }
@@ -229,7 +207,7 @@ export async function openHost(
     }
     if (url.startsWith('agent/')) {
       if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
-      const extension = selection === undefined ? undefined : await memory.codex(input, selection)
+      const extension = selection === undefined ? undefined : await conversation.codex(input, selection)
       connection.assertWorkspace()
       const id = (input.body as { id: string } | undefined)?.id
       const run = () => codex.request(input, project, extension)
@@ -245,7 +223,7 @@ export async function openHost(
         connection.assertWorkspace()
         return { ...result, ...links(id) }
       }
-      if (url === 'agent/remove') await memory.forget(assistantId, (input.body as { id: string }).id)
+      if (url === 'agent/remove') await conversation.forget(assistantId, (input.body as { id: string }).id)
       connection.assertWorkspace()
       return result
     }
@@ -253,26 +231,13 @@ export async function openHost(
     const principal = { ...owner, assistantId }
     const body = input.body as Record<string, unknown>
     const { devices, localModels } = runtime
-    const withShell = (panel: import('@aria/contracts').RegistryPanel) => {
-      if (shell) panel.shell = library.skills(assistantId).some((p) => p.id === 'shell') ? 'conflict' : 'ready'
+    const withSystem = (panel: import('@aria/contracts').RegistryPanel) => {
+      const available = system.settings(assistantId)
+      if (Object.keys(available).length) panel.system = available
+      if (available.shell) panel.shell = available.shell
       return panel
     }
     if (projectBridge && method === 'GET' && url === 'runs') return runtime.runs(principal)
-    if (projectBridge && method === 'GET' && url === 'shell/tools')
-      return JSON.parse(await projectBridge({ kind: 'toolInventory' }))
-    if (shell && url === 'shell/jobs' && method === 'GET') return shell.jobs(assistantId)
-    if (shell && url === 'shell/settings') {
-      if (method === 'GET') return shell.config(assistantId)
-      if (method !== 'POST') return invalid()
-      const config = settings(body)
-      await db
-        .sql()
-        .query(
-          'INSERT INTO desktop_shell_settings VALUES($1,$2) ON CONFLICT(assistant) DO UPDATE SET payload=excluded.payload',
-          [assistantId, protect(derive('shell-settings'), assistantId, JSON.stringify(config))],
-        )
-      return shell.configure(assistantId, config)
-    }
     switch (method + ' ' + url) {
       case 'POST library/preview': {
         if (typeof body?.raw !== 'string') return invalid()
@@ -283,15 +248,15 @@ export async function openHost(
       }
       case 'POST library/confirm': {
         const selected = pending.take(assistantId, 'local', body)
-        if (selected) return withShell(await library.installBatch(assistantId, selected.items, selected.enable))
+        if (selected) return withSystem(await library.installBatch(assistantId, selected.items, selected.enable))
         return
       }
       case 'GET library':
-        return withShell(library.panel(assistantId))
+        return withSystem(library.panel(assistantId))
       case 'POST library':
         return library
           .change(assistantId, body as import('@aria/contracts').RegistryAction)
-          .then((result) => ({ ...result, panel: withShell(result.panel) }))
+          .then((result) => ({ ...result, panel: withSystem(result.panel) }))
       case 'GET drafts':
         return drafts()
       case 'POST drafts':
@@ -344,7 +309,6 @@ export async function openHost(
         const scope = { ...principal, conversationId }
         if (path === 'control' && !arg && projectBridge && body) return runtime.control(scope, body)
         if (path === 'project' && !arg && shell && body) {
-          if (body.action === 'save') body.settings = settings(body.settings)
           return runtime.projectWorkspace(scope, body)
         }
         if (path === 'guidance' && !arg) return runtime.guide(scope, body as import('@aria/contracts').ProjectGuidance)
@@ -383,7 +347,7 @@ export async function openHost(
       }
       if (method === 'GET' && parent === 'conversations' && isId(conversationId) && path === undefined)
         return {
-          ...(await memory.annotate(
+          ...(await conversation.annotate(
             { ...principal, conversationId },
             result as import('@aria/contracts').ChatSnapshot,
           )),

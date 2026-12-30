@@ -26,6 +26,15 @@ export type Egress = Readonly<{ kind: 'none' } | { kind: 'third_party'; hosts: r
 export type LocalImplementation =
   | { kind: 'script' | 'codex'; path: string; source: string }
   | { kind: 'https'; url: string }
+  | {
+      kind: 'extension'
+      isolated: boolean
+      assistant: string
+      key: string
+      revision: string
+      tool: string
+      label: string
+    }
   // Synthesized only by the desktop host, never parsed from a package.
   | {
       kind: 'shell'

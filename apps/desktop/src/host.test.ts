@@ -129,6 +129,11 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     await expect(request('conversations')).rejects.toThrow('WORKSPACE_CHANGED')
     await expect(request('drafts', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
     await expect(request('devices', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
+    for (const local of ['extensions', 'shell/tools', 'shell/jobs', 'shell/settings']) {
+      await expect(request(local, undefined, id)).rejects.toThrow('FORBIDDEN')
+      await expect(request(local, { secret: 'private-system-setting' }, id)).rejects.toThrow('FORBIDDEN')
+    }
+    expect(calls.join('')).not.toContain('private-system-setting')
     await expect(request('personal', undefined, id)).rejects.toThrow('FORBIDDEN')
     for (const route of ['personal/stamp', 'personal/state', 'usage', 'personal/embedding-input'])
       await expect(request(route, undefined, id)).rejects.toThrow('FORBIDDEN')

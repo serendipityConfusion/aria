@@ -1,6 +1,8 @@
 # 技能、插件与实时回复
 
-[文档首页](../README.md) · [能力矩阵](../capabilities.md) · [权限与数据](../architecture/permissions.md)
+[文档首页](../README.md) · [能力矩阵](../capabilities.md) · [权限与数据](../architecture/permissions.md) · [本机系统插件](../architecture/system-plugins.md)
+
+在 Mac 本机工作区，打开「设置 → 插件 → 自定义扩展」即可[接入 MCP、CLI、HTTP API、脚本与自定义技能](extensions.md)。
 
 ## 导入 Codex 技能
 

@@ -328,6 +328,7 @@ export type PermissionAction = {
 export type FileWritePreview = { mode: 'create' | 'replace' | 'append'; before: string | null; after: string }
 export type PermissionCard = {
   reusableShell?: true
+  reusableExtension?: 'task' | 'project'
   shellRequest?: true
   writeDigest?: string
   scriptPreview?: { path: string; source: string; version: string }
@@ -577,6 +578,7 @@ export type LocalPluginPreview = {
   }[]
 }
 export type RegistryPanel = {
+  system?: Record<string, 'ready' | 'conflict'>
   shell?: 'ready' | 'conflict'
   incompatibleLocal?: number
   damaged?: boolean
@@ -797,3 +799,29 @@ export type UsageCounts = Record<
   number
 >
 export type { ModelChoice, ProviderDescriptor, ModelPrefs, ModelRef, CodexModels } from './providers.js'
+
+export type ExtensionConfig = {
+  name: string
+  kind: 'stdio' | 'mcp' | 'cli' | 'get' | 'post' | 'script' | 'skill'
+  target: string
+  args: string[]
+  keywords: string[]
+  instructions: string
+  schema: Record<string, unknown>
+}
+export type ExtensionTool = { name: string; description: string; schema: Record<string, unknown> }
+export type ExtensionItem = ExtensionConfig & {
+  key: string
+  revision: string
+  version: number
+  enabled: boolean
+  disabled: string[]
+  tools: ExtensionTool[]
+  secretKeys: string[]
+  previous?: number
+}
+export type ExtensionPanel = {
+  revision: number
+  items: ExtensionItem[]
+  logs: { time: number; name: string; operation: string; ms: number; status: string }[]
+}

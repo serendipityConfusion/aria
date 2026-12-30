@@ -696,3 +696,43 @@
   overflow-wrap: anywhere;
   font-size: var(--fs-sm);
 }
+.ext-center {
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+}
+.ext-center fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.ext-center label {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.ext-center :is(input:not([type='checkbox']), select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  color: var(--text);
+  background: var(--canvas);
+  font: inherit;
+}
+.ext-center label:has(input[type='checkbox']),
+.ext-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ext-center summary {
+  cursor: pointer;
+}
+.ext-center button {
+  max-width: 100%;
+  white-space: normal;
+}

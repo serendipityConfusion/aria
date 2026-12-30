@@ -1,3 +1,4 @@
+import { tool, string } from './workspace/model-tool.js'
 import { hunks, selectedChange } from './hunks.js'
 import type { ScratchPreview, ScratchChange } from '@aria/contracts'
 import { checkKind } from '@aria/contracts/steps'
@@ -539,15 +540,6 @@ export function patchText(text: string | undefined, oldText: unknown, newText: u
   const after = text.slice(0, i) + newText + text.slice(i + oldText.length)
   if (after && Buffer.byteLength(after) <= 65536) return after
 }
-function tool(id: string, description: string, properties: Record<string, object>) {
-  return {
-    id,
-    version: '1.0.0',
-    description: id + ' · ' + description,
-    inputSchema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false },
-  }
-}
-const string = { type: 'string', minLength: 1 }
 // One-based references to earlier steps make cycles impossible.
 export function planDependencies(value: unknown, size: number): number[][] | undefined {
   if (value === undefined) return
@@ -609,13 +601,3 @@ export const planTool = {
     },
   },
 }
-export const shellTool = tool(
-  'project.shell',
-  '在授权项目临时副本中运行离线 shell，返回退出码和输出。常用编译和测试命令沿用目录授权，每次只提交一条，如 make test 或 pnpm run build。验证命令必须单独运行，不拼接其他命令、管道或 echo，退出码由宿主提供。副本不保留修改，不含隐藏文件和软链接。',
-  { command: { ...string, maxLength: 1000 } },
-)
-export const patchTool = tool(
-  'files.patch',
-  '先读文件，再用精确唯一的 oldText 替换为 newText。使用最新版本，保留其余内容。',
-  { relativePath: string, oldText: string, newText: { type: 'string' } },
-)

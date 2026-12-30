@@ -105,12 +105,13 @@ export type ReadSpec = Readonly<{
   binding?: string
   slot?: number
   toolVersion?: string
-  localTool?: 'script' | 'codex' | 'https' | 'shell'
+  localTool?: 'script' | 'codex' | 'https' | 'shell' | 'extension'
   parameterCount?: number
   shellMode?: import('../../../platform/project.js').ShellPolicy['mode']
   shellLabel?: string
   managedShell?: boolean
   shellScope?: number
+  isolatedExtension?: boolean
   endpoint?: string
   writePlan?: { sealed: string; bytes: number; expiresAt: number }
   sessionFile?: { id: string; scopeVersion?: number; args: Record<string, string> }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { FileFilter, FileWritePreview } from '@aria/contracts'
 import type { SessionModelTool } from '../contract/index.js'
-import { safePath } from './builtins.js'
+import { safePath } from './file-provider.js'
 
 // Public model arguments deliberately omit device, root, conversation and grant identifiers.
 const path = { type: 'string', maxLength: 512 }

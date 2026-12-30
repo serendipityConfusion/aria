@@ -185,7 +185,8 @@ export async function loadCatalog(
               ...(shell ? { shell: true as const } : {}),
               optionalTools,
               toolDigests: Object.fromEntries(selected.map((t) => [t.tool.id, t.digest])),
-              ...(skill.dependencies?.length || selected.some((t) => t.tool.implementation?.kind === 'shell')
+              ...(skill.dependencies?.length ||
+              selected.some((t) => ['shell', 'extension'].includes(t.tool.implementation?.kind ?? ''))
                 ? {
                     binding: fingerprint([
                       a.userId,
@@ -301,6 +302,15 @@ export async function loadCatalog(
       for (const { skill, loaded, required } of candidates.values()) {
         if (!usable(loaded, off, required) || skill.codex?.implicit === false) continue
         let rank = Math.max(...queries.map((q) => score(skill, q)))
+        const implementation = loaded.tools[0]?.implementation
+        if (implementation?.kind === 'extension') {
+          // The shared service name alone can tie all its tools, especially for long names.
+          const tool = normalize(implementation.tool)
+          if (tool !== 'run' && tool.length >= 2 && queries.some((q) => q.includes(tool))) rank += 10
+          tokens ??= words([query, ...keywords].join(' ').toLowerCase())
+          const overlap = relevance(skill.description, tokens)
+          if (rank || overlap >= 2) rank += Math.min(8, overlap * 2)
+        }
         if (loaded.shell) {
           if (!requestsShell(query)) continue
           rank = 30

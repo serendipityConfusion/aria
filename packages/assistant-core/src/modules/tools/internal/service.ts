@@ -212,7 +212,8 @@ export class ToolService implements ToolExecution {
           }
         : {}),
       ...(selection ? { shellScope: selection.version } : {}),
-      ...(impl?.kind === 'https' ? { endpoint: impl.url } : {}),
+      ...(impl?.kind === 'extension' ? { endpoint: impl.label } : impl?.kind === 'https' ? { endpoint: impl.url } : {}),
+      ...(impl?.kind === 'extension' && impl.isolated ? { isolatedExtension: true } : {}),
     }
     if ('shellLabel' in input && input.shellLabel && input.shellLabel !== meta.shellLabel)
       return { code: 'PERMISSION_DENIED', policyRevision: 0 } as const
@@ -575,6 +576,7 @@ export class ToolService implements ToolExecution {
             ...(checked.managedShell ? { managedShell: true } : {}),
             ...(checked.shellLabel ? { shellLabel: checked.shellLabel } : {}),
             ...(checked.shellScope !== undefined ? { shellScope: checked.shellScope } : {}),
+            ...(checked.isolatedExtension ? { isolatedExtension: true } : {}),
             ...(checked.endpoint ? { endpoint: checked.endpoint } : {}),
           }
         : {}),
@@ -1303,11 +1305,13 @@ export class ToolService implements ToolExecution {
           ? {
               执行方式: spec.shellMode
                 ? '本机 Shell · ' + spec.shellLabel
-                : spec.localTool === 'codex'
-                  ? '隔离运行技能脚本'
-                  : spec.endpoint
-                    ? '外部 HTTPS 查询'
-                    : '本机隔离脚本',
+                : spec.localTool === 'extension'
+                  ? '自定义扩展'
+                  : spec.localTool === 'codex'
+                    ? '隔离运行技能脚本'
+                    : spec.endpoint
+                      ? '外部 HTTPS 查询'
+                      : '本机隔离脚本',
               ...(spec.endpoint ? { 地址: spec.endpoint } : {}),
               ...(spec.shellMode
                 ? { 权限: spec.shellMode }

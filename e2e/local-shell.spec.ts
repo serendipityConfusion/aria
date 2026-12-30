@@ -358,8 +358,11 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
         task: { taskId: 't', retryAvailable: false, status: 'completed', projectMode: 'modify' },
         project: { ...state, batches: [{ id: 'patch', count: 1, applied: false, skipped: 0 }] },
       }
+    if (path === 'shell/tools') return { managed: ['java/17', 'java/21', 'nvm/20'], tools: [] }
+    if (path === 'shell/settings') return { path: 'brew', timeout: 90, env: {} }
     if (path === url + '/project') {
       const action = (body as { action: string }).action
+      if (action === 'options' || action === 'save') return {}
       if (action === 'list') return { files: [{ path: 'README.md' }], truncated: false }
       if (action === 'read') return { text: '项目介绍' }
       if (action === 'git')
@@ -433,6 +436,20 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
       branch: 'main',
       head: 'abcdef12345678',
       remote: 'https://example.invalid/repo',
+    })
+    await panel.getByRole('button', { name: '运行环境', exact: true }).click()
+    await panel.getByLabel('java/17').check()
+    await panel.getByLabel('java/21').check()
+    await expect(panel.getByLabel('java/17')).not.toBeChecked()
+    await panel.getByLabel('nvm/20').check()
+    await panel.getByLabel('PATH 优先级').selectOption('system')
+    await panel.getByLabel(/构建变量/).fill('CI=true')
+    await panel.getByLabel(/允许构建副本/).check()
+    await panel.getByText('保存项目设置').click()
+    await expect(panel).toContainText('已保存')
+    expect(sent('save')[0]?.body).toMatchObject({
+      confirm: true,
+      settings: { managed: ['java/21', 'nvm/20'], env: { CI: 'true' }, path: 'system', build: true },
     })
     await page.getByRole('button', { name: /待处理/ }).click()
     await page.getByText('预算与优先级').click()

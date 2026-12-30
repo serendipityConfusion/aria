@@ -1,3 +1,6 @@
+import { dispatchWorkspace } from '../../../platform/workspace/index.js'
+import { patchTool } from '../../../platform/workspace/files.js'
+import { runProjectCommand, shellTool } from '../../../platform/workspace/toolchain.js'
 import { declinesShell } from '../../../platform/shell-intent.js'
 import {
   type ProjectLog,
@@ -9,8 +12,6 @@ import {
   planTool,
   planDependencies,
   repeatedCycle,
-  shellTool,
-  patchTool,
   patchText,
 } from '../../../platform/project.js'
 import {
@@ -442,74 +443,17 @@ export class Agent implements AgentCommands, AgentQueries {
       const directory = projectDirectory(files)
       const project = this.project
       if (!files || !directory || !project || files.version !== input.version) throw Error('STALE_REVISION')
-      const action = String(input.action)
-      if (action === 'options') {
-        const options = await project.environment(scope.assistantId, directory)
-        return {
-          settings: options.settings,
-          instructions: !!options.instructions && options.recipient === this.models.profile(scope).recipient,
-        }
-      }
-      if (action === 'reset') {
-        if (input.confirm !== true || (await this.tasks.current(scope))) throw Error('TASK_ACTIVE')
-        return project.environment(scope.assistantId, directory, {})
-      }
-      if (action === 'save') {
-        if (input.confirm !== true || (await this.tasks.current(scope))) throw Error('TASK_ACTIVE')
-        return project.environment(scope.assistantId, directory, {
-          settings: input.settings as import('@aria/contracts').ShellSettings,
-          instructions: input.instructions === true,
-          recipient: this.models.profile(scope).recipient,
-        })
-      }
-      if (['list', 'search', 'read', 'git', 'diff'].includes(action)) {
-        return async () =>
-          JSON.parse(
-            await project.bridge({
-              kind: 'workspace',
-              action,
-              directory,
-              path: typeof input.path === 'string' ? input.path : '',
-              after: typeof input.after === 'string' ? input.after : '',
-            }),
-          )
-      }
-      if (!s.task_id || s.task_id !== input.taskId || s.step_id || s.pending_seq || (await this.tasks.current(scope)))
-        throw Error('TASK_ACTIVE')
-      const changes = await project.checkpoint(scope.conversationId, files.version, s.task_id)
-      const digest = fingerprint([scope, files.version, s.task_id, changes])
-      const commit = await project.committed(scope.conversationId, files.version, s.task_id, digest)
-      if (action === 'checkpoint') return { digest, changes, committed: commit?.head }
-      if (!changes.length || input.digest !== digest || input.confirm !== true) throw Error('STALE_REVISION')
-      if (action === 'rollback')
-        return project.rollback(scope.conversationId, files.version, s.task_id, directory, changes)
-      if (!['commit', 'push'].includes(action)) throw Error('INVALID_MESSAGE')
-      const field = (name: string) => (typeof input[name] === 'string' ? String(input[name]) : '')
-      if (action === 'push' && (!commit || commit.head !== field('head') || commit.branch !== field('branch')))
-        throw Error('STALE_REVISION')
-      const execute = async () =>
-        JSON.parse(
-          await project.bridge({
-            kind: 'workspace',
-            action,
-            directory,
-            changes,
-            head: field('head'),
-            branch: field('branch'),
-            message: field('message'),
-            remote: field('remote'),
-          }),
-        )
-      if (action === 'push') return execute
-      const result = await execute()
-      if (action === 'commit')
-        await project.add(scope.conversationId, files.version, s.task_id, '', {
-          kind: 'commit',
-          digest,
-          head: result.head,
-          branch: field('branch'),
-        })
-      return result
+      return dispatchWorkspace({
+        scope,
+        project,
+        directory,
+        version: files.version,
+        input,
+        recipient: this.models.profile(scope).recipient,
+        task: s.task_id,
+        busy: !!(s.step_id || s.pending_seq),
+        active: async () => !!(await this.tasks.current(scope)),
+      })
     })
     return typeof result === 'function' ? result() : result
   }
@@ -1850,6 +1794,7 @@ export class Agent implements AgentCommands, AgentQueries {
             t.effect === 'write' ||
             t.egress.kind !== 'none' ||
             t.implementation?.kind === 'shell' ||
+            t.implementation?.kind === 'extension' ||
             t.implementation?.kind === 'https',
         ))
     const automatic = !f.projectMode || f.projectMode === 'auto'
@@ -1934,6 +1879,9 @@ export class Agent implements AgentCommands, AgentQueries {
           .filter((t) => ids.includes(t.id))
           .map((t) => ({ ...t, inputSchema: schemas[t.id] ?? t.inputSchema })),
       }
+    }
+    if (skill && (f.projectMode === 'plan' || f.projectMode === 'explain' || f.projectMode === 'verify')) {
+      skill = { ...skill, tools: skill.tools.filter((t) => t.implementation?.kind !== 'extension') }
     }
     const calendarSkill = skill?.tools.some((t) => t.id.startsWith('calendar.'))
     if (skill?.tools.some((t) => t.implementation?.kind === 'shell')) {
@@ -2508,10 +2456,9 @@ export class Agent implements AgentCommands, AgentQueries {
             return
           // Guidance applies to the next decision. Always record an already dispatched receipt.
           delete f.guidance
-          const { settings } = await project.environment(scope.assistantId, directory)
-          const result = await project
-            .bridge({ kind: 'shell', command, directory, ...(settings && { settings }) }, f.signal)
-            .catch(() => unknownCommand)
+          const result = await runProjectCommand(project, scope.assistantId, directory, command, f.signal).catch(
+            () => unknownCommand,
+          )
           return void (await this.checkpoint(f, async (s) => {
             await project.complete(id, { kind: 'shell', command, result })
             await done(s)

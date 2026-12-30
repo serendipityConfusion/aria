@@ -704,12 +704,21 @@ export function Approval({
         仅限以上范围，{new Date(card.expiresAt).toLocaleTimeString()} 前有效。
         {onAction ? '可以拒绝申请或停止当前任务。' : '发送新消息将取消本次申请。'}
       </p>
+      {card.reusableExtension && <p>仅复用同一隔离脚本版本、参数、目录、助手和接收方的授权。可在目录与权限撤销。</p>}
       {card.reusableShell && <p>仅复用以上完全相同的只读命令、目录、助手和接收方。可在目录与权限撤销。</p>}
       {expired && <p role="status">申请已过期，请重新发起任务。</p>}
       {busy && <p role="status">{choicePending === 'deny' ? '正在拒绝申请…' : '正在提交确认，请等待执行回执…'}</p>}
       <div>
         {(['once', 'task', 'always', 'deny'] as const)
-          .filter((choice) => card.reusableShell || !card.onceOnly || choice === 'once' || choice === 'deny')
+          .filter(
+            (choice) =>
+              card.reusableShell ||
+              !card.onceOnly ||
+              choice === 'once' ||
+              choice === 'deny' ||
+              card.reusableExtension === 'project' ||
+              (card.reusableExtension === 'task' && choice === 'task'),
+          )
           .map((choice, i) => (
             <button
               key={choice}
@@ -735,8 +744,8 @@ export function Approval({
                       : card.toolId === 'files.write'
                         ? '确认写入'
                         : '仅本次',
-                  task: card.reusableShell ? '本任务内 · 最长 1 小时' : '本任务内',
-                  always: card.reusableShell ? '信任此项目 24 小时' : '持续允许',
+                  task: card.reusableShell || card.reusableExtension ? '本任务内 · 最长 1 小时' : '本任务内',
+                  always: card.reusableShell || card.reusableExtension ? '信任此项目 24 小时' : '持续允许',
                   deny: '拒绝',
                 }[choice]
               }

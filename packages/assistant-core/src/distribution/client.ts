@@ -273,7 +273,7 @@ export class Library {
       ...(entry.plugin.skills[0]?.codex ? { codex: entry.plugin.skills[0].codex } : {}),
       tools: entry.plugin.tools.map((t) => {
         const implementation = t.implementation!
-        if (implementation.kind === 'shell') throw Error('INVALID_LOCAL_PLUGIN')
+        if (implementation.kind === 'shell' || implementation.kind === 'extension') throw Error('INVALID_LOCAL_PLUGIN')
         return {
           id: t.id,
           description: t.description,

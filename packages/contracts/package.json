@@ -6,6 +6,7 @@
   "exports": {
     "./codex-profile": "./codex-profile.js",
     "./model-timeout": "./model-timeout.js",
+    "./system-plugins": "./system-plugins.js",
     "./steps": "./steps.js",
     "./reasoning": "./reasoning.js",
     "./history": "./history.js",

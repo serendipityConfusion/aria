@@ -1,3 +1,5 @@
+import { PluginFields } from '../PluginFields'
+import { parseEnvironment, systemPlugins } from '@aria/contracts/system-plugins'
 import { useState } from 'react'
 import type {
   ProjectStatus,
@@ -98,12 +100,7 @@ export function WorkspacePanel({
         include(false)
         tell('已恢复助手默认环境，停止自动附带项目说明。')
       } else if (action === 'save') {
-        const env: Record<string, string> = {}
-        for (const line of variables.split('\n').filter(Boolean)) {
-          const [k, v, ...tail] = line.split('=')
-          if (!k || !v || tail.length || Object.hasOwn(env, k)) throw Error()
-          env[k] = v
-        }
+        const env = parseEnvironment(variables)
         await call('save', { settings: { ...config, env }, instructions: notes, confirm: true })
         tell('已保存，后续目录命令使用本项目设置。')
       } else if (action === 'git') {
@@ -168,16 +165,13 @@ export function WorkspacePanel({
       </summary>
       <fieldset disabled={pending}>
         <div className="work-actions">
-          {[
-            ['list', '文件'],
-            ['options', '运行环境'],
-            ['git', 'Git'],
-            ['checkpoint', '任务检查点'],
-          ].map(([action, title]) => (
-            <button type="button" key={action} onClick={() => void run(action!)}>
-              {title}
-            </button>
-          ))}
+          {systemPlugins
+            .filter((p) => p.tab)
+            .map(({ tab: action, name: title }) => (
+              <button type="button" key={action} onClick={() => void run(action!)}>
+                {title}
+              </button>
+            ))}
         </div>
         {tab === 'trust' && (
           <>
@@ -225,65 +219,13 @@ export function WorkspacePanel({
                 </p>
               ))}
             </details>
-            <label>
-              PATH 优先级
-              <select
-                value={config.path}
-                onChange={(e) => configure({ ...config, path: e.target.value === 'brew' ? 'brew' : 'system' })}
-              >
-                <option value="brew">Homebrew</option>
-                <option value="system">系统</option>
-              </select>
-            </label>
-            <label>
-              目录命令超时（秒）
-              <input
-                type="number"
-                min={5}
-                max={600}
-                value={config.timeout}
-                onChange={(e) => configure({ ...config, timeout: Number(e.target.value) })}
-              />
-            </label>
-            <label>
-              构建变量，每行 KEY=value，勿填密钥
-              <textarea value={variables} onChange={(e) => edit(e.target.value)} />
-            </label>
-            <p>所选工具链目录允许读取和执行，每类选一个。</p>
-            {inventory.managed.map((key) => (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  checked={config.managed?.includes(key) ?? false}
-                  onChange={(e) =>
-                    configure({
-                      ...config,
-                      managed: [
-                        ...(config.managed ?? []).filter((x) => x.split('/')[0] !== key.split('/')[0]),
-                        ...(e.target.checked ? [key] : []),
-                      ],
-                    })
-                  }
-                />
-                {key}
-              </label>
-            ))}
-            <label>
-              <input
-                type="checkbox"
-                checked={!!config.build}
-                onChange={(e) => configure({ ...config, build: e.target.checked })}
-              />
-              允许构建副本生成单个 64 MiB 以内的文件
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={!!config.gradle}
-                onChange={(e) => configure({ ...config, gradle: e.target.checked })}
-              />
-              Gradle 单进程构建，临时命令可绑定 UDP 文件锁端口，禁止外联
-            </label>
+            <PluginFields
+              value={config}
+              change={configure}
+              variables={{ env: variables }}
+              edit={(_, text) => edit(text)}
+              inventory={inventory}
+            />
             <label>
               <input type="checkbox" checked={notes} onChange={(e) => include(e.target.checked)} />
               测试或修改时将 AGENTS.md 和 README.md 的开头提供给当前模型

@@ -1,3 +1,5 @@
+import { settings } from '@aria/assistant-core/platform/workspace/environment'
+export { settings }
 import type { ShellSettings } from '@aria/contracts'
 import { scratchPreview } from '@aria/assistant-core/platform/project'
 import { createHash } from 'node:crypto'
@@ -41,50 +43,6 @@ const modes: Record<ShellPolicy['mode'], string> = {
   network: '空目录，允许对外 TCP 连接。仅在用户明确要求联网且未选择目录时使用。',
 }
 const defaults: ShellSettings = { path: 'brew', timeout: 90, env: {} }
-export function settings(input: unknown): ShellSettings {
-  const v = input as ShellSettings
-  if (
-    !v ||
-    !Number.isInteger(v.timeout) ||
-    v.timeout < 5 ||
-    v.timeout > 600 ||
-    !['brew', 'system'].includes(v.path) ||
-    !v.env ||
-    typeof v.env !== 'object' ||
-    Array.isArray(v.env)
-  )
-    throw Error('INVALID_INPUT')
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(v.env)) {
-    if (
-      !['CI', 'NODE_ENV', 'PYTHONUTF8', 'NO_COLOR', 'RUST_BACKTRACE', 'TZ', 'LANG'].includes(key) ||
-      typeof value !== 'string' ||
-      !/^[A-Za-z0-9_+./:-]{1,64}$/.test(value)
-    )
-      throw Error('INVALID_INPUT')
-    env[key] = value
-  }
-  if (
-    v.managed !== undefined &&
-    (!Array.isArray(v.managed) ||
-      v.managed.length > 7 ||
-      v.managed.some(
-        (id) =>
-          typeof id !== 'string' ||
-          !/^(?:nvm|pyenv|java|maven|gradle|rustup|corepack)\/[a-zA-Z0-9_+-][a-zA-Z0-9_.+-]{0,119}$/.test(id),
-      ) ||
-      new Set(v.managed.map((s) => s.split('/')[0])).size !== v.managed.length)
-  )
-    throw Error('INVALID_INPUT')
-  return {
-    timeout: v.timeout,
-    path: v.path,
-    env,
-    ...(v.managed?.length && { managed: v.managed }),
-    ...(v.build === true && { build: true }),
-    ...(v.gradle === true && { gradle: true }),
-  }
-}
 function shellPlugin(assistant: string, config: ShellSettings = defaults): InstalledPlugin {
   const tools = (Object.keys(modes) as ShellPolicy['mode'][]).map((mode): InstalledPlugin['tools'][number] => {
     const id = 'shell.' + mode

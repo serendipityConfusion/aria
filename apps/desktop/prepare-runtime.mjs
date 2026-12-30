@@ -1,3 +1,4 @@
+import { bundledPlugins } from '@aria/contracts/system-plugins'
 // Prepare a relocatable, offline runtime. Don't copy workspace links, data, .env or dev dependencies.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -41,7 +42,7 @@ const runtimeFile = (src) =>
   !src.endsWith('.ts') &&
   !['node_modules', '.bin', '.env', '.git', 'test', 'tests', '__tests__'].includes(basename(src))
 const copied = new Map()
-function dependencies(dir) {
+function dependencies(dir, parent = out, inherited = new Map()) {
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json')))
   for (const name of Object.keys(pkg.dependencies ?? {})) {
     let base = dir
@@ -50,17 +51,18 @@ function dependencies(dir) {
       base = dirname(base)
     }
     const source = realpathSync(join(base, 'node_modules', name))
-    if (copied.has(name)) {
-      if (copied.get(name) !== source) throw Error('Conflicting dependency ' + name)
-      continue
-    }
-    copied.set(name, source)
-    const target = join(out, 'node_modules', name)
+    // Preserve Node's nearest-version resolution for conflicting transitive dependencies.
+    const resolved = inherited.get(name) ?? copied.get(name)
+    if (resolved === source) continue
+    const nested = resolved !== undefined
+    if (!nested) copied.set(name, source)
+    const target = join(nested ? parent : out, 'node_modules', name)
+    const visible = nested ? new Map(inherited).set(name, source) : new Map()
     if (name === '@aria/assistant-core') {
       cpSync(join(source, 'dist'), join(target, 'dist'), { recursive: true, filter: runtimeFile })
       cpSync(join(source, 'package.json'), join(target, 'package.json'))
     } else cpSync(source, target, { recursive: true, filter: runtimeFile, dereference: true })
-    dependencies(source)
+    dependencies(source, target, visible)
   }
 }
 dependencies(process.cwd())
@@ -72,7 +74,7 @@ cpSync('dist', join(out, 'dist'), {
     runtimeFile(src) &&
     (!src.endsWith('.js') || existsSync(join('src', relative('dist', src).replace(/\.js$/, '.ts')))),
 })
-for (const plugin of ['calendar', 'files', 'clock', 'reports', 'writing'])
+for (const plugin of bundledPlugins)
   cpSync('../../plugins/' + plugin, join(out, 'plugins', plugin), { recursive: true })
 // Only stage the desktop entry. Browser builds have their own HTTP transport.
 rmSync('ui/assistant', { recursive: true, force: true })

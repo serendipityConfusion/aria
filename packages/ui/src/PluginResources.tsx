@@ -1,4 +1,5 @@
-import { ShellPreferences } from './ShellPreferences'
+import { ExtensionCenter } from './ExtensionCenter'
+import { PluginPreferences } from './PluginPreferences'
 import { useState, useEffect, type ReactNode } from 'react'
 import { Blocks, Download, RefreshCw, PackageCheck, Server, ArrowRight, FolderOpen, FileJson } from 'lucide-react'
 import type {
@@ -317,29 +318,9 @@ export function PluginResources({
             )}
           </section>
         )}
-        {!resources && localCore && !remote && panel?.shell && !preview && (
-          <details className="local-install" aria-label="本机 Shell">
-            <summary>本机 Shell · {panel.shell === 'ready' ? '运行与授权' : '不可用'}</summary>
-            {panel.shell === 'conflict' ? (
-              <p role="alert">请先停用同名插件 shell。</p>
-            ) : (
-              <>
-                <p>
-                  在直连对话中说“用 Shell 排序并统计行数”，或先发送 <code>/skill shell.run</code>
-                  。请核对完整命令、标准输入和权限。输出会发给当前模型。部分固定只读命令可限时授权，其余逐次确认。
-                </p>
-                <ShellPreferences />
-                <p>
-                  默认使用离线空目录。选择一个目录后，可读取只读副本或修改临时副本，修改不会自动写回。临时文件在同任务中可复用
-                  5 分钟。
-                </p>
-                <p>
-                  联网命令只能在未选择目录时申请，可能向外部发送数据。目录副本默认限时 90 秒，空目录限时 20
-                  秒。需要保存时选择「允许修改」，再单独确认文件差异。
-                </p>
-              </>
-            )}
-          </details>
+        {!resources && localCore && !remote && panel && !preview && <ExtensionCenter key={assistant} />}
+        {!resources && localCore && !remote && panel && !preview && (
+          <PluginPreferences key={'settings-' + assistant} available={panel.system ?? { shell: panel.shell }} />
         )}
         {!panel && !error && resources && <p role="status">正在读取资源配置…</p>}
         {!!panel?.incompatibleLocal && (

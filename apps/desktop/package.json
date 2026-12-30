@@ -11,13 +11,15 @@
   },
   "dependencies": {
     "@aria/assistant-core": "workspace:*",
-    "@aria/contracts": "workspace:*"
+    "@aria/contracts": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@aria/ui": "workspace:*",
     "@types/node": "^24.4.0",
     "typescript": "~5.8.3",
-    "vitest": "^5.1.2",
-    "@aria/ui": "workspace:*",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }

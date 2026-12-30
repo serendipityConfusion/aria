@@ -10,6 +10,7 @@ export async function runPluginTool(
   signal: AbortSignal,
   files?: Readonly<Record<string, string>>,
 ) {
+  if (impl.kind === 'extension') throw Error('EXTERNAL_TOOL_FAILED')
   if (impl.kind === 'shell') throw Error('PLUGIN_SHELL_FAILED')
   if (impl.kind !== 'https') {
     if (impl.kind === 'script') return runScript(impl.source, params, signal)

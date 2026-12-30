@@ -1,0 +1,21 @@
+{
+  "format": "aria.extensions.v1",
+  "items": [
+    {
+      "name": "整理会议决议",
+      "kind": "skill",
+      "instructions": "将会议记录整理为决议、负责人、截止日期和待确认问题。未提及的内容标记为待确认。",
+      "keywords": ["会议决议"]
+    },
+    {
+      "name": "统计文本行数",
+      "kind": "script",
+      "target": "function run({text}) { return { lines: text ? text.split(/\\r?\\n/).length : 0 } }",
+      "schema": {
+        "type": "object",
+        "properties": { "text": { "type": "string", "maxLength": 4000 } },
+        "required": ["text"]
+      }
+    }
+  ]
+}

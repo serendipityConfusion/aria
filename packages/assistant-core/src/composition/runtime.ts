@@ -1,7 +1,7 @@
 import type { Scope } from '../platform/scope.js'
 import { randomUUID } from 'node:crypto'
 import { CalendarStore, calendarMigrations } from '../modules/tasks/internal/calendar.js'
-import { CalendarService, calendarTool } from '../modules/tools/internal/calendar.js'
+import { calendarProvider, deviceRegistry } from './device-plugins.js'
 import type { CalendarTransport } from '../modules/devices/contract/index.js'
 import type { UserActions } from '../modules/agent/contract/index.js'
 import { Gateway, deviceMigrations } from '../modules/devices/internal/gateway.js'
@@ -14,8 +14,6 @@ import { accessMigrations, localPolicy } from '../modules/access/internal/policy
 import { auditMigrations, Audit } from '../modules/audit/internal/audit.js'
 import type { AuditReader } from '../modules/audit/contract/index.js'
 import { readMigrations, Reads } from '../modules/tasks/internal/reads.js'
-import { asksWritePreview, requestsFileWrite } from '../platform/file-write-request.js'
-import { fileCapabilities } from '../modules/tools/internal/session-files.js'
 import { ToolService } from '../modules/tools/internal/service.js'
 import { builtinRegistry } from '../modules/tools/internal/builtins.js'
 import type { PluginManagement } from '../modules/access/contract/index.js'
@@ -88,7 +86,7 @@ export async function createRuntime(
     plugins,
     owner,
     enabled,
-    (decl, version) => !!registry.resolve(decl, version) || calendarTool(decl, version),
+    (decl, version) => !!registry.resolve(decl, version) || calendarProvider.accepts(decl, version),
     assistants,
     async (principal) => (await access.preferences(principal)).disabled,
     options.installedSkills,
@@ -148,9 +146,7 @@ export async function createRuntime(
     }
   }
   const policy = (assistant: string, id: string) =>
-    id.startsWith('calendar.')
-      ? { dispatchTimeoutMs: 30000, executionTimeoutMs: 30000, maxRetries: 0 }
-      : policyFor(options.toolPolicy ?? {}, assistant, id)
+    calendarProvider.owns(id) ? calendarProvider.policy() : policyFor(options.toolPolicy ?? {}, assistant, id)
   const declarations = catalog.installedTools(owner)
   function settingsOf(assistantId: string) {
     const { main, compact, primary, recipient } = routes.resolve(assistantId)
@@ -445,7 +441,7 @@ export async function createRuntime(
     },
     catalog,
     tools,
-    new CalendarService(
+    calendarProvider.create(
       new CalendarStore(db, options.receiptKey, recorder),
       access,
       catalog,
@@ -593,6 +589,7 @@ export async function createRuntime(
       conversationId: codexId(assistantId, id, target),
     })
     const scope = forRecipient(recipient)
+    const deviceRegistryForSession = deviceRegistry(enabled, declarations)
     const status = async (resultFor?: string) => {
       try {
         return await agent.deviceStatus(scope, resultFor)
@@ -603,12 +600,7 @@ export async function createRuntime(
       }
     }
     return {
-      schemas: [
-        ...fileCapabilities(true, true, '', true),
-        ...declarations
-          .filter((t) => calendarTool(t, '1.0.0'))
-          .map(({ id, description, inputSchema }) => ({ id, description, inputSchema })),
-      ],
+      schemas: deviceRegistryForSession.schemas,
       fileScope: () => access.fileScope(scope),
       async inheritDirectory(source: HandoffDirectory, commit: () => Promise<void>) {
         await agent.configure(scope, true, async () => {
@@ -650,25 +642,20 @@ export async function createRuntime(
           throw Error('MODEL_PROTECTED')
       },
       start: async (tool: string, args: Record<string, unknown>, turn: string, userRequest = '') => {
-        if (
-          tool === 'files.write' &&
-          (!requestsFileWrite(userRequest) ||
-            !fileCapabilities(true, true, userRequest, true).some((t) => t.id === tool))
-        )
-          throw Error('PERMISSION_DENIED')
         return agent.startDevice(
           scope,
           tool,
           args,
           turn,
           undefined,
-          tool === 'files.write' && !asksWritePreview(userRequest),
+          deviceRegistryForSession.authorize(tool, userRequest),
         )
       },
       // Only the local todo editor can request an alarm. It is intentionally
       // outside the model-visible calendar.create input schema.
       scheduleTodo: (args: Record<string, unknown>, turn: string, reminder?: number) => {
         if (recipient !== 'todo') throw Error('FORBIDDEN')
+        deviceRegistryForSession.authorize('calendar.create', '')
         return agent.startDevice(scope, 'calendar.create', args, turn, reminder)
       },
       status,

@@ -233,6 +233,17 @@ export async function localPolicy(
     return all.find((root) => root.id === s.root_id) ?? null
   }
   function resourceHash(p: Policy, tool: string, r: Resource, s?: Selection) {
+    if (r.localTool === 'extension' && r.isolatedExtension && r.binding)
+      return fingerprint([
+        tool,
+        r.binding,
+        r.recipient,
+        r.params,
+        s?.device_id ?? null,
+        s?.root_id ?? null,
+        s?.directory ?? null,
+        s?.additional ?? [],
+      ])
     if (tool === 'shell.read' && reusable(r) && s?.directory)
       return fingerprint([tool, r.binding, r.recipient, r.params, r.shellLabel, s.device_id, s.root_id, s.directory])
     if (r.binding)
@@ -285,7 +296,8 @@ export async function localPolicy(
       return [r.skillId + '@' + r.version + ' → ' + tool, r.shellLabel, where, mode].join(' · ')
     }
     if (r.localTool) {
-      const target = r.endpoint ? 'GET ' + r.endpoint : '本机隔离脚本 · ' + tool
+      const target =
+        r.localTool === 'extension' ? (r.endpoint ?? tool) : r.endpoint ? 'GET ' + r.endpoint : '本机隔离脚本 · ' + tool
       return r.binding ? r.skillId + '@' + r.version + ' → ' + tool + '@' + r.toolVersion + ' · ' + target : target
     }
     const folder = s?.additional.length
@@ -857,7 +869,8 @@ export async function localPolicy(
           permission !== toolId ||
           (input.localTool === 'shell' && resource && (!resource.binding || !resource.shellMode)) ||
           target !== 'server' ||
-          (input.localTool === 'https' && sensitive) ||
+          (input.localTool === 'extension' && resource && !resource.binding) ||
+          (['https', 'extension'].includes(input.localTool) && sensitive) ||
           (resource && resource.localTool !== input.localTool)
         )
           return deny
@@ -915,7 +928,10 @@ export async function localPolicy(
       )
         throw Error('STALE_REVISION')
       const destination = profileFor(scope).destination
+      const isolated = p.enabled && r.localTool === 'extension' && r.isolatedExtension && r.binding
+      const project = isolated && (await selected(scope))?.directory
       const card: PermissionCard = {
+        ...(isolated ? { reusableExtension: project ? ('project' as const) : ('task' as const) } : {}),
         requestId: randomUUID(),
         revision,
         policyRevision,
@@ -967,24 +983,28 @@ export async function localPolicy(
                       : '整段 Shell 命令（含管道和子命令）将运行一次。') +
                     '标准输出和错误输出会提供给当前对话模型。' +
                     destination
-                  : r.localTool === 'https'
-                    ? '以上参数会发送至所示网址，响应会提供给当前对话模型。'
-                    : r.localTool === 'script'
-                      ? '本机隔离脚本，结果会提供给当前对话模型。'
-                      : toolId === 'files.search' &&
-                          (r.params.filter as import('@aria/contracts').FileFilter)?.mode === 'count'
-                        ? '仅返回统计数字，不读取正文，不传输文件名'
-                        : toolId.startsWith('calendar.')
-                          ? '配对 Mac 的系统日历，首次使用时请求系统权限，创建前需单独确认'
-                          : toolId === 'reports.search' || toolId === 'files.search'
-                            ? toolId === 'files.search' &&
-                              (!available('files.read') || preferences(p, scope).includes('files.read'))
-                              ? 'Aria 服务端与当前对话页面，仅检索，不交给模型'
-                              : '检索后可将可读候选的相对路径等元数据交给对话模型自动选择，读取正文另行授权。' +
-                                destination
-                            : toolId === 'weather.query'
-                              ? 'Open-Meteo · ' + destination
-                              : destination,
+                  : r.localTool === 'extension'
+                    ? r.isolatedExtension
+                      ? '仅在隔离环境运行脚本，结果会提供给当前模型。'
+                      : '扩展会收到以上参数，可能读写文件、联网或修改外部数据。仅运行一次，结果会发给当前模型。'
+                    : r.localTool === 'https'
+                      ? '以上参数会发送至所示网址，响应会提供给当前对话模型。'
+                      : r.localTool === 'script'
+                        ? '本机隔离脚本，结果会提供给当前对话模型。'
+                        : toolId === 'files.search' &&
+                            (r.params.filter as import('@aria/contracts').FileFilter)?.mode === 'count'
+                          ? '仅返回统计数字，不读取正文，不传输文件名'
+                          : toolId.startsWith('calendar.')
+                            ? '配对 Mac 的系统日历，首次使用时请求系统权限，创建前需单独确认'
+                            : toolId === 'reports.search' || toolId === 'files.search'
+                              ? toolId === 'files.search' &&
+                                (!available('files.read') || preferences(p, scope).includes('files.read'))
+                                ? 'Aria 服务端与当前对话页面，仅检索，不交给模型'
+                                : '检索后可将可读候选的相对路径等元数据交给对话模型自动选择，读取正文另行授权。' +
+                                  destination
+                              : toolId === 'weather.query'
+                                ? 'Open-Meteo · ' + destination
+                                : destination,
         ...(toolId === 'reports.read' || toolId === 'files.read'
           ? { relativePath: String(r.params.relativePath) }
           : {}),
@@ -1004,7 +1024,16 @@ export async function localPolicy(
         card.toolId !== 'files.write'
       )
         throw Error('PERMISSIONS_DISABLED')
-      const trusted = p.enabled && card.reusableShell && reusable(r) && card.toolId === 'shell.read'
+      const trustedShell = p.enabled && card.reusableShell && reusable(r) && card.toolId === 'shell.read'
+      const trustedScript =
+        p.enabled && card.reusableExtension && r.localTool === 'extension' && r.isolatedExtension && r.binding
+      const trusted = trustedShell || trustedScript
+      if (
+        trustedScript &&
+        choice === 'always' &&
+        (card.reusableExtension !== 'project' || !(await selected(scope))?.directory)
+      )
+        throw Error('INVALID_MESSAGE')
       if (
         (r.localTool || card.toolId === 'files.write') &&
         (!card.onceOnly || (!trusted && !['deny', 'once'].includes(choice)))
@@ -1042,7 +1071,7 @@ export async function localPolicy(
         user,
         scope.assistantId,
         card.toolId,
-        trusted && choice !== 'once' ? card.resource + ' · ' + r.params.command : card.resource,
+        trustedShell && choice !== 'once' ? card.resource + ' · ' + r.params.command : card.resource,
         resourceHash(p, card.toolId, r, s),
         s?.directory && /^(files|reports)\./.test(card.toolId)
           ? hash([...targets(s).flatMap((d) => [d.rootId, d.identity]), pathHash].join(':'))
