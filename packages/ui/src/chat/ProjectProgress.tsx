@@ -85,19 +85,23 @@ function Receipt({
 
 export function ProjectProgress({
   id,
-  status: source,
+  openProject,
+  refreshProject,
+  updateProject,
+  status,
   modify = false,
   busy,
   results,
 }: {
+  openProject: ((view: 'checkpoint' | 'rollback') => void) | undefined
+  refreshProject: () => void
+  updateProject: (next: ProjectStatus) => void
   results: Results
   id: string
   modify?: boolean
   status: ProjectStatus
   busy: boolean
 }) {
-  const [changed, update] = useState<{ source: ProjectStatus; next: ProjectStatus }>()
-  const status = changed?.source === source ? changed.next : source
   const [removed, setRemoved] = useState<string[]>([])
   const [preview, setPreview] = useState<{ id: string; value: FileWritePreview }>()
   const [pending, setPending] = useState(false)
@@ -123,6 +127,7 @@ export function ProjectProgress({
       else {
         setRemoved((list) => [...list, change])
         setPreview(undefined)
+        if (openProject) refreshProject()
       }
     } catch {
       setError(
@@ -157,6 +162,17 @@ export function ProjectProgress({
     return evidence
   return (
     <section className="project-progress" aria-label="项目执行">
+      {!busy && !undone && openProject && !!status.runSummary?.writes.length && (
+        <div className="work-actions task-changes">
+          <strong>本轮已写回 {new Set(status.runSummary.writes).size} 个文件</strong>
+          <button aria-haspopup="dialog" onClick={() => openProject('checkpoint')}>
+            查看变更
+          </button>
+          <button aria-haspopup="dialog" onClick={() => openProject('rollback')}>
+            撤销本轮
+          </button>
+        </div>
+      )}
       {evidence}
       {!busy && status.runSummary && (
         <details>
@@ -196,14 +212,7 @@ export function ProjectProgress({
         />
       ))}
       {status.batches?.map((batch) => (
-        <ScratchReview
-          key={batch.id}
-          id={id}
-          batch={batch}
-          busy={busy}
-          modify={modify}
-          update={(next) => update({ source, next })}
-        />
+        <ScratchReview key={batch.id} id={id} batch={batch} busy={busy} modify={modify} update={updateProject} />
       ))}
       {(pendingCheck || check || changes.length > 0) && (
         <header className="project-verdict" role="status">

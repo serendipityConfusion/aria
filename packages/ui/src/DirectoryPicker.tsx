@@ -37,6 +37,7 @@ type Props = {
   active: boolean
   stop: (() => Promise<void>) | undefined
   select: (change: FileScopeChange) => Promise<void>
+  project?: (() => void) | undefined
   manage: () => void
 }
 type Choice = NonNullable<ConversationFiles['directories']>[number]
@@ -105,6 +106,7 @@ export function DirectoryPicker({
   stop,
   select,
   manage,
+  project,
   codexDestination,
 }: Props) {
   const current = draft?.value?.scope ?? persisted
@@ -438,6 +440,19 @@ export function DirectoryPicker({
               <strong>
                 {location ? [location.root.alias, location.path].filter(Boolean).join(' / ') : '会话读取目录'}
               </strong>
+              {project && !location && !changed && (
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  disabled={saving || choosing}
+                  onClick={() => {
+                    setOpen(false)
+                    project()
+                  }}
+                >
+                  项目管理
+                </button>
+              )}
               <button aria-label="关闭目录选择" disabled={saving || choosing} onClick={() => setOpen(false)}>
                 <X />
               </button>

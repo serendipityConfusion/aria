@@ -74,6 +74,7 @@ export function ChatComposer({
   offline,
   selectModel,
   openDevices,
+  openProject,
   profile,
   effort,
   modelPicker,
@@ -136,6 +137,7 @@ export function ChatComposer({
     target: import('../model-options').Option,
   ) => Promise<void>
   openDevices: () => void
+  openProject: (() => void) | undefined
   profile: string
   effort: ReasoningEffort | undefined
   modelPicker: RefObject<{ open: () => void } | null>
@@ -504,6 +506,7 @@ export function ChatComposer({
               stop={(canRetry || paused) && !write && !card ? () => send('/stop') : undefined}
               select={selectDirectory}
               manage={openDevices}
+              project={openProject}
             />
           )}
           {!running && !card && !write && !deviceWaiting && !waiting && (

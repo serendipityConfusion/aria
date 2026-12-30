@@ -1,6 +1,9 @@
 import { PluginFields } from '../PluginFields'
 import { parseEnvironment, systemPlugins } from '@aria/contracts/system-plugins'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { X } from 'lucide-react'
+import { backdrop } from '../dialog'
 import type {
   ProjectStatus,
   RepoState,
@@ -25,18 +28,38 @@ function changeLabel(row: ScratchChange, changes: ScratchChange[]) {
 type Tree = { files: { kind?: string; path: string; line?: number }[]; next?: string; truncated: boolean }
 type Snapshot = { changes: ScratchChange[]; digest: string; committed?: string }
 export function WorkspacePanel({
+  initial,
+  close,
   id,
   version,
   taskId,
   root,
   update,
 }: {
+  initial: 'manage' | 'checkpoint' | 'rollback'
+  close: () => void
   update: (next: ProjectStatus) => void
   id: string
   version: number
   taskId: string | undefined
   root: string
 }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const opened = useRef(false)
+  useLayoutEffect(() => {
+    const node = dialog.current!
+    const trigger = document.activeElement
+    node.showModal()
+    if (!opened.current && initial !== 'manage') void run(initial === 'rollback' ? 'previewRollback' : 'checkpoint')
+    opened.current = true
+    return () => {
+      node.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected && trigger !== document.body)
+        trigger.focus({ preventScroll: true })
+      else if (document.activeElement === document.body)
+        document.querySelector<HTMLButtonElement>('.directory-trigger')?.focus({ preventScroll: true })
+    }
+  }, [])
   const [tab, setTab] = useState('')
   const [tree, show] = useState<Tree>()
   const [folder, enter] = useState('')
@@ -108,9 +131,10 @@ export function WorkspacePanel({
         git(state)
         setTab(action)
         view(undefined)
-      } else if (action === 'checkpoint') {
-        const data = await call<Snapshot>(action)
+      } else if (action === 'checkpoint' || action === 'previewRollback') {
+        const data = await call<Snapshot>('checkpoint')
         review(data)
+        if (action === 'previewRollback' && data.changes.length) ask('rollback')
         describe(
           '更新 ' +
             data.changes
@@ -119,7 +143,7 @@ export function WorkspacePanel({
               .join('、') +
             (data.changes.length > 3 ? ' 等文件' : ''),
         )
-        setTab(action)
+        setTab('checkpoint')
       } else if (action === 'rollback' || action === 'commit' || action === 'push') {
         if (action === 'rollback') {
           update(await call<ProjectStatus>(action, { digest: patch?.digest, confirm: true }))
@@ -148,7 +172,7 @@ export function WorkspacePanel({
           ? '保存失败，请结束当前任务并核对变量、工具版本和超时。'
           : action === 'git'
             ? '请授权已提交过的 Git 仓库根目录，目录排除规则、自定义钩子、过滤器等配置不支持 Git。'
-            : action === 'checkpoint'
+            : action === 'checkpoint' || action === 'previewRollback'
               ? '任务结束后可查看本轮检查点。请核对目录和变更大小。'
               : action === 'read'
                 ? '无法预览，请检查目录授权和文件是否为 UTF-8 纯文本。'
@@ -158,21 +182,50 @@ export function WorkspacePanel({
       lock(false)
     }
   }
-  return (
-    <details className="project-panel">
-      <summary>
-        项目工作区 · <bdi>{root}</bdi>
-      </summary>
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="project-panel"
+      aria-label="项目管理"
+      onCancel={(e) => {
+        e.preventDefault()
+        if (!pending) close()
+      }}
+      onClick={(e) => {
+        if (!pending && backdrop(e)) close()
+      }}
+    >
+      <header>
+        <div>
+          <h2>项目管理</h2>
+          <bdi>{root}</bdi>
+        </div>
+        <button type="button" aria-label="关闭项目管理" disabled={pending} onClick={close}>
+          <X />
+        </button>
+      </header>
       <fieldset disabled={pending}>
         <div className="work-actions">
           {systemPlugins
             .filter((p) => p.tab)
             .map(({ tab: action, name: title }) => (
-              <button type="button" key={action} onClick={() => void run(action!)}>
+              <button
+                type="button"
+                key={action}
+                aria-pressed={
+                  action === 'list'
+                    ? tab === 'files'
+                    : action === 'git'
+                      ? tab === 'trust' || tab === 'git'
+                      : tab === action
+                }
+                onClick={() => void run(action!)}
+              >
                 {title}
               </button>
             ))}
         </div>
+        {!tab && !pending && !notice && !error && <p>浏览项目文件、设置运行环境，或查看 Git 和本轮写回记录。</p>}
         {tab === 'trust' && (
           <>
             <p>只在信任仓库及其配置时继续。Git 会读取仓库状态和历史。提交与推送均需另行确认。</p>
@@ -282,8 +335,8 @@ export function WorkspacePanel({
             ))}
             {!!patch.changes.length && (
               <>
-                <button onClick={() => ask('rollback')}>回滚本轮写回</button>
-                {!repo ? (
+                {confirm !== 'rollback' && <button onClick={() => ask('rollback')}>撤销本轮</button>}
+                {confirm === 'rollback' ? null : !repo ? (
                   <p>提交前请打开 Git 核对分支，再返回检查点。</p>
                 ) : !repo.cleanIndex || !repo.branch ? (
                   <p>请先处理暂存内容并切换到本地分支。</p>
@@ -342,6 +395,7 @@ export function WorkspacePanel({
       {pending && <p role="status">正在处理…</p>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
-    </details>
+    </dialog>,
+    document.body,
   )
 }

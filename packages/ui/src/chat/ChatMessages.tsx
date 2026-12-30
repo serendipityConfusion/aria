@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { RunCenter } from './RunCenter'
 import { WorkspacePanel } from './WorkspacePanel'
 import { ShellProgress } from './ShellProgress'
@@ -21,6 +20,11 @@ import { MemoryReferences, type Personal } from '../plugins/memory'
 type Task = NonNullable<ChatSnapshot['task']>
 
 export function ChatMessages({
+  drawer,
+  closeProject,
+  openProject,
+  refreshProject,
+  updateProject,
   transfer,
   id,
   snapshot,
@@ -44,6 +48,11 @@ export function ChatMessages({
   summary,
   results,
 }: {
+  drawer: 'manage' | 'checkpoint' | 'rollback' | undefined
+  closeProject: () => void
+  openProject: ((view: 'checkpoint' | 'rollback') => void) | undefined
+  refreshProject: () => void
+  updateProject: (status: NonNullable<ChatSnapshot['project']>) => void
   transfer: Transfer
   id: string
   snapshot: ChatSnapshot | undefined
@@ -67,7 +76,6 @@ export function ChatMessages({
   summary: (turn: string) => ReactNode
   bottom: RefObject<HTMLDivElement | null>
 }) {
-  const [updated, setUpdated] = useState<{ source: ChatSnapshot; status: import('@aria/contracts').ProjectStatus }>()
   const attempt =
     localCore && !remote && running
       ? snapshot?.events.findLast((e) => e.taskId === snapshot.task?.taskId && e.type.startsWith('tool.'))
@@ -114,13 +122,14 @@ export function ChatMessages({
             }}
           />
           {localCore && !remote && running && <RunCenter items={[]} current={id} select={() => {}} />}
-          {localCore &&
-            !remote &&
+          {drawer &&
             snapshot.project &&
             snapshot.fileScope?.state === 'selected' &&
             snapshot.fileScope.directories?.length === 1 && (
               <WorkspacePanel
-                update={(status) => setUpdated({ source: snapshot, status })}
+                initial={drawer}
+                close={closeProject}
+                update={updateProject}
                 key={id + ':' + snapshot.fileScope.version + ':' + snapshot.task?.taskId}
                 id={id}
                 version={snapshot.fileScope.version}
@@ -147,7 +156,14 @@ export function ChatMessages({
             <ProjectProgress
               key={id + ':' + snapshot.task?.taskId + ':' + snapshot.fileScope?.version}
               id={id}
-              status={updated?.source === snapshot ? updated.status : snapshot.project}
+              openProject={
+                snapshot.task && ['completed', 'failed', 'cancelled'].includes(snapshot.task.status)
+                  ? openProject
+                  : undefined
+              }
+              refreshProject={refreshProject}
+              updateProject={updateProject}
+              status={snapshot.project}
               modify={snapshot.task?.projectMode === 'modify' && snapshot.task.status === 'completed'}
               results={results}
               busy={running || waiting || deviceWaiting || !!card || !!write || sending}

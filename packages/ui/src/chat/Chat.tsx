@@ -99,6 +99,22 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
   const current = loaded?.id === id ? loaded : undefined
   const snapshot = current?.snapshot
+  const [drawer, setDrawer] = useState<{ scope: string; view: 'manage' | 'checkpoint' | 'rollback' }>()
+  const projectScope =
+    onMac &&
+    !page &&
+    !agentId &&
+    snapshot?.project &&
+    snapshot.fileScope?.state === 'selected' &&
+    snapshot.fileScope.directories?.length === 1
+      ? JSON.stringify([id, snapshot.fileScope.version, snapshot.task?.taskId])
+      : undefined
+  useEffect(() => {
+    setDrawer(undefined)
+  }, [projectScope])
+  const openProject = projectScope
+    ? (view: 'manage' | 'checkpoint' | 'rollback' = 'manage') => setDrawer({ scope: projectScope, view })
+    : undefined
   const [modeDraft, setModeDraft] = useState<{ id: string; mode: ProjectMode }>()
   const activeMode =
     snapshot?.task && !['completed', 'cancelled', 'failed'].includes(snapshot.task.status)
@@ -1265,6 +1281,20 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   />
                 )}
                 <ChatMessages
+                  drawer={drawer && drawer.scope === projectScope ? drawer.view : undefined}
+                  closeProject={() => setDrawer(undefined)}
+                  openProject={openProject}
+                  refreshProject={() => scopeRefresh.current?.()}
+                  updateProject={(project) =>
+                    setLoaded((prev) =>
+                      prev &&
+                      prev.id === id &&
+                      prev.snapshot.task?.taskId === snapshot?.task?.taskId &&
+                      prev.snapshot.fileScope?.version === snapshot?.fileScope?.version
+                        ? { ...prev, snapshot: { ...prev.snapshot, project } }
+                        : prev,
+                    )
+                  }
                   transfer={transfer}
                   summary={trace.summary}
                   results={trace.results}
@@ -1300,6 +1330,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 />
               )}
               <ChatComposer
+                openProject={openProject}
                 inspectHandoff={trace.inspectHandoff}
                 prompt={prompt}
                 handoff={

@@ -1609,3 +1609,79 @@ button.grant:hover:not(:disabled) {
   background: var(--surface);
   color: inherit;
 }
+dialog.project-panel {
+  width: min(560px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  padding: 0 clamp(12px, 3vw, 24px) 24px;
+  color: var(--ink);
+  background: var(--canvas);
+  border: 0;
+  border-left: 1px solid var(--line);
+  box-shadow: var(--shadow-2);
+  overscroll-behavior: contain;
+  line-height: 1.6;
+}
+.project-panel::backdrop {
+  background: var(--scrim);
+}
+.project-panel > header {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 0;
+  background: var(--canvas);
+}
+.project-panel h2 {
+  font-size: var(--fs-lg);
+  color: var(--ink);
+  margin: 0;
+}
+.project-panel bdi {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.project-panel fieldset {
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--surface);
+  margin: 0 0 12px;
+}
+.project-panel fieldset > * {
+  min-width: 0;
+}
+.project-panel input:not([type='checkbox'], [type='radio']) {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.project-panel pre {
+  padding: 12px;
+  border-radius: var(--r-m);
+  background: var(--code-surface);
+  font-size: var(--fs-sm);
+}
+.project-panel [role='alert'] {
+  color: var(--danger);
+}
+.task-changes {
+  align-items: center;
+  margin-bottom: 8px;
+}
+.task-changes strong {
+  margin-right: auto;
+}
+.project-panel .work-actions button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--tint);
+}

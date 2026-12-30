@@ -315,6 +315,12 @@ test('等待目录命令时可补充计划，限时授权可选且不会自动�
 test('本机项目浏览、Git 信任确认、逐段写回与任务预算', async ({ page }) => {
   const url = 'conversations/work'
   const state = { commands: [], changes: [], needsCheck: false }
+  let project: import('../packages/contracts/index.js').ProjectStatus = {
+    ...state,
+    changes: [{ id: 'previous-task', name: 'older.txt' }],
+    runSummary: { writes: [], checks: 1, failures: 0 },
+    batches: [{ id: 'patch', count: 1, applied: false, skipped: 0 }],
+  }
   const run = {
     taskId: 'queued',
     conversationId: 'job',
@@ -356,7 +362,7 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
           directories: [{ rootId: 'root', identity: 'dir', path: 'src', alias: '项目' }],
         },
         task: { taskId: 't', retryAvailable: false, status: 'completed', projectMode: 'modify' },
-        project: { ...state, batches: [{ id: 'patch', count: 1, applied: false, skipped: 0 }] },
+        project,
       }
     if (path === 'shell/tools') return { managed: ['java/17', 'java/21', 'nvm/20'], tools: [] }
     if (path === 'shell/settings') return { path: 'brew', timeout: 90, env: {} }
@@ -376,6 +382,10 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
         }
       if (action === 'checkpoint')
         return { changes: [{ name: 'a.txt', before: 'a\nb\nc', after: 'a\nb\nC' }], digest: 'patch-digest' }
+      if (action === 'rollback') {
+        project = { ...state, needsCheck: true }
+        return project
+      }
       if (action === 'commit' || action === 'push') return { head: 'abcdef12345678' }
     }
     if (path === url + '/scratch/patch/preview')
@@ -393,13 +403,28 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
         ],
         skipped: 0,
       }
-    if (path === url + '/scratch/patch/apply') return state
+    if (path === url + '/scratch/patch/apply') {
+      project = {
+        ...state,
+        runSummary: { writes: ['a.txt'], checks: 0, failures: 0 },
+        batches: [{ id: 'applied', count: 1, applied: true, skipped: 0 }],
+      }
+      return project
+    }
     if (path === url + '/requests' || path === url + '/audit') return []
   })
   try {
     await page.goto('http://localhost/?chat=work')
-    await page.getByText(/项目工作区 ·/).click()
-    const panel = page.locator('.project-panel')
+    const directory = page.getByRole('button', { name: /会话读取目录 ·/ })
+    const panel = page.getByRole('dialog', { name: '项目管理' })
+    await expect(panel).toHaveCount(0)
+    await expect(page.getByText('1 次文件变更')).toBeVisible()
+    await expect(page.getByText('查看变更', { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '撤销本轮' })).toHaveCount(0)
+    await directory.click()
+    await page.getByRole('button', { name: '项目管理', exact: true }).click()
+    await expect(panel).toContainText('项目/src')
+    expect(host.calls.filter((x) => x.url === url + '/project')).toHaveLength(0)
     await panel.getByRole('button', { name: '文件', exact: true }).click()
     await panel.getByRole('button', { name: 'README.md' }).click()
     await expect(panel).toContainText('项目介绍')
@@ -407,6 +432,9 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
     expect(host.calls.filter((x) => x.url === url + '/project')).toHaveLength(2)
     await panel.getByText('信任并查看 Git').click()
     await expect(panel).toContainText('main · 1234567890')
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(directory).toBeFocused()
     await page.getByText('逐文件查看差异').click()
     await page.getByText(/逐段选择/).click()
     await page.getByRole('checkbox', { name: '第 3 行起' }).check()
@@ -414,6 +442,11 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
     await expect
       .poll(() => host.calls.find((x) => x.url.endsWith('/patch/apply'))?.body)
       .toEqual({ confirm: true, names: ['a.txt'], selections: [{ name: 'a.txt', ids: [1] }] })
+    await page.getByRole('button', { name: '查看变更', exact: true }).click()
+    await expect(panel).toContainText('本轮保留的写回 · 1 项')
+    await expect(panel.getByText('确认回滚')).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Git', exact: true }).click()
+    await panel.getByText('信任并查看 Git').click()
     await panel.getByRole('button', { name: '任务检查点', exact: true }).click()
     const sent = (action: string) =>
       host.calls.filter((x) => x.url === url + '/project' && (x.body as { action: string }).action === action)
@@ -451,6 +484,29 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
       confirm: true,
       settings: { managed: ['java/21', 'nvm/20'], env: { CI: 'true' }, path: 'system', build: true },
     })
+    await panel.getByRole('button', { name: '关闭项目管理' }).click()
+    await page.setViewportSize({ width: 375, height: 812 })
+    const rollback = page.getByRole('button', { name: '撤销本轮', exact: true })
+    await rollback.click()
+    await expect(panel.getByText('确认回滚')).toBeVisible()
+    await expect(panel.getByText(/提交前请打开/)).toHaveCount(0)
+    await expect(panel).toContainText('a.txt')
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await panel.getByRole('button', { name: '取消', exact: true }).click()
+    expect(sent('rollback')).toHaveLength(0)
+    await page.keyboard.press('Escape')
+    await expect(rollback).toBeFocused()
+    await rollback.click()
+    await panel.getByText('确认回滚').click()
+    await expect(panel).toContainText('已回滚')
+    expect(sent('rollback').map((c) => c.body)).toEqual([
+      { action: 'rollback', taskId: 't', version: 1, digest: 'patch-digest', confirm: true },
+    ])
+    await page.keyboard.press('Escape')
+    await expect(rollback).toHaveCount(0)
+    await expect(page.getByText('查看变更', { exact: true })).toHaveCount(0)
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.getByRole('button', { name: '展开侧栏' }).click()
     await page.getByRole('button', { name: /待处理/ }).click()
     await page.getByText('预算与优先级').click()
     await page.getByLabel('Token 上限').fill('1000')
