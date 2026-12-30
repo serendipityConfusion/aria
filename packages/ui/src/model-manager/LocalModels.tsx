@@ -1,3 +1,4 @@
+import { TokenCapacity } from './TokenCapacity'
 import { Laptop, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { ConversationModel, ModelPanel } from '@aria/contracts'
 import { localCore } from '../api'
@@ -77,6 +78,11 @@ export function LocalModels({
           <div key={item.localId} className="model-item local-draft">
             <div>
               <strong>{p.name}</strong>
+              {p.format !== 'codex' && (
+                <span>
+                  上下文 <TokenCapacity tokens={p.contextWindow} />
+                </span>
+              )}
               <span>{p.format === 'codex' ? '已停用' : problem ? '仅草稿' : selected ? '当前会话' : '可直连'}</span>
               {!!item.models?.length && <span>{item.models.length + 1} 个模型</span>}
               {!localCore && item.published && base && <span>{item.models?.length ? '默认已发布' : '已发布'}</span>}

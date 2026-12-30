@@ -368,6 +368,35 @@ fn send_receipt(
 ) -> Result<()> {
     result.as_object_mut().ok_or(INVALID)?.remove("scopeDigest");
     drop(get(state, generation)?);
+    send_result(ws, result)
+}
+
+// Keep every UTF-8 fragment inside the existing wire envelope, even with JSON escaping.
+// The durable receipt stays whole. A resumed call starts again at byte zero.
+fn send_result(ws: &mut impl Transport, mut result: Value) -> Result<()> {
+    const CHUNK: usize = 64 * 1024;
+    if result["text"].as_str().is_some_and(|s| s.len() > CHUNK) {
+        let Value::String(text) = result["text"].take() else {
+            return Err(INVALID);
+        };
+        let mut start = 0;
+        while start < text.len() {
+            let mut end = (start + CHUNK).min(text.len());
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            result["offset"] = json!(start);
+            result["type"] = json!(if end == text.len() {
+                "result"
+            } else {
+                "fileChunk"
+            });
+            result["text"] = json!(&text[start..end]);
+            ws.write(result.clone())?;
+            start = end;
+        }
+        return Ok(());
+    }
     send(ws, result)
 }
 
@@ -677,7 +706,7 @@ fn serve(state: &Shared, generation: u64, mut ws: impl Transport) -> Result<()> 
                     {
                         return Err(INVALID);
                     }
-                    send(&mut ws, receipt)?;
+                    send_result(&mut ws, receipt)?;
                 } else {
                     get(state, generation)?.store.ack(id, attempt)?
                 }

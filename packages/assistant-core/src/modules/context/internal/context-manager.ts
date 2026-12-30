@@ -80,8 +80,22 @@ export class ContextService implements ContextManager {
       tokens = countInput(this.counter, messages, input.tools)
     }
     let compaction: CompactionReport | null = null
+    let excerpted = false
+    const hasFiles = input.results.some((r) => r.selected || r.fileExcerpt)
+    // A large file alone should not cause a paid summary of unrelated recent turns.
+    const fitFiles = () => {
+      if (tokens <= inputBudget || !hasFiles) return
+      const fitted = fitSelectedFiles(input, state!, inputBudget, this.counter)
+      if (fitted) {
+        messages = fitted.messages
+        tokens = fitted.tokens
+        excerpted = true
+      }
+    }
+    fitFiles()
     // 同一轮的工具回执会增加输入长度，但不会增加可压缩的历史。
-    const older = !input.skipCompact && tokens >= trigger ? this.olderTurns(state, tokens > inputBudget) : []
+    const older =
+      !excerpted && !input.skipCompact && tokens >= trigger ? this.olderTurns(state, tokens > inputBudget) : []
     if (older.length) {
       await input.onCompactStart?.()
       const before = tokens
@@ -99,15 +113,7 @@ export class ContextService implements ContextManager {
       }
       compaction = { ...outcome, beforeTokens: before, afterTokens: tokens }
     }
-    let excerpted = false
-    if (tokens > inputBudget && input.results.some((r) => r.selected || r.fileExcerpt)) {
-      const fitted = fitSelectedFiles(input, state, inputBudget, this.counter)
-      if (fitted) {
-        messages = fitted.messages
-        tokens = fitted.tokens
-        excerpted = true
-      }
-    }
+    if (compaction?.status === 'completed') fitFiles()
     if (tokens > inputBudget) return { ok: false, code: 'BUDGET_EXCEEDED', ...(compaction ? { compaction } : {}) }
     return {
       ok: true,

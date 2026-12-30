@@ -2410,7 +2410,7 @@ export class Agent implements AgentCommands, AgentQueries {
               await log({
                 kind: 'error',
                 message: read
-                  ? '替换失败，请提供唯一匹配的原文，结果须为 1–65536 字节'
+                  ? '替换失败，请提供唯一匹配的原文，替换后内容不能为空'
                   : '请先重新 files.read 最新文件，再提交 patch',
               })
               await done(s)

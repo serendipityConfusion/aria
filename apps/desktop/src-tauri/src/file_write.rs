@@ -60,7 +60,10 @@ impl Folder {
         publish(&dir, name, &tmp, true)?;
         let mut bytes = Vec::new();
         if !same(&dir, &tmp, &file)
-            || file.take(TEXT_LIMIT + 1).read_to_end(&mut bytes).is_err()
+            || file
+                .take(PROJECT_TEXT_BUDGET + 1)
+                .read_to_end(&mut bytes)
+                .is_err()
             || hash(&bytes) != expected
             || unlinkat(&dir, tmp.as_str(), AtFlags::empty()).is_err()
         {
@@ -89,7 +92,7 @@ impl Folder {
         {
             return Err(DENIED);
         }
-        if plan.text.len() as u64 > TEXT_LIMIT {
+        if plan.text.len() as u64 > PROJECT_TEXT_BUDGET {
             return Err("FILE_TOO_LARGE");
         }
         let mut matches = folders.iter().filter_map(|folder| {
@@ -190,7 +193,7 @@ impl Folder {
                 let mut displaced = Vec::new();
                 if !same(&dir, &tmp, existing)
                     || existing
-                        .take(TEXT_LIMIT + 1)
+                        .take(text.len() as u64 + 1)
                         .read_to_end(&mut displaced)
                         .is_err()
                     || displaced != text.as_bytes()
@@ -256,7 +259,13 @@ mod tests {
             "FILE_CHANGED"
         );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "首行\n二");
-        put(plan("replace", Some("首行\n二"), "已更新")).unwrap();
+        let large = "文档🌊\n".repeat(50000);
+        put(plan("replace", Some("首行\n二"), &large)).unwrap();
+        let appended = format!("{large}末行");
+        put(plan("append", Some(&large), &appended)).unwrap();
+        assert_eq!(folders[0].read_text("记录.md").unwrap(), appended);
+        assert_eq!(put(plan("replace", Some(&large), "过期")), Err(CHANGED));
+        put(plan("replace", Some(&appended), "已更新")).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "已更新");
         assert_eq!(std::fs::read_dir(base.join("资料")).unwrap().count(), 1);
         assert!(!base.join("记录.md").exists());
@@ -300,7 +309,7 @@ mod tests {
             assert!(Folder::write_in(&dirs, name, &new).is_err(), "{name}")
         }
         let path = "文档/乙/记录.txt";
-        for text in ["a\0b", "%PDF-test", &"a".repeat(65537)] {
+        for text in ["a\0b", "%PDF-test"] {
             assert!(Folder::write_in(&dirs, path, &plan("create", None, text)).is_err())
         }
         let outside = base.join("外部");

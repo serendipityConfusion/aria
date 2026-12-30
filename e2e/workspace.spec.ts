@@ -86,7 +86,7 @@ test('Mac 可清除损坏的服务器登录并直接使用本机，主动登录�
     expect(await host.request({ url: 'workspace', method: 'GET', assistant: 'main' })).toEqual({ remote: null })
     await input.fill('仅本机草稿')
     await expect(page.getByRole('button', { name: '登录服务器', exact: true })).toHaveCount(0)
-    await page.locator('.sidebar-settings').click()
+    await page.locator('.settings-shortcuts').click()
     await page.locator('.workspace-link').click()
     await expect(fields).toHaveCount(3)
     await expect(page.getByLabel('服务器网址')).toBeVisible()
@@ -253,14 +253,20 @@ test('任务设置独立于发送区，组字保留草稿，菜单和弹窗关�
   const host = await localHost(page)
   try {
     await page.goto('http://localhost/')
-    const menu = page.locator('.sidebar-settings')
+    const settings = page.getByRole('button', { name: '设置', exact: true })
+    const menu = page.getByRole('button', { name: '设置快捷菜单' })
     await page.setViewportSize({ width: 990, height: 720 })
-    await expect(menu).toContainText('本机 · 工作助手')
+    await expect(settings).toContainText('本机 · 工作助手')
     expect(
-      await menu
+      await settings
         .locator('small, small span')
         .evaluateAll((nodes) => nodes.every((node) => node.scrollWidth <= node.clientWidth)),
     ).toBe(true)
+    await settings.click()
+    await expect(page).toHaveURL(/page=models/)
+    await expect(page.locator('.quick-menu')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeFocused()
     await menu.click()
     await page.keyboard.press('Escape')
     await expect(menu).toBeFocused()

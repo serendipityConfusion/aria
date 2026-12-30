@@ -19,11 +19,11 @@ function define(id: string, description: string, properties: Record<string, obje
 }
 const write = define(
   'files.write',
-  '在会话已授权目录中提交 UTF-8 文本。要求先确认时，此调用只生成预览，用户批准后才写入。仅按用户明确的写入要求操作。create 仅新建，replace 提交完整新正文，append 只传新增内容。后两种须先在本轮 files.read 同一路径。父目录必须存在，最终文件最多 64 KiB。',
+  '在会话已授权目录中提交 UTF-8 文本。要求先确认时，此调用只生成预览，用户批准后才写入。仅按用户明确的写入要求操作。create 仅新建，replace 提交完整新正文，append 只传新增内容。后两种须先在本轮 files.read 同一路径。父目录必须存在。',
   {
     relativePath,
     mode: { type: 'string', enum: ['create', 'replace', 'append'] },
-    content: { type: 'string', minLength: 1, maxLength: 65536 },
+    content: { type: 'string', minLength: 1 },
   },
   ['relativePath', 'mode', 'content'],
 )
@@ -43,9 +43,12 @@ const definitions = [
     'relativePath',
   ]),
   define('files.count', '递归统计全部授权目录中的文件和子目录数量。extension 只筛选文件，不含通配符。', { extension }),
-  define('files.read', '按返回的完整相对路径读取一个 UTF-8 文本文件（最大 64 KiB）。', { relativePath }, [
-    'relativePath',
-  ]),
+  define(
+    'files.read',
+    '按返回的完整相对路径读取一个 UTF-8 文本文件。长文件可指定 line 定位摘录中心（从 1 开始）。',
+    { relativePath, line: { type: 'integer', minimum: 1, maximum: 2147483647 } },
+    ['relativePath'],
+  ),
 ]
 export function fileCapabilities(search: boolean, read: boolean, query: string, writable = false): SessionModelTool[] {
   if (
@@ -108,7 +111,6 @@ export function writeArguments(args: Record<string, unknown>) {
     !safePath(relativePath) ||
     relativePath.split('/').some((p) => p.trim() !== p) ||
     !content.isWellFormed() ||
-    Buffer.byteLength(content) > 65536 ||
     /[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f]/u.test(content)
   )
     return null
@@ -137,8 +139,7 @@ export const writeHandler = {
       /^[a-f0-9]{64}$/.test(data.digest) &&
       typeof data.bytes === 'number' &&
       Number.isSafeInteger(data.bytes) &&
-      data.bytes > 0 &&
-      data.bytes <= 65536
+      data.bytes > 0
     )
   },
 }

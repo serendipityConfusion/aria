@@ -99,7 +99,7 @@ pub(super) fn diff(
             }
             Ok(Some(text))
         };
-        if changes.len() >= 64 || bytes >= 262144 {
+        if changes.len() >= 64 || bytes >= PROJECT_TEXT_BUDGET as usize {
             skipped += 1;
             continue;
         }
@@ -116,11 +116,12 @@ pub(super) fn diff(
             continue;
         }
         let row = json!({"name":path,"before":before,"after":after});
-        bytes += row.to_string().len();
-        if bytes > 262144 {
+        let size = row.to_string().len();
+        if bytes + size > PROJECT_TEXT_BUDGET as usize {
             skipped += 1;
             continue;
         }
+        bytes += size;
         changes.push(row)
     }
     Ok(json!({"changes":changes,"skipped":skipped}))
@@ -227,6 +228,7 @@ mod tests {
     fn preview_publish_conflict_and_undo() {
         let dir = tempfile::tempdir().unwrap();
         let copy = tempfile::tempdir().unwrap();
+        let large = "测试🌊\n".repeat(30000);
         for root in [dir.path(), copy.path()] {
             fs::write(root.join("edit"), "before").unwrap();
             fs::write(root.join("remove"), "old").unwrap();
@@ -241,7 +243,7 @@ mod tests {
         }));
         let index = index(copy.path(), &cancel).unwrap();
         fs::write(copy.path().join("create"), "new").unwrap();
-        fs::write(copy.path().join("edit"), "after").unwrap();
+        fs::write(copy.path().join("edit"), &large).unwrap();
         fs::remove_file(copy.path().join("remove")).unwrap();
         fs::remove_file(copy.path().join("run")).unwrap();
         fs::create_dir(copy.path().join("sub")).unwrap();
@@ -255,7 +257,7 @@ mod tests {
         assert!(!dir.path().join("create").exists());
         fs::write(dir.path().join("edit"), "before").unwrap();
         publish(|| Ok(f.clone()), &preview, &cancel).unwrap();
-        assert_eq!(f.read_text("edit").unwrap(), "after");
+        assert_eq!(f.read_text("edit").unwrap(), large);
         assert!(!dir.path().join("remove").exists());
         for row in preview["changes"].as_array_mut().unwrap() {
             let old = row["before"].take();

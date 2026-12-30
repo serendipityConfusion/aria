@@ -1,5 +1,5 @@
 {
-  "description": "读取用户在绑定目录中选定的一份 UTF-8 纯文本文件，最大 64 KiB",
+  "description": "读取用户在绑定目录中选定的一份 UTF-8 纯文本文件",
   "permissionReason": "读取选中的文本文件，将正文交给当前对话模型处理",
   "inputSchema": {
     "type": "object",
@@ -24,8 +24,7 @@
     "additionalProperties": false,
     "properties": {
       "text": {
-        "type": "string",
-        "maxLength": 65536
+        "type": "string"
       }
     }
   }

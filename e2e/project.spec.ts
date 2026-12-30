@@ -601,7 +601,11 @@ for (const scenario of ['文件写入', '日程创建', '步数暂停', '日程�
             destination: '本机项目',
             onceOnly: true,
             writeDigest: 'digest',
-            writePreview: { mode: 'replace', before: 'alpha', after: 'beta' },
+            writePreview: {
+              mode: 'replace',
+              before: '前文🌊\r\n'.repeat(10000) + 'alpha\n尾部',
+              after: '前文🌊\r\n'.repeat(10000) + 'beta\n尾部',
+            },
           },
         }
       : paused
@@ -661,6 +665,16 @@ for (const scenario of ['文件写入', '日程创建', '步数暂停', '日程�
         await expect(bar).toContainText(file ? 'app.txt' : 'Mac')
         await button(file ? '查看差异' : reconciling ? '前往核对' : '查看日程').click()
         await expect(page.locator('article [data-pending]')).toBeFocused()
+      }
+      if (file) {
+        const diff = page.locator('.write-preview pre')
+        await expect(diff).toContainText('第 10001 行起')
+        await expect(diff.locator('del')).toHaveText('alpha')
+        await expect(diff.locator('ins')).toHaveText('beta')
+        await expect(diff).not.toContainText('尾部')
+        await button('查看完整新内容').click()
+        await expect(diff).toContainText('尾部')
+        await page.locator('.write-preview').getByRole('button', { name: '查看差异' }).click()
       }
       if (reconciling) {
         await expect(bar).toContainText('只查询原调用')

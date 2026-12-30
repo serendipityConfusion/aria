@@ -23,7 +23,7 @@ export const reasons: Record<string, string> = {
   CALENDAR_CHANGED: '默认日历已改变，日程未创建',
   DEVICE_OFFLINE: '电脑尚未连接或策略未同步，请在电脑上线后继续',
   ROOT_CHANGED: '目录已变更，请重新选择会话目录或核对电脑绑定',
-  FILE_TOO_LARGE: '文件超过 64 KiB，请缩小文件',
+  FILE_TOO_LARGE: '文件超出本次处理预算，请按关键词检索需要的内容',
   AMBIGUOUS_PATH: '多个目录有同名文件，请用 find * 查看带目录名的完整相对路径后再读取',
   FILE_EXISTS: '文件已存在，未覆盖。请先读取文件，再提交修改。',
   FILE_CHANGED: '文件已变化，请重新读取并确认修改。',

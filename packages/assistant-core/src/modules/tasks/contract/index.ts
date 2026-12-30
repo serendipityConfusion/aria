@@ -114,7 +114,7 @@ export type ReadSpec = Readonly<{
   isolatedExtension?: boolean
   endpoint?: string
   writePlan?: { sealed: string; bytes: number; expiresAt: number }
-  sessionFile?: { id: string; scopeVersion?: number; args: Record<string, string> }
+  sessionFile?: { id: string; scopeVersion?: number; args: Record<string, string | number> }
   selected?: { line?: number }
   scope: Scope
   taskId: string

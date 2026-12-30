@@ -532,7 +532,7 @@ test('本机管理的账号与模型共用分类，来回切换保留表单，�
     await expect(field).toHaveValue('保留在生活助手的草稿')
     await expect(page.getByRole('button', { name: '登录服务器', exact: true })).toHaveCount(0)
     await button('展开侧栏').click()
-    await page.locator('.sidebar-settings').click()
+    await page.locator('.settings-shortcuts').click()
     await page.locator('.workspace-link').click()
     await expect(active).toHaveText('账号与服务器')
     await page.reload()

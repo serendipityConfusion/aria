@@ -1,3 +1,4 @@
+import { projectTextBudget } from '../../../platform/file-budget.js'
 import { isCalendarAccessError } from '../contract/index.js'
 import { SYSTEM_CALENDAR_ID } from '../../access/contract/index.js'
 import type { CalendarTransport, CalendarRequest, CalendarResult } from '../contract/index.js'
@@ -46,7 +47,14 @@ type Peer = {
   ready: boolean
 }
 type Outcome = Awaited<ReturnType<DeviceTransport['read']>>
-type Flight = { input: DeviceRead; finish: (out: Outcome) => void; accepted: () => Promise<void>; received: boolean }
+type Flight = {
+  chunks?: string[]
+  bytes?: number
+  input: DeviceRead
+  finish: (out: Outcome) => void
+  accepted: () => Promise<void>
+  received: boolean
+}
 const hash = (s: string) => createHash('sha256').update(s).digest('hex')
 const print = (key: string) => createHash('sha256').update(Buffer.from(key, 'hex')).digest('hex').slice(0, 32)
 const label = (s: unknown): s is string =>
@@ -540,14 +548,43 @@ export class Gateway implements DeviceOperations, DeviceTransport, CalendarTrans
       return
     }
     if (m.type === 'pendingReceipt') {
-      if (!f.received) send(peer, { type: 'resume', callId: m.callId, attempt: m.attempt })
+      if (!f.received) {
+        delete f.chunks
+        delete f.bytes
+        send(peer, { type: 'resume', callId: m.callId, attempt: m.attempt })
+      }
       return
     }
     if (m.type === 'accepted') {
       await f.accepted()
       return
     }
-    if (m.type !== 'result' || f.received) return
+    if (f.received) return
+    if (m.type === 'fileChunk' || (m.type === 'result' && (m.offset !== undefined || f.chunks))) {
+      const text = m.text
+      if (
+        f.input.tool !== 'files.read' ||
+        m.code !== 'OK' ||
+        typeof text !== 'string' ||
+        !text ||
+        !text.isWellFormed() ||
+        text.includes('\0') ||
+        Buffer.byteLength(text) > 65536
+      )
+        return f.finish({ code: 'INVALID_OUTPUT' })
+      if (m.offset === 0 && !f.chunks) {
+        f.chunks = []
+        f.bytes = 0
+      }
+      if (!f.chunks || m.offset !== f.bytes || f.bytes === undefined || f.chunks.length >= 2048)
+        return f.finish({ code: 'INVALID_OUTPUT' })
+      f.bytes += Buffer.byteLength(text)
+      if (f.bytes > projectTextBudget) return f.finish({ code: 'INVALID_OUTPUT' })
+      f.chunks.push(text)
+      if (m.type === 'fileChunk') return
+      m.text = f.chunks.join('')
+    }
+    if (m.type !== 'result') return
     f.received = true
     if (f.input.tool === 'files.write') {
       if (m.code !== 'OK') {
@@ -613,7 +650,7 @@ export class Gateway implements DeviceOperations, DeviceTransport, CalendarTrans
       typeof m.text === 'string' &&
       m.text.isWellFormed() &&
       !m.text.includes('\0') &&
-      Buffer.byteLength(m.text) <= 65536
+      (f.input.tool === 'files.read' || Buffer.byteLength(m.text) <= 65536)
     ) {
       f.finish({ code: 'OK', data: { text: m.text } })
     } else {

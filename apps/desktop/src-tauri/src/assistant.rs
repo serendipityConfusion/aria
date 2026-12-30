@@ -247,10 +247,17 @@ impl Assistant {
         Some(Pipe {
             input,
             output: Box::new(move |data| {
-                writer
+                // A large receipt may exceed the channel capacity. Only the device worker
+                // waits for stdin to drain, never the shared state lock or UI.
+                let sender = writer
                     .lock()
                     .map_err(|_| OFFLINE)?
-                    .write(json!({"type":"device","generation":generation,"data":data}))
+                    .input
+                    .clone()
+                    .ok_or(OFFLINE)?;
+                sender
+                    .send(json!({"type":"device","generation":generation,"data":data}))
+                    .map_err(|_| OFFLINE)
             }),
         })
     }
@@ -1254,6 +1261,8 @@ mod tests {
             }
             std::fs::remove_file(root.join("example.txt")).unwrap();
             let file = format!("{alias}.txt");
+            let original = format!("龙井茶\n{}尾部", "中文🌊\n".repeat(42000));
+            std::fs::write(root.join(&file), &original).unwrap();
             let final_state = repair(&host, &project, &chosen, id, &file, RepairStage::Full).await;
             assert_eq!(final_state["project"]["commands"][0]["result"], "退出码 0");
             let check = &final_state["project"]["lastCheck"];
@@ -1277,13 +1286,7 @@ mod tests {
                 assert_eq!(undone["project"]["needsCheck"], true);
                 assert_eq!(undone["project"]["lastCheck"]["stale"], true);
             }
-            assert!(std::fs::read_to_string(
-                dir.path()
-                    .join(status["roots"][0]["alias"].as_str().unwrap())
-                    .join(file)
-            )
-            .unwrap()
-            .starts_with("龙井茶"));
+            assert_eq!(std::fs::read_to_string(root.join(&file)).unwrap(), original);
             // Leave the failed edit in place and transfer only its directory, never its approval.
             let file = format!("{alias}.txt");
             let failed = repair(&host, &project, &chosen, id, &file, RepairStage::Fail).await;

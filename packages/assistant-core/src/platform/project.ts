@@ -1,3 +1,4 @@
+import { projectTextBudget } from './file-budget.js'
 import { tool, string } from './workspace/model-tool.js'
 import { hunks, selectedChange } from './hunks.js'
 import type { ScratchPreview, ScratchChange } from '@aria/contracts'
@@ -138,7 +139,8 @@ export class ProjectLog {
       }
     }
     const patch = [...changes.values()].filter((x) => x.before !== x.after)
-    if (patch.length > 64 || Buffer.byteLength(JSON.stringify(patch)) > 262144) throw Error('PROJECT_TOO_LARGE')
+    if (patch.length > 64 || Buffer.byteLength(JSON.stringify(patch)) > projectTextBudget)
+      throw Error('PROJECT_TOO_LARGE')
     return patch
   }
   async rollback(
@@ -538,7 +540,7 @@ export function patchText(text: string | undefined, oldText: unknown, newText: u
   const i = text.indexOf(oldText)
   if (i < 0 || text.lastIndexOf(oldText) !== i) return
   const after = text.slice(0, i) + newText + text.slice(i + oldText.length)
-  if (after && Buffer.byteLength(after) <= 65536) return after
+  if (after) return after
 }
 // One-based references to earlier steps make cycles impossible.
 export function planDependencies(value: unknown, size: number): number[][] | undefined {

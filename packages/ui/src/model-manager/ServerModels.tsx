@@ -1,3 +1,4 @@
+import { TokenCapacity } from './TokenCapacity'
 import { Check, Pencil, Trash2 } from 'lucide-react'
 import type { ConversationModel, ModelEntry, ModelPanel } from '@aria/contracts'
 import type { LocalDraft } from '../model-drafts'
@@ -44,6 +45,9 @@ export function ServerModels({
           <div key={p.id} className="model-item">
             <div>
               <strong>{p.name}</strong>
+              <span>
+                上下文 <TokenCapacity tokens={p.contextWindow} />
+              </span>
               {p.source === 'server' && <span>{p.format === 'demo' ? '内置 · 只读' : '启动配置 · 只读'}</span>}
               {panel.effective.main === p.id && (
                 <span>
@@ -84,7 +88,12 @@ export function ServerModels({
                   <button
                     disabled={busy}
                     aria-label={'编辑 ' + p.name}
-                    onClick={() => edit(p, drafts.find((d) => d.profile.id === p.id))}
+                    onClick={() =>
+                      edit(
+                        p,
+                        drafts.find((d) => d.profile.id === p.id),
+                      )
+                    }
                   >
                     <Pencil />
                     编辑

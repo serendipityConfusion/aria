@@ -2,7 +2,7 @@ import { PluginStudio } from './PluginStudio'
 import { Versions, Sources, Review } from './PackageManagement'
 import { ExtensionCenter } from './ExtensionCenter'
 import { PluginPreferences } from './PluginPreferences'
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { Blocks, Download, RefreshCw, PackageCheck, Server, ArrowRight, FolderOpen, FileJson } from 'lucide-react'
 import type {
   PluginDiagnostics,
@@ -75,6 +75,13 @@ export function PluginResources({
   const [enable, setEnable] = useState(false)
   const [skipped, setSkipped] = useState<string[]>([])
   const preview = previews[0]?.item
+  const installHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (preview) {
+      installHeading.current?.focus({ preventScroll: true })
+      installHeading.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [preview])
   const assistantName = assistant === 'main' ? '工作助手' : '生活助手'
   async function local(action: 'file' | 'folder' | 'cancel' | 'install' | Candidate[] | File[]) {
     if (remote || !panel || busy) return
@@ -360,6 +367,11 @@ export function PluginResources({
           资源中心
         </button>
       </nav>
+      {!resources && (
+        <div hidden={!!preview} className="installed-plugins">
+          {children}
+        </div>
+      )}
       <div className="library" aria-busy={busy}>
         {!resources && skipped.length > 0 && (
           <details open role="alert">
@@ -374,7 +386,9 @@ export function PluginResources({
         )}
         {!resources && !remote && (localCore || preview) && panel && !panel.damaged && (
           <section className="local-install" aria-label={preview?.codex ? '预览 Codex 技能' : '从本机安装'}>
-            <h3>{preview?.codex ? '预览 Codex 技能' : '从本机安装'}</h3>
+            <h3 ref={installHeading} tabIndex={-1}>
+              {preview?.codex ? '预览 Codex 技能' : '从本机安装'}
+            </h3>
             {preview ? (
               <>
                 {previews.length === 1 ? (
@@ -443,11 +457,14 @@ export function PluginResources({
               </>
             ) : (
               <>
-                <p>
-                  选择 JSON 插件包、SKILL.md 或包含 manifest.yaml 和 skills 或 tools 的文件夹。单独选 SKILL.md
-                  不含参考资料和调用策略，建议选择完整技能文件夹。支持纯文本技能、内置工具、隔离脚本、本机 Shell 和
-                  HTTPS 查询，最大 1 MiB。
-                </p>
+                <details>
+                  <summary>支持的格式与大小</summary>
+                  <p>
+                    选择 JSON 插件包、SKILL.md 或包含 manifest.yaml 和 skills 或 tools 的文件夹。单独选 SKILL.md
+                    不含参考资料和调用策略，建议选择完整技能文件夹。支持纯文本技能、内置工具、隔离脚本、本机 Shell 和
+                    HTTPS 查询，最大 1 MiB。
+                  </p>
+                </details>
                 <div>
                   <button disabled={busy} onClick={() => void local('file')}>
                     <FileJson />
@@ -733,7 +750,6 @@ export function PluginResources({
           </section>
         )}
       </div>
-      {!resources && children}
     </>
   )
 }

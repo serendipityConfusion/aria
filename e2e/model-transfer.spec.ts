@@ -106,3 +106,45 @@ test('桌面模型配置手动预览、取消、确认和导出，保留原绑�
     await host.close()
   }
 })
+
+test('窄屏上下文档位支持精确值，切换时保留输出预算，重开和导出使用原值', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  const host = await localHost(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  try {
+    await page.goto('http://localhost/?page=models')
+    await button('导入配置').click()
+    await page.getByLabel('粘贴模型配置').fill(JSON.stringify({ ...config, contextWindow: 128000 }))
+    await button('预览配置').click()
+    const input = page.getByLabel('上下文窗口 (tokens)')
+    const output = page.getByLabel('最大输出 tokens')
+    const group = page.getByRole('group', { name: '常用上下文窗口' })
+    await expect(input).toHaveValue('128000')
+    await expect(group.locator('[aria-pressed=true]')).toHaveCount(0)
+    expect(await group.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true)
+    await button('128K').click()
+    await expect(input).toHaveValue('131072')
+    await button('1M').click()
+    await expect(button('1M')).toHaveAttribute('aria-pressed', 'true')
+    await expect(input).toHaveValue('1000000')
+    await expect(input).toHaveAccessibleDescription(/998,976/)
+    await output.fill('32768')
+    await button('32K').click()
+    await expect(output).toHaveValue('32768')
+    await expect(page.locator('.context-budget [role=alert]')).toContainText('最大输出必须小于')
+    await input.fill('1048576')
+    await expect(group.locator('[aria-pressed=true]')).toHaveCount(0)
+    await button('保存到本地').click()
+    await expect(page.locator('.local-draft data[title="1,048,576 tokens"]')).toHaveText('1M')
+    await button('导出配置 测试模型').click()
+    expect(JSON.parse(await page.getByLabel('无密钥模型配置').inputValue())).toMatchObject({
+      contextWindow: 1048576,
+      maxOutputTokens: 32768,
+    })
+    await button('关闭导出').click()
+    await button('编辑本机模型 测试模型').click()
+    await expect(input).toHaveValue('1048576')
+  } finally {
+    await host.close()
+  }
+})

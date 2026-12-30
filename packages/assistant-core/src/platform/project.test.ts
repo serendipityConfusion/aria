@@ -1,3 +1,4 @@
+import { fitsWriteBudget, projectTextBudget } from './file-budget.js'
 import {
   conflictingProjectActions,
   projectIntent,
@@ -33,7 +34,10 @@ test('patch preserves literal replacements, rejects ambiguous and unread text', 
   expect(patchText('A\r\nB\r\n', 'B', '$&')).toBe('A\r\n$&\r\n')
   expect(patchText('aaa', 'aa', 'x')).toBeUndefined()
   expect(patchText(undefined, 'a', 'b')).toBeUndefined()
-  expect(patchText('abc', 'a', '界'.repeat(22000))).toBeUndefined()
+  const large = '界'.repeat(22000)
+  expect(patchText('abc', 'a', large)).toBe(large + 'bc')
+  expect(patchText(large + '旧值', '旧值', '新值')).toBe(large + '新值')
+  expect(patchText('abc', 'abc', '')).toBeUndefined()
   expect(patchText('abc', 'x', '')).toBeUndefined()
 })
 test('recent context preserves exit status, diagnostics and latest plan', () => {
@@ -370,4 +374,11 @@ test('plans permit independent branches, reject cycles and recognize repeated to
   expect(repeatedCycle([a, b, { ...a, content: 'updated' }, b], a)).toBe(false)
   expect(repeatedCycle([a, b, a, b], b)).toBe(false)
   expect(repeatedCycle([a, b, a, { ...b, params: { ...b.params, content: 'changed' } }], a)).toBe(false)
+})
+
+test('写入预算按 UTF-8 字节计算，追加包括原文，替换只计新内容', () => {
+  const prefix = 'x'.repeat(projectTextBudget - 4)
+  expect(fitsWriteBudget('🌊', prefix)).toBe(true)
+  expect(fitsWriteBudget('🌊!', prefix)).toBe(false)
+  expect(fitsWriteBudget('🌊!')).toBe(true)
 })

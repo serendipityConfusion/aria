@@ -4,7 +4,7 @@ import { QuickMenu } from './QuickMenu'
 import './appearance.css'
 
 const themes = [
-  ['glacier', '暖纸墨蓝'],
+  ['glacier', '冰川蓝'],
   ['teal', '松石青'],
   ['violet', '雾光紫'],
   ['night', '深海夜色'],

@@ -151,7 +151,7 @@ export function WorkspacePanel({
             : action === 'checkpoint'
               ? '任务结束后可查看本轮检查点。请核对目录和变更大小。'
               : action === 'read'
-                ? '只支持 64 KiB 以内的普通文本。'
+                ? '无法预览，请检查目录授权和文件是否为 UTF-8 纯文本。'
                 : '操作未确认。请核对目录、原有修改、暂存区和远端状态，再刷新。',
       )
     } finally {

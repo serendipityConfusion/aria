@@ -199,7 +199,8 @@ impl FileFilter {
             && !self.keyword.chars().any(char::is_control)
     }
 }
-const TEXT_LIMIT: u64 = 65536;
+const REPORT_LIMIT: u64 = 65536;
+const PROJECT_TEXT_BUDGET: u64 = 64 * 1024 * 1024;
 const GREP_LIMIT: u64 = 8 * 1024 * 1024;
 enum Query<'a> {
     Reports(Patterns),
@@ -221,7 +222,7 @@ impl Scan<'_> {
     fn check(&mut self, folder: &Folder, path: &str, size: u64) -> Result<bool> {
         match &self.query {
             Query::Reports(patterns) => {
-                if !path.ends_with(".md") || size > TEXT_LIMIT {
+                if !path.ends_with(".md") || size > REPORT_LIMIT {
                     return Ok(false);
                 }
                 if patterns.matches(path, None) {
@@ -771,7 +772,7 @@ impl Folder {
             entries: if counting { 1_000_000 } else { 4096 },
             deadline: counting
                 .then(|| std::time::Instant::now() + std::time::Duration::from_secs(20)),
-            bytes: 64 * 1024 * 1024,
+            bytes: PROJECT_TEXT_BUDGET,
             result: Search {
                 count: counting.then_some(0),
                 directories: counting.then_some(0),
@@ -947,7 +948,7 @@ impl Folder {
         if !name.ends_with(".md") {
             return Err(DENIED);
         }
-        self.read_checked(name, TEXT_LIMIT).map_err(|e| {
+        self.read_checked(name, REPORT_LIMIT).map_err(|e| {
             if e == "NOT_TEXT" {
                 "INVALID_OUTPUT"
             } else {
@@ -956,7 +957,7 @@ impl Folder {
         })
     }
     pub fn read_text(&self, name: &str) -> Result<String> {
-        self.read_checked(name, TEXT_LIMIT)
+        self.read_checked(name, PROJECT_TEXT_BUDGET)
     }
     fn read_checked(&self, name: &str, limit: u64) -> Result<String> {
         let fd = self.resolve_file(name)?;
@@ -1465,7 +1466,10 @@ mod tests {
         assert!(!serde_json::to_string(&hits).unwrap().contains("Order_PAID"));
         assert_eq!(folder.read_text("README").unwrap(), "标题\nOrder_PAID\n");
         assert_eq!(folder.read_text("付款.PDF"), Err("NOT_TEXT"));
-        assert_eq!(folder.read_text("service.log"), Err("FILE_TOO_LARGE"));
+        assert_eq!(
+            folder.read_text("service.log").unwrap(),
+            "x".repeat(70000) + "order_paid"
+        );
         for path in [
             "link.txt",
             "../other.txt",

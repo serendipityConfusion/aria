@@ -117,7 +117,21 @@ async function connect(code?: string, ack = true, folder: typeof root | null = r
         return
       }
       if (hold) {
+        if (m.tool === 'files.read' && m.relativePath === 'partial.txt')
+          reply({ type: 'fileChunk', ...ref, code: 'OK', offset: 0, text: '旧片段' })
         pending = ref
+        return
+      }
+      if (m.tool === 'files.read' && Buffer.byteLength(fileText) > 65536) {
+        const first = fileText.slice(0, 16000)
+        reply({ type: 'fileChunk', ...ref, code: 'OK', offset: 0, text: first })
+        reply({
+          type: 'result',
+          ...ref,
+          code: 'OK',
+          offset: Buffer.byteLength(first) + (corruptReceipt ? 1 : 0),
+          text: fileText.slice(first.length),
+        })
         return
       }
       reply({ type: 'result', ...ref, code: 'OK', text: fileText })
@@ -357,6 +371,28 @@ test('丢失回执后重连只核对原调用，已读电脑数据不会经天�
   expect(await r.log.search(s)).toEqual(requests)
   expect((await r.queries.snapshot(s)).events.some((e) => e.data.reason === 'ACCESS_DENIED')).toBe(true)
 })
+test('收到部分文件后重连，复用原调用并丢弃未完成的片段', async () => {
+  await pairReady()
+  hold = true
+  const work = ask('读取文件 partial.txt')
+  await expect.poll(() => pending).not.toBeNull()
+  socket.terminate()
+  await connect()
+  const snapshot = await r.queries.snapshot(await work)
+  expect(snapshot.messages.at(-1)?.content).toContain('补收成功')
+  expect(JSON.stringify(snapshot)).not.toContain('旧片段')
+  expect(reads).toBe(1)
+})
+
+test('文件分段字节偏移不连续时拒绝交给模型', async () => {
+  await pairReady()
+  corruptReceipt = true
+  fileText = '中'.repeat(30000)
+  const snapshot = await r.queries.snapshot(await ask('读取文件 app.txt'))
+  expect(snapshot.events.findLast((e) => e.type === 'step.failed')?.data.reason).toBe('INVALID_OUTPUT')
+  expect(JSON.stringify(snapshot)).not.toContain('中'.repeat(20))
+})
+
 test('设备已接收后撤销配对，待处理结果不交给模型，旧密钥重连无法恢复绑定', async () => {
   await pairReady()
   hold = true
@@ -678,15 +714,19 @@ test('首轮只看可读候选，随后结合已读正文决定结束，一次�
   const snap = await r.queries.snapshot(s)
   expect(selections).toHaveLength(2)
   const second = JSON.parse(JSON.parse(selections[1]!)[1].content)
-  expect(second.files).toMatchObject([{ path: '无关.txt', index: 3 }])
+  expect(second.files).toMatchObject([
+    { path: '大文件.log', index: 1 },
+    { path: '无关.txt', index: 3 },
+  ])
   expect(second.read).toMatchObject([
     { path: '文档/说明.txt', text: expect.stringContaining('已交付') },
     { path: '最新.ts', text: expect.stringContaining('已交付') },
   ])
-  expect(selections[1]).not.toMatch(/rootId|callId|providerCallId|归档.pdf|大文件.log/)
+  expect(selections[1]).not.toMatch(/rootId|callId|providerCallId|归档.pdf/)
+  expect(selections[0]).toContain('大文件.log')
   expect(selections[0]).toContain('文档/说明.txt')
   expect(selections[0]).toContain('总结原因')
-  expect(selections[0]).not.toMatch(/归档.pdf|大文件.log|已交付|rootId/)
+  expect(selections[0]).not.toMatch(/归档.pdf|已交付|rootId/)
   expect(frames.filter((f) => f.type === 'read')).toMatchObject([
     { tool: 'files.search', filter: { keyword: '退款' } },
     { tool: 'files.read', relativePath: '文档/说明.txt' },
@@ -706,7 +746,7 @@ test('首轮只看可读候选，随后结合已读正文决定结束，一次�
   expect(log[2]?.resultRefs).toHaveLength(2)
   expect(snap.events.findLast((e) => e.data.action === 'selection')?.data).toMatchObject({
     read: 2,
-    candidates: 1,
+    candidates: 2,
     count: 0,
   })
   expect(JSON.stringify([snap.events, log, await r.audit.search(s)])).not.toMatch(/最新.ts|说明.txt|无关.txt|已交付/)
@@ -2089,7 +2129,7 @@ test('离线写入确认过期后重新连接也不能派发', async () => {
 test('仅向模型提供摘录时阻止替换全文，追加仍保留完整原文', async () => {
   scoped = direct = metadata = writable = true
   await pairReady()
-  fileText = '甲'.repeat(18000) + '不可丢失的后半段'
+  fileText = '甲'.repeat(30000) + '不可丢失的后半段'
   const scope = await projectScope()
   let mode = 'replace'
   let excerpt = false
@@ -2114,7 +2154,7 @@ test('仅向模型提供摘录时阻止替换全文，追加仍保留完整原�
   await r.commands.submit(scope, randomUUID(), '写入前先确认，请追加到记录文档', undefined, 1)
   await r.idle()
   const card = (await r.queries.snapshot(scope)).task?.permission
-  expect(card?.writePreview?.after.endsWith('不可丢失的后半段补充')).toBe(true)
+  expect(card?.writePreview?.after).toBe(fileText + '补充')
   expect(frames.filter((f) => f.type === 'write')).toHaveLength(0)
 })
 

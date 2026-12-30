@@ -28,7 +28,7 @@
   gap: 12px;
   font-weight: 600;
   font-size: var(--fs-lg);
-  margin: 24px 12px;
+  margin: 20px 12px;
 }
 .space-side h2 {
   margin-top: 24px;
@@ -92,10 +92,20 @@
   gap: 12px;
 }
 .space-title h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-weight: 600;
   line-height: 1.4;
   font-size: var(--fs-xl);
   outline: none;
+}
+.space-title h1::before {
+  content: '';
+  width: 4px;
+  height: 1em;
+  border-radius: var(--r-s);
+  background: var(--accent);
 }
 .space-title span {
   display: inline-flex;
@@ -321,6 +331,9 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+.local-install > h3 {
+  scroll-margin-top: 24px;
+}
 .local-install details {
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
@@ -342,6 +355,9 @@
   overflow: auto;
   font: inherit;
   border-radius: var(--r-m);
+}
+.installed-plugins {
+  margin-bottom: 24px;
 }
 .library section {
   margin-bottom: 16px;
@@ -611,12 +627,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sidebar-settings svg:last-child {
-  width: 14px;
-  height: 14px;
+.workspace > aside > footer .settings-shortcuts {
+  flex: none;
   color: var(--muted);
 }
-.sidebar-settings[aria-expanded='true'] {
+.settings-shortcuts[aria-expanded='true'] {
   background: var(--hover);
 }
 .agent-resources select:enabled,

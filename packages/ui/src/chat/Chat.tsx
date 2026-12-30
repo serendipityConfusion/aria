@@ -329,7 +329,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     if (!currentPage() && document.activeElement instanceof HTMLElement)
       returnFocus.current =
         (document.activeElement.closest('.quick-menu') &&
-          document.querySelector<HTMLElement>('.sidebar-settings[aria-expanded=true]')) ||
+          document.querySelector<HTMLElement>('.settings-shortcuts[aria-expanded=true]')) ||
         document.activeElement
     if (remote && next !== 'plugins') next = 'workspace'
     pushPage(next)
@@ -352,6 +352,21 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     returnToChat()
     setPage(currentPage())
   }, [])
+  useEffect(() => {
+    if (!page) return
+    const escape = (e: KeyboardEvent) => {
+      if (
+        e.key === 'Escape' &&
+        !composing(e) &&
+        !e.defaultPrevented &&
+        !e.repeat &&
+        !document.querySelector('dialog:modal')
+      )
+        back()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [page, back])
   useEffect(() => {
     if (!desktop) return
     const returnChat = () => {
@@ -975,78 +990,87 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   )
   const workspaceName = remote ? '远端 · ' + remote.username : localCore ? '本机' : 'Web'
   const settingsMenu = (
-    <QuickMenu
-      className="sidebar-settings"
-      label="设置"
-      disabled={sending || !settings}
-      trigger={
-        <>
-          <SettingsIcon />
-          <span>
-            设置
-            <small>
-              <span title={workspaceName}>{workspaceName}</span> · {assistant === 'main' ? '工作助手' : '生活助手'}
-            </small>
-          </span>
-          <ChevronsUpDown />
-        </>
-      }
-    >
-      {localCore && (
-        <>
-          <label>当前助手{assistantPicker}</label>
-          <hr />
-        </>
-      )}
-      {!remote && (
-        <>
-          <button onClick={() => openPage('models')}>
-            <SlidersHorizontal />
-            模型
-          </button>
-          <button className="directory-settings" onClick={() => openPage('devices')}>
-            <Folder />
-            目录与权限
-          </button>
-        </>
-      )}
-      <button className="plugins-shortcut" onClick={() => openPage('plugins')}>
-        <Puzzle />
-        插件
+    <>
+      <button
+        type="button"
+        className="sidebar-settings"
+        aria-label="设置"
+        disabled={sending || !settings}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true })
+          openPage(remote ? 'workspace' : 'models')
+        }}
+      >
+        <SettingsIcon />
+        <span>
+          设置
+          <small>
+            <span title={workspaceName}>{workspaceName}</span> · {assistant === 'main' ? '工作助手' : '生活助手'}
+          </small>
+        </span>
       </button>
-      {personal.enabled && (
-        <button
-          className="memory-link"
-          onClick={() => {
-            personal.setFilter('all')
-            openPage('personal')
-          }}
-        >
-          <Bookmark />
-          个人记忆
+      <QuickMenu
+        className="settings-shortcuts"
+        label="设置快捷菜单"
+        disabled={sending || !settings}
+        trigger={<ChevronsUpDown />}
+      >
+        {localCore && (
+          <>
+            <label>当前助手{assistantPicker}</label>
+            <hr />
+          </>
+        )}
+        {!remote && (
+          <>
+            <button onClick={() => openPage('models')}>
+              <SlidersHorizontal />
+              模型
+            </button>
+            <button className="directory-settings" onClick={() => openPage('devices')}>
+              <Folder />
+              目录与权限
+            </button>
+          </>
+        )}
+        <button className="plugins-shortcut" onClick={() => openPage('plugins')}>
+          <Puzzle />
+          插件
         </button>
-      )}
-      {onMac && (
-        <button onClick={() => openPage('usage')}>
-          <ChartNoAxesColumn />
-          用量
-        </button>
-      )}
-      {!remote && desktop && <DeviceWindow />}
-      {localCore && (
-        <button
-          className="workspace-link"
-          title={remote?.origin ?? '账号与服务器'}
-          onClick={() => openPage(remote ? 'workspace' : 'model-account')}
-        >
-          <Server />
-          <span>
-            账号与服务器
-            {remote && <small>{remote.username}</small>}
-          </span>
-        </button>
-      )}
-    </QuickMenu>
+        {personal.enabled && (
+          <button
+            className="memory-link"
+            onClick={() => {
+              personal.setFilter('all')
+              openPage('personal')
+            }}
+          >
+            <Bookmark />
+            个人记忆
+          </button>
+        )}
+        {onMac && (
+          <button onClick={() => openPage('usage')}>
+            <ChartNoAxesColumn />
+            用量
+          </button>
+        )}
+        {!remote && desktop && <DeviceWindow />}
+        {localCore && (
+          <button
+            className="workspace-link"
+            title={remote?.origin ?? '账号与服务器'}
+            onClick={() => openPage(remote ? 'workspace' : 'model-account')}
+          >
+            <Server />
+            <span>
+              账号与服务器
+              {remote && <small>{remote.username}</small>}
+            </span>
+          </button>
+        )}
+      </QuickMenu>
+    </>
   )
   const codexUnavailable = agents.available === false ? agents.warning : ''
   const picker: PickerControl = {

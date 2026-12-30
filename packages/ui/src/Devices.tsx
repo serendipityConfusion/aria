@@ -1,5 +1,5 @@
 import { localCore } from './api'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, Check, FileText, FolderCheck, Laptop, ShieldCheck } from 'lucide-react'
 import type {
   DeviceChange,
@@ -90,7 +90,7 @@ function FileRow({
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState(false)
   const { path, size, modified, line } = file
-  const reason = !canRead ? '仅检索' : file.pathOnly ? '仅路径' : (size ?? 0) > 65536 ? '超过读取上限' : ''
+  const reason = !canRead ? '仅检索' : file.pathOnly ? '仅路径' : ''
   async function copy() {
     try {
       await navigator.clipboard.writeText(path)
@@ -271,7 +271,7 @@ export function FileRecovery({
         </>
       ) : missing && generic ? (
         <>
-          <p>可按名称查找所有类型的文件，读取仅支持 64 KiB 以内的 UTF-8 文本。</p>
+          <p>可按名称查找所有类型的文件，可读取 UTF-8 纯文本。</p>
           <button disabled={sending} onClick={() => void send('find *')}>
             查看目录中的文件
           </button>
@@ -379,7 +379,7 @@ export function Devices() {
                     {!state.fileReadEnabled && '通用检索未启用读取，候选不会交给模型。'}
                   </p>
                 )}
-                {state.fileReadEnabled && <p>允许读取 64 KiB 以内的 UTF-8 文本文件。</p>}
+                {state.fileReadEnabled && <p>允许读取 UTF-8 文本文件。</p>}
                 {((state.fileSearchEnabled && state.fileReadEnabled) || state.searchEnabled) && (
                   <p>
                     在会话中选择目录后，模型可以按需浏览目录、查询属性、检索、统计和选读文本。只列目录时不自动读取正文。
@@ -535,24 +535,40 @@ export function Devices() {
     </section>
   )
 }
+// Compare complete lines without allocating an array for every line in a large file.
+function changedLines(before: string, after: string) {
+  let start = 0,
+    line = 1
+  for (let i = 0; i < Math.min(before.length, after.length) && before[i] === after[i]; i++) {
+    if (before[i] === '\n') {
+      start = i + 1
+      line++
+    }
+  }
+  let suffix = 0
+  const max = Math.min(before.length, after.length) - start
+  for (let i = 1; i <= max && before.at(-i) === after.at(-i); i++) {
+    const a = before.length - i,
+      b = after.length - i
+    if ((a === start || before[a - 1] === '\n') && (b === start || after[b - 1] === '\n')) suffix = i
+  }
+  return {
+    line,
+    changed: after.slice(start, after.length - suffix),
+    removed: before.slice(start, before.length - suffix),
+  }
+}
+
 export function WritePreview({ preview }: { preview: NonNullable<PermissionCard['writePreview']> }) {
   const { before, after, mode } = preview
   const [full, setFull] = useState(false)
-  // Keep changed lines literal, including leading spaces and the last newline.
-  const lines = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? []
-  const old = lines(before ?? ''),
-    next = lines(after)
-  let start = 0,
-    end = 0
-  while (start < old.length && old[start] === next[start]) start++
-  while (end < Math.min(old.length, next.length) - start && old.at(-end - 1) === next.at(-end - 1)) end++
-  const changed = next.slice(start, next.length - end).join('')
-  const removed = old.slice(start, old.length - end).join('')
+  const { line, changed, removed } = useMemo(() => changedLines(before ?? '', after), [before, after])
+  const bytes = useMemo(() => new Blob([after]).size, [after])
   return (
     <section className="write-preview" aria-label="写入预览">
       <div className="write-preview-heading">
         <b>{{ create: '新建文件', append: '追加内容', replace: '替换全文' }[mode]}</b>
-        <span>UTF-8 · {new TextEncoder().encode(after).length} 字节</span>
+        <span>UTF-8 · {bytes} 字节</span>
         {before !== null && (
           <button type="button" onClick={() => setFull(!full)}>
             {full ? '查看差异' : '查看完整新内容'}
@@ -563,9 +579,9 @@ export function WritePreview({ preview }: { preview: NonNullable<PermissionCard[
         <pre>{after}</pre>
       ) : (
         <pre aria-label="内容差异">
-          {start > 0 && (
+          {line > 1 && (
             <span>
-              第 {start + 1} 行起{'\n'}
+              第 {line} 行起{'\n'}
             </span>
           )}
           {removed && <del>{removed}</del>}

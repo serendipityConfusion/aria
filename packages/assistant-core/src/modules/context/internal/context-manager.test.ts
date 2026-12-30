@@ -457,6 +457,37 @@ it('自动选读超出窗口时保留各份文件的命中行和配对，摘录�
   expect(manual).toMatchObject({ ok: false, code: 'BUDGET_EXCEEDED' })
 })
 
+it('按行定位大文件摘录，保留完整字符和近期对话', async () => {
+  history.messages = [
+    { seq: 1, role: 'user', content: '第一轮' },
+    { seq: 2, role: 'assistant', content: '完成' },
+    { seq: 3, role: 'user', content: '请修改第 2 行' },
+  ]
+  const result = ok(
+    await ctx.prepare({
+      ...input(2200),
+      throughMessageSeq: 3,
+      results: [
+        {
+          callId: 'r',
+          providerCallId: 'p',
+          toolId: 'files.read',
+          attempt: 1,
+          params: { relativePath: 'large.txt', line: 2 },
+          fileExcerpt: true,
+          content: JSON.stringify({ text: '🌊'.repeat(40000) + '\n目标行\n' + '🍃'.repeat(40000) }),
+        },
+      ],
+    }),
+  )
+  const body = JSON.parse(result.messages.at(-1)!.content)
+  expect(body.excerpt).toBe(true)
+  expect(body.text).toContain('目标行')
+  expect(body.text.isWellFormed()).toBe(true)
+  expect(result.manifest.messageSeqs).toEqual([1, 2, 3])
+  expect(model.calls).toHaveLength(0)
+})
+
 it('单目录读写不提示添加来源前缀，多目录仍需查来源', async () => {
   const tools = ['files.list', 'files.write'].map((id) => ({ id, version: '1', description: id, inputSchema: {} }))
   const prompt = async () =>

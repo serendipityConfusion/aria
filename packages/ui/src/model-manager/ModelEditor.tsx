@@ -1,5 +1,6 @@
+import { ContextPresets } from './TokenCapacity'
 import { defaultTimeoutSeconds, maxTimeoutSeconds } from '@aria/contracts/model-timeout'
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import type { ConversationModel, ModelDraft, ModelEntry, ModelPanel, ReasoningEffort } from '@aria/contracts'
 import { localCore } from '../api'
 import { httpWarning, localSelection } from '../local-model'
@@ -53,6 +54,7 @@ export function ModelEditor({
   canPrepareResponses: boolean
   currentModel: ConversationModel | undefined
 }) {
+  const budgetId = useId()
   const detected = identifyEndpoint(draft.baseUrl)
   if (draft.format === 'codex') return null
   const currentWire = draft.format
@@ -190,15 +192,19 @@ export function ModelEditor({
           update={setModels}
           makeDefault={makeDefault}
         />
-        <details className="model-advanced" open={!!draft.proxy || undefined}>
-          <summary>{localCore ? '高级设置 · 上下文、输出和超时' : '高级设置 · 上下文、输出、超时和服务端代理'}</summary>
+        <section className="context-budget">
+          <strong>上下文窗口</strong>
+          <ContextPresets value={draft.contextWindow} select={(contextWindow) => patch({ contextWindow })} />
+          <p>按服务商标注选择，或在下方输入精确的 Token 数。</p>
           <div className="model-limits">
             <label>
-              上下文窗口
+              上下文窗口 (tokens)
               <input
                 type="number"
                 min={2}
+                max={2147483647}
                 required
+                aria-describedby={budgetId}
                 value={draft.contextWindow || ''}
                 onChange={(e) => patch({ contextWindow: Number(e.target.value) })}
               />
@@ -210,11 +216,28 @@ export function ModelEditor({
                 min={1}
                 max={draft.contextWindow - 1}
                 required
+                aria-describedby={budgetId}
                 value={draft.maxOutputTokens || ''}
                 onChange={(e) => patch({ maxOutputTokens: Number(e.target.value) })}
               />
             </label>
           </div>
+
+          <div id={budgetId}>
+            {draft.contextWindow > 1 &&
+              draft.maxOutputTokens > 0 &&
+              (draft.maxOutputTokens >= draft.contextWindow ? (
+                <p role="alert">最大输出必须小于上下文窗口，请调低输出或增大窗口。</p>
+              ) : (
+                <p className="budget-summary">
+                  共 {draft.contextWindow.toLocaleString('en-US')} tokens · 预留输出后可用{' '}
+                  {(draft.contextWindow - draft.maxOutputTokens).toLocaleString('en-US')}
+                </p>
+              ))}
+          </div>
+        </section>
+        <details className="model-advanced" open={!!draft.proxy || undefined}>
+          <summary>{localCore ? '高级设置 · 超时' : '高级设置 · 超时和服务端代理'}</summary>
           <label>
             模型请求超时（秒）
             <input

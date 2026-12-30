@@ -11,9 +11,9 @@
   --fs-xl: 22px;
   --fs-2xl: 28px;
   --r-s: 6px;
-  --r-m: 10px;
-  --r-l: 14px;
-  --r-xl: 18px;
+  --r-m: 8px;
+  --r-l: 12px;
+  --r-xl: 16px;
   --panel-padding: 14px 16px;
   --motion: 160ms ease-out;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -31,34 +31,34 @@
 :root,
 .theme-sample {
   color-scheme: light;
-  --canvas: #faf9f6;
+  --canvas: #f7f9fd;
   --surface: #ffffff;
-  --sidebar: #f3f1ec;
-  --soft: #f2f0eb;
-  --code-surface: #eae8e2;
-  --hover: #ebe8e1;
-  --ink: #1c2230;
-  --text: #3d4452;
-  --muted: #626670;
-  --subtle: #666c76;
-  --line: #e7e2d8;
+  --sidebar: #edf2f9;
+  --soft: #f0f4fa;
+  --code-surface: #e6ecf5;
+  --hover: #e3ebf7;
+  --ink: #101b32;
+  --text: #354661;
+  --muted: #53627a;
+  --subtle: #5d6c81;
+  --line: #d9e2ef;
   --switch: #848995;
   --switch-knob: #ffffff;
-  --accent: #2c5fa8;
-  --accent-hover: #234c8a;
+  --accent: #1855cf;
+  --accent-hover: #1141aa;
   --on-accent: #ffffff;
-  --tint: #e9eff7;
-  --focus: #4673b0;
+  --tint: #e2edff;
+  --focus: #3774ef;
   --success: #237052;
   --positive: #e6f3eb;
   --danger: #ac3443;
   --negative: #fae9e8;
   --warning: #885018;
   --caution: #faf0dd;
-  --shadow: rgb(28 34 48 / 0.09);
-  --shadow-1: 0 1px 2px rgb(28 34 48 / 0.06), 0 8px 24px -12px rgb(28 34 48 / 0.16);
-  --shadow-2: 0 12px 48px -12px rgb(28 34 48 / 0.22);
-  --scrim: rgb(28 34 48 / 0.32);
+  --shadow: rgb(23 48 90 / 0.09);
+  --shadow-1: 0 1px 2px rgb(23 48 90 / 0.06), 0 8px 24px -12px rgb(23 48 90 / 0.16);
+  --shadow-2: 0 12px 48px -12px rgb(23 48 90 / 0.22);
+  --scrim: rgb(23 48 90 / 0.32);
   --art: none;
 }
 [data-theme='teal'] {
@@ -99,22 +99,22 @@
 }
 [data-theme='night'] {
   color-scheme: dark;
-  --canvas: #1c1f26;
-  --surface: #262a33;
-  --sidebar: #171a20;
-  --soft: #292e38;
-  --code-surface: #14171d;
-  --hover: #343945;
+  --canvas: #0c1321;
+  --surface: #131f31;
+  --sidebar: #09101c;
+  --soft: #19263b;
+  --code-surface: #080e19;
+  --hover: #20324b;
   --ink: #edf0f5;
   --text: #d3d8e2;
   --muted: #a7afbf;
   --subtle: #a0a8b8;
-  --line: #383e4a;
+  --line: #283950;
   --switch: #6b7485;
-  --accent: #a4c5fa;
+  --accent: #85baff;
   --accent-hover: #c0d8ff;
   --on-accent: #162438;
-  --tint: #29384d;
+  --tint: #192f50;
   --focus: #91b5ee;
   --success: #90d9b7;
   --positive: #1e3a32;

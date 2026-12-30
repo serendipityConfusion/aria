@@ -7,7 +7,11 @@ export function fitSelectedFiles(input: PrepareContext, state: Material, budget:
   const sources = input.results.map((result) => {
     if (!result.selected && !result.fileExcerpt) return null
     const { text } = JSON.parse(result.content) as { text: string }
-    return { text, ...result.selected }
+    return {
+      text,
+      ...result.selected,
+      ...(result.fileExcerpt && typeof result.params.line === 'number' && { line: result.params.line }),
+    }
   })
   return fitFileExcerpts(sources, (excerpts) => {
     const results = input.results.map((result, i) => {

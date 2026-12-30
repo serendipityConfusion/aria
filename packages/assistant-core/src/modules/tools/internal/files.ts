@@ -110,5 +110,5 @@ export function pathOnly(file: FileCandidate) {
   )
 }
 export function readable(file: FileCandidate) {
-  return !pathOnly(file) && (file.size ?? 0) <= 65536
+  return !pathOnly(file)
 }

@@ -1,3 +1,4 @@
+import { fitsWriteBudget } from '../../../platform/file-budget.js'
 import { scratchPreview } from '../../../platform/project.js'
 import { fingerprint } from '../../../platform/hash.js'
 import { scanTools } from './eligibility.js'
@@ -462,7 +463,7 @@ export class ToolService implements ToolExecution {
         sessionFile: {
           id: input.toolId,
           ...(selection ? { scopeVersion: selection.version } : {}),
-          args: input.params as Record<string, string>,
+          args: input.params as Record<string, string | number>,
         },
       })
     }
@@ -492,9 +493,9 @@ export class ToolService implements ToolExecution {
       .findLast((r) => r.sessionFile && r.toolId === 'files.read' && r.params.relativePath === relativePath)
     if (mode !== 'create' && !read) return this.register(input, true)
     const before: string | null = mode === 'create' ? null : JSON.parse(read!.content).text
+    if (!fitsWriteBudget(content, mode === 'append' ? before! : '')) return this.register(input, true)
     const after = mode === 'append' ? before + content : content
-    if (before === after || Buffer.byteLength(after) > 65536 || after.startsWith('%PDF-'))
-      return this.register(input, true)
+    if (before === after || after.startsWith('%PDF-')) return this.register(input, true)
     const params = {
       rootId,
       relativePath,
@@ -1373,7 +1374,8 @@ export class ToolService implements ToolExecution {
         attempt: r.attempt,
         ...(r.slot !== undefined && { batchId: r.stepId }),
         providerCallId: r.providerCallId,
-        ...(r.sessionFile ? { sessionFile: true, fileExcerpt: r.toolId === 'files.read' } : {}),
+        ...(r.toolId === 'files.read' && { fileExcerpt: true }),
+        ...(r.sessionFile && { sessionFile: true }),
         toolId: r.sessionFile?.id ?? r.toolId,
         params: r.sessionFile?.args ?? r.params,
         content: JSON.stringify(

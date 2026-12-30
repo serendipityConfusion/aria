@@ -1,13 +1,21 @@
 import type { ScratchChange } from '@aria/contracts'
 
+function lineCount(text: string) {
+  let count = text.length && !text.endsWith('\n') ? 1 : 0
+  for (let i = 0; i < text.length; i++) if (text[i] === '\n') count++
+  return count
+}
+
 // Keep newline characters in each line, including CRLF and a missing final newline.
 // Bound LCS memory and fall back to a single file approval on large changes.
 export function hunks({ before, after }: ScratchChange) {
   if (before === null || after === null) return []
+  // Avoid splitting millions of short lines before the LCS budget check.
+  if (before.length + after.length > 2 * 1024 * 1024) return []
+  if ((lineCount(before) + 1) * (lineCount(after) + 1) > 500000) return []
   const a = before.match(/[^\n]*\n|[^\n]+$/g) ?? [],
     b = after.match(/[^\n]*\n|[^\n]+$/g) ?? []
   const width = b.length + 1
-  if ((a.length + 1) * width > 500000) return []
   const matrix = new Uint32Array((a.length + 1) * width)
   for (let i = a.length - 1; i >= 0; i--)
     for (let j = b.length - 1; j >= 0; j--) {
@@ -53,6 +61,6 @@ export function selectedChange(change: ScratchChange, ids: unknown) {
     lines.splice(part.line - 1, part.before.match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0, part.after)
   }
   const after = lines.join('')
-  if (after === change.before || Buffer.byteLength(after) > 65536) throw Error('INVALID_MESSAGE')
+  if (after === change.before) throw Error('INVALID_MESSAGE')
   return { ...change, after }
 }

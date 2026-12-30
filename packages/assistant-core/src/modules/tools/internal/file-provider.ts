@@ -53,7 +53,7 @@ export function fileProvider() {
           egress.kind !== 'none' ||
           fingerprint(schema) !==
             (filePlugin
-              ? '103f9f038c39c46780ca47b4f917a69668fb9c09bdde2cba5603dc8072d7f204'
+              ? 'c7804d3ee6cab10f5160a8531a5299a7cf65f464f7615345c4e50194233a260f'
               : 'a6bf9188424cb358b1a3369d2f99a7b8236d2a1ea3c249f72bf7f54650e3efb0')
         )
           return

@@ -1,4 +1,4 @@
-import { composing } from './dialog'
+import { TokenCapacity } from './model-manager/TokenCapacity'
 import { UsagePage } from './Usage'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -114,22 +114,10 @@ export function Settings({
     document.title =
       (page === 'resources' ? '资源中心 · ' : account && desktopManagement ? '账号与服务器 · ' : '') + title + ' · Aria'
     if (!document.activeElement?.closest('.plugin-tabs, .model-tabs')) heading.current?.focus({ preventScroll: true })
-    const escape = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Escape' &&
-        !composing(e) &&
-        !e.defaultPrevented &&
-        !e.repeat &&
-        !document.querySelector('dialog:modal')
-      )
-        back()
-    }
-    window.addEventListener('keydown', escape)
     return () => {
       document.title = original
-      window.removeEventListener('keydown', escape)
     }
-  }, [page, title, back])
+  }, [page, title])
   function link(target: keyof typeof pages) {
     const destination = target === 'workspace' && !remote && localCore ? 'model-account' : target
     const { title, icon: Icon } = pages[target]
@@ -278,8 +266,8 @@ function Models({ info }: { info: SessionInfo }) {
             {settings.proxied ? '通过代理' : '直连'}
           </p>
           <p>
-            上下文窗口 {settings.contextWindow.toLocaleString()}，预留输出 {settings.maxOutputTokens.toLocaleString()}{' '}
-            tokens
+            上下文窗口 <TokenCapacity tokens={settings.contextWindow} />
+            ，预留输出 <TokenCapacity tokens={settings.maxOutputTokens} /> tokens
           </p>
           {info.profile !== 'demo' && (
             <button disabled={!!testing} onClick={() => void check('main')}>

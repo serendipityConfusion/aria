@@ -172,6 +172,6 @@
     margin-block: 8px 12px;
   }
 }
-[data-simple] .welcome :is(img, .prompts, .workflow-templates) {
+[data-simple] .welcome :is(.signal, .prompts, .workflow-templates) {
   display: none;
 }

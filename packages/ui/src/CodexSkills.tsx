@@ -43,11 +43,14 @@ export function CodexImport({ busy, choose }: { busy: boolean; choose: (item: Ca
           ? '从 ~/.codex/skills 或 ~/.agents/skills 选择已有技能，也可在下方选择技能文件夹。'
           : '选择含一个或多个技能的文件夹、多个 ZIP 或 SKILL.md。预览会将技能说明、调用策略、文本参考资料、脚本名和可执行的 JavaScript 源码发送至当前 Aria 服务。'}
       </p>
-      <p>
-        启用后可输入 $技能名，也可按描述匹配。{localCore ? '支持 Python、Shell 和 JavaScript' : '支持隔离 JavaScript'}
-        ，每次运行前需核对源码和参数并确认。
-        {!localCore && '单独选择 SKILL.md 不含参考资料和调用策略。'}每个技能上限 1 MiB，每批最多 128 个、16 MiB。
-      </p>
+      <details>
+        <summary>运行权限与导入限制</summary>
+        <p>
+          启用后可输入 $技能名，也可按描述匹配。{localCore ? '支持 Python、Shell 和 JavaScript' : '支持隔离 JavaScript'}
+          ，每次运行前需核对源码和参数并确认。
+          {!localCore && '单独选择 SKILL.md 不含参考资料和调用策略。'}每个技能上限 1 MiB，每批最多 128 个、16 MiB。
+        </p>
+      </details>
       {localCore ? (
         <div>
           <button disabled={busy || loading} onClick={() => void discover()}>

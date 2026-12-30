@@ -77,19 +77,18 @@ input:where(:not([hidden], [type='radio'], [type='checkbox'], [type='file'], [ty
   flex: none;
   height: 40px;
   margin: 4px 0 18px;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid transparent;
   border-radius: var(--r-m);
-  font-weight: 500;
+  font-weight: 600;
   box-shadow: var(--shadow-1);
 }
 .new:hover:enabled {
-  background: var(--tint);
-  color: var(--accent);
+  background: var(--accent-hover);
 }
 .new svg {
-  color: var(--accent);
+  color: inherit;
   stroke-width: 2;
 }
 .device-window {
@@ -266,17 +265,38 @@ h2 {
   text-align: center;
   padding: 32px 0;
 }
-.welcome img {
-  display: block;
+.signal {
+  display: grid;
+  place-items: center;
   margin: 0 auto 16px;
-  width: clamp(240px, 36cqw, 280px);
-  max-width: 100%;
+  width: min(100%, 440px);
+  color: var(--accent);
+  background: radial-gradient(circle closest-side, var(--tint), transparent);
+}
+.signal svg,
+.signal img {
+  grid-area: 1 / 1;
+}
+.signal svg {
+  width: 100%;
+  height: auto;
+  stroke-width: 0.8;
+  opacity: 0.62;
+  mask-image: linear-gradient(to right, transparent, black 35%, black 65%, transparent);
+}
+.signal img {
+  width: 10%;
   height: auto;
 }
-[data-theme='night'] .welcome img {
-  content: url(./moonlit.svg);
+.room.chat-start {
+  background-image: radial-gradient(
+    ellipse at 50% 35%,
+    color-mix(in srgb, var(--accent) 6%, transparent),
+    transparent 65%
+  );
 }
 .welcome h1 {
+  letter-spacing: 0.035em;
   font-size: var(--fs-2xl);
   font-weight: 600;
   color: var(--ink);
@@ -295,18 +315,18 @@ h2 {
   margin: 28px auto 0;
 }
 .prompts button[aria-description] {
+  box-shadow: var(--shadow-1);
   flex: 1 0 30%;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-content: start;
   gap: 4px 10px;
   text-align: left;
-  padding: var(--panel-padding);
+  padding: 12px 16px;
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--line);
-  border-radius: var(--r-l);
-  box-shadow: var(--shadow-1);
+  border-radius: var(--r-m);
   line-height: 1.5;
   font-size: var(--fs-base);
   font-weight: 500;
@@ -319,6 +339,7 @@ h2 {
   font-weight: 400;
 }
 .prompts button[aria-description]:hover:enabled {
+  background: var(--tint);
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -453,7 +474,9 @@ h2 {
   border-radius: var(--r-xl);
   border: 1px solid var(--line);
   padding: 16px 14px 12px;
-  box-shadow: var(--shadow-1);
+  box-shadow:
+    0 12px 36px -8px var(--shadow),
+    var(--shadow-1);
   transition:
     border-color var(--motion),
     box-shadow var(--motion);
@@ -489,6 +512,8 @@ h2 {
   field-sizing: content;
 }
 .controls {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
   display: flex;
   gap: 8px;
   align-items: center;
@@ -1186,6 +1211,18 @@ button.grant:hover:not(:disabled) {
   height: clamp(0px, 8vh, 84px);
   flex-shrink: 1;
 }
+@media (max-width: 560px) {
+  .chat-start::after {
+    display: none;
+  }
+  .chat-start .welcome {
+    padding-bottom: 12px;
+  }
+  .chat-start .welcome .signal {
+    width: min(100%, 300px);
+    margin-bottom: 8px;
+  }
+}
 @container (max-width: 365px) {
   .room > header:has(.assistant-picker) {
     gap: 2px;
@@ -1196,11 +1233,11 @@ button.grant:hover:not(:disabled) {
   }
 }
 @media (max-height: 610px) {
-  .welcome img {
+  .welcome .signal {
     width: 240px;
     margin-bottom: 8px;
   }
-  .welcome:has(.workspace-actions) img {
+  .welcome:has(.workspace-actions) .signal {
     display: none;
   }
   .chat-start .welcome {
@@ -1211,7 +1248,7 @@ button.grant:hover:not(:disabled) {
   }
 }
 @media (max-height: 480px) {
-  .welcome img,
+  .welcome .signal,
   .chat-start::after {
     display: none;
   }
