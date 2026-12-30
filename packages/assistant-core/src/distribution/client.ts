@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { protect, unprotect } from '../platform/sealed.js'
 import { fingerprint } from '../platform/hash.js'
-import { type Artifact, type SignedCatalog, maxBytes, verifyCatalog, validateArtifact } from './format.js'
+import { type Artifact, type SignedCatalog, maxBytes, verifyCatalog, validateArtifact, permissions } from './format.js'
 import { parseCodex } from './codex.js'
 import type { InstalledPlugin } from '../modules/plugins/internal/manifest.js'
 
@@ -20,6 +20,9 @@ type Source = { origin: string; publicKey: string; checkedAt: string; data: Sign
 type Installation = { source: Source; digest: string; artifact: Artifact }
 type LocalInstallation = { digest: string; installedAt: string; package: ReturnType<typeof protect> }
 type State = {
+  sources?: { origin: string; publicKey: string }[]
+  trusted?: string[]
+  muted?: Record<string, string[]>
   updates?: Record<string, { enabled: boolean; checkedAt?: string }>
   previous?: Record<string, string>
   lastDisabled?: Record<string, string>
@@ -60,6 +63,10 @@ async function validate(source: Source, digest: string, artifact: Artifact) {
   const release = loadEntry(source, digest)
   const result = await validateArtifact(release.kind, artifact)
   if (
+    (release.kind === 'desktop' &&
+      (!('publisher' in artifact) ||
+        fingerprint(artifact.publisher) !== fingerprint(release.publisher) ||
+        fingerprint(result.plugin && permissions(result.plugin)) !== fingerprint(release.permissions))) ||
     result.meta.digest !== digest ||
     result.meta.bytes !== release.bytes ||
     result.meta.name !== release.name ||
@@ -77,6 +84,10 @@ export class Library {
   private state: State = { source: null, installed: [], active: {}, seen: {} }
   private activated = new WeakMap<InstalledPlugin, Map<string, InstalledPlugin>>()
   private plugins = new Map<string, Cache>()
+  private reviewed?: { token: string; assistant: string; digest: string; expires: number; state: State }
+  clearReview() {
+    delete this.reviewed
+  }
   private busy = false
   private damaged = false
   constructor(
@@ -124,13 +135,29 @@ export class Library {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return
       throw e
     }
+    if (
+      state.trusted !== undefined &&
+      (!Array.isArray(state.trusted) || state.trusted.some((k) => typeof k !== 'string'))
+    )
+      throw Error('INVALID_PACKAGE')
+    if (
+      state.sources !== undefined &&
+      (!Array.isArray(state.sources) ||
+        state.sources.some((s) => typeof s?.origin !== 'string' || typeof s?.publicKey !== 'string'))
+    )
+      throw Error('INVALID_PACKAGE')
+    if (
+      state.muted !== undefined &&
+      Object.values(state.muted).some((m) => !Array.isArray(m) || m.some((id) => typeof id !== 'string'))
+    )
+      throw Error('INVALID_PACKAGE')
     if (state.source) verifyCatalog(state.source.data, state.source.publicKey)
     if (!state.seen || !state.active || Object.values(state.active).some((a) => !Array.isArray(a)))
       throw Error('INVALID_PACKAGE')
     const plugins = new Map<string, Cache>()
     for (const { source, digest, artifact } of state.installed) {
       const { release, plugin } = await validate(source, digest, artifact)
-      if (!plugin) throw Error('INVALID_PACKAGE')
+      if (!plugin || (release.kind === 'desktop' && this.platform !== 'desktop')) throw Error('INVALID_PACKAGE')
       plugins.set(digest, { release, plugin, origin: source.origin, registry: source.data.catalog.registry })
     }
     const incompatible = new Set<string>()
@@ -219,8 +246,9 @@ export class Library {
         : undefined
     return {
       ...(candidate && { update: { version: candidate.version, digest: candidate.digest } }),
-      ...(this.state.pinned?.[key] && { pinned: true }),
-      ...(previous &&
+      ...(item.release.kind === 'plugin' && this.state.pinned?.[key] && { pinned: true }),
+      ...(item.release.kind === 'plugin' &&
+        previous &&
         backup &&
         backup.origin === item.origin &&
         backup.registry === item.registry &&
@@ -235,8 +263,28 @@ export class Library {
     const resolver = this.resolver(assistant)
     const s = this.state.source
     const releases = s?.data.catalog.releases ?? []
+    const versions = new Map<string, string[]>()
+    for (const [digest, p] of this.plugins) {
+      const list = versions.get(p.plugin.id) ?? []
+      list.push(digest)
+      versions.set(p.plugin.id, list)
+    }
+    for (const list of versions.values()) list.sort()
+    const dependents = new Map<string, Set<string>>()
+    for (const p of this.skills(assistant)) {
+      for (const r of resolver.inspect(p).references) {
+        if (r.status !== 'restricted' || r.optional) continue
+        const id = r.tool.split('.')[0]!
+        const affected = dependents.get(id) ?? new Set<string>()
+        affected.add(r.skill)
+        dependents.set(id, affected)
+      }
+    }
     return {
       damaged: this.damaged,
+      desktop: this.platform === 'desktop',
+      sources: this.state.sources ?? [],
+      trusted: this.state.trusted ?? [],
       updates: this.preference(assistant),
       incompatibleLocal: this.state.local?.filter((item) => !this.plugins.has(item.digest)).length ?? 0,
       source: s
@@ -245,6 +293,16 @@ export class Library {
       releases,
       installed: [...this.plugins.values()].map(({ release, origin, registry, plugin }) => ({
         ...release,
+        usedBy: Object.keys(this.state.active).filter((id) => this.state.active[id]?.includes(release.digest)),
+        versions: versions.get(plugin.id)!,
+        dependents: this.state.active[assistant]?.includes(release.digest)
+          ? [...(dependents.get(plugin.id) ?? [])]
+          : [],
+        skillSettings: plugin.skills.map((skill) => ({
+          id: skill.id,
+          name: skill.name,
+          enabled: !this.state.muted?.[assistant + ':' + plugin.id]?.includes(skill.id),
+        })),
         ...this.transitions(assistant, release.digest),
         ...(s &&
           registry !== localOrigin &&
@@ -263,28 +321,81 @@ export class Library {
       })),
     }
   }
+  private versions(id: string) {
+    return [...this.plugins]
+      .filter(([, p]) => p.plugin.id === id)
+      .map(([digest]) => digest)
+      .sort()
+  }
+  private async remove(
+    next: State,
+    assistant: string,
+    action: Extract<RegistryAction, { kind: 'uninstall' | 'purge' }>,
+  ) {
+    const item = this.plugins.get(action.digest)
+    if (
+      !item ||
+      action.confirm !== true ||
+      !Array.isArray(action.versions) ||
+      fingerprint(this.versions(item.plugin.id)) !== fingerprint(action.versions)
+    )
+      throw Error('STALE_REVISION')
+    const purge = action.kind === 'purge'
+    const remove = new Set(purge ? action.versions : [action.digest])
+    if (Object.values(next.active).some((items) => items.some((d) => remove.has(d)))) throw Error('PLUGIN_IN_USE')
+    next.installed = next.installed.filter((entry) => !remove.has(entry.digest))
+    next.local = (next.local ?? []).filter((entry) => !remove.has(entry.digest))
+    next.previous = { ...next.previous }
+    next.lastDisabled = { ...next.lastDisabled }
+    next.activations = { ...next.activations }
+    next.pinned = { ...next.pinned }
+    next.muted = { ...next.muted }
+    for (const id of ['main', 'life']) {
+      const key = id + ':' + item.plugin.id
+      if (purge || remove.has(next.previous[key]!)) delete next.previous[key]
+      if (purge || remove.has(next.lastDisabled[key]!)) delete next.lastDisabled[key]
+      if (purge || action.versions.length === 1) {
+        delete next.activations[key]
+        delete next.pinned[key]
+        delete next.muted[key]
+      }
+    }
+    await this.persist(next)
+    for (const digest of remove) this.plugins.delete(digest)
+    return { panel: this.panel(assistant) }
+  }
   skills = (assistant: string, version?: string) => {
     const active = this.state.active[assistant] ?? []
-    return active.flatMap((digest) => {
-      const current = this.plugins.get(digest)
-      if (!current || this.state.withdrawn?.[digest]) return []
-      if (current.plugin.exports) {
-        if (version && version !== current.plugin.version) return []
-        const activation = this.state.activations?.[assistant + ':' + current.plugin.id] ?? digest
-        const cache = this.activated.get(current.plugin) ?? new Map<string, InstalledPlugin>()
-        this.activated.set(current.plugin, cache)
-        const prior = cache.get(assistant)
-        if (prior?.activation === activation) return [prior]
-        const snapshot = { ...current.plugin, activation }
-        cache.set(assistant, snapshot)
-        return [snapshot]
-      }
-      if (!version || current.plugin.version === version) return [current.plugin]
-      const previous = [...this.plugins.values()].find(
-        (p) => p.registry === current.registry && p.plugin.id === current.plugin.id && p.plugin.version === version,
-      )
-      return previous && !this.state.withdrawn?.[previous.release.digest] ? [previous.plugin] : []
-    })
+    return active
+      .flatMap((digest) => {
+        const current = this.plugins.get(digest)
+        if (
+          !current ||
+          this.state.withdrawn?.[digest] ||
+          (current.release.publisher && !this.state.trusted?.includes(current.release.publisher.key))
+        )
+          return []
+        if (current.plugin.exports || current.release.kind === 'desktop') {
+          if (version && version !== current.plugin.version) return []
+          const activation = this.state.activations?.[assistant + ':' + current.plugin.id] ?? digest
+          const cache = this.activated.get(current.plugin) ?? new Map<string, InstalledPlugin>()
+          this.activated.set(current.plugin, cache)
+          const prior = cache.get(assistant)
+          if (prior?.activation === activation) return [prior]
+          const snapshot = { ...current.plugin, activation }
+          cache.set(assistant, snapshot)
+          return [snapshot]
+        }
+        if (!version || current.plugin.version === version) return [current.plugin]
+        const previous = [...this.plugins.values()].find(
+          (p) => p.registry === current.registry && p.plugin.id === current.plugin.id && p.plugin.version === version,
+        )
+        return previous && !this.state.withdrawn?.[previous.release.digest] ? [previous.plugin] : []
+      })
+      .map((p) => {
+        const muted = this.state.muted?.[assistant + ':' + p.id]
+        return muted?.length ? { ...p, skills: p.skills.filter((s) => !muted.includes(s.id)) } : p
+      })
   }
   private async localEntry(raw: string, installedAt: string): Promise<Cache> {
     if (!this.localKey) throw Error('FORBIDDEN')
@@ -421,7 +532,7 @@ export class Library {
       next.lastDisabled = { ...next.lastDisabled }
       delete next.lastDisabled[key]
     }
-    if (item.registry !== localOrigin && prior && prior !== digest) {
+    if (item.release.kind === 'plugin' && item.registry !== localOrigin && prior && prior !== digest) {
       next.previous = { ...next.previous, [key]: prior }
       next.pinned = {
         ...next.pinned,
@@ -446,7 +557,11 @@ export class Library {
         if (
           other !== digest &&
           p.plugin.id === entry.id &&
-          (p.origin !== source.origin || p.registry !== registry || p.plugin.version === entry.version)
+          (p.origin !== source.origin ||
+            p.registry !== registry ||
+            p.plugin.version === entry.version ||
+            p.release.kind !== entry.kind ||
+            p.release.publisher?.key !== entry.publisher?.key)
         )
           throw Error('IMMUTABLE_VERSION')
       }
@@ -475,6 +590,7 @@ export class Library {
         next.installed = [...next.installed, { source, digest: target, artifact }]
       }
       if (
+        item.release.kind !== 'plugin' ||
         item.origin !== source.origin ||
         item.registry !== source.data.catalog.registry ||
         item.plugin.id !== this.plugins.get(digest)?.plugin.id ||
@@ -490,6 +606,61 @@ export class Library {
     for (const [digest, item] of staged) this.plugins.set(digest, item)
     return { panel: this.panel(assistant), updated }
   }
+  private async receive(
+    assistant: string,
+    source: Source,
+    action: Extract<RegistryAction, { kind: 'download' | 'review' | 'accept' }>,
+  ): Promise<RegistryResult> {
+    const next = this.state
+    const registry = source.data.catalog.registry
+    const { digest } = action
+    const entry = loadEntry(source, digest)
+    if (this.state.withdrawn?.[digest]) throw Error('RELEASE_UNAVAILABLE')
+    if (
+      entry.kind === 'desktop' ? this.platform !== 'desktop' || action.kind === 'download' : action.kind !== 'download'
+    )
+      throw Error('FORBIDDEN')
+    const { plugin, template, release, artifact } = await this.fetchPlugin(source, digest)
+    if (template) return { panel: this.panel(assistant), template }
+    if (!plugin) throw Error('INVALID_PACKAGE')
+    if (action.kind === 'review') {
+      if (!('publisher' in artifact) || !release.publisher) throw Error('INVALID_PACKAGE')
+      const token = randomUUID()
+      this.reviewed = { assistant, token, digest, state: this.state, expires: Date.now() + 600000 }
+      const old = (this.state.active[assistant] ?? [])
+        .map((d) => this.plugins.get(d)?.plugin)
+        .find((p) => p?.id === plugin.id)
+      const before = old ? permissions(old) : []
+      const after = permissions(plugin)
+      return {
+        panel: this.panel(assistant),
+        review: {
+          token,
+          digest,
+          publisher: release.publisher,
+          files: artifact.package.files,
+          id: plugin.id,
+          version: plugin.version,
+          permissions: after,
+          added: after.filter((p) => !before.includes(p)),
+          removed: before.filter((p) => !after.includes(p)),
+        },
+      }
+    }
+    if (action.kind === 'accept' && (!release.publisher || release.publisher.key !== action.key))
+      throw Error('STALE_REVISION')
+    if (!this.plugins.has(digest) || action.kind === 'accept') {
+      const trusted =
+        action.kind === 'accept' ? [...new Set([...(next.trusted ?? []), action.key])] : (next.trusted ?? [])
+      await this.persist({
+        ...next,
+        trusted,
+        installed: this.plugins.has(digest) ? next.installed : [...next.installed, { source, digest, artifact }],
+      })
+      this.plugins.set(digest, { release, plugin, origin: source.origin, registry })
+    }
+    return { panel: this.panel(assistant) }
+  }
   async change(assistant: string, action: RegistryAction): Promise<RegistryResult> {
     if (!['main', 'life'].includes(assistant) || !action || typeof action !== 'object') throw Error('INVALID_MESSAGE')
     if (this.damaged) throw Error('INVALID_PACKAGE')
@@ -497,7 +668,42 @@ export class Library {
     this.busy = true
     try {
       const next = { ...this.state }
-      if (action.kind === 'automatic') {
+      if (action.kind === 'cancelReview') {
+        if (this.reviewed?.assistant === assistant && this.reviewed.token === action.token) this.clearReview()
+        return { panel: this.panel(assistant) }
+      }
+      if (action.kind === 'uninstall' || action.kind === 'purge') return await this.remove(next, assistant, action)
+      if (action.kind === 'skill') {
+        const p = this.plugins.get(action.digest)?.plugin
+        if (
+          !p ||
+          !next.active[assistant]?.includes(action.digest) ||
+          typeof action.enabled !== 'boolean' ||
+          !p.skills.some((s) => s.id === action.skill)
+        )
+          throw Error('STALE_REVISION')
+        const key = assistant + ':' + p.id
+        const muted = new Set(next.muted?.[key])
+        if (action.enabled) muted.delete(action.skill)
+        else muted.add(action.skill)
+        next.muted = { ...next.muted, [key]: [...muted] }
+        next.activations = { ...next.activations, [key]: randomUUID() }
+      } else if (action.kind === 'forget') {
+        if (next.source?.origin === action.origin && next.source.publicKey === action.publicKey)
+          throw Error('STALE_REVISION')
+        next.sources = (next.sources ?? []).filter(
+          (s) => s.origin !== action.origin || s.publicKey !== action.publicKey,
+        )
+      } else if (action.kind === 'revoke') {
+        if (!next.trusted?.includes(action.key)) throw Error('STALE_REVISION')
+        next.trusted = next.trusted.filter((k) => k !== action.key)
+        next.active = Object.fromEntries(
+          Object.entries(next.active).map(([id, items]) => [
+            id,
+            items.filter((d) => this.plugins.get(d)?.release.publisher?.key !== action.key),
+          ]),
+        )
+      } else if (action.kind === 'automatic') {
         if (
           typeof action.enabled !== 'boolean' ||
           !next.source ||
@@ -511,12 +717,15 @@ export class Library {
         next.updates = {}
       } else if (action.kind === 'rollback') {
         const backup = this.transitions(assistant, action.digest).rollback
-        if (!backup || backup.digest !== action.target) throw Error('STALE_REVISION')
+        if (this.plugins.get(action.digest)?.release.kind !== 'plugin' || !backup || backup.digest !== action.target)
+          throw Error('STALE_REVISION')
         this.activate(next, assistant, backup.digest, this.plugins.get(backup.digest)!)
       } else if (
         action.kind === 'connect' ||
         action.kind === 'refresh' ||
         action.kind === 'download' ||
+        action.kind === 'review' ||
+        action.kind === 'accept' ||
         action.kind === 'sync' ||
         action.kind === 'update'
       ) {
@@ -527,10 +736,30 @@ export class Library {
           (!action.target || this.transitions(assistant, action.digest).update?.digest !== action.target)
         )
           throw Error('STALE_REVISION')
+        if (action.kind === 'review') this.clearReview()
+        if (action.kind === 'accept') {
+          const r = this.reviewed
+          delete this.reviewed
+          if (
+            !r ||
+            r.state !== this.state ||
+            action.confirm !== true ||
+            action.token !== r.token ||
+            action.digest !== r.digest ||
+            assistant !== r.assistant ||
+            r.expires < Date.now()
+          )
+            throw Error('STALE_REVISION')
+        }
         const target = action.kind === 'connect' ? action : next.source
         if (!target) throw Error('REGISTRY_OFFLINE')
         const source = await this.fetchCatalog(target.origin, target.publicKey)
         if (next.source?.origin !== source.origin || next.source.publicKey !== source.publicKey) next.updates = {}
+        const saved = next.sources ?? []
+        next.sources = [
+          { origin: source.origin, publicKey: source.publicKey },
+          ...saved.filter((s) => s.origin !== source.origin || s.publicKey !== source.publicKey),
+        ].slice(0, 16)
         next.source = source
         const { registry, revision } = source.data.catalog
         next.seen = { ...next.seen, [registry]: { revision, digest: fingerprint(source.data) } }
@@ -548,30 +777,25 @@ export class Library {
         if (action.kind === 'update') return await this.upgrade({ ...next }, assistant, source, action)
         if (action.kind === 'sync' || (action.kind === 'refresh' && this.preference(assistant).enabled))
           return await this.upgrade({ ...next }, assistant, source)
-        if (action.kind === 'download') {
-          const { digest } = action
-          const { plugin, template, release, artifact } = await this.fetchPlugin(source, digest)
-          if (template) return { panel: this.panel(assistant), template }
-          if (!plugin) throw Error('INVALID_PACKAGE')
-          if (!this.plugins.has(digest)) {
-            await this.persist({ ...next, installed: [...next.installed, { source, digest, artifact }] })
-            this.plugins.set(digest, { release, plugin, origin: source.origin, registry })
-          }
-        }
+        if (action.kind === 'download' || action.kind === 'review' || action.kind === 'accept')
+          return await this.receive(assistant, source, action)
         return { panel: this.panel(assistant) }
       } else if (action.kind === 'enable' || action.kind === 'disable') {
         const item = this.plugins.get(action.digest)
+        if (item?.release.publisher && !next.trusted?.includes(item.release.publisher.key)) throw Error('FORBIDDEN')
         if (!item || next.withdrawn?.[action.digest]) throw Error('RELEASE_UNAVAILABLE')
         const current = next.active[assistant] ?? []
         if (action.kind === 'enable') this.activate(next, assistant, action.digest, item)
         else {
           if (!current.includes(action.digest)) throw Error('STALE_REVISION')
+          const affected = this.panel(assistant).installed.find((i) => i.digest === action.digest)!.dependents
+          if (fingerprint(action.dependents ?? []) !== fingerprint(affected)) throw Error('STALE_REVISION')
           if (item.registry !== localOrigin)
             next.lastDisabled = { ...next.lastDisabled, [assistant + ':' + item.plugin.id]: action.digest }
           next.active = { ...next.active, [assistant]: current.filter((d) => d !== action.digest) }
         }
         // Revoking and re-enabling even the same release invalidates pending approvals.
-        if (item.plugin.exports)
+        if (item.plugin.exports || item.release.kind === 'desktop')
           next.activations = { ...next.activations, [assistant + ':' + item.plugin.id]: randomUUID() }
       } else throw Error('INVALID_MESSAGE')
       await this.persist(next)

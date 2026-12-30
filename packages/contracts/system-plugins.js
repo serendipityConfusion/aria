@@ -4,9 +4,9 @@ import { memoryPluginId } from './personal.js'
 // can add a bridge operation or an endpoint to this list.
 export const systemPlugins = [
   { id: 'writing', name: '写作', bundle: true },
-  { id: 'clock', name: '时间', bundle: true, bindings: ['clock.now'] },
-  { id: 'reports', name: '报告', bundle: true, bindings: ['reports.read', 'reports.search'] },
-  { id: 'files', name: '文件', bundle: true, bindings: ['files.search', 'files.read'], tab: 'list' },
+  { id: 'clock', reuseOrder: 0, name: '时间', bundle: true, bindings: ['clock.now'] },
+  { id: 'reports', reuseOrder: 2, name: '报告', bundle: true, bindings: ['reports.read', 'reports.search'] },
+  { id: 'files', reuseOrder: 1, name: '文件', bundle: true, bindings: ['files.search', 'files.read'], tab: 'list' },
   {
     id: 'toolchain',
     environment: true,
@@ -26,7 +26,7 @@ export const systemPlugins = [
   },
   { id: 'git', name: 'Git', tab: 'git', requires: ['files'] },
   { id: 'checkpoint', name: '任务检查点', tab: 'checkpoint', requires: ['files'] },
-  { id: 'calendar', name: '日历', bundle: true, bindings: ['calendar.free_busy', 'calendar.create'] },
+  { id: 'calendar', reuseOrder: 3, name: '日历', bundle: true, bindings: ['calendar.free_busy', 'calendar.create'] },
   { id: memoryPluginId, name: '个人记忆' },
   {
     id: 'shell',
@@ -79,6 +79,11 @@ const ids = new Set(systemPlugins.map((plugin) => plugin.id))
 if (ids.size !== systemPlugins.length || systemPlugins.some((plugin) => plugin.requires?.some((id) => !ids.has(id))))
   throw Error('INVALID_SYSTEM_PLUGIN')
 export const bundledPlugins = systemPlugins.filter((p) => p.bundle).map((p) => p.id)
+// Opt in explicitly. New host bindings must never become available to v1 packages by default.
+export const reusableBindings = systemPlugins
+  .filter((p) => p.reuseOrder !== undefined)
+  .sort((a, b) => a.reuseOrder - b.reuseOrder)
+  .flatMap((p) => p.bindings ?? [])
 export const desktopBindings = systemPlugins.flatMap((p) => p.bindings ?? [])
 export const environmentFields = systemPlugins
   .filter((p) => p.environment)

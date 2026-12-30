@@ -330,6 +330,15 @@ test('switching registry clears consent, and neither a foreign package nor a wit
     const foreign = await put(b, '1.2.0')
     const switched = (await client.change('main', { kind: 'connect', origin: other, publicKey: b.publicKey })).panel
     expect(switched.updates?.enabled).toBe(false)
+    expect(switched.sources.map((s) => s.origin)).toEqual([other, origin])
+    const restored = new Library(join(dir, 'client'))
+    await restored.load()
+    expect(restored.panel('main').sources).toEqual(switched.sources)
+    await expect(client.change('main', { kind: 'forget', origin: other, publicKey: b.publicKey })).rejects.toThrow(
+      'STALE_REVISION',
+    )
+    await client.change('main', { kind: 'forget', origin, publicKey: a.publicKey })
+    expect(client.panel('main').sources.map((s) => s.origin)).toEqual([other])
     expect(switched.installed[0]?.otherSource).toBe(true)
     expect(switched.installed[0]?.update).toBeUndefined()
     await expect(client.change('main', { kind: 'download', digest: foreign })).rejects.toThrow('IMMUTABLE_VERSION')

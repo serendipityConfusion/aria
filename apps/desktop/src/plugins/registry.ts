@@ -1,3 +1,4 @@
+import { packageProvider } from './packages.js'
 import { systemPlugins } from '@aria/contracts/system-plugins'
 import type { Database } from '@aria/assistant-core/platform/db'
 import type { ProjectBridge } from '@aria/assistant-core/platform/project'
@@ -9,7 +10,7 @@ import type { Usage } from '../usage.js'
 import { extensionProvider } from './extensions.js'
 import { MemoryPlugin } from './memory/index.js'
 import type { LocalShell } from '../local-shell.js'
-import { runPluginTool } from '../plugin-tools.js'
+import { dispatcher, packageRunners } from '../plugin-tools.js'
 
 type Route = (request: WorkspaceRequest) => unknown
 export type Provider = {
@@ -21,7 +22,7 @@ export type Provider = {
 
 export function registerProviders(providers: Provider[], library: Pick<Library, 'skills'>) {
   const routes = new Map<string, Route>()
-  const runners = new Map<Provider['kind'], PluginRunner>()
+  const runners = new Map(packageRunners)
   for (const provider of providers) {
     if (runners.has(provider.kind)) throw Error('DUPLICATE_PROVIDER')
     runners.set(provider.kind, provider.run)
@@ -30,7 +31,7 @@ export function registerProviders(providers: Provider[], library: Pick<Library, 
       routes.set(name, handler)
     }
   }
-  const run: PluginRunner = (impl, ...args) => (runners.get(impl.kind) ?? runPluginTool)(impl, ...args)
+  const run = dispatcher(runners)
   const skills: Library['skills'] = (assistant, version) => {
     const installed = [...library.skills(assistant, version)]
     const seen = new Set(installed.map((p) => p.id))
@@ -60,6 +61,7 @@ export async function registerDesktopPlugins({
   library,
   shell,
   projectBridge,
+  assertWorkspace,
 }: {
   db: Database
   derive: (name: string) => Buffer
@@ -67,14 +69,19 @@ export async function registerDesktopPlugins({
   library: Library
   shell: LocalShell | undefined
   projectBridge: ProjectBridge | undefined
+  assertWorkspace: () => void
 }) {
   const memory = new MemoryPlugin(db, derive('personal-context'), usage)
 
   const providers = [await extensionProvider(db, derive('extensions-v1'))]
   if (shell && projectBridge) providers.push(await shellProvider(db, derive('shell-settings'), shell, projectBridge))
   const registry = registerProviders(providers, library)
+  const packages = packageProvider(library, registry.settings, assertWorkspace)
+  const management = [packages]
   return {
     conversation: memory,
+    clearPreviews: () => management.forEach((p) => p.clear()),
+    localRoute: (url: string) => management.find((p) => p.matches(url))?.request,
     ...registry,
     route(url: string, tools: import('@aria/assistant-core').Runtime['codexTools']): Route | undefined {
       if (memory.matches(url)) return (request) => memory.request(request, tools)

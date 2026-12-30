@@ -8,6 +8,7 @@ import {
   type Starter,
   type PluginTarget,
 } from '@aria/assistant-core/distribution/sdk'
+import { keygen, signPackage } from './sign.js'
 import { basename } from 'node:path'
 import { publish } from './publisher.js'
 
@@ -15,11 +16,20 @@ async function main() {
   const [command, path, ...args] = process.argv.slice(2)
   if (command === 'help' || command === '--help') {
     console.log(
-      'pnpm plugin init <目录> [skill|script|consumer]\npnpm plugin check <输入> [registry|desktop] [依赖包...] [--locked 文件]\npnpm plugin pack <输入> <新文件.json> [registry|desktop] [依赖包...] [--locked 文件]\npnpm plugin lock <输入> <新锁文件> desktop [依赖包...]\npnpm plugin publish <文件.json>',
+      'pnpm plugin init <目录> [skill|script|consumer]\npnpm plugin check <输入> [registry|desktop] [依赖包...] [--locked 文件]\npnpm plugin pack <输入> <新文件.json> [registry|desktop] [依赖包...] [--locked 文件]\npnpm plugin lock <输入> <新锁文件> desktop [依赖包...]\npnpm plugin keygen <新私钥>\npnpm plugin sign <插件包> <新签名包> <私钥> <作者> <分类> [标签...]\npnpm plugin publish <文件.json>',
     )
     return
   }
   if (!path) throw Error('用法见 docs/development/plugin-sdk.md')
+  if (command === 'keygen' && !args.length) {
+    console.log('作者公钥', await keygen(path))
+    return
+  }
+  if (command === 'sign' && args.length >= 4) {
+    const [output, key, name, category, ...tags] = args
+    console.log(await signPackage(path, output!, key!, name!, category!, ...tags))
+    return
+  }
   if (command === 'init' && args.length <= 1) {
     await scaffold(path, basename(path), (args[0] ?? 'skill') as Starter)
     console.log('已创建', path)
@@ -27,7 +37,7 @@ async function main() {
   }
   if (command === 'publish' && !args.length) {
     if (!process.env.ARIA_REGISTRY_PUBLIC_KEY) throw Error('请设置 ARIA_REGISTRY_PUBLIC_KEY')
-    return publish('plugin', path)
+    return publish('auto', path)
   }
   if (command === 'check' || command === 'pack' || command === 'lock') {
     const index = args.indexOf('--locked')
@@ -47,7 +57,7 @@ async function main() {
     if (!report.compatible) process.exitCode = 1
     return
   }
-  throw Error('支持 init、check、lock、pack、publish，详见 docs/development/plugin-sdk.md')
+  throw Error('支持 init、check、lock、pack、keygen、sign、publish，详见 docs/development/plugin-sdk.md')
 }
 main().catch((error) => {
   console.error(

@@ -1,11 +1,18 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { parsePlugin, type InstalledPlugin } from '../modules/plugins/internal/manifest.js'
 import { fingerprint, stableStringify } from '../platform/hash.js'
-import type { ModelTemplate, RegistryRelease } from '@aria/contracts'
+import type { ModelTemplate, RegistryRelease, Publisher } from '@aria/contracts'
+import { bundledPlugins, systemPlugins } from '@aria/contracts/system-plugins'
 import { isIP } from 'node:net'
 
 export type PluginPackage = { files: { path: string; text: string }[] }
-export type Artifact = PluginPackage | ModelTemplate
+export type DesktopBundle = {
+  format: 'aria-desktop-v1'
+  publisher: Publisher
+  package: PluginPackage
+  signature: string
+}
+export type Artifact = PluginPackage | ModelTemplate | DesktopBundle
 export type Catalog = { schemaVersion: 1; registry: string; revision: number; releases: RegistryRelease[] }
 export type SignedCatalog = { catalog: Catalog; signature: string }
 export const maxBytes = 1024 * 1024
@@ -86,20 +93,68 @@ async function validatePlugin(pkg: PluginPackage, local = false) {
     return text
   }, local)
   check(result.ok && used.size === files.size && (local || !result.plugin.tools.length))
-  check(!['clock', 'files', 'calendar', 'weather', 'writing', 'reports'].includes(result.plugin.id))
+  check(!bundledPlugins.includes(result.plugin.id) && result.plugin.id !== 'weather')
   return result.plugin
 }
 
+function publisherValid(p: Publisher) {
+  return (
+    exact(p, ['name', 'key', 'category', 'tags']) &&
+    label(p.name) &&
+    label(p.category) &&
+    label(p.key) &&
+    Array.isArray(p.tags) &&
+    p.tags.length <= 12 &&
+    p.tags.every(label)
+  )
+}
+export function permissions(plugin: InstalledPlugin) {
+  return [
+    ...new Set([
+      ...plugin.tools.map(
+        (t) => t.id + ' · ' + (t.implementation?.kind === 'https' ? t.implementation.url : '隔离脚本'),
+      ),
+      ...plugin.skills.flatMap((s) => [
+        ...s.toolIds.filter((id) => !plugin.tools.some((t) => t.id === id)),
+        ...(s.dependencies ?? []).map((d) => d.tool + ' ' + d.range + (d.optional ? ' 可选' : '')),
+      ]),
+      ...(plugin.exports ?? []).map((t) => '导出 ' + t),
+    ]),
+  ].sort()
+}
+function verifyBundle(bundle: DesktopBundle) {
+  check(
+    exact(bundle, ['format', 'publisher', 'package', 'signature']) &&
+      bundle.format === 'aria-desktop-v1' &&
+      publisherValid(bundle.publisher),
+  )
+  const { signature, ...body } = bundle
+  const key = createPublicKey({ key: Buffer.from(body.publisher.key, 'base64'), type: 'spki', format: 'der' })
+  check(
+    key.asymmetricKeyType === 'ed25519' &&
+      key.export({ type: 'spki', format: 'der' }).toString('base64') === body.publisher.key &&
+      typeof signature === 'string' &&
+      Buffer.from(signature, 'base64').toString('base64') === signature &&
+      verify(null, Buffer.from(stableStringify(body)), key, Buffer.from(signature, 'base64')),
+  )
+}
 export async function validateArtifact(kind: string, payload: Artifact, local = false) {
   const bytes = Buffer.byteLength(stableStringify(payload))
   check(bytes <= maxBytes)
   const digest = fingerprint(payload)
-  if (kind === 'plugin') {
-    const plugin: InstalledPlugin = await validatePlugin(payload as PluginPackage, local)
+  if (kind === 'plugin' || kind === 'desktop') {
+    const bundle = kind === 'desktop' ? (payload as DesktopBundle) : undefined
+    if (bundle) verifyBundle(bundle)
+    const plugin: InstalledPlugin = await validatePlugin(
+      bundle ? bundle.package : (payload as PluginPackage),
+      local || !!bundle,
+    )
+    if (bundle) check(!systemPlugins.some((p) => p.id === plugin.id))
     const first = plugin.skills[0] ?? { name: plugin.id, description: plugin.tools[0]!.description }
     check(version.test(plugin.version) && label(first.name))
     return {
       meta: {
+        ...(bundle && { publisher: bundle.publisher, permissions: permissions(plugin) }),
         id: plugin.id,
         version: plugin.version,
         name: first.name,
@@ -148,7 +203,13 @@ export function verifyCatalog(data: SignedCatalog, key: string) {
       const ref = [entry.kind, entry.id, entry.version].join('/')
       check(
         !ids.has(ref) &&
-          ['plugin', 'model-template'].includes(entry.kind) &&
+          ['plugin', 'model-template', 'desktop'].includes(entry.kind) &&
+          (entry.kind === 'desktop'
+            ? !!entry.publisher &&
+              publisherValid(entry.publisher) &&
+              Array.isArray(entry.permissions) &&
+              entry.permissions.every((v) => typeof v === 'string')
+            : entry.publisher === undefined && entry.permissions === undefined) &&
           label(entry.id) &&
           identifier.test(entry.id) &&
           label(entry.version) &&

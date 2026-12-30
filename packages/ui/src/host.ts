@@ -67,6 +67,11 @@ const messages: Record<string, string> = {
   REGISTRY_REPLAY: '资源目录版本回退或内容不一致，已保留原目录。',
   REGISTRY_OFFLINE: '无法连接资源中心，已安装的技能仍可使用。',
   RELEASE_UNAVAILABLE: '版本已下架或不可用，请检查更新。',
+  INVALID_PLUGIN_ID: '插件标识请用小写字母开头，只使用小写字母、数字和下划线，最长 32 个字符。',
+  STUDIO_INPUT: '测试参数与输入契约不符，请检查字段名和类型。',
+  STUDIO_OUTPUT: '脚本结果与输出契约不符，请检查返回对象。',
+  STUDIO_FAILED: '脚本运行失败，请检查语法、run 函数和运行时间。',
+  PLUGIN_IN_USE: '请先在使用该版本的所有助手中停用，再卸载。',
   IMMUTABLE_VERSION: '本机已有同名的其他来源或同版本的不同内容。',
   INVALID_CODEX_SKILL:
     '无法导入 Codex 技能。请选择包含 SKILL.md 的技能包，检查 UTF-8 编码、name、description 和调用策略，移除链接或重复文件。',

@@ -520,8 +520,22 @@ export type ModelTemplate = {
   baseUrl?: string
   candidates: { name: string; contextWindow: number; maxOutputTokens: number }[]
 }
+export type Publisher = { name: string; key: string; tags: string[]; category: string }
+export type PackageReview = {
+  digest: string
+  publisher: Publisher
+  files: { path: string; text: string }[]
+  permissions: string[]
+  added: string[]
+  removed: string[]
+  id: string
+  version: string
+  token: string
+}
 export type RegistryRelease = {
-  kind: 'model-template' | 'plugin'
+  kind: 'model-template' | 'plugin' | 'desktop'
+  publisher?: Publisher
+  permissions?: string[]
   id: string
   version: string
   digest: string
@@ -578,6 +592,9 @@ export type LocalPluginPreview = {
   }[]
 }
 export type RegistryPanel = {
+  sources: { origin: string; publicKey: string }[]
+  trusted: string[]
+  desktop: boolean
   updates?: { enabled: boolean; checkedAt?: string; due: boolean }
   system?: Record<string, 'ready' | 'conflict'>
   shell?: 'ready' | 'conflict'
@@ -589,6 +606,10 @@ export type RegistryPanel = {
     update?: { version: string; digest: string }
     rollback?: { version: string; digest: string }
     otherSource?: true
+    usedBy: string[]
+    dependents: string[]
+    versions: string[]
+    skillSettings: { id: string; name: string; enabled: boolean }[]
     pinned?: boolean
     active: boolean
     origin: string
@@ -599,12 +620,26 @@ export type RegistryPanel = {
   })[]
 }
 export type RegistryAction =
+  | { kind: 'forget'; origin: string; publicKey: string }
+  | { kind: 'revoke'; key: string }
+  | { kind: 'cancelReview'; token: string }
+  | { kind: 'review'; digest: string }
+  | { kind: 'accept'; digest: string; token: string; key: string; confirm: true }
+  | { kind: 'uninstall' | 'purge'; digest: string; confirm: true; versions: string[] }
+  | { kind: 'skill'; digest: string; skill: string; enabled: boolean }
   | { kind: 'connect'; origin: string; publicKey: string }
   | { kind: 'refresh' | 'disconnect' | 'sync' }
   | { kind: 'automatic'; enabled: boolean; origin: string; publicKey: string }
   | { kind: 'rollback' | 'update'; digest: string; target: string }
-  | { kind: 'download' | 'enable' | 'disable'; digest: string }
-export type RegistryResult = { updated?: string[]; panel: RegistryPanel; template?: ModelTemplate }
+  | { kind: 'download'; digest: string }
+  | { kind: 'enable'; digest: string }
+  | { kind: 'disable'; digest: string; dependents?: string[] }
+export type RegistryResult = {
+  review?: PackageReview
+  updated?: string[]
+  panel: RegistryPanel
+  template?: ModelTemplate
+}
 
 // Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
 export type CodexProject = { grant: string; path: string }

@@ -15,7 +15,7 @@ import { protect, unprotect } from '@aria/assistant-core/platform/sealed'
 import type { WorkspaceRequest, DeviceChange, ModelDraft } from '@aria/contracts'
 import { createHmac } from 'node:crypto'
 import { join } from 'node:path'
-import { Library, ImportPreviews } from '@aria/assistant-core/distribution/client'
+import { Library } from '@aria/assistant-core/distribution/client'
 import { LocalShell } from './local-shell.js'
 import { CodexHost } from './codex/host.js'
 import type { NativeCodex } from './codex/rpc.js'
@@ -47,13 +47,19 @@ export async function openHost(
     'desktop',
     (id) => shell?.plugins(id) ?? [],
   )
-  // Never reread a mutable source path between preview and confirmation.
-  const pending = new ImportPreviews()
   await library.load()
   const db = new Database(await createPgliteDriver(join(directory, 'postgres')))
   const usage = new Usage(db)
   await usage.init()
-  const system = await registerDesktopPlugins({ db, derive, usage, library, shell, projectBridge })
+  const system = await registerDesktopPlugins({
+    db,
+    derive,
+    usage,
+    library,
+    shell,
+    projectBridge,
+    assertWorkspace: () => connection.assertWorkspace(),
+  })
   const { conversation } = system
   const draftsKey = derive('model-drafts')
   let handoffs: Coordinator
@@ -181,7 +187,7 @@ export async function openHost(
     if (url === 'workspace' && method === 'POST') {
       handoffs.beforeSwitch()
       codex.beforeSwitch()
-      pending.clear()
+      system.clearPreviews()
       const result = await connection.change(input.body)
       schedule()
       return result
@@ -228,35 +234,13 @@ export async function openHost(
       return result
     }
     if (input.workspaceId) return connection.request(input)
+    const localRoute = system.localRoute(url)
+    if (localRoute) return localRoute(input)
     const principal = { ...owner, assistantId }
     const body = input.body as Record<string, unknown>
     const { devices, localModels } = runtime
-    const withSystem = (panel: import('@aria/contracts').RegistryPanel) => {
-      const available = system.settings(assistantId)
-      if (Object.keys(available).length) panel.system = available
-      if (available.shell) panel.shell = available.shell
-      return panel
-    }
     if (projectBridge && method === 'GET' && url === 'runs') return runtime.runs(principal)
     switch (method + ' ' + url) {
-      case 'POST library/preview': {
-        if (typeof body?.raw !== 'string') return invalid()
-        const preview = await library.previewLocal(body.raw, assistantId)
-        connection.assertWorkspace()
-        pending.add(assistantId, 'local', preview, body.raw, body.batch ?? undefined)
-        return preview
-      }
-      case 'POST library/confirm': {
-        const selected = pending.take(assistantId, 'local', body)
-        if (selected) return withSystem(await library.installBatch(assistantId, selected.items, selected.enable))
-        return
-      }
-      case 'GET library':
-        return withSystem(library.panel(assistantId))
-      case 'POST library':
-        return library
-          .change(assistantId, body as import('@aria/contracts').RegistryAction)
-          .then((result) => ({ ...result, panel: withSystem(result.panel) }))
       case 'GET drafts':
         return drafts()
       case 'POST drafts':

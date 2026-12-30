@@ -1,3 +1,5 @@
+import { PluginStudio } from './PluginStudio'
+import { Versions, Sources, Review } from './PackageManagement'
 import { ExtensionCenter } from './ExtensionCenter'
 import { PluginPreferences } from './PluginPreferences'
 import { useState, useEffect, type ReactNode } from 'react'
@@ -55,6 +57,7 @@ export function PluginResources({
   navigate: (page: SpacePage) => void
   children: ReactNode
 }) {
+  const [review, setReview] = useState<import('@aria/contracts').PackageReview>()
   const [panel, setPanel] = useState<RegistryPanel>()
   const [busy, setBusy] = useState(false)
   const [origin, setOrigin] = useState('')
@@ -62,6 +65,7 @@ export function PluginResources({
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [query, search] = useState('')
+  const [group, setGroup] = useState('')
   const [category, filter] = useState('all')
   const [reload, setReload] = useState(0)
   const [imported, setImported] = useState(false)
@@ -158,6 +162,7 @@ export function PluginResources({
     let active = true
     setError('')
     setBusy(true)
+    setReview(undefined)
     setStatus('')
     setImported(false)
     api<RegistryPanel>('library')
@@ -198,20 +203,45 @@ export function PluginResources({
     if (!panel || busy) return
     setBusy(true)
     setError('')
-    setStatus(
-      action.kind === 'update'
-        ? '正在核对版本并升级…'
-        : action.kind === 'refresh'
-          ? '正在检查更新…'
-          : action.kind === 'automatic'
-            ? '正在保存更新设置…'
-            : '',
-    )
+    const progress: Partial<Record<RegistryAction['kind'], string>> = {
+      connect: '正在验证仓库…',
+      refresh: '正在检查更新…',
+      automatic: '正在保存更新设置…',
+      update: '正在核对版本并升级…',
+      review: '正在下载并核对仓库和作者签名…',
+      accept: '正在复核版本并安装…',
+      download: '正在下载并验证内容…',
+      purge: '正在清理版本与设置…',
+      uninstall: '正在卸载版本…',
+    }
+    setStatus(progress[action.kind] ?? '')
     setImported(false)
     try {
-      const { panel: updated, template, updated: versions } = await api<RegistryResult>('library', action)
+      const {
+        panel: updated,
+        template,
+        updated: versions,
+        review: pending,
+      } = await api<RegistryResult>('library', action)
       setPanel(updated)
-      if (template) {
+      setReview(pending)
+      if (pending) {
+        setStatus('仓库与作者签名已核对，请检查内容。')
+        return
+      }
+      if (action.kind === 'connect') {
+        search('')
+        filter('all')
+        setGroup('')
+      }
+      if (action.kind === 'cancelReview') setStatus('已取消安装。')
+      else if (action.kind === 'accept') setStatus('已安装签名包，请手动启用。')
+      else if (action.kind === 'uninstall' || action.kind === 'purge')
+        setStatus(action.kind === 'purge' ? '已清理全部版本和技能设置。' : '已卸载所选版本。')
+      else if (action.kind === 'skill') setStatus('已保存当前助手的技能设置。')
+      else if (action.kind === 'forget') setStatus('已移除仓库地址。')
+      else if (action.kind === 'revoke') setStatus('已撤销信任并停用相关版本。')
+      else if (template) {
         const name = await importTemplate(template, updated.source!.origin)
         setImported(true)
         setStatus('已创建「' + name + '」。请在模型设置核对地址并补充密钥。')
@@ -231,6 +261,7 @@ export function PluginResources({
     } catch (e) {
       const latest = await api<RegistryPanel>('library').catch(() => null)
       if (latest) setPanel(latest)
+      setReview(undefined)
       setStatus('')
       setError(message(e))
     } finally {
@@ -241,20 +272,35 @@ export function PluginResources({
   const upgrades = new Map(panel?.installed.flatMap((i) => (i.update ? [[i.update.digest, i] as const] : [])))
   const localIds = new Set(panel?.installed.filter((i) => i.local).map((i) => i.id))
   const foreignIds = new Set(panel?.installed.filter((i) => i.otherSource).map((i) => i.id))
+  const groups = [...new Set(panel?.releases.flatMap((r) => (r.publisher ? [r.publisher.category] : [])))]
   const term = query.trim().toLowerCase()
   const catalog = (panel?.releases ?? [])
     .filter((entry) => {
+      if (group && groups.includes(group) && entry.publisher?.category !== group) return false
       if (category === 'updates' && !upgrades.has(entry.digest)) return false
       if (category === 'installed') {
         const item = installedByDigest.get(entry.digest)
         if (!item || item.local || item.otherSource) return false
       }
       if (!['all', 'updates', 'installed'].includes(category) && entry.kind !== category) return false
-      return [entry.name, entry.id, entry.description, entry.version].join(' ').toLowerCase().includes(term)
+      return [
+        entry.name,
+        entry.id,
+        entry.description,
+        entry.version,
+        entry.publisher?.name,
+        entry.publisher?.category,
+        ...(entry.publisher?.tags ?? []),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(term)
     })
     .sort((a, b) => a.id.localeCompare(b.id) || b.version.localeCompare(a.version, 'en', { numeric: true }))
   function activation(item: Installed) {
     if (item.withdrawn) return <span>已下架</span>
+    if (item.publisher && !panel?.trusted?.includes(item.publisher.key))
+      return <span>信任已撤销，请从原仓库重新核对</span>
     return (
       <>
         {!resources && item.update && !installedByDigest.has(item.update.digest) && (
@@ -274,12 +320,31 @@ export function PluginResources({
           </button>
         )}
         {item.pinned && <span>已暂停自动升级</span>}
-        <button
-          disabled={busy}
-          onClick={() => void change({ kind: item.active ? 'disable' : 'enable', digest: item.digest })}
-        >
-          {item.active ? '停用' : '启用此版'}
-        </button>
+        {!!item.dependents?.length ? (
+          <details>
+            <summary>停用</summary>
+            <p>停用后以下技能缺少必需工具 · {item.dependents.join('、')}</p>
+            <button
+              disabled={busy}
+              onClick={() => void change({ kind: 'disable', digest: item.digest, dependents: item.dependents })}
+            >
+              确认停用
+            </button>
+          </details>
+        ) : (
+          <button
+            disabled={busy}
+            onClick={() =>
+              void change(
+                item.active
+                  ? { kind: 'disable', digest: item.digest, dependents: item.dependents }
+                  : { kind: 'enable', digest: item.digest },
+              )
+            }
+          >
+            {item.active ? '停用' : '启用此版'}
+          </button>
+        )}
       </>
     )
   }
@@ -397,6 +462,7 @@ export function PluginResources({
             )}
           </section>
         )}
+        {!resources && localCore && !remote && panel?.desktop && !preview && <PluginStudio />}
         {!resources && localCore && !remote && panel && !preview && <ExtensionCenter key={assistant} />}
         {!resources && localCore && !remote && panel && !preview && (
           <PluginPreferences key={'settings-' + assistant} available={panel.system ?? { shell: panel.shell }} />
@@ -418,6 +484,7 @@ export function PluginResources({
               <Server />
               {panel.source ? '已连接资源中心' : '连接资源中心'}
             </h3>
+            <Sources panel={panel} change={change} busy={busy} />
             {panel.source ? (
               <>
                 <strong>{panel.source.origin}</strong>
@@ -532,6 +599,7 @@ export function PluginResources({
                   <p>
                     {item.active ? '已启用' : '未启用'} · {item.origin}
                   </p>
+                  <Versions panel={panel} change={change} busy={busy} item={item} />
                   {item.diagnostics && <Dependencies data={item.diagnostics} />}
                   {item.codex && (
                     <>
@@ -546,31 +614,52 @@ export function PluginResources({
             ))}
           </section>
         )}
-        {resources && panel?.source && (
+        {resources && panel && review && (
+          <Review
+            key={review.token}
+            panel={panel}
+            change={change}
+            busy={busy}
+            review={review}
+            cancel={() => void change({ kind: 'cancelReview', token: review.token })}
+          />
+        )}
+        {resources && panel?.source && !review && (
           <section aria-label="可用资源">
             <h3>插件市场 · {catalog.length} 个版本</h3>
             <div className="market-filter">
               <input
                 type="search"
                 aria-label="搜索资源"
-                placeholder="搜索名称、标识、描述或版本"
+                placeholder="搜索名称、作者、分类或标签"
                 value={query}
                 onChange={(e) => search(e.target.value)}
               />
               <select aria-label="资源筛选" value={category} onChange={(e) => filter(e.target.value)}>
                 <option value="all">全部资源</option>
                 <option value="plugin">纯文本技能</option>
+                <option value="desktop">桌面插件</option>
                 <option value="model-template">模型模板</option>
                 <option value="installed">已安装</option>
                 <option value="updates">兼容更新</option>
               </select>
+              {!!groups.length && (
+                <select aria-label="插件分类筛选" value={group} onChange={(e) => setGroup(e.target.value)}>
+                  <option value="">全部分类</option>
+                  {groups.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             {!catalog.length && <p>{panel.releases.length ? '没有符合条件的资源。' : '暂无可用资源。'}</p>}
             {catalog.map((entry) => {
               const installed = installedByDigest.get(entry.digest)
               const upgrade = upgrades.get(entry.digest)
-              const sourceConflict = entry.kind === 'plugin' && foreignIds.has(entry.id)
-              const localConflict = entry.kind === 'plugin' && localIds.has(entry.id)
+              const sourceConflict = entry.kind !== 'model-template' && foreignIds.has(entry.id)
+              const localConflict = entry.kind !== 'model-template' && localIds.has(entry.id)
               return (
                 <div className="release" key={entry.digest}>
                   <div>
@@ -578,7 +667,9 @@ export function PluginResources({
                       {entry.name} · {entry.version}
                     </strong>
                     <p>
-                      {entry.kind === 'plugin' ? '纯文本技能' : '模型模板'}
+                      {entry.kind === 'plugin' ? '纯文本技能' : entry.kind === 'desktop' ? '桌面插件' : '模型模板'}
+                      {entry.publisher &&
+                        ' · ' + [entry.publisher.name, entry.publisher.category, ...entry.publisher.tags].join(' · ')}
                       {upgrade && ' · 可从 ' + upgrade.version + ' 升级'}
                       {installed &&
                         !sourceConflict &&
@@ -589,6 +680,13 @@ export function PluginResources({
                     </p>
                     <details>
                       <summary>版本信息</summary>
+                      <p>发布时间 · {new Date(entry.publishedAt).toLocaleString()}</p>
+                      {entry.publisher && (
+                        <>
+                          <p>作者公钥 · {entry.publisher.key}</p>
+                          <p>权限与导出 · {entry.permissions?.join('、') || '无'}</p>
+                        </>
+                      )}
                       <p>
                         {entry.id} · {entry.bytes} 字节 · SHA-256 {entry.digest}
                       </p>
@@ -600,6 +698,14 @@ export function PluginResources({
                     <span>其他来源已安装同名插件</span>
                   ) : localConflict ? (
                     <span>本机已有同名插件</span>
+                  ) : entry.kind === 'desktop' && (!installed || !panel.trusted?.includes(entry.publisher!.key)) ? (
+                    panel.desktop ? (
+                      <button disabled={busy} onClick={() => void change({ kind: 'review', digest: entry.digest })}>
+                        验签并查看源码
+                      </button>
+                    ) : (
+                      <span>请在 Mac 本机安装</span>
+                    )
                   ) : upgrade ? (
                     <button
                       disabled={busy}

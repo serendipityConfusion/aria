@@ -758,3 +758,31 @@
 .library [aria-label='资源来源'] {
   overflow-wrap: anywhere;
 }
+.library .plugin-studio {
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.library .plugin-studio :is(select, textarea, pre) {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px;
+  margin: 8px 0;
+  background: var(--canvas);
+  color: var(--ink);
+  border-radius: var(--r-m);
+  border: 1px solid var(--line);
+  font-size: var(--fs-base);
+}
+.library .plugin-studio pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 320px;
+}
+.library .plugin-studio button {
+  margin: 4px 4px 4px 0;
+}

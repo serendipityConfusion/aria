@@ -79,6 +79,7 @@ export async function createRegistry(directory: string, writeToken?: string) {
     const event = {
       action,
       actor: 'publisher',
+      ...(entry.publisher && { authorKey: entry.publisher.key }),
       kind: entry.kind,
       id: entry.id,
       version: entry.version,
@@ -121,6 +122,17 @@ export async function createRegistry(directory: string, writeToken?: string) {
       const { kind, id, version } = req.params
       const { meta } = await validateArtifact(kind, req.body)
       if (meta.id !== id || meta.version !== version) throw Error('INVALID_PACKAGE')
+      // Keep an identifier bound to one distribution channel and author across versions.
+      if (
+        kind !== 'model-template' &&
+        snapshot.catalog.releases.some(
+          (r) =>
+            r.kind !== 'model-template' &&
+            r.id === id &&
+            (r.kind !== kind || r.publisher?.key !== ('publisher' in meta ? meta.publisher?.key : undefined)),
+        )
+      )
+        return reply.code(409).send({ code: 'IMMUTABLE_VERSION' })
       const old = lookup(req.params)
       if (old)
         return old.digest === meta.digest && !old.withdrawn ? old : reply.code(409).send({ code: 'IMMUTABLE_VERSION' })

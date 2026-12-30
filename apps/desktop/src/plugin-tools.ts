@@ -3,21 +3,11 @@ import { endpoint, outbound } from '@aria/assistant-core/platform/outbound'
 import { runCodexCli } from './codex-cli.js'
 import { runScript, runCodexJS } from '@aria/assistant-core/platform/script'
 
+import type { PluginRunner } from '@aria/assistant-core/contracts/tools'
+
 // A single fixed, public HTTPS GET. No cookies, credentials, model headers, redirects or inherited proxy.
-export async function runPluginTool(
-  impl: LocalImplementation,
-  params: Record<string, unknown>,
-  signal: AbortSignal,
-  files?: Readonly<Record<string, string>>,
-) {
-  if (impl.kind === 'extension') throw Error('EXTERNAL_TOOL_FAILED')
-  if (impl.kind === 'shell') throw Error('PLUGIN_SHELL_FAILED')
-  if (impl.kind !== 'https') {
-    if (impl.kind === 'script') return runScript(impl.source, params, signal)
-    return /\.[cm]?js$/i.test(impl.path)
-      ? runCodexJS(impl, params, signal, files)
-      : runCodexCli(impl.path, impl.source, params, signal, files)
-  }
+const https: PluginRunner = async (impl, params, signal) => {
+  if (impl.kind !== 'https') throw Error('INVALID_INPUT')
   const target = endpoint(impl.url, [])
   for (const [key, value] of Object.entries(params)) target.url.searchParams.set(key, String(value))
   const client = outbound(target)
@@ -46,3 +36,28 @@ export async function runPluginTool(
     await client.close()
   }
 }
+
+const script: PluginRunner = async (impl, params, signal) => {
+  if (impl.kind !== 'script') throw Error('INVALID_INPUT')
+  return runScript(impl.source, params, signal)
+}
+const codex: PluginRunner = async (impl, params, signal, files) => {
+  if (impl.kind !== 'codex') throw Error('INVALID_INPUT')
+  return /\.[cm]?js$/i.test(impl.path)
+    ? runCodexJS(impl, params, signal, files)
+    : runCodexCli(impl.path, impl.source, params, signal, files)
+}
+
+export const packageRunners = new Map<LocalImplementation['kind'], PluginRunner>([
+  ['https', https],
+  ['script', script],
+  ['codex', codex],
+])
+export function dispatcher(runners: ReadonlyMap<LocalImplementation['kind'], PluginRunner>): PluginRunner {
+  return async (impl, ...args) => {
+    const execute = runners.get(impl.kind)
+    if (!execute) throw Error('EXTERNAL_TOOL_FAILED')
+    return execute(impl, ...args)
+  }
+}
+export const runPluginTool = dispatcher(packageRunners)

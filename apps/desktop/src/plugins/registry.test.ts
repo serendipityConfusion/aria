@@ -15,6 +15,7 @@ test('desktop providers reject conflicting registrations and respect installed p
   const library = { skills: (id: string) => (id === 'life' ? shell.plugins(id) : []) }
   expect(() => registerProviders([provider, provider], library)).toThrow('DUPLICATE_PROVIDER')
   expect(() => registerProviders([provider, { ...provider, kind: 'extension' }], library)).toThrow('DUPLICATE_ROUTE')
+  expect(() => registerProviders([{ ...provider, kind: 'script' }], library)).toThrow('DUPLICATE_PROVIDER')
   const registry = registerProviders([provider], library)
   expect(registry.settings('main')).toEqual({ shell: 'ready' })
   expect(registry.settings('life')).toEqual({ shell: 'conflict' })

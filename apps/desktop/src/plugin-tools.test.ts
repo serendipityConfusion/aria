@@ -211,7 +211,7 @@ test('跨插件工具只用活动版本，逐次确认；升级、停用再启�
         offered.push(tools?.map((t) => t.id) ?? [])
         if (revoke) {
           revoke = false
-          await lib.change('main', { kind: 'disable', digest })
+          await lib.change('main', { kind: 'disable', digest, dependents: ['quote.total'] })
           await lib.change('main', { kind: 'enable', digest })
         }
         const last = messages.at(-1)!
@@ -242,7 +242,7 @@ test('跨插件工具只用活动版本，逐次确认；升级、停用再启�
       expect(runner).not.toHaveBeenCalled()
       const decision = { requestId: card!.requestId, revision: card!.revision, actionId: randomUUID() }
       if (action === 'reactivate') {
-        await lib.change('main', { kind: 'disable', digest })
+        await lib.change('main', { kind: 'disable', digest, dependents: ['quote.total'] })
         await lib.change('main', { kind: 'enable', digest })
       }
       if (action === 'upgrade') digest = await install(provider.replace('1.2.0', '1.2.1'))

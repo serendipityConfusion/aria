@@ -1,15 +1,8 @@
 import { endpoint } from '../../../platform/outbound.js'
 import type { Egress, LocalImplementation } from '../contract/index.js'
 
-export const reusable = new Set([
-  'clock.now',
-  'files.search',
-  'files.read',
-  'reports.read',
-  'reports.search',
-  'calendar.free_busy',
-  'calendar.create',
-])
+import { reusableBindings } from '@aria/contracts/system-plugins'
+export const reusable = new Set(reusableBindings)
 
 // Local contracts accept bounded, flat JSON records. Never compile arbitrary schemas from a package.
 function record(value: unknown, keys?: string[]): value is Record<string, unknown> {

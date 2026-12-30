@@ -5,13 +5,14 @@ import { validateArtifact, maxBytes, verifyCatalog } from '@aria/assistant-core/
 import { stableStringify } from '@aria/assistant-core/platform/hash'
 
 export async function publish(kind: string | undefined, file: string | undefined, ...rest: string[]) {
-  if (!file || !kind || !['plugin', 'model-template'].includes(kind) || rest.length)
+  if (!file || !kind || !['plugin', 'model-template', 'auto'].includes(kind) || rest.length)
     throw Error('请指定 plugin 或 model-template 和一个 JSON 文件。')
   const info = await lstat(file)
   if (!info.isFile() || info.size > maxBytes) throw Error('请选择不超过 1 MiB 的普通 JSON 文件')
   const raw = await readFile(file)
   if (raw.length > maxBytes) throw Error('文件超过 1 MiB')
   const payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
+  if (kind === 'auto') kind = payload?.format === 'aria-desktop-v1' ? 'desktop' : 'plugin'
   const { meta } = await validateArtifact(kind, payload)
   const origin = URL.parse(process.env.ARIA_REGISTRY_URL ?? 'http://127.0.0.1:3211')
   if (
@@ -30,6 +31,7 @@ export async function publish(kind: string | undefined, file: string | undefined
   const token = process.env.ARIA_REGISTRY_WRITE_TOKEN
   if (!token) throw Error('请设置 ARIA_REGISTRY_WRITE_TOKEN')
   const key = process.env.ARIA_REGISTRY_PUBLIC_KEY
+  if (kind === 'desktop' && !key) throw Error('请设置 ARIA_REGISTRY_PUBLIC_KEY')
   const catalog = async (publicKey: string) => verifyCatalog(await download(origin.origin, 'catalog'), publicKey)
   const before = key ? await catalog(key) : undefined
   const response = await fetch(origin.origin + '/v1/packages/' + [kind, meta.id, meta.version].join('/'), {
@@ -53,6 +55,10 @@ export async function publish(kind: string | undefined, file: string | undefined
             r.id === meta.id &&
             r.version === meta.version &&
             r.digest === meta.digest &&
+            (kind !== 'desktop' ||
+              ('publisher' in meta &&
+                stableStringify(r.publisher) === stableStringify(meta.publisher) &&
+                stableStringify(r.permissions) === stableStringify(meta.permissions))) &&
             !r.withdrawn,
         )
       )

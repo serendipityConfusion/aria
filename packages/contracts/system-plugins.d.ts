@@ -27,6 +27,7 @@ export type SystemPlugin = {
   id: string
   name: string
   bundle?: boolean
+  reuseOrder?: number
   bindings?: string[]
   tab?: string
   requires?: string[]
@@ -34,6 +35,7 @@ export type SystemPlugin = {
 }
 export const systemPlugins: readonly SystemPlugin[]
 export const bundledPlugins: string[]
+export const reusableBindings: string[]
 export const desktopBindings: string[]
 export const environmentFields: SettingField[]
 export function parseEnvironment(text: string, allow?: readonly string[]): Record<string, string>
