@@ -81,20 +81,25 @@ export function sendImpact(snapshot: ChatSnapshot | undefined) {
     }
 }
 
-export function retryFailure(snapshot: ChatSnapshot) {
+// Only suppress the exact failure currently explained in the task bar.
+export function statusFailure(snapshot: ChatSnapshot) {
   const task = snapshot.task
-  if (
-    !task?.retryAvailable ||
-    task.status !== 'waiting_input' ||
-    task.fileChoices ||
-    task.write ||
-    task.permission ||
-    task.stepBudget?.continueId ||
-    uncertainCommand(snapshot)
-  )
-    return
+  if (!task) return
+  const retryable =
+    task.status === 'waiting_input' &&
+    task.retryAvailable &&
+    !task.fileChoices &&
+    !task.write &&
+    !task.permission &&
+    !task.stepBudget?.continueId &&
+    !uncertainCommand(snapshot)
+  if (task.status !== 'failed' && !retryable) return
   const last = snapshot.events.findLast(
-    (e) => e.taskId === task.taskId && (e.type.startsWith('step.') || e.type === 'turn.started'),
+    (e) =>
+      e.taskId === task.taskId &&
+      (e.type.startsWith('step.') ||
+        e.type === 'turn.started' ||
+        (task.status === 'failed' && e.type === 'task.failed' && e.data.code === 'STEP_LIMIT')),
   )
-  return last?.type === 'step.failed' && last.stepId ? last : undefined
+  if ((last?.type === 'step.failed' && last.stepId) || last?.type === 'task.failed') return last
 }

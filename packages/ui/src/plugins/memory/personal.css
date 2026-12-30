@@ -358,9 +358,6 @@ button.memory-primary:hover:not(:disabled) {
   font-size: var(--fs-message);
   margin-top: 3px;
 }
-.answer .memory-save {
-  margin-left: 11px;
-}
 .memory-badge {
   display: inline-flex;
   margin: 0 4px 9px;

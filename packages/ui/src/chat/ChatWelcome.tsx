@@ -64,8 +64,22 @@ export function ScenarioPrompts({
   }
   const tooLong = pending && draft.length + 1 + pending.text.length > 32000
   const templates = workflows.filter((w) => available[w.requires])
-  const list = scenarios.filter((s) => available[s.id])
-  if (!list.length) return null
+  const list = scenarios
+    .filter((s) => available[s.id])
+    .map((s) =>
+      s.id === 'files' && directorySelected
+        ? {
+            ...s,
+            title: '了解项目',
+            hint: '梳理目录与入口',
+            text: '请只读查看已选目录，概括项目结构、主要入口和常用命令。',
+          }
+        : s,
+    )
+  const suggestions = list.length
+    ? list
+    : prompts.filter((item) => item.icon !== Clock3).map((item) => ({ ...item, id: item.title, hint: item.text }))
+
   return (
     <>
       <dialog ref={dialog} className="step-dialog draft-dialog" aria-label="插入提示词">
@@ -83,7 +97,7 @@ export function ScenarioPrompts({
         </div>
       </dialog>
       <div className="prompts scenarios">
-        {list.map((s) => (
+        {suggestions.map((s) => (
           <button
             key={s.id}
             title={s.text}
@@ -180,7 +194,7 @@ export function ChatWelcome({
                 : remote
                   ? '服务器未设置默认模型，请选择可用模型或联系管理员。'
                   : localCore
-                    ? '连接模型即可开始对话。草稿会保留，发送前不会交给模型。'
+                    ? '连接模型后即可发送，草稿会保留。'
                     : '尚未设置默认模型，请选择模型或前往模型设置。'}
           </p>
           <div className="workspace-actions">
@@ -208,11 +222,14 @@ export function ChatWelcome({
               fill={fill}
               disabled={sending}
               available={{ files, calendar, memory: personal.enabled }}
+              directorySelected={directorySelected}
             />
           )}
         </>
       ) : localCore ? (
-        remote ? null : (
+        remote ? (
+          <ScenarioPrompts draft={draft} fill={fill} disabled={sending} available={{}} />
+        ) : (
           <ScenarioPrompts
             draft={draft}
             fill={fill}

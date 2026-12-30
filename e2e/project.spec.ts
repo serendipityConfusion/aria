@@ -477,6 +477,7 @@ for (const codex of [false, true]) {
       }
       await field.fill('count *')
       await choose()
+      await expect(page.getByRole('button', { name: '了解项目', exact: true })).toBeVisible()
       await page.reload()
       await expect(trigger).toContainText('授权目录')
       await field.fill('count *')

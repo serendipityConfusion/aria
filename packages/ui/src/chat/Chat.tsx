@@ -120,7 +120,12 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     snapshot?.task && !['completed', 'cancelled', 'failed'].includes(snapshot.task.status)
       ? snapshot.task.projectMode
       : undefined
-  const projectMode = modeDraft?.id === id ? modeDraft.mode : (activeMode ?? 'auto')
+  const projectMode =
+    snapshot?.task?.status === 'running' && activeMode
+      ? activeMode
+      : modeDraft?.id === id
+        ? modeDraft.mode
+        : (activeMode ?? 'auto')
   const currentItem = items.find((i) => i.conversationId === id)
   const [agentLinks, setAgentLinks] = useState<HandoffStatus[]>()
   const engine = agentId ? 'codex' : 'direct'
@@ -224,7 +229,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const draftKey = engine + ':' + (agentId || id)
   useEffect(() => {
     if (!text) sourceDrafts.current.delete(draftKey)
-    else if (transfer.links.length) sourceDrafts.current.set(draftKey, text)
+    else if (transfer.links.length || sourceDrafts.current.has(draftKey)) sourceDrafts.current.set(draftKey, text)
   }, [draftKey, transfer.links, text])
   function openLinked(end: HandoffEnd, inline = false) {
     setShowTrace(false)
@@ -801,7 +806,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   useEffect(() => {
     if (pendingSend && !confirming) setPendingSend(undefined)
   }, [pendingSend, confirming])
-  const send = async (value: string, upgrade?: 'modify' | 'verify', confirmed?: string) => {
+  const send = async (value: string, upgrade?: 'modify' | 'verify', confirmed?: string, regenerate = false) => {
     if (
       locked ||
       (transfer.frozen && !(transfer.status?.status === 'pending' && value === '/stop')) ||
@@ -895,11 +900,13 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         )
         localTurns.current.set(conversation, turn)
       }
-      const references = !upgrade && regular(content) ? personal.references : {}
+      const references = !regenerate && !upgrade && regular(content) ? personal.references : {}
       const command = /^\/(?:new|stop|compact|retry|continue|choose|skill)(?:\s|$)/.test(content)
       const steps = {
         ...(upgrade ? { modePromptSeq: snapshot?.messages.at(-1)?.seq ?? 0 } : {}),
-        ...(!command && onMac && (upgrade || modeDraft?.id === id) ? { projectMode: upgrade ?? projectMode } : {}),
+        ...(!regenerate && !command && onMac && (upgrade || modeDraft?.id === id)
+          ? { projectMode: upgrade ?? projectMode }
+          : {}),
         ...(continueId ? { continueId } : {}),
         ...(stepLimit !== undefined && (!command || continueId) ? { stepLimit } : {}),
       }
@@ -921,7 +928,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         sendRoute,
         fileVersion,
       )
-      if (!command || content === '/stop' || content === '/new')
+      if (!regenerate && (!command || content === '/stop' || content === '/new'))
         setModeDraft((draft) => (draft?.id === conversation ? undefined : draft))
       if (awaitingHandoff && !command) setTemporary(effort)
       if (turn || content === '/stop' || content === '/new') previous?.stop()
@@ -929,8 +936,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       if (regular(content) && !id && preference.choice && preference.choice.providerId !== 'legacy')
         modelPreferences().recent(preference.choice)
       retry.current = null
-      if (!upgrade && regular(content)) personal.reset()
-      if (!upgrade && content === text.trim()) setText('')
+      if (!regenerate && !upgrade && regular(content)) personal.reset()
+      if (!regenerate && !upgrade && content === text.trim()) setText('')
       void refreshList()
     } catch (e) {
       personal.changed(e)
@@ -944,7 +951,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         if (previous) localTurns.current.set(conversation, previous)
         else localTurns.current.delete(conversation)
       }
-      if (!content.startsWith('/')) setText(content)
+      if (!regenerate && !content.startsWith('/')) setText(content)
       if (e instanceof ApiError && e.code === 'DIRECTORY_CHANGED') refreshModel((v) => v + 1)
       if (e instanceof ApiError && (e.code === 'PROFILE_CHANGED' || (!id && e.code === 'STALE_REVISION')))
         await session()
@@ -1276,11 +1283,23 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                     files={!!available('files')}
                     calendar={!!available('calendar')}
                     openDirectory={() => directoryPicker.current?.open()}
-                    directorySelected={snapshot?.fileScope?.state === 'selected'}
+                    directorySelected={files?.state === 'selected'}
                     openPage={openPage}
                   />
                 )}
                 <ChatMessages
+                  key={id}
+                  regenerate={(value) => send(value, undefined, undefined, true)}
+                  input={text}
+                  fill={(value, branch) => {
+                    if (branch) {
+                      if (text) sourceDrafts.current.set(draftKey, text)
+                      select('')
+                      if (codexProfile(preference.saved)) preference.choose(null)
+                    }
+                    setText(value)
+                    field.current?.focus()
+                  }}
                   drawer={drawer && drawer.scope === projectScope ? drawer.view : undefined}
                   closeProject={() => setDrawer(undefined)}
                   openProject={openProject}

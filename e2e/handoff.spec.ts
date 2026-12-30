@@ -1351,6 +1351,7 @@ directTest('决策模型回复无工具调用时，链路显示具体解析原�
   await direct.field.fill('模拟错误决策')
   await direct.button('发送').click()
   await expect(page.getByText('无法解析模型回复', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: '任务状态' })).toContainText('无法解析模型回复')
   await page.getByRole('tab', { name: '调用链路' }).click()
   const failed = page.locator('.trace-row').filter({ hasText: '决策' }).filter({ hasText: '失败' })
   await expect(failed).toHaveCount(2)

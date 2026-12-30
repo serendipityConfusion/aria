@@ -1,5 +1,24 @@
 import type { TraceEvent } from './types.js'
 
+function batchLabel(row: TraceEvent) {
+  if (!row.isTool || row.issue || row.state !== 'succeeded') return
+  if (row.kind === 'command' || row.toolId?.startsWith('shell.')) return '执行命令'
+  if (['files.read', 'reports.read', 'read_file'].includes(row.toolId ?? '')) return '读取文件'
+  if (['files.search', 'reports.search', 'search_files'].includes(row.toolId ?? '')) return '检索文件'
+}
+export function groupCalls(records: TraceEvent[]) {
+  const groups: { label: string | undefined; rows: TraceEvent[] }[] = []
+  for (const row of records) {
+    const label = batchLabel(row)
+    const last = groups.at(-1)
+    const first = last?.rows[0]
+    if (label && last?.label === label && first && first.turn === row.turn && first.segment === row.segment)
+      last.rows.push(row)
+    else groups.push({ label, rows: [row] })
+  }
+  return groups
+}
+
 export function describeTools(records: TraceEvent[]) {
   const steps = records.filter((r) => r.isTool)
   if (!steps.length) return null

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { describeTools } from '../packages/ui/src/trace/summary.js'
+import { describeTools, groupCalls } from '../packages/ui/src/trace/summary.js'
 import type { TraceEvent } from '../packages/ui/src/trace/types.js'
 
 function row(title: string, state: TraceEvent['state'] = 'succeeded', status = '完成'): TraceEvent {
@@ -26,4 +26,28 @@ test('摘要优先呈现回执核对、待审批及未恢复失败，不误报�
   expect(describeTools([pending, row('创建日程', 'unknown', '日程待核对')])).toMatchObject({ title: '日程待核对' })
   expect(describeTools([row('读取', 'running'), row('搜索', 'running')])?.title).toContain('2')
   expect(describeTools([row('命令', 'info', '未记录')])?.title).not.toContain('完成')
+})
+test('只合并同一轮连续成功的同类调用，保留失败、重试和写入记录', () => {
+  const read = { ...row('读取'), toolId: 'files.read' }
+  const search = { ...row('检索'), toolId: 'files.search' }
+  const command = { ...row('命令'), kind: 'command' as const }
+  const write = { ...row('写入'), toolId: 'files.write' }
+  const records = [
+    read,
+    read,
+    { ...read, issue: true },
+    read,
+    { ...read, turn: '2' },
+    search,
+    search,
+    write,
+    write,
+    command,
+    command,
+    { ...command, state: 'failed' as const },
+    command,
+  ]
+  const groups = groupCalls(records)
+  expect(groups.map((g) => g.rows.length)).toEqual([2, 1, 1, 1, 2, 1, 1, 2, 1, 1])
+  expect(groups.flatMap((g) => g.rows)).toEqual(records)
 })

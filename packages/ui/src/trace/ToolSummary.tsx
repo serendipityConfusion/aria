@@ -14,7 +14,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import { RecordDetail } from './RecordDetail'
-import { describeTools } from './summary'
+import { groupCalls, describeTools } from './summary'
 import { elapsed, formatDuration } from './timeline'
 import type { TraceEvent } from './types'
 
@@ -85,9 +85,29 @@ export function ToolSummary({ id, records, inspect }: Navigation & { records: Tr
         <ChevronRight />
       </summary>
       <div className="tool-steps">
-        {records.map((record) => (
-          <ToolRow key={record.id} id={id} record={record} inspect={inspect} />
-        ))}
+        {groupCalls(records).map(({ label, rows }) => {
+          const items = rows.map((record) => <ToolRow key={record.id} id={id} record={record} inspect={inspect} />)
+          return rows.length === 1 ? (
+            items
+          ) : (
+            <details className="tool-batch" key={rows[0]!.id}>
+              <summary>
+                <ChevronRight />
+                <strong>
+                  {label} · {rows.length} 次
+                </strong>
+                <span>
+                  {rows
+                    .map((row) => row.subject)
+                    .filter(Boolean)
+                    .join('、')}
+                </span>
+                <small>已完成</small>
+              </summary>
+              {items}
+            </details>
+          )
+        })}
         <button onClick={() => inspect(first)}>
           查看本轮链路 <ArrowUpRight />
         </button>

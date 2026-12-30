@@ -312,7 +312,7 @@ h2 {
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
-  margin: 28px auto 0;
+  margin: var(--space-4) auto 0;
 }
 .prompts button[aria-description] {
   box-shadow: var(--shadow-1);
@@ -363,6 +363,9 @@ h2 {
   justify-content: flex-end;
   margin: 14px 0;
 }
+.user:has(+ .user-actions) {
+  margin-bottom: 0;
+}
 .user p,
 .answer p {
   white-space: pre-wrap;
@@ -370,7 +373,7 @@ h2 {
 .user p,
 .markdown {
   overflow-wrap: anywhere;
-  line-height: 1.6;
+  line-height: var(--reading-line);
   font-size: var(--fs-message);
 }
 .user p {
@@ -391,14 +394,65 @@ h2 {
 .answer div {
   min-width: 0;
 }
-.answer button {
-  padding: 5px 2px;
-  color: var(--muted);
-  margin-top: 8px;
-  font-size: var(--fs-xs);
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
 }
-.answer svg {
-  width: 15px;
+.user-actions {
+  justify-content: flex-end;
+}
+.message-actions button,
+.code-block button {
+  padding: var(--space-1) var(--space-2);
+  min-height: var(--action-size);
+  min-width: var(--action-size);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  border-radius: var(--r-m);
+}
+.message-actions button:hover,
+.code-block button:hover {
+  color: var(--accent);
+  background: var(--tint);
+}
+.message-actions svg,
+.code-block svg {
+  width: 16px;
+  height: 16px;
+}
+.message-actions span:empty,
+.code-block button span:empty {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .user-actions {
+    opacity: 0;
+    transition: opacity var(--motion);
+  }
+  .user:hover + .user-actions,
+  .user-actions:is(:hover, :focus-within),
+  .user-actions:has(span:not(:empty)) {
+    opacity: 1;
+  }
+}
+.message-dialog.step-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.message-dialog textarea {
+  width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--ink);
+  border-radius: var(--r-m);
+  font: inherit;
+  line-height: 1.6;
+  resize: vertical;
+  max-height: 42dvh;
+  margin-bottom: var(--space-3);
 }
 .progress,
 .notice {
@@ -473,10 +527,8 @@ h2 {
   background: var(--surface);
   border-radius: var(--r-xl);
   border: 1px solid var(--line);
-  padding: 16px 14px 12px;
-  box-shadow:
-    0 12px 36px -8px var(--shadow),
-    var(--shadow-1);
+  padding: var(--space-3) var(--space-4);
+  box-shadow: var(--shadow-1);
   transition:
     border-color var(--motion),
     box-shadow var(--motion);
@@ -512,8 +564,7 @@ h2 {
   field-sizing: content;
 }
 .controls {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
+  padding-top: var(--space-1);
   display: flex;
   gap: 8px;
   align-items: center;

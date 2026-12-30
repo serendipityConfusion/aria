@@ -1,8 +1,9 @@
+import { Square } from 'lucide-react'
 import type { ChatSnapshot } from '@aria/contracts'
 import { failureTitle, reasons } from '../Progress'
 import { display } from '../trace/display'
 import { pendingId, permissionTitle } from '../trace/pending'
-import { retryFailure, uncertainCommand } from './task-prompt'
+import { statusFailure, uncertainCommand } from './task-prompt'
 
 function locate(id: string) {
   const card = document.querySelector<HTMLElement>('[data-pending="' + CSS.escape(id) + '"]')
@@ -13,14 +14,22 @@ function locate(id: string) {
   card.scrollIntoView({ block: 'start' })
 }
 
-function retryDetail(snapshot: ChatSnapshot) {
+function failureDetail(snapshot: ChatSnapshot) {
   const task = snapshot.task!
   const waiting = snapshot.events.findLast((e) => e.taskId === task.taskId && e.type === 'task.waiting_input')
-  const failure = retryFailure(snapshot)
-  const events = failure ? snapshot.events.filter((e) => e.stepId === failure.stepId && e.seq <= failure.seq) : []
+  const failure = statusFailure(snapshot)
+  const events = failure?.stepId
+    ? snapshot.events.filter((e) => e.stepId === failure.stepId && e.seq <= failure.seq)
+    : []
+  const code =
+    task.status === 'failed'
+      ? snapshot.events.findLast((e) => e.taskId === task.taskId && e.type === 'task.failed')?.data.code
+      : waiting?.data.reason
   const reason = events.length
     ? failureTitle(events)
-    : (reasons[String(waiting?.data.reason)] ?? '请查看上一步的执行记录')
+    : code === 'STEP_LIMIT'
+      ? '已达到本轮处理步数上限，请缩小范围后再试。'
+      : (reasons[String(code)] ?? '请查看上一步的执行记录')
   const plan = snapshot.project?.plan
   const progress = plan ? '计划已完成 ' + plan.completed + '/' + plan.steps.length : ''
   const step = events.find((e) => e.type === 'step.started')
@@ -37,6 +46,7 @@ export function TaskStatus({
   restore,
   local,
   locked,
+  stoppable,
 }: {
   snapshot: ChatSnapshot
   busy: boolean
@@ -45,6 +55,7 @@ export function TaskStatus({
   restore: (() => void) | undefined
   local: boolean
   locked: boolean
+  stoppable: boolean
 }) {
   const task = snapshot.task
   if (!task) return null
@@ -85,7 +96,7 @@ export function TaskStatus({
     link = pendingId.files(fileChoices.callId)
   } else if (device) title = canRetry ? '等待恢复连接' : '等待电脑上线'
   else if (canRetry) {
-    const { stage, reason, progress } = retryDetail(snapshot)
+    const { stage, reason, progress } = failureDetail(snapshot)
     title = [restore ? '重试前需恢复原模式' : (stage || '上一步') + '失败，可重试', progress]
       .filter(Boolean)
       .join(' · ')
@@ -94,10 +105,17 @@ export function TaskStatus({
   else if (status === 'running') {
     title = '正在处理'
     if (task.stepBudget) detail = task.stepBudget.used + ' / ' + task.stepBudget.limit + ' 步'
+  } else if (status === 'failed') {
+    title = '任务失败'
+    detail = failureDetail(snapshot).reason
   } else return null
 
   return (
-    <section className="step-pause task-status" aria-label="任务状态">
+    <section
+      className="step-pause task-status"
+      aria-label="任务状态"
+      data-tone={unknown || canRetry || status === 'failed' ? 'error' : status === 'running' ? 'running' : 'waiting'}
+    >
       <div role="status">
         <strong className="task-hint">{title}</strong>
         <span>
@@ -107,6 +125,12 @@ export function TaskStatus({
         </span>
       </div>
       <div className="step-actions">
+        {stoppable && (
+          <button className="stop" disabled={busy} onClick={stop}>
+            <Square />
+            停止
+          </button>
+        )}
         {link && <button onClick={() => locate(link)}>{action}</button>}
         {waiting && !permission && !write && (
           <>

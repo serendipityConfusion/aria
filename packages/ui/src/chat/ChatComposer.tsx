@@ -2,7 +2,7 @@ import { composing } from '../dialog'
 import { TaskStatus } from './TaskStatus'
 import { uncertainCommand, type TaskPrompt } from './task-prompt'
 import type { ComponentProps, RefObject } from 'react'
-import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle, Square, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle, X } from 'lucide-react'
 import type {
   ChatSnapshot,
   ConversationModel,
@@ -249,7 +249,7 @@ export function ChatComposer({
         </div>
       )}
       {upgrade && (
-        <div className="step-pause" data-pending={prompt.id} role="group" aria-label={prompt.label}>
+        <div className="step-pause" data-tone="waiting" data-pending={prompt.id} role="group" aria-label={prompt.label}>
           <div>
             <strong>自动模式只读</strong>
             <span>
@@ -271,7 +271,7 @@ export function ChatComposer({
         </div>
       )}
       {paused && prompt && (
-        <div className="step-pause" data-pending={prompt.id} role="group" aria-label={prompt.label}>
+        <div className="step-pause" data-tone="paused" data-pending={prompt.id} role="group" aria-label={prompt.label}>
           <div role="status">
             <strong>已达到 {budget.limit} 步上限，任务已暂停</strong>
             <span>
@@ -289,12 +289,13 @@ export function ChatComposer({
           </div>
         </div>
       )}
-      {!page && !upgrade && !frozen && !paused && snapshot && (
+      {!page && !upgrade && (!frozen || (running && transfer.status?.status === 'pending')) && !paused && snapshot && (
         <TaskStatus
           snapshot={snapshot}
           busy={sending || loading || locked}
           local={localCore && !remote}
           locked={!!taskLock}
+          stoppable={running && !locked}
           retry={() => void send('/retry')}
           stop={() => void send('/stop')}
           restore={projectMode !== savedMode ? () => changeMode(savedMode) : undefined}
@@ -403,7 +404,11 @@ export function ChatComposer({
               )}
             </div>
           </details>
-          {lockReason && <small id="task-lock">{lockReason}</small>}
+          {lockReason && (
+            <small id="task-lock" className={taskLock || paused ? 'task-lock-detail' : undefined}>
+              {lockReason}
+            </small>
+          )}
         </div>
       )}
       <div className="composer">
@@ -523,12 +528,6 @@ export function ChatComposer({
           )}
           {!running && !card && !write && !deviceWaiting && !waiting && (
             <span className="key-hint">Shift + Enter 换行</span>
-          )}
-          {running && !locked && (
-            <button className="stop" disabled={sending} onClick={() => void send('/stop')}>
-              <Square />
-              停止
-            </button>
           )}
           <button
             className="send"

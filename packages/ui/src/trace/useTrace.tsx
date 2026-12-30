@@ -224,6 +224,8 @@ export function useTrace(source: Source) {
     if (node instanceof HTMLDetailsElement) {
       const group = node.closest('details.tool-group')
       if (group instanceof HTMLDetailsElement) group.open = true
+      const batch = node.closest('details.tool-batch')
+      if (batch instanceof HTMLDetailsElement) batch.open = true
       node.open = true
       node.querySelector('summary')?.focus({ preventScroll: true })
     } else {

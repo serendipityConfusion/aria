@@ -14,6 +14,12 @@
   --r-m: 8px;
   --r-l: 12px;
   --r-xl: 16px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --action-size: 32px;
+  --reading-line: 1.75;
   --panel-padding: 14px 16px;
   --motion: 160ms ease-out;
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;

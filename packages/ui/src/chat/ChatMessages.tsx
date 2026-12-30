@@ -1,8 +1,9 @@
+import { MessageActions, useMessageActions } from './MessageActions'
 import { RunCenter } from './RunCenter'
 import { WorkspacePanel } from './WorkspacePanel'
 import { ShellProgress } from './ShellProgress'
 import { localCore, remote } from '../api'
-import { retryFailure } from './task-prompt'
+import { statusFailure } from './task-prompt'
 import { ExecutionResults, type Results } from '../trace/ExecutionResults'
 import { ProjectGuide } from './ProjectGuide'
 import { ProjectProgress } from './ProjectProgress'
@@ -20,6 +21,9 @@ import { MemoryReferences, type Personal } from '../plugins/memory'
 type Task = NonNullable<ChatSnapshot['task']>
 
 export function ChatMessages({
+  regenerate,
+  input,
+  fill,
   drawer,
   closeProject,
   openProject,
@@ -48,6 +52,9 @@ export function ChatMessages({
   summary,
   results,
 }: {
+  regenerate: (value: string) => Promise<void>
+  input: string
+  fill: (text: string, branch: boolean) => void
   drawer: 'manage' | 'checkpoint' | 'rollback' | undefined
   closeProject: () => void
   openProject: ((view: 'checkpoint' | 'rollback') => void) | undefined
@@ -81,14 +88,18 @@ export function ChatMessages({
       ? snapshot?.events.findLast((e) => e.taskId === snapshot.task?.taskId && e.type.startsWith('tool.'))
       : undefined
   const messages = new Map(snapshot?.messages.map((m) => [m.seq, m]))
+  const disabled =
+    sending || !!draft || !!(snapshot?.task && !['completed', 'failed', 'cancelled'].includes(snapshot.task.status))
+  const actions = useMessageActions(snapshot?.messages ?? [], input, fill, regenerate, disabled)
   return (
     <>
+      {snapshot && actions.dialog}
       {id && !snapshot && !error && <LoaderCircle className="spin loading" />}
       {snapshot && (
         <article aria-live="polite">
           <HandoffHistory transfer={transfer} summary={summary} />
           <Timeline
-            activeFailure={transfer.frozen ? undefined : retryFailure(snapshot)?.seq}
+            activeFailure={transfer.frozen ? undefined : statusFailure(snapshot)?.seq}
             key={id}
             events={snapshot.events}
             renderMessage={(seq) => {
@@ -98,12 +109,16 @@ export function ChatMessages({
                   <div className="user" data-turn={m.seq}>
                     <p>{m.content}</p>
                   </div>
+                  <MessageActions message={m} act={disabled ? undefined : (action) => actions.start(m, action)} />
                   {summary(String(m.seq))}
                 </>
               ) : (
                 <>
                   <Answer
                     text={m.content}
+                    actions={
+                      <MessageActions message={m} act={disabled ? undefined : (action) => actions.start(m, action)} />
+                    }
                     remember={
                       personal.enabled
                         ? () =>

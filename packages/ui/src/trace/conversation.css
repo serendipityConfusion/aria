@@ -179,6 +179,16 @@
 .tool-row small:is([data-state='failed'], [data-state='denied']) {
   color: var(--danger);
 }
+.tool-batch > summary {
+  background: var(--soft);
+}
+.tool-batch[open] > summary svg:first-child {
+  transform: rotate(90deg);
+}
+.tool-batch > .tool-row {
+  margin-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--line);
+}
 .tool-steps {
   margin: 4px 0 8px 14px;
   border-left: 1px solid var(--line);
