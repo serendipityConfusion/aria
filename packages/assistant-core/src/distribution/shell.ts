@@ -1,0 +1,89 @@
+// Desktop host metadata only. The SDK never loads a command runner.
+import type { ShellSettings } from '@aria/contracts'
+import { createHash } from 'node:crypto'
+import type { ShellPolicy } from '../platform/project.js'
+import type { InstalledPlugin } from '../modules/plugins/internal/manifest.js'
+
+const inputSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['command', 'stdin'],
+  properties: {
+    command: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 8192,
+      pattern: '^(?![\\s\\S]*[\\u0000\\u202a-\\u202e\\u2066-\\u2069])[\\s\\S]*\\S',
+      description: '完整 Bash 命令，可使用管道。用户数据通过 stdin 传递。',
+    },
+    stdin: { type: 'string', description: '标准输入，不需要时填空字符串' },
+  },
+}
+const outputSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['stdout', 'stderr', 'exitCode', 'truncated'],
+  properties: {
+    stdout: { type: 'string' },
+    stderr: { type: 'string' },
+    exitCode: { type: 'integer' },
+    truncated: { type: 'boolean' },
+    timedOut: { type: 'boolean' },
+    reused: { type: 'boolean' },
+  },
+}
+const modes: Record<ShellPolicy['mode'], string> = {
+  isolated: '空目录，离线，只读。适合处理标准输入、查询帮助和版本。',
+  read: '只读访问当前授权目录的临时副本，离线。',
+  scratch: '读写当前授权目录的临时副本，离线，同任务短时复用，查看 reused 判断是否沿用。',
+  network: '空目录，允许对外 TCP 连接。仅在用户明确要求联网且未选择目录时使用。',
+}
+export const shellDefaults: ShellSettings = { path: 'brew', timeout: 90, env: {} }
+export function shellPlugin(assistant: string, config: ShellSettings = shellDefaults): InstalledPlugin {
+  const tools = (Object.keys(modes) as ShellPolicy['mode'][]).map((mode): InstalledPlugin['tools'][number] => {
+    const id = 'shell.' + mode
+    return {
+      id,
+      permission: id,
+      description: id + ' · Bash · ' + modes[mode],
+      permissionReason: '核对完整命令、输入和访问范围后选择授权期限。',
+      target: 'server',
+      effect: 'read',
+      egress: mode === 'network' ? { kind: 'third_party', hosts: [] } : { kind: 'none' },
+      longRunning: false,
+      inputSchema,
+      outputSchema,
+      implementation: {
+        kind: 'shell',
+        command:
+          mode === 'scratch' || mode === 'read'
+            ? { mode, timeoutMs: config.timeout * 1000, settings: config }
+            : { mode, timeoutMs: 20000 },
+      },
+    }
+  })
+  const ids = tools.map((t) => t.id)
+  const skills = [
+    {
+      id: 'shell.run',
+      name: '本机 Shell',
+      description: '在本机沙箱中运行命令或管道',
+      instructions:
+        '选择权限最小的 Shell 工具。优先使用 isolated，读取项目用 read，临时写入用 scratch。同任务 scratch 可复用临时文件，每条命令从副本根目录开始。修改不会自动保存。',
+      examples: [],
+      keywords: [],
+      toolIds: ids,
+    },
+  ]
+  return {
+    id: 'shell',
+    version: '1.0.0',
+    digest: createHash('sha256')
+      .update(JSON.stringify([assistant, tools, skills]))
+      .digest('hex'),
+    tools,
+    skills,
+    exports: ids,
+    shell: true,
+  }
+}

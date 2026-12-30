@@ -2153,3 +2153,78 @@ test('服务端默认重绑会复核接收方，配置再次变更时不保存�
     expect(await (await page.request.get(origin + '/api/conversations')).json()).toHaveLength(0)
   })
 })
+
+test('插件市场通过签名发布、按助手自动更新和离线回退', async ({ page }) => {
+  const modulePath = '../apps/registry/dist/service.js'
+  const { createRegistry } = await import(modulePath)
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const { readFile, writeFile } = await import('node:fs/promises')
+  const dir = await mkdtemp(join(tmpdir(), 'aria-market-'))
+  const { app, publicKey } = await createRegistry(join(dir, 'registry'), 'test-only')
+  try {
+    const source = await app.listen({ port: 0, host: '127.0.0.1' })
+    const cli = (...args: string[]) =>
+      promisify(execFile)(process.execPath, ['apps/registry/dist/plugin.js', ...args], {
+        env: {
+          PATH: process.env.PATH,
+          ARIA_REGISTRY_URL: source,
+          ARIA_REGISTRY_PUBLIC_KEY: publicKey,
+          ARIA_REGISTRY_WRITE_TOKEN: 'test-only',
+        },
+      })
+    const folder = join(dir, 'notes')
+    await cli('init', folder)
+    const publish = async (version: string) => {
+      const manifest = join(folder, 'manifest.yaml')
+      await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('1.0.0', version))
+      const file = join(dir, version + '.json')
+      await cli('pack', folder, file)
+      await cli('publish', file)
+    }
+    await publish('1.0.0')
+    await run(
+      async (origin) => {
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        await page.goto(origin + '/?page=plugins&tab=resources')
+        await page.getByLabel('资源中心地址').fill(source)
+        await page.getByLabel('Ed25519 签名公钥').fill(publicKey)
+        await button('验证并连接').click()
+        const input = page.getByLabel('搜索资源')
+        await input.fill('nothing')
+        await expect(page.getByText('没有符合条件的资源。')).toBeVisible()
+        await input.fill('NOTES')
+        await button('安装技能').click()
+        await button('启用此版').click()
+        const automatic = page.getByRole('checkbox', { name: /自动更新已启用/ })
+        await expect(automatic).not.toBeChecked()
+        await automatic.click()
+        await expect(automatic).toBeChecked()
+        await button('已安装插件').click()
+        await publish('1.1.0')
+        await button('资源中心').click()
+        await expect(page.getByText('已自动更新 notes 1.1.0')).toBeVisible()
+        await page.setViewportSize({ width: 375, height: 810 })
+        await expect(button('回退至 1.0.0')).toBeVisible()
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        await app.close()
+        await button('回退至 1.0.0').click()
+        await expect(page.getByText('已暂停自动升级')).toBeVisible()
+        await page.getByLabel('资源筛选').selectOption('updates')
+        await expect(button('升级并启用')).toBeVisible()
+        await expect(button('停用')).toHaveCount(0)
+        await page.reload()
+        await expect(page.getByText('已暂停自动升级')).toBeVisible()
+        await expect(automatic).toBeChecked()
+        await button('升级并启用').click()
+        await expect(button('回退至 1.0.0')).toBeVisible()
+        await expect(page.getByText('已暂停自动升级')).toHaveCount(0)
+        await expect(page.getByRole('alert')).toHaveCount(0)
+      },
+      { ARIA_REGISTRY_ORIGINS: source },
+    )
+  } finally {
+    await app.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

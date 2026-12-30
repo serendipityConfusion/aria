@@ -736,3 +736,25 @@
   max-width: 100%;
   white-space: normal;
 }
+.library .market-filter input {
+  flex: 1 1 240px;
+}
+.library .market-filter select {
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  color: var(--ink);
+  background: var(--canvas);
+  font: inherit;
+}
+.library label.auto-update {
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+  cursor: pointer;
+}
+.library .release,
+.library [aria-label='资源来源'] {
+  overflow-wrap: anywhere;
+}

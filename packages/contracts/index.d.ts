@@ -578,6 +578,7 @@ export type LocalPluginPreview = {
   }[]
 }
 export type RegistryPanel = {
+  updates?: { enabled: boolean; checkedAt?: string; due: boolean }
   system?: Record<string, 'ready' | 'conflict'>
   shell?: 'ready' | 'conflict'
   incompatibleLocal?: number
@@ -585,6 +586,10 @@ export type RegistryPanel = {
   source: { origin: string; publicKey: string; revision: number; checkedAt: string } | null
   releases: RegistryRelease[]
   installed: (RegistryRelease & {
+    update?: { version: string; digest: string }
+    rollback?: { version: string; digest: string }
+    otherSource?: true
+    pinned?: boolean
     active: boolean
     origin: string
     local?: true
@@ -595,9 +600,11 @@ export type RegistryPanel = {
 }
 export type RegistryAction =
   | { kind: 'connect'; origin: string; publicKey: string }
-  | { kind: 'refresh' | 'disconnect' }
+  | { kind: 'refresh' | 'disconnect' | 'sync' }
+  | { kind: 'automatic'; enabled: boolean; origin: string; publicKey: string }
+  | { kind: 'rollback' | 'update'; digest: string; target: string }
   | { kind: 'download' | 'enable' | 'disable'; digest: string }
-export type RegistryResult = { panel: RegistryPanel; template?: ModelTemplate }
+export type RegistryResult = { updated?: string[]; panel: RegistryPanel; template?: ModelTemplate }
 
 // Desktop-local Agent views. RPC identifiers and executable paths stay in the host.
 export type CodexProject = { grant: string; path: string }

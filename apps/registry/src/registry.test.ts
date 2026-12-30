@@ -1,7 +1,8 @@
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
+import { publish } from './publisher.js'
 import { Library } from '@aria/assistant-core/distribution/client'
 import { createRegistry } from './service.js'
 import { validateArtifact, verifyCatalog } from '@aria/assistant-core/distribution/format'
@@ -200,3 +201,201 @@ test('本机包离线验收，启用后匹配对话，保护已安装内容并�
     await rm(dir, { recursive: true, force: true })
   }
 }, 30000)
+
+test('opt-in signed updates, pinned rollback, assistant isolation and cached offline activation', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-updates-'))
+  const { app, publicKey } = await createRegistry(join(dir, 'server'), 'test-only')
+  const origin = await app.listen({ port: 0, host: '127.0.0.1' })
+  const library = join(dir, 'library')
+  const client = new Library(library)
+  const put = async (version: string) =>
+    (
+      await app.inject({
+        method: 'PUT',
+        headers: { authorization: 'Bearer test-only' },
+        url: '/v1/packages/plugin/minutes/' + version,
+        payload: plugin(version),
+      })
+    ).json().digest as string
+  try {
+    const first = await put('1.0.0')
+    await client.change('main', { kind: 'connect', origin, publicKey })
+    await client.change('main', { kind: 'download', digest: first })
+    for (const id of ['main', 'life']) await client.change(id, { kind: 'enable', digest: first })
+    const second = await put('1.10.0')
+    await put('1.9.0')
+    await put('2.0.0')
+    expect((await client.change('main', { kind: 'sync' })).panel.source?.revision).toBe(1)
+    const panel = (await client.change('main', { kind: 'refresh' })).panel
+    expect(panel.installed[0]?.update).toEqual({ digest: second, version: '1.10.0' })
+    await expect(
+      client.change('main', { kind: 'automatic', enabled: true, origin, publicKey: 'other' }),
+    ).rejects.toThrow('STALE_REVISION')
+    await client.change('main', { kind: 'automatic', enabled: true, origin, publicKey })
+    expect((await client.change('main', { kind: 'sync' })).updated).toEqual(['minutes 1.10.0'])
+    expect(client.skills('main')[0]?.version).toBe('1.10.0')
+    expect(client.skills('life')[0]?.version).toBe('1.0.0')
+    expect(client.panel('life').updates?.enabled).toBe(false)
+    expect(client.panel('main').updates?.due).toBe(false)
+    const checked = Date.parse(client.panel('main').updates!.checkedAt!)
+    const now = vi.spyOn(Date, 'now')
+    try {
+      now.mockReturnValue(checked + 86400000 - 1)
+      expect(client.panel('main').updates?.due).toBe(false)
+      now.mockReturnValue(checked + 86400000)
+      expect(client.panel('main').updates?.due).toBe(true)
+    } finally {
+      now.mockRestore()
+    }
+    const restarted = new Library(library)
+    await restarted.load()
+    expect(restarted.panel('main').installed.find((i) => i.active)?.rollback?.digest).toBe(first)
+    await restarted.change('main', { kind: 'rollback', digest: second, target: first })
+    await expect(restarted.change('main', { kind: 'rollback', digest: second, target: first })).rejects.toThrow(
+      'STALE_REVISION',
+    )
+    expect((await restarted.change('main', { kind: 'refresh' })).updated).toEqual([])
+    expect(restarted.panel('main').installed.find((i) => i.active)?.pinned).toBe(true)
+    await restarted.change('main', { kind: 'update', digest: first, target: second })
+    expect(restarted.panel('main').installed.find((i) => i.active)?.pinned).toBeUndefined()
+    await app.close()
+    await restarted.change('main', { kind: 'rollback', digest: second, target: first })
+    expect(restarted.skills('main')[0]?.version).toBe('1.0.0')
+    await restarted.change('main', { kind: 'disconnect' })
+    expect(restarted.panel('main').updates?.enabled).toBe(false)
+  } finally {
+    await app.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+test('damaged upgrade does not partially activate or persist a batch', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-updates-'))
+  const registry = join(dir, 'server')
+  const { app, publicKey } = await createRegistry(registry, 'test-only')
+  const origin = await app.listen({ port: 0, host: '127.0.0.1' })
+  const client = new Library(join(dir, 'client'))
+  const put = async (id: string, version: string) => {
+    const payload = plugin(version)
+    payload.files[0]!.text = payload.files[0]!.text.replaceAll('minutes', id)
+    const res = await app.inject({
+      method: 'PUT',
+      headers: { authorization: 'Bearer test-only' },
+      url: '/v1/packages/plugin/' + id + '/' + version,
+      payload,
+    })
+    expect(res.statusCode).toBe(201)
+    return res.json().digest as string
+  }
+  try {
+    await client.change('main', { kind: 'connect', origin, publicKey })
+    for (const id of ['first', 'second']) {
+      const digest = await put(id, '1.0.0')
+      await client.change('main', { kind: 'download', digest })
+      await client.change('main', { kind: 'enable', digest })
+    }
+    await put('first', '1.1.0')
+    const broken = await put('second', '1.1.0')
+    await writeFile(join(registry, broken + '.json'), '{}')
+    await client.change('main', { kind: 'automatic', enabled: true, origin, publicKey })
+    await expect(client.change('main', { kind: 'sync' })).rejects.toThrow()
+    expect(client.panel('main').installed).toHaveLength(2)
+    const restarted = new Library(join(dir, 'client'))
+    await restarted.load()
+    expect(restarted.skills('main').map((p) => p.version)).toEqual(['1.0.0', '1.0.0'])
+  } finally {
+    await app.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('switching registry clears consent, and neither a foreign package nor a withdrawn backup can be activated as an update', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-sources-'))
+  const a = await createRegistry(join(dir, 'a'), 'test-only')
+  const b = await createRegistry(join(dir, 'b'), 'test-only')
+  const client = new Library(join(dir, 'client'))
+  const headers = { authorization: 'Bearer test-only' }
+  const url = '/v1/packages/plugin/minutes/'
+  const put = async (server: typeof a, version: string) =>
+    (await server.app.inject({ method: 'PUT', url: url + version, headers, payload: plugin(version) })).json()
+      .digest as string
+  try {
+    const origin = await a.app.listen({ port: 0, host: '127.0.0.1' })
+    const other = await b.app.listen({ port: 0, host: '127.0.0.1' })
+    const connect = { kind: 'connect' as const, origin, publicKey: a.publicKey }
+    const first = await put(a, '1.0.0')
+    await client.change('main', connect)
+    await client.change('main', { kind: 'download', digest: first })
+    await client.change('main', { kind: 'enable', digest: first })
+    await client.change('main', { kind: 'automatic', enabled: true, origin, publicKey: a.publicKey })
+    const foreign = await put(b, '1.2.0')
+    const switched = (await client.change('main', { kind: 'connect', origin: other, publicKey: b.publicKey })).panel
+    expect(switched.updates?.enabled).toBe(false)
+    expect(switched.installed[0]?.otherSource).toBe(true)
+    expect(switched.installed[0]?.update).toBeUndefined()
+    await expect(client.change('main', { kind: 'download', digest: foreign })).rejects.toThrow('IMMUTABLE_VERSION')
+    const second = await put(a, '1.1.0')
+    await client.change('main', connect)
+    await client.change('main', { kind: 'update', digest: first, target: second })
+    await client.change('main', { kind: 'disable', digest: second })
+    await client.change('main', { kind: 'enable', digest: first })
+    expect(client.panel('main').installed[0]?.pinned).toBe(true)
+    await client.change('main', { kind: 'disable', digest: first })
+    await client.change('main', { kind: 'enable', digest: second })
+    expect(client.panel('main').installed[1]?.pinned).toBeUndefined()
+    expect(
+      (
+        await a.app.inject({
+          method: 'POST',
+          headers,
+          url: url + '1.0.0/withdraw',
+          payload: { revision: 2, reason: '撤回' },
+        })
+      ).statusCode,
+    ).toBe(200)
+    await client.change('main', { kind: 'refresh' })
+    expect(client.panel('main').installed[1]?.rollback).toBeUndefined()
+    await expect(client.change('main', { kind: 'rollback', digest: second, target: first })).rejects.toThrow(
+      'STALE_REVISION',
+    )
+  } finally {
+    await a.app.close()
+    await b.app.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('publisher verifies the pinned key before writing and checks the signed result after publishing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aria-publish-'))
+  const { app, publicKey } = await createRegistry(join(dir, 'registry'), 'test-only')
+  let writes = 0
+  app.addHook('onRequest', async (request) => {
+    if (request.method === 'PUT') writes++
+  })
+  try {
+    const origin = await app.listen({ host: '127.0.0.1', port: 0 })
+    const file = join(dir, 'minutes.json')
+    await writeFile(file, JSON.stringify(plugin('1.0.0')))
+    vi.stubEnv('ARIA_REGISTRY_URL', origin)
+    vi.stubEnv('ARIA_REGISTRY_WRITE_TOKEN', 'test-only')
+    vi.stubEnv('ARIA_REGISTRY_PUBLIC_KEY', 'wrong')
+    await expect(publish('plugin', file)).rejects.toThrow('REGISTRY_SIGNATURE')
+    expect(writes).toBe(0)
+    vi.stubEnv('ARIA_REGISTRY_PUBLIC_KEY', publicKey)
+    await publish('plugin', file)
+    expect(writes).toBe(1)
+    const before = await (await fetch(origin + '/v1/catalog')).json()
+    const realFetch = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      if (writes === 2 && String(url).endsWith('/v1/catalog')) return Response.json(before)
+      return realFetch(url, options)
+    })
+    await writeFile(file, JSON.stringify(plugin('1.1.0')))
+    await expect(publish('plugin', file)).rejects.toThrow('仓库已接收')
+    expect(writes).toBe(2)
+  } finally {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    await app.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})

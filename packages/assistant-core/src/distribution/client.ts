@@ -1,3 +1,4 @@
+import { compatibleUpdate, compareVersions } from './updates.js'
 import { DependencyResolver } from '../modules/plugins/internal/dependencies.js'
 import type {
   LocalPluginPreview,
@@ -19,6 +20,10 @@ type Source = { origin: string; publicKey: string; checkedAt: string; data: Sign
 type Installation = { source: Source; digest: string; artifact: Artifact }
 type LocalInstallation = { digest: string; installedAt: string; package: ReturnType<typeof protect> }
 type State = {
+  updates?: Record<string, { enabled: boolean; checkedAt?: string }>
+  previous?: Record<string, string>
+  lastDisabled?: Record<string, string>
+  pinned?: Record<string, boolean>
   local?: LocalInstallation[]
   withdrawn?: Record<string, string>
   source: Source | null
@@ -29,7 +34,7 @@ type State = {
 }
 const localOrigin = 'local'
 type Cache = { release: RegistryRelease; plugin: InstalledPlugin; origin: string; registry: string }
-async function download(origin: string, path: string) {
+export async function download(origin: string, path: string) {
   const res = await fetch(origin + '/v1/' + path, {
     redirect: 'error',
     credentials: 'omit',
@@ -57,6 +62,8 @@ async function validate(source: Source, digest: string, artifact: Artifact) {
   if (
     result.meta.digest !== digest ||
     result.meta.bytes !== release.bytes ||
+    result.meta.name !== release.name ||
+    result.meta.description !== release.description ||
     result.meta.id !== release.id ||
     result.meta.version !== release.version
   )
@@ -64,7 +71,7 @@ async function validate(source: Source, digest: string, artifact: Artifact) {
   return { ...result, release }
 }
 
-// Only explicit management operations access the network. The runtime gets
+// Network access is limited to management actions, including opt-in sync. The runtime gets
 // a synchronous, read-only view of already checked local versions.
 export class Library {
   private state: State = { source: null, installed: [], active: {}, seen: {} }
@@ -181,12 +188,56 @@ export class Library {
       })),
     ])
   }
+  private preference(assistant: string) {
+    const pref = this.state.updates?.[assistant]
+    const enabled = !!this.state.source && pref?.enabled === true
+    return {
+      enabled,
+      ...(pref?.checkedAt && { checkedAt: pref.checkedAt }),
+      due: enabled && (!pref?.checkedAt || Date.now() - Date.parse(pref.checkedAt) >= 86400000),
+    }
+  }
+  private transitions(assistant: string, digest: string) {
+    const item = this.plugins.get(digest)
+    if (
+      !item ||
+      item.registry === localOrigin ||
+      !this.state.active[assistant]?.includes(digest) ||
+      this.state.withdrawn?.[digest]
+    )
+      return {}
+    const key = assistant + ':' + item.plugin.id
+    const previous = this.state.previous?.[key]
+    const backup = previous ? this.plugins.get(previous) : undefined
+    const source = this.state.source
+    const candidate =
+      source && source.origin === item.origin && source.data.catalog.registry === item.registry
+        ? compatibleUpdate(
+            item.release,
+            source.data.catalog.releases.filter((r) => !this.state.withdrawn?.[r.digest]),
+          )
+        : undefined
+    return {
+      ...(candidate && { update: { version: candidate.version, digest: candidate.digest } }),
+      ...(this.state.pinned?.[key] && { pinned: true }),
+      ...(previous &&
+        backup &&
+        backup.origin === item.origin &&
+        backup.registry === item.registry &&
+        backup.plugin.id === item.plugin.id &&
+        !this.state.withdrawn?.[previous] &&
+        compareVersions(backup.plugin.version, item.plugin.version) < 0 && {
+          rollback: { version: backup.plugin.version, digest: previous },
+        }),
+    }
+  }
   panel(assistant: string): RegistryPanel {
     const resolver = this.resolver(assistant)
     const s = this.state.source
     const releases = s?.data.catalog.releases ?? []
     return {
       damaged: this.damaged,
+      updates: this.preference(assistant),
       incompatibleLocal: this.state.local?.filter((item) => !this.plugins.has(item.digest)).length ?? 0,
       source: s
         ? { origin: s.origin, publicKey: s.publicKey, revision: s.data.catalog.revision, checkedAt: s.checkedAt }
@@ -194,6 +245,10 @@ export class Library {
       releases,
       installed: [...this.plugins.values()].map(({ release, origin, registry, plugin }) => ({
         ...release,
+        ...this.transitions(assistant, release.digest),
+        ...(s &&
+          registry !== localOrigin &&
+          (origin !== s.origin || registry !== s.data.catalog.registry) && { otherSource: true }),
         ...(plugin.exports ? { diagnostics: resolver.inspect(plugin) } : {}),
         ...(plugin.skills[0]?.codex ? { codex: structuredClone(plugin.skills[0].codex) } : {}),
         origin,
@@ -355,6 +410,86 @@ export class Library {
       throw Error('REGISTRY_REPLAY')
     return { origin, publicKey, data, checkedAt: new Date().toISOString() }
   }
+  private activate(next: State, assistant: string, digest: string, item: Cache) {
+    const active = next.active[assistant] ?? []
+    const key = assistant + ':' + item.plugin.id
+    const disabled = next.lastDisabled?.[key]
+    const prior =
+      active.find((d) => this.plugins.get(d)?.plugin.id === item.plugin.id) ??
+      (disabled && this.plugins.get(disabled)?.plugin.id === item.plugin.id ? disabled : undefined)
+    if (disabled) {
+      next.lastDisabled = { ...next.lastDisabled }
+      delete next.lastDisabled[key]
+    }
+    if (item.registry !== localOrigin && prior && prior !== digest) {
+      next.previous = { ...next.previous, [key]: prior }
+      next.pinned = {
+        ...next.pinned,
+        [key]: compareVersions(this.plugins.get(prior)!.plugin.version, item.plugin.version) > 0,
+      }
+    }
+    next.active = { ...next.active, [assistant]: [...active.filter((d) => d !== prior), digest] }
+  }
+  private async fetchPlugin(source: Source, digest: string) {
+    const entry = loadEntry(source, digest)
+    const artifact: Artifact = await download(
+      source.origin,
+      ['packages', entry.kind, entry.id, entry.version].join('/'),
+    )
+    const result = await validate(source, digest, artifact)
+    const registry = source.data.catalog.registry
+    const existing = this.plugins.get(digest)
+    if (existing && (existing.registry !== registry || existing.origin !== source.origin))
+      throw Error('IMMUTABLE_VERSION')
+    if (result.plugin)
+      for (const [other, p] of this.plugins) {
+        if (
+          other !== digest &&
+          p.plugin.id === entry.id &&
+          (p.origin !== source.origin || p.registry !== registry || p.plugin.version === entry.version)
+        )
+          throw Error('IMMUTABLE_VERSION')
+      }
+    return { ...result, artifact }
+  }
+  private async upgrade(
+    next: State,
+    assistant: string,
+    source: Source,
+    manual?: { digest: string; target: string },
+  ): Promise<RegistryResult> {
+    const updated: string[] = []
+    const staged = new Map<string, Cache>()
+    for (const digest of next.active[assistant] ?? []) {
+      const transition = this.transitions(assistant, digest)
+      if (manual ? manual.digest !== digest : transition.pinned) continue
+      const candidate = transition.update
+      if (!candidate || (manual && candidate.digest !== manual.target)) continue
+      const target = candidate.digest
+      let item = this.plugins.get(target)
+      if (!item) {
+        const { plugin, release, artifact } = await this.fetchPlugin(source, target)
+        if (!plugin) throw Error('INVALID_PACKAGE')
+        item = { plugin, release, registry: source.data.catalog.registry, origin: source.origin }
+        staged.set(target, item)
+        next.installed = [...next.installed, { source, digest: target, artifact }]
+      }
+      if (
+        item.origin !== source.origin ||
+        item.registry !== source.data.catalog.registry ||
+        item.plugin.id !== this.plugins.get(digest)?.plugin.id ||
+        item.plugin.version !== candidate.version
+      )
+        throw Error('INVALID_PACKAGE')
+      this.activate(next, assistant, target, item)
+      updated.push(item.plugin.id + ' ' + item.plugin.version)
+    }
+    if (manual && !updated.length) throw Error('STALE_REVISION')
+    if (!manual) next.updates = { ...next.updates, [assistant]: { enabled: true, checkedAt: new Date().toISOString() } }
+    await this.persist(next)
+    for (const [digest, item] of staged) this.plugins.set(digest, item)
+    return { panel: this.panel(assistant), updated }
+  }
   async change(assistant: string, action: RegistryAction): Promise<RegistryResult> {
     if (!['main', 'life'].includes(assistant) || !action || typeof action !== 'object') throw Error('INVALID_MESSAGE')
     if (this.damaged) throw Error('INVALID_PACKAGE')
@@ -362,11 +497,40 @@ export class Library {
     this.busy = true
     try {
       const next = { ...this.state }
-      if (action.kind === 'disconnect') next.source = null
-      else if (action.kind === 'connect' || action.kind === 'refresh' || action.kind === 'download') {
+      if (action.kind === 'automatic') {
+        if (
+          typeof action.enabled !== 'boolean' ||
+          !next.source ||
+          action.origin !== next.source.origin ||
+          action.publicKey !== next.source.publicKey
+        )
+          throw Error('STALE_REVISION')
+        next.updates = { ...next.updates, [assistant]: { enabled: action.enabled } }
+      } else if (action.kind === 'disconnect') {
+        next.source = null
+        next.updates = {}
+      } else if (action.kind === 'rollback') {
+        const backup = this.transitions(assistant, action.digest).rollback
+        if (!backup || backup.digest !== action.target) throw Error('STALE_REVISION')
+        this.activate(next, assistant, backup.digest, this.plugins.get(backup.digest)!)
+      } else if (
+        action.kind === 'connect' ||
+        action.kind === 'refresh' ||
+        action.kind === 'download' ||
+        action.kind === 'sync' ||
+        action.kind === 'update'
+      ) {
+        if (action.kind === 'sync' && !this.preference(assistant).due)
+          return { panel: this.panel(assistant), updated: [] }
+        if (
+          action.kind === 'update' &&
+          (!action.target || this.transitions(assistant, action.digest).update?.digest !== action.target)
+        )
+          throw Error('STALE_REVISION')
         const target = action.kind === 'connect' ? action : next.source
         if (!target) throw Error('REGISTRY_OFFLINE')
         const source = await this.fetchCatalog(target.origin, target.publicKey)
+        if (next.source?.origin !== source.origin || next.source.publicKey !== source.publicKey) next.updates = {}
         next.source = source
         const { registry, revision } = source.data.catalog
         next.seen = { ...next.seen, [registry]: { revision, digest: fingerprint(source.data) } }
@@ -380,22 +544,16 @@ export class Library {
           Object.entries(next.active).map(([id, items]) => [id, items.filter((d) => !withdrawn[d])]),
         )
         await this.persist(next)
+        // Withdrawal and replay protection persist even if an artifact fails validation.
+        if (action.kind === 'update') return await this.upgrade({ ...next }, assistant, source, action)
+        if (action.kind === 'sync' || (action.kind === 'refresh' && this.preference(assistant).enabled))
+          return await this.upgrade({ ...next }, assistant, source)
         if (action.kind === 'download') {
           const { digest } = action
-          const entry = loadEntry(source, digest)
-          const artifact: Artifact = await download(
-            source.origin,
-            ['packages', entry.kind, entry.id, entry.version].join('/'),
-          )
-          const { plugin, template, release } = await validate(source, digest, artifact)
+          const { plugin, template, release, artifact } = await this.fetchPlugin(source, digest)
           if (template) return { panel: this.panel(assistant), template }
           if (!plugin) throw Error('INVALID_PACKAGE')
-          if (this.plugins.get(digest)?.registry === localOrigin) throw Error('IMMUTABLE_VERSION')
           if (!this.plugins.has(digest)) {
-            for (const p of this.plugins.values()) {
-              if (p.plugin.id === plugin.id && (p.registry !== registry || p.plugin.version === plugin.version))
-                throw Error('IMMUTABLE_VERSION')
-            }
             await this.persist({ ...next, installed: [...next.installed, { source, digest, artifact }] })
             this.plugins.set(digest, { release, plugin, origin: source.origin, registry })
           }
@@ -405,10 +563,13 @@ export class Library {
         const item = this.plugins.get(action.digest)
         if (!item || next.withdrawn?.[action.digest]) throw Error('RELEASE_UNAVAILABLE')
         const current = next.active[assistant] ?? []
-        const other = current.filter((d) => this.plugins.get(d)?.plugin.id !== item.plugin.id)
-        if (action.kind === 'enable') other.push(action.digest)
-        else if (!current.includes(action.digest)) throw Error('STALE_REVISION')
-        next.active = { ...next.active, [assistant]: other }
+        if (action.kind === 'enable') this.activate(next, assistant, action.digest, item)
+        else {
+          if (!current.includes(action.digest)) throw Error('STALE_REVISION')
+          if (item.registry !== localOrigin)
+            next.lastDisabled = { ...next.lastDisabled, [assistant + ':' + item.plugin.id]: action.digest }
+          next.active = { ...next.active, [assistant]: current.filter((d) => d !== action.digest) }
+        }
         // Revoking and re-enabling even the same release invalidates pending approvals.
         if (item.plugin.exports)
           next.activations = { ...next.activations, [assistant + ':' + item.plugin.id]: randomUUID() }
