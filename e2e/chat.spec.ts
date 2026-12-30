@@ -1,4 +1,4 @@
-import { openSettings } from './settings.js'
+import { openSettings, openTaskSettings } from './settings.js'
 import { test, expect } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -183,6 +183,7 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
     await expect(trace.getByRole('region', { name: 'clock.now 调用明细' })).toContainText('Europe/London')
     expect(await trace.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await page.keyboard.press('Escape')
+    await openTaskSettings(page)
     await page.getByRole('button', { name: '压缩上下文' }).click()
     await expect(page.getByText(/已压缩历史对话/)).toBeVisible()
     await traceTab.click()
@@ -380,6 +381,7 @@ test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，
     await expect(page.getByText(/伦敦当地时间为/)).toBeVisible()
     const nothing = page.locator('article').getByText('暂无可压缩的历史', { exact: true })
     await expect(nothing).toHaveCount(0)
+    await openTaskSettings(page)
     await button('压缩上下文').click()
     await expect(nothing).toHaveCount(1)
     await expect(page.locator('article')).not.toContainText('已执行 /compact')
@@ -562,6 +564,7 @@ test('自定义步数上限，刷新后调整上限继续执行，保留草稿�
     const dialog = page.getByRole('dialog', { name: '步数上限' })
     const input = dialog.getByLabel('自定义步数')
     const save = dialog.getByRole('button', { name: '保存' })
+    await openTaskSettings(page)
     await expect(settings).toHaveAccessibleName('步数上限，自动 8 步')
     await settings.click()
     await input.fill('129')
@@ -575,6 +578,7 @@ test('自定义步数上限，刷新后调整上限继续执行，保留草稿�
     }
     await ask()
     await page.reload()
+    await openTaskSettings(page)
     await expect(settings).toHaveAccessibleName('步数上限，1 步')
     await expect(page.getByText(/已达到 1 步上限/)).toBeVisible()
     const traceTab = page.getByRole('tab', { name: /调用链路/ })

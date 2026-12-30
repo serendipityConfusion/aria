@@ -1638,7 +1638,7 @@ fn standalone(app: &AppHandle, port: u16) {
     chat.eval("document.querySelector('.model-picker [aria-label=关闭模型选择]').click()")
         .unwrap();
     // Exercise the actual dock in a temporary workspace with the demo clock.
-    chat.eval("document.querySelector('.step-trigger').click()")
+    chat.eval("document.querySelector('.task-options').open=true;document.querySelector('.step-trigger').click()")
         .unwrap();
     expect(&chat, "document.querySelector('.step-dialog[open] input')");
     chat.eval(
@@ -1686,7 +1686,7 @@ fn standalone(app: &AppHandle, port: u16) {
     chat.eval("document.querySelector('.send-confirm button').click()")
         .unwrap();
     expect(&chat, "!document.querySelector('.send-confirm') && document.querySelector('.composer textarea')?.value==='保留暂停草稿' && document.querySelector('.step-pause')");
-    chat.eval("document.querySelector('.step-trigger').click()")
+    chat.eval("document.querySelector('.task-options').open=true;document.querySelector('.step-trigger').click()")
         .unwrap();
     expect(
         &chat,

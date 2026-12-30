@@ -1,3 +1,4 @@
+import { openTaskSettings } from './settings.js'
 import { draftFixture } from '../apps/desktop/src/draft-fixture.js'
 import { expect, test, type Page } from '@playwright/test'
 import { createHmac, randomUUID } from 'node:crypto'
@@ -1364,6 +1365,7 @@ directTest('项目任务模式随消息发送，取消选择保留草稿，完�
   const { field, host, send, button } = direct
   const picker = page.getByRole('dialog', { name: '项目任务模式' })
   await field.fill('修复项目测试失败')
+  await openTaskSettings(page)
   await button('项目任务模式，自动').click()
   await expect(picker.getByRole('button', { pressed: true })).toContainText('自动')
   await page.keyboard.press('Escape')
@@ -1375,6 +1377,7 @@ directTest('项目任务模式随消息发送，取消选择保留草稿，完�
   await send('修复项目测试失败')
   expect(host.calls.findLast((c) => c.url.endsWith('/messages'))?.body).toMatchObject({ projectMode: 'plan' })
   expect(direct.requests.at(-1)?.text).toContain('本轮只提供方案')
+  await openTaskSettings(page)
   await expect(button('项目任务模式，自动')).toBeEnabled()
 })
 

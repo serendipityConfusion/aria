@@ -8,3 +8,9 @@ export async function openSettings(page: Page, name: '模型' | '插件' | '目�
     .getByRole('button', { name, exact: true })
     .click()
 }
+
+export async function openTaskSettings(page: Page) {
+  const summary = page.locator('.task-options > summary')
+  await summary.waitFor()
+  if (!(await summary.evaluate((el) => el.parentElement?.hasAttribute('open')))) await summary.click()
+}

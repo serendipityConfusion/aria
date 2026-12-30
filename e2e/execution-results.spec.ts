@@ -307,10 +307,18 @@ test('文件撤销后按调用编号更新结果，刷新后不再显示写入�
         ...s,
         events,
         lastEventSeq: 4,
+        task: { taskId: 'task', retryAvailable: false, status: 'completed', projectMode: 'modify' },
+        fileScope: {
+          state: 'selected',
+          version: 1,
+          root: { id: 'root', alias: '项目' },
+          directories: [{ rootId: 'root', identity: 'dir', path: '', alias: '项目' }],
+        },
         fileReceipts: [{ callId: 'c', name: 'main.ts', bytes: 10 }],
         project: {
           ...s.project,
           needsCheck: true,
+          runSummary: { writes: undone ? [] : ['main.ts', 'main.ts'], checks: 0, failures: 0 },
           changes: undone ? [] : [{ id: 'change', callId: 'c', name: 'main.ts' }],
           undoneCalls: undone ? ['c'] : [],
         },
@@ -325,6 +333,18 @@ test('文件撤销后按调用编号更新结果，刷新后不再显示写入�
   try {
     await page.goto('http://localhost/?chat=' + id)
     const panel = page.getByRole('region', { name: '执行结果' })
+    await expect(page.getByText('已修改 1 个文件')).toBeVisible()
+    await expect(page.locator('.task-changes p')).toHaveText('main.ts')
+    await expect(page.getByText('待验证', { exact: true })).toBeVisible()
+    await expect(panel).toBeHidden()
+    const reply = s.messages[1]!
+    reply.content = '已写入 main.ts，测试已通过。'
+    await page.reload()
+    await expect(panel.getByText(/测试缺少对应回执/)).toBeVisible()
+    await expect(page.locator('.task-records')).not.toHaveAttribute('open', '')
+    reply.content = '已写入 main.ts'
+    await page.reload()
+    await page.getByText('执行详情', { exact: true }).click()
     await expect(panel).toContainText('写入成功')
     await page.getByText('1 次文件变更').click()
     await page.getByRole('button', { name: /查看差异/ }).click()

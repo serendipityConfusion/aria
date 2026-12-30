@@ -1,3 +1,4 @@
+import { openTaskSettings } from './settings.js'
 import { expect, test } from '@playwright/test'
 import { localHost } from './local-host.js'
 import type { ChatSnapshot, ProjectCommand } from '../packages/contracts/index.js'
@@ -136,6 +137,7 @@ test('命令回执未知时刷新不重放，用户可以结束任务并保留�
     const end = page.getByRole('button', { name: '结束任务', exact: true })
     await expect(panel).toContainText('命令结果未知')
     await page.reload()
+    await openTaskSettings(page)
     await expect(page.getByRole('button', { name: '项目任务模式，只测试' })).toBeVisible()
     await expect(panel).toContainText('make test')
     const status = page.getByRole('region', { name: '任务状态' })
@@ -155,6 +157,7 @@ test('命令回执未知时刷新不重放，用户可以结束任务并保留�
     await end.click()
     await expect.poll(sends).toEqual([expect.objectContaining({ text: '/stop' })])
     await expect(end).toHaveCount(0)
+    await openTaskSettings(page)
     await expect(page.getByRole('button', { name: '项目任务模式，自动' })).toBeVisible()
     expect(sends()[0]).not.toHaveProperty('projectMode')
     await expect(draft).toHaveValue('先检查构建日志')
@@ -225,12 +228,14 @@ test('项目任务模式切换后需恢复原模式才能重试', async ({ page 
     await expect(bar).toContainText('超时')
     await expect(page.locator('article .notice')).toHaveCount(0)
     await page.reload()
+    await openTaskSettings(page)
     await button('项目任务模式，允许修改').click()
     await page.getByRole('button', { name: /^解释/ }).click()
     await expect(button('重试当前步骤')).toHaveCount(0)
     const count = () => host.calls.filter((c) => c.url.endsWith('/messages')).length
     const before = count()
     await button('恢复原模式以重试').click()
+    await openTaskSettings(page)
     await expect(button('项目任务模式，允许修改')).toBeEnabled()
     await expect(button('重试当前步骤')).toBeEnabled()
     expect(count()).toBe(before)
@@ -461,6 +466,12 @@ for (const codex of [false, true]) {
       const choose = async () => {
         await trigger.click()
         await page.getByRole('button', { name: '资料', exact: true }).click()
+        const impact = page.locator('.picker-impact')
+        await expect(impact.getByText(codex ? /按要求直接写入文本/ : /切换模型后沿用授权/)).toBeVisible()
+        const privacy = impact.getByText(codex ? /移除授权不会清除/ : /绝对路径留在/)
+        await expect(privacy).toBeHidden()
+        await impact.getByText('授权范围与数据去向').click()
+        await expect(privacy).toBeVisible()
         await page.getByRole('button', { name: '确认使用此目录' }).click()
         await expect(trigger).toContainText('资料')
       }
@@ -555,7 +566,8 @@ for (const upgrade of ['verify', 'modify']) {
       await page.goto('http://localhost/?chat=upgrade')
       const group = page.getByRole('group', { name: '选择本任务权限' })
       await expect(group.getByText('结束任务')).toBeVisible()
-      await page.getByText('本任务边界', { exact: false }).first().click()
+      await openTaskSettings(page)
+      await page.locator('.task-boundary summary').click()
       await expect(page.locator('.task-boundary')).toContainText('示例')
       await expect(page.locator('.task-boundary')).toContainText('选择本任务模式')
       await expect(page.locator('.task-boundary')).toContainText('禁止')
@@ -655,6 +667,7 @@ for (const scenario of ['文件写入', '日程创建', '步数暂停', '日程�
         host.calls.filter((c) => c.method === 'POST' && c.url.startsWith(path + '/') && c.url !== path + '/poll')
       const bar = page.locator('.step-pause')
       await expect(bar).toBeInViewport()
+      await openTaskSettings(page)
       await expect(page.getByRole('button', { name: /^项目任务模式/ })).toBeDisabled()
       await expect(page.getByRole('button', { name: /^步数上限/ })).toBeEnabled({ enabled: paused })
       const settings = page.getByRole('group', { name: '任务设置' })

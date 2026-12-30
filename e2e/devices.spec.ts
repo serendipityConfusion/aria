@@ -1,4 +1,4 @@
-import { openSettings } from './settings.js'
+import { openSettings, openTaskSettings } from './settings.js'
 import { test, expect, type Page } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -181,6 +181,7 @@ async function exerciseDevices(
         await expect(readFile(target, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
         const limit = page.getByRole('button', { name: /^步数上限/ })
         const dialog = page.getByRole('dialog', { name: '步数上限' })
+        await openTaskSettings(page)
         await expect(limit).toHaveAccessibleName('步数上限，自动 32 步')
         await limit.click()
         await dialog.getByLabel('自定义步数').fill('1')
@@ -363,6 +364,10 @@ async function exerciseDevices(
         await button('从 Mac 添加目录').click()
         await button('财务').click()
         await expect(picker).toContainText('临时项目 / 财务')
+        await expect(picker.getByText(/目录名和相对路径会发给模型/)).toBeVisible()
+        await expect(picker.getByText(/即使未读文件/)).toBeHidden()
+        await picker.getByText('授权范围与数据去向').click()
+        await expect(picker.getByText(/即使未读文件/)).toBeVisible()
         await expect(picker).toContainText('即使未读文件，本会话的模型也会收到所选目录名和相对子路径')
         await button('仅授权本会话').click()
         await expect(trigger).toContainText('财务')

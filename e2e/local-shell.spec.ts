@@ -442,6 +442,12 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
     await expect
       .poll(() => host.calls.find((x) => x.url.endsWith('/patch/apply'))?.body)
       .toEqual({ confirm: true, names: ['a.txt'], selections: [{ name: 'a.txt', ids: [1] }] })
+    await expect(page.getByText('已修改 1 个文件')).toBeVisible()
+    await expect(page.locator('.task-changes')).toContainText('a.txt')
+    await expect(page.getByText('查看撤销差异')).toBeHidden()
+    await page.getByText('执行详情', { exact: true }).click()
+    await expect(page.getByText('查看撤销差异')).toBeVisible()
+    await page.getByText('执行详情', { exact: true }).click()
     await page.getByRole('button', { name: '查看变更', exact: true }).click()
     await expect(panel).toContainText('本轮保留的写回 · 1 项')
     await expect(panel.getByText('确认回滚')).toHaveCount(0)

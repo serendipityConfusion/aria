@@ -530,10 +530,37 @@ dialog.model-picker[open],
   color: var(--muted);
   font-size: var(--fs-sm);
 }
-.task-settings strong {
-  font-weight: 500;
-  margin-right: 4px;
+.task-options {
+  width: 100%;
+  min-width: 0;
 }
+.task-options summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--text);
+  font-weight: 500;
+}
+.task-options summary span {
+  margin-left: 8px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.task-options[open] > summary span {
+  display: none;
+}
+.task-options-body {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  padding: 6px 8px;
+}
+.task-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
 .task-settings small {
   font-size: var(--fs-xs);
   overflow-wrap: anywhere;
@@ -549,22 +576,18 @@ dialog.model-picker[open],
   height: 16px;
 }
 @container (max-width:480px) {
-  .task-settings .compact-action .label,
   .task-settings .mode-trigger svg {
     display: none;
   }
   .task-settings :is(.mode-trigger, .step-trigger) {
     padding-inline: 4px;
   }
-  .task-settings strong {
-    font-size: var(--fs-xs);
-  }
 }
 .task-boundary {
-  margin: 0 4px 8px;
+  margin: 4px 4px 0;
   font-size: var(--fs-sm);
   line-height: 1.6;
-  max-height: min(32dvh, 280px);
+  max-height: min(26dvh, 240px);
   overflow: auto;
   overflow-wrap: anywhere;
 }
@@ -592,4 +615,14 @@ dialog.model-picker[open],
 .task-boundary p {
   margin-top: 8px;
   color: var(--muted);
+}
+
+.directory-picker .picker-impact summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  padding: 4px 16px;
+}
+.directory-picker .picker-impact > p {
+  color: var(--text);
 }

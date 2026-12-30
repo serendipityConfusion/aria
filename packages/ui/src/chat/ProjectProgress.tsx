@@ -2,6 +2,7 @@ import { ScratchReview } from './ScratchReview'
 import { useState } from 'react'
 import type { FileWritePreview, ProjectCommand, ProjectStatus } from '@aria/contracts'
 import { ExecutionResults, type Results } from '../trace/ExecutionResults'
+import { discrepancies } from '../trace/evidence'
 import { api } from '../api'
 import { WritePreview } from '../Devices'
 
@@ -143,6 +144,14 @@ export function ProjectProgress({
     .filter((c) => removed.includes(c.id))
     .map((c) => c.callId)
     .filter(Boolean)
+  const files = [...new Set(status.runSummary?.writes)]
+  const compact = !busy && !undone && !!openProject && files.length > 0
+  const foldReceipts =
+    compact &&
+    results.items.every(
+      (item) => item.command || (item.operation === 'file' && item.row.state === 'succeeded' && !item.undone),
+    ) &&
+    !discrepancies(results.answer, results.items).length
   const evidence = (
     <ExecutionResults
       results={
@@ -160,21 +169,9 @@ export function ProjectProgress({
   )
   if (!status.runSummary && !status.batches?.length && !plan && !changes.length && !commands.length && !pendingCheck)
     return evidence
-  return (
-    <section className="project-progress" aria-label="项目执行">
-      {!busy && !undone && openProject && !!status.runSummary?.writes.length && (
-        <div className="work-actions task-changes">
-          <strong>本轮已写回 {new Set(status.runSummary.writes).size} 个文件</strong>
-          <button aria-haspopup="dialog" onClick={() => openProject('checkpoint')}>
-            查看变更
-          </button>
-          <button aria-haspopup="dialog" onClick={() => openProject('rollback')}>
-            撤销本轮
-          </button>
-        </div>
-      )}
-      {evidence}
-      {!busy && status.runSummary && (
+  const details = (
+    <>
+      {!busy && status.runSummary && !compact && (
         <details>
           <summary>
             任务汇总 · 写回 {status.runSummary.writes.length} 项 · 验证 {status.runSummary.checks} 次 · 失败或未知{' '}
@@ -195,6 +192,11 @@ export function ProjectProgress({
           )}
         </details>
       )}
+      {compact && status.runSummary && (
+        <p>
+          验证 {status.runSummary.checks} 次 · 失败或未知 {status.runSummary.failures} 次
+        </p>
+      )}
       {status.shellLogs?.map((log, i) => (
         <Receipt
           key={log.id}
@@ -211,32 +213,11 @@ export function ProjectProgress({
           inspect={undefined}
         />
       ))}
-      {status.batches?.map((batch) => (
-        <ScratchReview key={batch.id} id={id} batch={batch} busy={busy} modify={modify} update={updateProject} />
-      ))}
-      {(pendingCheck || check || changes.length > 0) && (
-        <header className="project-verdict" role="status">
-          <strong data-state={pendingCheck ? 'pending' : failure ? 'failed' : state}>
-            {pendingCheck
-              ? '待验证'
-              : failure
-                ? '仍有验证未通过'
-                : check?.check && state
-                  ? kinds[check.check] + '命令' + outcome[state]
-                  : '尚未验证'}
-          </strong>
-          {pendingCheck ? (
-            <span>文件已变更，请重新验证</span>
-          ) : (
-            check?.completedAt && <span>最近验证 · {timestamp(check.completedAt)}</span>
-          )}
-        </header>
-      )}
-      {failure && (
-        <p>
-          尚未重测成功的命令：<code>{failure.command}</code>
-        </p>
-      )}
+      {status.batches
+        ?.filter((batch) => batch.applied)
+        .map((batch) => (
+          <ScratchReview key={batch.id} id={id} batch={batch} busy={busy} modify={modify} update={updateProject} />
+        ))}
       {plan && (
         <>
           <strong>
@@ -297,6 +278,69 @@ export function ProjectProgress({
             </section>
           ))}
         </details>
+      )}
+    </>
+  )
+  return (
+    <section className="project-progress" aria-label="项目执行">
+      {compact && (
+        <div className="work-actions task-changes">
+          <div>
+            <strong>已修改 {files.length} 个文件</strong>
+            <p>
+              {files.slice(0, 3).join('、')}
+              {files.length > 3 ? ' 等' : ''}
+            </p>
+          </div>
+          <button aria-haspopup="dialog" onClick={() => openProject('checkpoint')}>
+            查看变更
+          </button>
+          <button aria-haspopup="dialog" onClick={() => openProject('rollback')}>
+            撤销本轮
+          </button>
+        </div>
+      )}
+      {!foldReceipts && evidence}
+      {status.batches
+        ?.filter((batch) => !batch.applied)
+        .map((batch) => (
+          <ScratchReview key={batch.id} id={id} batch={batch} busy={busy} modify={modify} update={updateProject} />
+        ))}
+      {(pendingCheck || check || changes.length > 0) && (
+        <header className="project-verdict" role="status">
+          <strong data-state={pendingCheck ? 'pending' : failure ? 'failed' : state}>
+            {pendingCheck
+              ? '待验证'
+              : failure
+                ? '仍有验证未通过'
+                : check?.check && state
+                  ? kinds[check.check] + '命令' + outcome[state]
+                  : '尚未验证'}
+          </strong>
+          {pendingCheck ? (
+            compact ? null : (
+              <span>文件已变更，请重新验证</span>
+            )
+          ) : (
+            check?.completedAt && <span>最近验证 · {timestamp(check.completedAt)}</span>
+          )}
+        </header>
+      )}
+      {failure && (
+        <p>
+          尚未重测成功的命令：<code>{failure.command}</code>
+        </p>
+      )}
+      {compact ? (
+        <details className="task-records">
+          <summary>
+            执行详情{status.runSummary?.failures ? ' · 失败或未知 ' + status.runSummary.failures + ' 次' : ''}
+          </summary>
+          {foldReceipts && evidence}
+          {details}
+        </details>
+      ) : (
+        details
       )}
       {error && <p role="alert">{error}</p>}
     </section>

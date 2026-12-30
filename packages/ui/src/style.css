@@ -1677,8 +1677,23 @@ dialog.project-panel {
   align-items: center;
   margin-bottom: 8px;
 }
+.task-changes > div {
+  flex: 1 1 160px;
+  min-width: 0;
+}
 .task-changes strong {
-  margin-right: auto;
+  font-size: var(--fs-message);
+}
+.task-changes p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+.task-records > summary {
+  color: var(--muted);
+}
+.task-records[open] > summary {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
 }
 .project-panel .work-actions button[aria-pressed='true'] {
   color: var(--accent);

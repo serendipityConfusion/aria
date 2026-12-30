@@ -1,3 +1,4 @@
+import { openTaskSettings } from './settings.js'
 import { expect, test } from '@playwright/test'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -36,6 +37,7 @@ test('窄窗下设置导航文字保持完整，返回对话可看全项目模�
       expect(clipped).toEqual([])
     }
     await page.getByRole('button', { name: '返回对话' }).click()
+    await openTaskSettings(page)
     await page.getByRole('button', { name: '项目任务模式，自动' }).click()
     const dialog = page.getByRole('dialog', { name: '项目任务模式' })
     await expect(dialog.getByRole('button', { name: /^允许修改/ })).toBeInViewport({ ratio: 1 })
@@ -278,6 +280,8 @@ test('任务设置独立于发送区，组字保留草稿，菜单和弹窗关�
     await text.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
     await text.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 })
     const row = page.getByRole('group', { name: '任务设置' })
+    await expect(row.locator('.step-trigger')).toBeHidden()
+    await expect(row.locator('.mode-trigger')).toBeHidden()
     await expect(page.locator('.composer .step-trigger, .composer .mode-trigger')).toHaveCount(0)
     for (const width of [760, 480, 320]) {
       await page.setViewportSize({ width, height: 640 })
@@ -286,6 +290,7 @@ test('任务设置独立于发送区，组字保留草稿，菜单和弹窗关�
         expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
       }
     }
+    await openTaskSettings(page)
     const step = row.getByRole('button', { name: /^步数上限/ })
     await step.click()
     await page.getByLabel('自定义步数').fill('32')

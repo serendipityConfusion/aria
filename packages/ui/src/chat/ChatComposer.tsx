@@ -248,59 +248,6 @@ export function ChatComposer({
           </button>
         </div>
       )}
-      {localCore && !remote && !page && directories.length > 0 && (
-        <details className="task-boundary">
-          <summary>
-            本任务边界 · {modes[projectMode][0]} · {directories.length} 个目录
-          </summary>
-          <dl>
-            <dt>授权范围</dt>
-            <dd>{directories.map((d) => [d.alias, d.path].filter(Boolean).join('/')).join('、')}</dd>
-            <dt>文件工具</dt>
-            <dd>
-              {enabled
-                ? enabled
-                    .map((id) => (id === 'files.read' ? '读取' : id === 'files.search' ? '搜索' : id))
-                    .join('、') || '未启用'
-                : '待核对工具设置'}
-            </dd>
-            <dt>并行读取</dt>
-            <dd>{conversationModel?.profile === 'openai' ? '最多 4 个独立只读查询' : '按顺序调用'}</dd>
-            <dt>写入上限</dt>
-            <dd>
-              {projectMode !== 'modify' || writable === false
-                ? '禁止'
-                : writable
-                  ? '按要求新建、追加或替换文本，不能删除或移动'
-                  : '需启用读取与搜索'}
-            </dd>
-            <dt>运行上限</dt>
-            <dd>
-              {directories.length !== 1
-                ? '多目录无项目验证、差异和撤销'
-                : !['verify', 'modify'].includes(projectMode) || readable === false
-                  ? '禁止'
-                  : '仅单目录离线编译与测试，需启用读取，输出会发给模型'}
-            </dd>
-            <dt>接收方</dt>
-            <dd>
-              {[conversationModel?.model || conversationModel?.name, ...destinations].filter(Boolean).join(' · ') ||
-                '请核对模型设置'}
-            </dd>
-            <dt>待确认</dt>
-            <dd>{card || write ? '在对话中核对授权卡片' : upgrade ? '选择本任务模式' : '无待确认操作'}</dd>
-            <dt>最近请求</dt>
-            <dd>
-              {last
-                ? [last.model, last.destination, last.status, (last.resultRefs?.length ?? 0) + ' 条工具结果引用'].join(
-                    ' · ',
-                  )
-                : '暂无请求记录'}
-            </dd>
-          </dl>
-          <p>显示本会话最近请求和所选模式的权限上限。发送后生效，仍遵守消息限制。需要预览时请说“写入前先确认”。</p>
-        </details>
-      )}
       {upgrade && (
         <div className="step-pause" data-pending={prompt.id} role="group" aria-label={prompt.label}>
           <div>
@@ -328,7 +275,7 @@ export function ChatComposer({
           <div role="status">
             <strong>已达到 {budget.limit} 步上限，任务已暂停</strong>
             <span>
-              继续后最多再执行 {stepLimit ?? automatic} 步，可在下方调整。
+              继续后最多再执行 {stepLimit ?? automatic} 步，可在「任务设置」调整。
               {localCore && !remote && '暂停期间模式已锁定。'}发送新消息将结束原任务。
             </span>
           </div>
@@ -367,30 +314,95 @@ export function ChatComposer({
           className="task-settings"
           aria-describedby={lockReason ? 'task-lock' : undefined}
         >
-          <strong>任务设置</strong>
-          {localCore && !remote && (
-            <ProjectModePicker
-              key={'mode-' + id}
-              value={projectMode}
-              change={changeMode}
-              disabled={settingsLocked || !!paused}
-            />
-          )}
+          <details key={id} className="task-options">
+            <summary>
+              任务设置{localCore && !remote && <span>{modes[projectMode][0]}</span>}
+              {stepLimit !== undefined && <span>{stepLimit} 步</span>}
+            </summary>
+            <div className="task-options-body">
+              <div className="task-actions">
+                {localCore && !remote && (
+                  <ProjectModePicker
+                    key={'mode-' + id}
+                    value={projectMode}
+                    change={changeMode}
+                    disabled={settingsLocked || !!paused}
+                  />
+                )}
 
-          <StepLimit value={stepLimit} automatic={automatic} disabled={settingsLocked} save={saveStepLimit} />
-          {!frozen && id && !noModel && !unknown && !write && !running && !card && !deviceWaiting && (
-            <button
-              aria-label="压缩上下文"
-              title="压缩上下文"
-              className="compact-action"
-              disabled={sending}
-              onClick={() => void send('/compact')}
-            >
-              <FoldVertical />
-              <span className="label">压缩上下文</span>
-            </button>
-          )}
-
+                <StepLimit value={stepLimit} automatic={automatic} disabled={settingsLocked} save={saveStepLimit} />
+                {!frozen && id && !noModel && !unknown && !write && !running && !card && !deviceWaiting && (
+                  <button
+                    aria-label="压缩上下文"
+                    title="压缩上下文"
+                    className="compact-action"
+                    disabled={sending}
+                    onClick={() => void send('/compact')}
+                  >
+                    <FoldVertical />
+                    <span className="label">压缩上下文</span>
+                  </button>
+                )}
+              </div>
+              {localCore && !remote && directories.length > 0 && (
+                <details className="task-boundary">
+                  <summary>权限范围 · {directories.length} 个目录</summary>
+                  <dl>
+                    <dt>授权范围</dt>
+                    <dd>{directories.map((d) => [d.alias, d.path].filter(Boolean).join('/')).join('、')}</dd>
+                    <dt>文件工具</dt>
+                    <dd>
+                      {enabled
+                        ? enabled
+                            .map((id) => (id === 'files.read' ? '读取' : id === 'files.search' ? '搜索' : id))
+                            .join('、') || '未启用'
+                        : '待核对工具设置'}
+                    </dd>
+                    <dt>并行读取</dt>
+                    <dd>{conversationModel?.profile === 'openai' ? '最多 4 个独立只读查询' : '按顺序调用'}</dd>
+                    <dt>写入上限</dt>
+                    <dd>
+                      {projectMode !== 'modify' || writable === false
+                        ? '禁止'
+                        : writable
+                          ? '按要求新建、追加或替换文本，不能删除或移动'
+                          : '需启用读取与搜索'}
+                    </dd>
+                    <dt>运行上限</dt>
+                    <dd>
+                      {directories.length !== 1
+                        ? '多目录无项目验证、差异和撤销'
+                        : !['verify', 'modify'].includes(projectMode) || readable === false
+                          ? '禁止'
+                          : '仅单目录离线编译与测试，需启用读取，输出会发给模型'}
+                    </dd>
+                    <dt>接收方</dt>
+                    <dd>
+                      {[conversationModel?.model || conversationModel?.name, ...destinations]
+                        .filter(Boolean)
+                        .join(' · ') || '请核对模型设置'}
+                    </dd>
+                    <dt>待确认</dt>
+                    <dd>{card || write ? '在对话中核对授权卡片' : upgrade ? '选择本任务模式' : '无待确认操作'}</dd>
+                    <dt>最近请求</dt>
+                    <dd>
+                      {last
+                        ? [
+                            last.model,
+                            last.destination,
+                            last.status,
+                            (last.resultRefs?.length ?? 0) + ' 条工具结果引用',
+                          ].join(' · ')
+                        : '暂无请求记录'}
+                    </dd>
+                  </dl>
+                  <p>
+                    显示本会话最近请求和所选模式的权限上限。发送后生效，仍遵守消息限制。需要预览时请说“写入前先确认”。
+                  </p>
+                </details>
+              )}
+            </div>
+          </details>
           {lockReason && <small id="task-lock">{lockReason}</small>}
         </div>
       )}
