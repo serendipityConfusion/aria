@@ -1751,3 +1751,78 @@ dialog.project-panel {
   border-color: var(--accent);
   background: var(--tint);
 }
+.project-home {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: var(--space-2);
+}
+.project-nav button,
+.change-browser .work-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.project-nav svg {
+  color: var(--accent);
+}
+.project-home button {
+  padding: 16px;
+  font-weight: 600;
+}
+.project-home small {
+  width: 100%;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--muted);
+}
+.project-panel button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.project-panel button:disabled {
+  opacity: 0.55;
+}
+.change-browser {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.change-browser .work-tree {
+  max-height: min(12rem, 22dvh);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.change-browser .work-tree button {
+  border-radius: 0;
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}
+.change-browser del {
+  color: var(--danger);
+}
+.change-browser ins {
+  color: var(--success);
+}
+.plan-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-block: 6px;
+  font-size: var(--fs-sm);
+}
+.plan-meter progress {
+  flex: 1;
+  min-width: 64px;
+  height: 7px;
+  accent-color: var(--accent);
+}
+.plan-meter small {
+  color: var(--muted);
+}
+.plan-meter b {
+  width: 100%;
+  overflow-wrap: anywhere;
+}

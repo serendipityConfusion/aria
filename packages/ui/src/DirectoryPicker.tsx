@@ -1,7 +1,20 @@
+import { useDirectoryShortcuts } from './directory-shortcuts'
 import { backdrop } from './dialog'
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeft, Check, ChevronRight, Folder, FolderOpen, FolderPlus, FolderX, Settings2, X } from 'lucide-react'
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  FolderX,
+  Star,
+  History,
+  Settings2,
+  X,
+} from 'lucide-react'
 import type {
   ConversationFiles,
   DeviceStatus,
@@ -174,6 +187,11 @@ export function DirectoryPicker({
     if (!location || count > 1) return '授权 ' + count + ' 个目录'
     return scopedOnly ? '仅授权本会话' : '确认使用此目录'
   }
+  const shortcuts = useDirectoryShortcuts(open ? status?.device?.id : undefined)
+  const places = shortcuts.entries.flatMap((entry) => {
+    const root = roots.find((r) => r.id === entry.rootId)
+    return root ? [{ ...entry, root }] : []
+  })
   const online = status?.device?.online && status.directoriesSupported
   const hint = !status
     ? '正在获取目录…'
@@ -367,6 +385,7 @@ export function DirectoryPicker({
             : { version: 0, state: 'disabled' },
         })
       } else await select(change)
+      shortcuts.remember(choices)
       setOpen(false)
     } catch (e) {
       setError(message(e))
@@ -440,6 +459,22 @@ export function DirectoryPicker({
               <strong>
                 {location ? [location.root.alias, location.path].filter(Boolean).join(' / ') : '会话读取目录'}
               </strong>
+              {shortcuts.active && candidate && (
+                <button
+                  type="button"
+                  aria-label={shortcuts.starred(candidate) ? '取消收藏目录' : '收藏目录'}
+                  aria-pressed={shortcuts.starred(candidate)}
+                  disabled={saving}
+                  onClick={() =>
+                    shortcuts.toggle(
+                      candidate,
+                      roots.map((r) => r.id),
+                    )
+                  }
+                >
+                  <Star fill={shortcuts.starred(candidate) ? 'currentColor' : 'none'} />
+                </button>
+              )}
               {project && !location && !changed && (
                 <button
                   type="button"
@@ -543,6 +578,58 @@ export function DirectoryPicker({
               </>
             )}
             <div className="picker-list directory-list" key={location?.root.id + ':' + location?.path}>
+              {shortcuts.failure && <p role="alert">{shortcuts.failure}</p>}
+              {!location && places.length > 0 && (
+                <>
+                  {[true, false].map((starred) => {
+                    const rows = places.filter((e) => e.starred === starred)
+                    const title = starred ? '收藏目录' : '最近选择'
+                    return (
+                      rows.length > 0 && (
+                        <details key={title} open className="directory-shortcuts">
+                          <summary>
+                            {title} · {rows.length}
+                          </summary>
+                          {rows.map(({ root, path }) => {
+                            const name = [root.alias, path].filter(Boolean).join('/')
+                            return (
+                              <div key={JSON.stringify([root.id, path])} className="directory-place">
+                                <button
+                                  type="button"
+                                  aria-label={title + ' · ' + name}
+                                  disabled={
+                                    !online || saving || choosing || !status?.available || unavailable.includes(root.id)
+                                  }
+                                  onClick={() => void browse({ root, path })}
+                                >
+                                  {starred ? <Folder /> : <History />}
+                                  <span>{name}</span>
+                                  <ChevronRight />
+                                </button>
+                                {starred && (
+                                  <button
+                                    type="button"
+                                    aria-label={'取消收藏 · ' + name}
+                                    onClick={() => shortcuts.toggle({ rootId: root.id, path })}
+                                  >
+                                    <Star fill="currentColor" />
+                                  </button>
+                                )}
+                              </div>
+                            )
+                          })}
+                          {!starred && (
+                            <button type="button" onClick={shortcuts.clear}>
+                              清除最近选择
+                            </button>
+                          )}
+                        </details>
+                      )
+                    )
+                  })}
+                  <small>全部目录</small>
+                </>
+              )}
               {!location ? (
                 roots.map((root) => (
                   <button

@@ -2,7 +2,7 @@ import { PluginFields } from '../PluginFields'
 import { parseEnvironment, systemPlugins } from '@aria/contracts/system-plugins'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from 'lucide-react'
+import { X, Files, GitBranch, Terminal, History } from 'lucide-react'
 import { backdrop } from '../dialog'
 import type {
   ProjectStatus,
@@ -12,18 +12,28 @@ import type {
   ScratchChange,
   ToolInventory,
 } from '@aria/contracts'
-import { api } from '../api'
-import { WritePreview } from '../Devices'
+import { api, ApiError } from '../api'
+import { ChangeBrowser } from './ChangeBrowser'
+const sections: Record<string, readonly [typeof Files, string]> = {
+  list: [Files, '浏览目录、搜索和预览文本'],
+  git: [GitBranch, '检查分支、历史和差异'],
+  options: [Terminal, '配置工具链和项目说明'],
+  checkpoint: [History, '逐文件核对、撤销或提交'],
+} as const
 
-function changeLabel(row: ScratchChange, changes: ScratchChange[]) {
-  const text = row.after ?? row.before
-  if (text && (row.after === null || row.before === null)) {
-    const created = changes.filter((x) => x.before === null && x.after === text)
-    const deleted = changes.filter((x) => x.after === null && x.before === text)
-    if (created.length === 1 && deleted.length === 1)
-      return row.after === null ? '改名为 ' + created[0]!.name : '原名 ' + deleted[0]!.name
-  }
-  return row.after === null ? '删除' : row.before === null ? '新增' : '修改'
+const failures: Record<string, string> = {
+  list: '无法读取目录，请检查目录授权。',
+  search: '无法搜索，请检查目录授权和搜索范围。',
+  read: '无法预览，请检查目录授权和文件是否为 UTF-8 纯文本。',
+  options: '无法读取运行环境，请检查本机连接。',
+  save: '保存失败，请结束当前任务并核对变量、工具版本和超时。',
+  reset: '恢复结果未确认，请重新打开运行环境核对设置。',
+  git: '请授权已提交过的 Git 仓库根目录，目录排除规则、自定义钩子、过滤器等配置不支持 Git。',
+  diff: '无法读取差异，请重新查看 Git 状态。',
+  checkpoint: '任务结束后可查看本轮检查点。请核对目录和变更大小。',
+  rollback: '回滚结果未确认。请检查文件是否再次修改，并重新核对检查点。',
+  commit: '提交结果未确认。请先检查 Git 历史，避免重复提交。',
+  push: '推送结果未确认。请先检查远端状态，避免重复推送。',
 }
 type Tree = { files: { kind?: string; path: string; line?: number }[]; next?: string; truncated: boolean }
 type Snapshot = { changes: ScratchChange[]; digest: string; committed?: string }
@@ -75,25 +85,31 @@ export function WorkspacePanel({
   const [pending, lock] = useState(false)
   const [confirm, ask] = useState('')
   const [notice, tell] = useState('')
+  const [retry, setRetry] = useState<{ action: string; path: string; after: string; label: string }>()
+  const [searched, setSearched] = useState('')
   const [error, fail] = useState('')
   function call<T>(action: string, data: object = {}) {
     return api<T>('conversations/' + encodeURIComponent(id) + '/project', { version, taskId, action, ...data })
   }
   async function run(action: string, path = '', after = '') {
     if (pending) return
-    if (action === 'git' && !repo && confirm !== 'trust') {
-      setTab('trust')
-      ask('trust')
-      return
-    }
-    lock(true)
+    setRetry(undefined)
     tell('')
     fail('')
+    view(undefined)
+    if (action === 'git' && !repo) {
+      setTab('trust')
+      ask('')
+      return
+    }
+    if (action === 'trust') action = 'git'
+    lock(true)
     ask('')
     try {
       if (action === 'list' || action === 'search') {
         const next = await call<Tree>(action, { path, after })
         show(next)
+        setSearched(action === 'search' ? path : '')
         enter(action === 'list' ? path : '')
         view(undefined)
         setTab('files')
@@ -166,17 +182,32 @@ export function WorkspacePanel({
         if (repo) git({ ...repo, head: result.head })
         if (patch) review({ ...patch, committed: result.head })
       }
-    } catch {
+    } catch (error) {
+      if (['list', 'search', 'read', 'diff', 'options', 'checkpoint', 'previewRollback', 'git'].includes(action)) {
+        setRetry({ action: action === 'previewRollback' ? 'checkpoint' : action, path, after, label: '重新读取' })
+        if (action === 'git') {
+          git(undefined)
+          setTab('trust')
+          ask('')
+          setRetry(undefined)
+        }
+        if (action === 'checkpoint' || action === 'previewRollback') {
+          review(undefined)
+          setTab('')
+        }
+      } else if (['rollback', 'commit', 'push'].includes(action)) {
+        review(undefined)
+        git(undefined)
+        setTab('')
+        setRetry({ action: 'checkpoint', path: '', after: '', label: '重新核对检查点' })
+      }
+      const code = error instanceof ApiError ? error.code : ''
       fail(
-        action === 'save'
-          ? '保存失败，请结束当前任务并核对变量、工具版本和超时。'
-          : action === 'git'
-            ? '请授权已提交过的 Git 仓库根目录，目录排除规则、自定义钩子、过滤器等配置不支持 Git。'
-            : action === 'checkpoint' || action === 'previewRollback'
-              ? '任务结束后可查看本轮检查点。请核对目录和变更大小。'
-              : action === 'read'
-                ? '无法预览，请检查目录授权和文件是否为 UTF-8 纯文本。'
-                : '操作未确认。请核对目录、原有修改、暂存区和远端状态，再刷新。',
+        code === 'FILE_CHANGED'
+          ? '文件内容或写回记录已变化，请核对当前文件后再操作。'
+          : code === 'ROOT_CHANGED' || code === 'STALE_REVISION'
+            ? '目录授权或任务已变化，请返回对话重新核对。'
+            : (failures[action === 'previewRollback' ? 'checkpoint' : action] ?? '操作结果未确认，请先核对项目状态。'),
       )
     } finally {
       lock(false)
@@ -205,42 +236,65 @@ export function WorkspacePanel({
         </button>
       </header>
       <fieldset disabled={pending}>
-        <div className="work-actions">
+        <nav aria-label="项目工具" className={tab ? 'work-actions project-nav' : 'project-nav project-home'}>
           {systemPlugins
             .filter((p) => p.tab)
-            .map(({ tab: action, name: title }) => (
-              <button
-                type="button"
-                key={action}
-                aria-pressed={
-                  action === 'list'
-                    ? tab === 'files'
-                    : action === 'git'
-                      ? tab === 'trust' || tab === 'git'
-                      : tab === action
-                }
-                onClick={() => void run(action!)}
-              >
-                {title}
-              </button>
-            ))}
-        </div>
-        {!tab && !pending && !notice && !error && <p>浏览项目文件、设置运行环境，或查看 Git 和本轮写回记录。</p>}
+            .map(({ tab: action, name: title }) => {
+              const [Icon, hint] = sections[action!] ?? [Files, title]
+              return (
+                <button
+                  type="button"
+                  key={action}
+                  aria-label={title}
+                  aria-pressed={
+                    action === 'list'
+                      ? tab === 'files'
+                      : action === 'git'
+                        ? tab === 'trust' || tab === 'git'
+                        : tab === action
+                  }
+                  onClick={() => void run(action!)}
+                >
+                  <Icon size={16} />
+                  {title}
+                  {!tab && <small>{hint}</small>}
+                </button>
+              )
+            })}
+        </nav>
+
         {tab === 'trust' && (
           <>
             <p>只在信任仓库及其配置时继续。Git 会读取仓库状态和历史。提交与推送均需另行确认。</p>
-            <button onClick={() => void run('git')}>信任并查看 Git</button>
+            <button onClick={() => void run('trust')}>信任并查看 Git</button>
           </>
         )}
         {tab === 'files' && (
           <>
             <label>
               搜索文件名或内容
-              <input value={query} onChange={(e) => search(e.target.value)} />
+              <input
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && query.trim()) {
+                    e.preventDefault()
+                    void run('search', query.trim())
+                  }
+                }}
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
             </label>
             <button disabled={!query.trim()} onClick={() => void run('search', query.trim())}>
               搜索项目
             </button>
+            <div className="work-actions">
+              {(folder || searched) && (
+                <button type="button" onClick={() => void run('list')}>
+                  返回根目录
+                </button>
+              )}
+              <bdi>{searched ? '搜索结果 · ' + searched : folder || root}</bdi>
+            </div>
             {folder && (
               <button onClick={() => void run('list', folder.split('/').slice(0, -1).join('/'))}>上级目录</button>
             )}
@@ -319,20 +373,7 @@ export function WorkspacePanel({
         {tab === 'checkpoint' && patch && (
           <>
             <strong>本轮保留的写回 · {patch.changes.length} 项</strong>
-            {patch.changes.map((x) => (
-              <details key={x.name}>
-                <summary>
-                  {x.name} · {changeLabel(x, patch.changes)}
-                </summary>
-                {x.after === null ? (
-                  <pre>{x.before}</pre>
-                ) : (
-                  <WritePreview
-                    preview={{ mode: x.before === null ? 'create' : 'replace', before: x.before, after: x.after }}
-                  />
-                )}
-              </details>
-            ))}
+            {!!patch.changes.length && <ChangeBrowser key={patch.digest} changes={patch.changes} />}
             {!!patch.changes.length && (
               <>
                 {confirm !== 'rollback' && <button onClick={() => ask('rollback')}>撤销本轮</button>}
@@ -381,6 +422,18 @@ export function WorkspacePanel({
                           ? '恢复本轮写回前的文本，删除本轮新增文件。不会改写 Git 历史。'
                           : '仅提交上述文件，包含任务前已有改动时会拒绝。使用独立索引，不执行钩子或签名。'}
                     </p>
+                    {confirm !== 'push' && (
+                      <>
+                        <strong>涉及全部 {patch.changes.length} 项，筛选仅影响预览</strong>
+                        <ul>
+                          {patch.changes.map((x) => (
+                            <li key={x.name}>
+                              <bdi>{x.name}</bdi>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
                     <button onClick={() => void run(confirm)}>
                       确认{confirm === 'push' ? '推送' : confirm === 'rollback' ? '回滚' : '提交'}
                     </button>
@@ -394,7 +447,16 @@ export function WorkspacePanel({
       </fieldset>
       {pending && <p role="status">正在处理…</p>}
       {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <div role="alert">
+          {error}{' '}
+          {retry && (
+            <button type="button" onClick={() => void run(retry.action, retry.path, retry.after)}>
+              {retry.label}
+            </button>
+          )}
+        </div>
+      )}
     </dialog>,
     document.body,
   )

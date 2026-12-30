@@ -430,6 +430,8 @@ test('本机项目浏览、Git 信任确认、逐段写回与任务预算', asyn
     await expect(panel).toContainText('项目介绍')
     await panel.getByRole('button', { name: 'Git', exact: true }).click()
     expect(host.calls.filter((x) => x.url === url + '/project')).toHaveLength(2)
+    await panel.getByRole('button', { name: 'Git', exact: true }).click()
+    expect(host.calls.filter((x) => x.url === url + '/project')).toHaveLength(2)
     await panel.getByText('信任并查看 Git').click()
     await expect(panel).toContainText('main · 1234567890')
     await page.keyboard.press('Escape')

@@ -61,7 +61,7 @@ test('项目计划、命令状态和逐条撤销，冲突时保留预览', async
       }
     if (url === path + '/requests' || url === path + '/audit') return []
     if (url === path + '/commands/cmd/receipt') {
-      receipts++
+      if (++receipts === 1) throw Error('FILE_CHANGED')
       return { output: '退出码 0\nPASS · example.test.ts' }
     }
     if (url === path + '/changes/change/preview') return { mode: 'replace', before: 'old line', after: 'new line' }
@@ -74,14 +74,17 @@ test('项目计划、命令状态和逐条撤销，冲突时保留预览', async
     await page.goto('http://localhost/?chat=' + id)
     const panel = page.getByRole('region', { name: '项目执行' })
     await expect(panel).toContainText('执行计划 · 2/2')
+    await expect(panel.getByRole('progressbar', { name: '计划进度' })).toHaveAttribute('value', '2')
+    await expect(panel).toContainText('剩余 0 步')
     await expect(panel).toContainText('退出码 0')
     await expect(panel).toContainText('测试命令成功')
     await expect(panel).toContainText('最近验证')
     expect(receipts).toBe(0)
     await panel.getByRole('button', { name: '查看回执' }).click()
+    await panel.getByRole('button', { name: '重新读取回执' }).click()
     await expect(panel).toContainText('PASS · example.test.ts')
     await panel.getByRole('button', { name: '收起回执' }).click()
-    expect(receipts).toBe(1)
+    expect(receipts).toBe(2)
     await panel.getByText('1 次文件变更').click()
     await panel.getByRole('button', { name: /查看差异/ }).click()
     await expect(panel).toContainText('old line')
@@ -225,6 +228,8 @@ test('项目任务模式切换后需恢复原模式才能重试', async ({ page 
     const bar = page.getByRole('region', { name: '任务状态' })
     await expect(bar).toContainText('项目命令失败')
     await expect(bar).toContainText('计划已完成 1/2')
+    await expect(page.locator('.plan-meter')).toContainText('剩余 1 步')
+    await expect(page.locator('.plan-meter')).toContainText('等待继续 · 测试')
     await expect(bar).toContainText('超时')
     await expect(page.locator('article .notice')).toHaveCount(0)
     await page.reload()
@@ -719,3 +724,136 @@ for (const scenario of ['文件写入', '日程创建', '步数暂停', '日程�
     }
   })
 }
+
+test('收藏和最近选择只定位目录，建议模式不发送或自动授权', async ({ page }) => {
+  let device = 'mac'
+  const root = { id: 'root', alias: '资料', bound: true }
+  const host = await localHost(page, ({ url, body }) => {
+    if (url === 'devices')
+      return {
+        revision: 3,
+        available: true,
+        device: { online: true, id: device },
+        directoriesSupported: true,
+        conversationDirectoriesSupported: true,
+        multipleDirectoriesSupported: true,
+        roots: [root],
+      }
+    if (url === 'devices/directories') {
+      const path = (body as { path: string }).path
+      return { names: path ? [] : ['src'], more: false, identity: 'private-identity-' + path }
+    }
+  })
+  try {
+    await page.goto('http://localhost/')
+    const trigger = page.getByRole('button', { name: /^会话读取目录/ })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await trigger.click()
+    await button('资料').click()
+    await button('src').click()
+    await button('收藏目录').click()
+    await button('关闭目录选择').click()
+    await expect(trigger).toContainText('授权目录')
+    await trigger.click()
+    await button('收藏目录 · 资料/src').click()
+    expect(host.calls.filter((c) => c.url === 'devices/directories')).toHaveLength(3)
+    await button('取消收藏目录').click()
+    await button('确认使用此目录').click()
+    await trigger.click()
+    await expect(button('最近选择 · 资料/src')).toBeVisible()
+    expect(
+      await page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith('aria.directories.'))
+          .map((k) => localStorage[k])
+          .join(''),
+      ),
+    ).not.toContain('private-identity')
+    await button('清除最近选择').click()
+    await expect(button('最近选择 · 资料/src')).toHaveCount(0)
+    await button('关闭目录选择').click()
+    const field = page.locator('.composer textarea')
+    await field.fill('你好')
+    await expect(page.locator('.mode-advice')).toHaveCount(0)
+    await field.fill('只解释如何修复代码')
+    await expect(page.locator('.mode-advice')).toContainText('只读')
+    await field.fill('只运行测试')
+    await expect(button('本轮使用「只测试」')).toBeVisible()
+    await field.fill('修复代码')
+    await expect(page.locator('.task-options>summary')).toContainText('自动')
+    await button('本轮使用「允许修改」').click()
+    await expect(page.locator('.task-options>summary')).toContainText('允许修改')
+    await expect(field).toHaveValue('修复代码')
+    expect(host.calls.filter((c) => c.url.startsWith('conversations') && c.method === 'POST')).toHaveLength(0)
+    await trigger.click()
+    await button('资料').click()
+    await button('src').click()
+    await button('收藏目录').click()
+    await button('关闭目录选择').click()
+    device = 'other'
+    await trigger.click()
+    await expect(button('资料')).toBeVisible()
+    await expect(button('收藏目录 · 资料/src')).toHaveCount(0)
+    await button('关闭目录选择').click()
+    device = 'mac'
+    await trigger.click()
+    await button('取消收藏 · 资料/src').click()
+    await expect(button('收藏目录 · 资料/src')).toHaveCount(0)
+  } finally {
+    await host.close()
+  }
+})
+
+test('窄屏逐文件查看差异，筛选不缩小回滚范围，失败后只刷新检查点', async ({ page }) => {
+  const changes = [
+    { name: 'src/a.ts', before: 'old\nkeep\nend', after: 'new\nkeep\nnew end' },
+    { name: 'src/b.ts', before: null, after: 'hello' },
+  ]
+  const actions: string[] = []
+  const host = await localHost(page, ({ url, body }) => {
+    if (url === 'conversations/review')
+      return {
+        messages: [{ seq: 1, role: 'user', content: '修改项目' }],
+        events: [],
+        lastEventSeq: 1,
+        fileScope: {
+          state: 'selected',
+          version: 1,
+          root: { id: 'root', alias: '项目' },
+          directories: [{ rootId: 'root', identity: 'dir', path: '', alias: '项目' }],
+        },
+        task: { taskId: 't', retryAvailable: false, status: 'completed', projectMode: 'modify' },
+        project: {
+          commands: [],
+          changes: [],
+          needsCheck: true,
+          runSummary: { writes: changes.map((x) => x.name), checks: 0, failures: 0 },
+        },
+      }
+    if (url === 'conversations/review/project') {
+      const { action } = body as { action: string }
+      actions.push(action)
+      if (action === 'checkpoint') return { changes, digest: 'test' }
+      throw Error('FILE_CHANGED')
+    }
+  })
+  try {
+    await page.setViewportSize({ width: 360, height: 740 })
+    await page.goto('http://localhost/?chat=review')
+    await page.getByRole('button', { name: '查看变更', exact: true }).click()
+    const panel = page.getByRole('dialog', { name: '项目管理' })
+    await expect(panel.locator('del')).toHaveCount(2)
+    await panel.getByText('下一文件').click()
+    await expect(panel.locator('ins')).toHaveText('hello')
+    await panel.getByLabel('筛选变更文件').fill('b.ts')
+    await panel.getByText('撤销本轮').click()
+    await expect(panel.getByRole('alert')).toContainText('src/a.ts')
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await panel.getByText('确认回滚').click()
+    await panel.getByText('重新核对检查点').click()
+    await expect(panel.getByText('撤销本轮')).toBeVisible()
+    expect(actions).toEqual(['checkpoint', 'rollback', 'checkpoint'])
+  } finally {
+    await host.close()
+  }
+})

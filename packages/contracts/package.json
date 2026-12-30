@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./project-intent": "./project-intent.js",
+    "./hunks": "./hunks.js",
     "./codex-profile": "./codex-profile.js",
     "./model-timeout": "./model-timeout.js",
     "./system-plugins": "./system-plugins.js",

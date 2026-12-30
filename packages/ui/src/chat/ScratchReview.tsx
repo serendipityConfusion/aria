@@ -108,7 +108,7 @@ export function ScratchReview({
                           <label>
                             <input
                               type="checkbox"
-                              disabled={pending || !modify}
+                              disabled={undo || pending || !modify}
                               checked={ids.includes(i)}
                               onChange={(e) => {
                                 const next = e.target.checked ? [...ids, i] : ids.filter((x) => x !== i)

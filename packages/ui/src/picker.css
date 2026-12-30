@@ -648,3 +648,48 @@ dialog.model-picker[open],
 .directory-picker .picker-impact > p {
   color: var(--text);
 }
+.directory-shortcuts summary,
+.directory-list > small {
+  padding: 6px 10px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.directory-shortcuts summary {
+  cursor: pointer;
+}
+.directory-shortcuts {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 6px;
+}
+.directory-shortcuts button {
+  padding-block: 6px;
+}
+.picker-heading button[aria-pressed='true'],
+.mode-advice button {
+  color: var(--accent);
+  background: var(--tint);
+}
+.mode-advice {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: var(--fs-xs);
+}
+.mode-advice button {
+  padding: 5px 8px;
+  border-radius: var(--r-m);
+}
+
+.directory-place {
+  display: flex;
+  align-items: center;
+}
+.directory-place button:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.directory-place button + button {
+  width: auto;
+  color: var(--accent);
+}

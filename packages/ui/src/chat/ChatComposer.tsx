@@ -1,3 +1,4 @@
+import { projectIntent, conflictingProjectActions } from '@aria/contracts/project-intent'
 import { composing } from '../dialog'
 import { TaskStatus } from './TaskStatus'
 import { uncertainCommand, type TaskPrompt } from './task-prompt'
@@ -215,6 +216,26 @@ export function ChatComposer({
         ? '正在读取对话设置'
         : taskLock
   const settingsLocked = !!settingsLock
+  const suggestion =
+    localCore &&
+    !remote &&
+    !settingsLocked &&
+    !paused &&
+    !waiting &&
+    !upgrade &&
+    !page &&
+    projectMode === 'auto' &&
+    directories.length &&
+    input &&
+    input.length <= 500 &&
+    regular(text) &&
+    !input.startsWith('/') &&
+    !input.startsWith('$') &&
+    !input.includes('\n') &&
+    !input.includes('`') &&
+    !conflictingProjectActions(input)
+      ? projectIntent(input).mode
+      : undefined
   const lockReason = settingsLock ?? (paused && localCore && !remote ? '暂停期间只能调整下一段步数' : undefined)
   const sendReason = !sendDisabled
     ? ''
@@ -404,6 +425,30 @@ export function ChatComposer({
               )}
             </div>
           </details>
+          {suggestion &&
+            (suggestion !== 'explain' ||
+              /读取|解释|分析|查看|搜索|只读|文件|项目|目录|代码|\b(?:read|explain|search)\b/iu.test(input)) && (
+              <div className="mode-advice">
+                {suggestion === 'verify' && directories.length !== 1 ? (
+                  '只测试需要单个目录，请先调整目录范围。'
+                ) : readable === false || (suggestion === 'modify' && writable === false) ? (
+                  '请先在权限范围核对文件工具。'
+                ) : suggestion === 'explain' ? (
+                  '自动 · 只读分析，不运行命令'
+                ) : (
+                  <>
+                    <button type="button" onClick={() => changeMode(suggestion)}>
+                      本轮使用「{modes[suggestion][0]}」
+                    </button>
+                    <span>
+                      {suggestion === 'modify' && directories.length > 1
+                        ? '可编辑多个目录，无法验证或撤销'
+                        : modes[suggestion][1]}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
           {lockReason && (
             <small id="task-lock" className={taskLock || paused ? 'task-lock-detail' : undefined}>
               {lockReason}

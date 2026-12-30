@@ -178,6 +178,7 @@ export function ChatMessages({
               }
               refreshProject={refreshProject}
               updateProject={updateProject}
+              taskState={snapshot.task?.status}
               status={snapshot.project}
               modify={snapshot.task?.projectMode === 'modify' && snapshot.task.status === 'completed'}
               results={results}

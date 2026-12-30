@@ -104,7 +104,14 @@ export function TaskStatus({
   } else if (waiting) title = '等待补充'
   else if (status === 'running') {
     title = '正在处理'
-    if (task.stepBudget) detail = task.stepBudget.used + ' / ' + task.stepBudget.limit + ' 步'
+    const plan = snapshot.project?.plan
+    const current = plan?.steps[plan.completed]
+    detail = [
+      current && (current.length > 48 ? current.slice(0, 48) + '…' : current),
+      task.stepBudget && task.stepBudget.used + ' / ' + task.stepBudget.limit + ' 步',
+    ]
+      .filter(Boolean)
+      .join(' · ')
   } else if (status === 'failed') {
     title = '任务失败'
     detail = failureDetail(snapshot).reason

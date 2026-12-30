@@ -41,15 +41,22 @@ function Receipt({
   const [expanded, setExpanded] = useState(false)
   const [output, setOutput] = useState<string>()
   const [failed, setFailed] = useState(false)
+  const [loading, setLoading] = useState(false)
   async function toggle() {
     setExpanded(!expanded)
-    if (expanded || output !== undefined) return
+    if (expanded || output !== undefined || loading) return
+    await read()
+  }
+  async function read() {
+    setLoading(true)
     setFailed(false)
     try {
       const receipt = await api<{ output: string }>(`conversations/${id}/commands/${item.id}/receipt`, {})
       setOutput(receipt.output)
     } catch {
       setFailed(true)
+    } finally {
+      setLoading(false)
     }
   }
   return (
@@ -76,7 +83,12 @@ function Receipt({
       </div>
       {expanded &&
         (failed ? (
-          <p role="alert">无法读取回执，请检查当前任务和目录授权。</p>
+          <p role="alert">
+            无法读取回执，请检查当前任务和目录授权。
+            <button type="button" onClick={() => void read()}>
+              重新读取回执
+            </button>
+          </p>
         ) : (
           <pre>{output ?? '正在读取回执…'}</pre>
         ))}
@@ -90,6 +102,7 @@ export function ProjectProgress({
   refreshProject,
   updateProject,
   status,
+  taskState,
   modify = false,
   busy,
   results,
@@ -99,6 +112,7 @@ export function ProjectProgress({
   updateProject: (next: ProjectStatus) => void
   results: Results
   id: string
+  taskState: NonNullable<import('@aria/contracts').ChatSnapshot['task']>['status'] | undefined
   modify?: boolean
   status: ProjectStatus
   busy: boolean
@@ -109,6 +123,18 @@ export function ProjectProgress({
   const [error, setError] = useState('')
   const changes = status.changes.filter((c) => !removed.includes(c.id))
   const plan = status.plan
+  const active = taskState === 'running'
+  const phase = active
+    ? '当前步骤'
+    : taskState === 'failed'
+      ? '失败时待完成'
+      : taskState === 'cancelled'
+        ? '已中止 · 待完成'
+        : taskState === 'waiting_device'
+          ? '等待设备'
+          : taskState === 'waiting_input'
+            ? '等待继续'
+            : '未标记完成'
   const undone = status.changes.some((c) => removed.includes(c.id))
   const check = status.lastCheck
   const pendingCheck = undone || status.needsCheck || check?.stale
@@ -225,7 +251,7 @@ export function ProjectProgress({
           </strong>
           <ol>
             {plan.steps.map((step, i) => (
-              <li key={i} aria-current={i === plan.completed && busy ? 'step' : undefined}>
+              <li key={i} aria-current={i === plan.completed && active ? 'step' : undefined}>
                 {i < plan.completed ? '✓ ' : ''}
                 {step}
                 {!!plan.dependencies?.[i]?.length && <small> · 依赖步骤 {plan.dependencies[i]!.join('、')}</small>}
@@ -300,6 +326,19 @@ export function ProjectProgress({
           </button>
         </div>
       )}
+      {plan && plan.steps.length > 0 && (
+        <div className="plan-meter">
+          <progress aria-label="计划进度" value={plan.completed} max={plan.steps.length} />
+          <small>
+            已完成 {plan.completed} · 剩余 {plan.steps.length - plan.completed} 步
+          </small>
+          {plan.steps[plan.completed] && (
+            <b>
+              {phase} · {plan.steps[plan.completed]}
+            </b>
+          )}
+        </div>
+      )}
       {!foldReceipts && evidence}
       {status.batches
         ?.filter((batch) => !batch.applied)
@@ -325,6 +364,12 @@ export function ProjectProgress({
             check?.completedAt && <span>最近验证 · {timestamp(check.completedAt)}</span>
           )}
         </header>
+      )}
+      {!busy && !pendingCheck && state !== 'unknown' && (failure || state === 'failed') && (
+        <p>请查看失败命令的回执，修复后用「只测试」重新验证。{compact && '若要放弃改动，可先查看变更再撤销本轮。'}</p>
+      )}
+      {!busy && !pendingCheck && state === 'unknown' && (
+        <p>未确认命令结果，请先核对执行记录和文件状态，避免重复运行。</p>
       )}
       {failure && (
         <p>
