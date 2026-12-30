@@ -6,7 +6,8 @@ test('扩展导入不启动程序，脚本可编辑、停用、回退和删除',
     await page.setViewportSize({ width: 320, height: 720 })
     await page.goto('http://localhost/?page=plugins')
     const center = page.getByLabel('自定义扩展', { exact: true })
-    await center.getByText('自定义扩展 · MCP、工具与技能').click()
+    await page.getByRole('button', { name: 'MCP', exact: true }).click()
+    await page.getByRole('button', { name: '高级管理' }).click()
     await center.getByText('导入与导出').click()
     await center.getByLabel('扩展 JSON').fill(
       JSON.stringify({
@@ -42,7 +43,8 @@ test('Markdown 技能可直接保存，同名导入需要确认且可以回退',
   try {
     await page.goto('http://localhost/?page=plugins')
     const center = page.getByLabel('自定义扩展', { exact: true })
-    await center.getByText('自定义扩展 · MCP、工具与技能').click()
+    await page.getByRole('button', { name: 'MCP', exact: true }).click()
+    await page.getByRole('button', { name: '高级管理' }).click()
     await center.getByText('导入与导出').click()
     await center.getByLabel('选择扩展文件').setInputFiles({
       name: 'SKILL.md',
@@ -79,7 +81,8 @@ test('可导入示例包，导出时仅保留配置并排除凭据', async ({ pa
   try {
     await page.goto('http://localhost/?page=plugins')
     const center = page.getByLabel('自定义扩展', { exact: true })
-    await center.getByText('自定义扩展 · MCP、工具与技能').click()
+    await page.getByRole('button', { name: 'MCP', exact: true }).click()
+    await page.getByRole('button', { name: '高级管理' }).click()
     await center.getByText('导入与导出').click()
     await center.getByLabel('选择扩展文件').setInputFiles('apps/desktop/examples/extensions/writing.json')
     await center.getByText('确认导入 2 项').click()
@@ -103,6 +106,94 @@ test('可导入示例包，导出时仅保留配置并排除凭据', async ({ pa
     const bundle = JSON.parse(data)
     expect(bundle.items).toHaveLength(3)
     expect(bundle.items[2]).toMatchObject({ kind: 'post', target: 'https://example.org/demo' })
+  } finally {
+    await host.close()
+  }
+})
+
+test('MCP 首次接入只显示网址流程，换地址重新授权，高级管理可独立访问', async ({ page }) => {
+  const host = await localHost(page, ({ url, method }) => {
+    if (url === 'extensions' && method === 'POST')
+      return {
+        revision: 1,
+        items: [
+          {
+            name: '文档',
+            kind: 'mcp',
+            key: 'test',
+            target: 'https://example.org/mcp',
+            args: [],
+            keywords: [],
+            instructions: '',
+            enabled: false,
+            secretKeys: [],
+            tools: [{ name: 'search', description: '搜索文档', schema: {} }],
+            disabled: [],
+            version: 1,
+          },
+        ],
+        logs: [],
+      }
+  })
+  try {
+    await page.setViewportSize({ width: 320, height: 720 })
+    await page.goto('http://localhost/?page=plugins&tab=mcp')
+    const center = page.getByRole('region', { name: 'MCP 服务' })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await expect(center.getByRole('button')).toHaveCount(2)
+    await expect(center.getByText('模板中心')).toHaveCount(0)
+    await button('添加服务').click()
+    await expect(center.getByRole('textbox')).toHaveCount(2)
+    await expect(center.getByRole('combobox')).toHaveCount(0)
+    await expect(center.getByLabel(/Bearer Token/)).toBeHidden()
+    await expect(button('测试连接')).toHaveCount(0)
+    await center.getByLabel('服务名称').fill('文档')
+    const address = center.getByLabel(/服务地址/)
+    await address.fill('https://example.com/mcp')
+    const save = button('连接并保存')
+    await expect(save).toBeDisabled()
+    await center.getByText('身份验证（可选）').click()
+    await center.getByLabel(/Bearer Token/).fill('sample')
+    const trust = center.getByLabel(/允许连接此服务/)
+    await trust.check()
+    await expect(save).toBeEnabled()
+    await address.fill('https://example.org/mcp')
+    await expect(trust).not.toBeChecked()
+    await expect(center.getByLabel(/Bearer Token/)).toHaveValue('')
+    await expect(save).toBeDisabled()
+    await trust.check()
+    expect(await center.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const posts = () => host.calls.filter((c) => c.url === 'extensions' && c.method === 'POST')
+    expect(posts()).toHaveLength(0)
+    await save.click()
+    await expect(center.getByText('文档 · 已停用')).toBeVisible()
+    expect(posts()).toHaveLength(1)
+    expect(posts()[0]?.body).toMatchObject({
+      action: 'save',
+      confirm: true,
+      config: { kind: 'mcp', name: '文档', target: 'https://example.org/mcp' },
+    })
+    await button('高级管理').click()
+    await expect(page).toHaveURL(/tab=extensions/)
+    await page.reload()
+    await button('添加本机 MCP').click()
+    await expect(page.getByLabel('扩展类型')).toHaveValue('stdio')
+    await expect(page.getByText(/本机程序不在沙箱内/)).toBeVisible()
+    await page.getByLabel('扩展名称').fill('本机文档')
+    await page.getByLabel('程序路径或命令名').fill('docs-mcp')
+    const env = page.getByLabel(/环境变量 JSON/)
+    await env.fill('{"DOCS_MODE":"test"}')
+    const start = page.getByLabel(/允许立即启动程序/)
+    await start.check()
+    await expect(button('测试连接')).toBeEnabled()
+    await page.getByLabel(/固定参数/).fill('--local')
+    await expect(env).toHaveValue('')
+    await expect(start).not.toBeChecked()
+    await expect(button('测试连接')).toBeDisabled()
+    await expect(save).toBeDisabled()
+    expect(posts()).toHaveLength(1)
+    await page.goBack()
+    await expect(button('添加服务')).toBeVisible()
   } finally {
     await host.close()
   }

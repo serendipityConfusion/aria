@@ -801,3 +801,37 @@
 .library .plugin-studio button {
   margin: 4px 4px 4px 0;
 }
+.ext-center .ext-heading {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.ext-center .ext-heading h3 {
+  margin: 0;
+}
+.ext-center .ext-heading button {
+  color: var(--muted);
+  border-color: transparent;
+}
+.ext-center fieldset > p {
+  margin: 8px 0 16px;
+}
+.ext-center fieldset > details {
+  margin-top: 12px;
+}
+.library .ext-center input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.ext-center label:has(input[type='checkbox']) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.ext-center .ext-actions {
+  margin-top: 12px;
+}
+@media (max-width: 480px) {
+  .plugin-tabs button svg {
+    display: none;
+  }
+}

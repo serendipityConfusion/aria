@@ -2,10 +2,21 @@
 // chat and assistant in the URL, and keep draft text out of history entirely.
 import { localCore, remote } from './api'
 export type SpacePage =
-  'usage' | 'personal' | 'workspace' | 'models' | 'model-account' | 'devices' | 'plugins' | 'resources'
+  | 'usage'
+  | 'personal'
+  | 'workspace'
+  | 'models'
+  | 'model-account'
+  | 'devices'
+  | 'plugins'
+  | 'resources'
+  | 'mcp'
+  | 'extensions'
 export function currentPage(): SpacePage | null {
   const params = new URLSearchParams(location.search)
   const page = params.get('page')
+  const tab = params.get('tab')
+  if (localCore && !remote && page === 'plugins' && (tab === 'mcp' || tab === 'extensions')) return tab
   // Old bookmarks open the nested catalog. Account workspaces cannot access local resources.
   if (page === 'library' || (page === 'plugins' && params.get('tab') === 'resources'))
     return remote ? 'plugins' : 'resources'
@@ -23,9 +34,9 @@ export function spaceUrl(page: SpacePage | null) {
   if (page === 'model-account') {
     url.searchParams.set('page', 'models')
     url.searchParams.set('tab', 'workspace')
-  } else if (page === 'resources') {
+  } else if (page === 'resources' || page === 'mcp' || page === 'extensions') {
     url.searchParams.set('page', 'plugins')
-    url.searchParams.set('tab', 'resources')
+    url.searchParams.set('tab', page)
   } else {
     url.searchParams.delete('tab')
     if (page) url.searchParams.set('page', page)

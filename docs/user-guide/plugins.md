@@ -2,7 +2,7 @@
 
 [文档首页](../README.md) · [能力矩阵](../capabilities.md) · [权限与数据](../architecture/permissions.md) · [本机系统插件](../architecture/system-plugins.md)
 
-在 Mac 本机工作区，打开「设置 → 插件 → 自定义扩展」即可[接入 MCP、CLI、HTTP API、脚本与自定义技能](extensions.md)。
+在 Mac 本机工作区，打开「设置 → 插件 → MCP」即可[连接服务](extensions.md)。本机命令、CLI、HTTP API、脚本和自定义技能位于「高级管理」。
 
 ## 从插件市场安装与更新
 

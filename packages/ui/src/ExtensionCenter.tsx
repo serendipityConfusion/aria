@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ExtensionPanel, ExtensionConfig, ExtensionItem } from '@aria/contracts'
+import { ArrowLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { api } from './api'
 const kinds = {
   mcp: 'MCP · Streamable HTTP',
@@ -129,7 +130,7 @@ const templates: ExtensionConfig[] = [
     target: 'function run({text}) { return { count: [...text].length } }',
   },
 ]
-export function ExtensionCenter() {
+export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; switchView: () => void }) {
   const [panel, set] = useState<ExtensionPanel>()
   const [busy, lock] = useState(false)
   const [error, warn] = useState('')
@@ -146,6 +147,19 @@ export function ExtensionCenter() {
   const [replace, allowReplace] = useState(false)
   const conflict = batch.some((c) => panel?.items.some((item) => item.name === c.name))
   const [trusted, trust] = useState(false)
+  useEffect(() => {
+    let active = true
+    api<ExtensionPanel>('extensions')
+      .then((result) => {
+        if (active) set(result)
+      })
+      .catch(() => {
+        if (active) warn('读取服务失败，请重试。')
+      })
+    return () => {
+      active = false
+    }
+  }, [])
   function start(c: ExtensionConfig, id = '') {
     forget(false)
     ask('')
@@ -171,6 +185,7 @@ export function ExtensionCenter() {
         return
       }
       if (body) {
+        search('')
         note(success)
         edit(undefined)
         protect('')
@@ -188,11 +203,18 @@ export function ExtensionCenter() {
           latest.logs[0]?.name === draft?.name.trim()
         ) {
           set(latest)
-          warn(latest.logs[0]!.status + '。请核对程序路径、服务地址、凭据和参数定义。')
+          warn(
+            latest.logs[0]!.status +
+              (advanced || local ? '。请核对程序路径、服务地址、凭据和参数定义。' : '。请核对服务地址和身份验证信息。'),
+          )
           return
         }
       }
-      warn('操作失败。请核对名称、配置、工具定义和连接，或刷新后重试。')
+      warn(
+        !advanced && draft?.kind === 'mcp'
+          ? '连接失败，请核对服务名称和地址。地址不能包含账号、查询参数或片段。'
+          : '操作失败。请核对名称、配置、工具定义和连接，或刷新后重试。',
+      )
     } finally {
       lock(false)
     }
@@ -241,17 +263,25 @@ export function ExtensionCenter() {
   }
   const local = draft && ['stdio', 'cli'].includes(draft.kind)
   const mcp = draft && ['stdio', 'mcp'].includes(draft.kind)
+  const items = panel?.items.filter((item) => advanced || item.kind === 'mcp' || item.kind === 'stdio') ?? []
   function row(item: ExtensionItem) {
     const { key, name, kind, enabled, tools, disabled } = item
     return (
       <details key={key}>
         <summary>
-          {name} · {enabled ? '已启用' : '已停用'} · v{item.version}
+          {name} · {enabled ? '已启用' : '已停用'}
+          {advanced && ' · v' + item.version}
         </summary>
         <p>
           {kinds[kind]} · {tools.length} 个工具 {item.secretKeys.length ? ' · 已配置凭据' : ''}
         </p>
-        <pre>{kind === 'skill' ? item.instructions : JSON.stringify([item.target, ...item.args])}</pre>
+        <pre>
+          {kind === 'skill'
+            ? item.instructions
+            : kind === 'mcp'
+              ? item.target
+              : JSON.stringify([item.target, ...item.args])}
+        </pre>
         {kind !== 'skill' && item.instructions && <p>技能说明 · {item.instructions}</p>}
         {!tools.length && kind !== 'skill' && <p>请先编辑并保存以检查配置。</p>}
         <div className="ext-actions">
@@ -261,8 +291,8 @@ export function ExtensionCenter() {
           >
             {enabled ? '停用' : '启用'}
           </button>
-          <button onClick={() => start(item, key)}>编辑与检查</button>
-          {item.previous && (
+          <button onClick={() => start(item, key)}>{advanced ? '编辑与检查' : '编辑连接'}</button>
+          {advanced && item.previous && (
             <button onClick={() => void change({ action: 'rollback', key }, '已回退并停用，请重新配置凭据。')}>
               回退至 v{item.previous}（清除凭据）
             </button>
@@ -275,179 +305,217 @@ export function ExtensionCenter() {
             </>
           )}
         </div>
-        {tools.map((t) => (
-          <details key={t.name}>
-            <summary>
-              {t.name} · {disabled.includes(t.name) ? '已禁止' : kind === 'script' ? '可限时授权' : '逐次确认'}
-            </summary>
-            <p>{t.description}</p>
-            <pre>{JSON.stringify(t.schema, null, 2)}</pre>
-            <button
-              onClick={() =>
-                void change({
-                  action: 'toggle',
-                  key,
-                  tool: t.name,
-                  enabled: disabled.includes(t.name),
-                })
-              }
-            >
-              {disabled.includes(t.name) ? '允许申请调用' : '禁止调用'}
-            </button>
+        {!!tools.length && (
+          <details>
+            <summary>工具与权限 · {tools.length}</summary>
+            {tools.map((t) => (
+              <details key={t.name}>
+                <summary>
+                  {t.name} · {disabled.includes(t.name) ? '已禁止' : kind === 'script' ? '可限时授权' : '逐次确认'}
+                </summary>
+                <p>{t.description}</p>
+                {advanced && <pre>{JSON.stringify(t.schema, null, 2)}</pre>}
+                <button
+                  onClick={() =>
+                    void change({
+                      action: 'toggle',
+                      key,
+                      tool: t.name,
+                      enabled: disabled.includes(t.name),
+                    })
+                  }
+                >
+                  {disabled.includes(t.name) ? '允许申请调用' : '禁止调用'}
+                </button>
+              </details>
+            ))}
           </details>
-        ))}
+        )}
       </details>
     )
   }
   return (
-    <details
-      className="local-install ext-center"
-      aria-label="自定义扩展"
-      onToggle={(e) => {
-        if (e.currentTarget.open && !panel) void change()
-      }}
-    >
-      <summary>自定义扩展 · MCP、工具与技能</summary>
-      <p>仅当前本机助手使用。按名称和关键词匹配。隔离脚本可限时授权，其他工具逐次确认。</p>
+    <section className="local-install ext-center" aria-label={advanced ? '自定义扩展' : 'MCP 服务'}>
       <fieldset disabled={busy}>
-        <div className="ext-actions">
-          <button disabled={!panel} onClick={() => start(blank)}>
-            添加扩展
-          </button>
-          <button onClick={() => void change()}>刷新列表</button>
-        </div>
         {panel && !draft && (
           <>
-            <details>
-              <summary>模板中心</summary>
-              <p>
-                模板只填入示例配置。请核对地址和命令名，自行安装程序。仅支持 Bearer 令牌或环境变量，不支持交互式 OAuth
-                登录。
-              </p>
-              <div className="ext-actions">
-                {templates.map((t) => (
-                  <button key={t.name} onClick={() => start(t)}>
-                    {t.name}
-                  </button>
-                ))}
-              </div>
-            </details>
-            <details>
-              <summary>导入与导出</summary>
-              <p>接受 mcpServers、Aria 扩展包和 SKILL.md。导入不会执行命令。请移除 headers 和 env，保存后单独配置。</p>
-              <input
-                aria-label="选择扩展文件"
-                type="file"
-                accept=".json,.md"
-                onChange={(e) => {
-                  void file(e.target.files?.[0])
-                  e.target.value = ''
-                }}
-              />
-              <textarea
-                aria-label="扩展 JSON"
-                rows={5}
-                value={raw}
-                onChange={(e) => {
-                  paste(e.target.value)
-                  preview([])
-                  allowReplace(false)
-                }}
-              />
-              <button
-                onClick={() => {
-                  try {
-                    allowReplace(false)
-                    preview(imported(raw))
-                    warn('')
-                  } catch {
-                    warn('无法解析，请检查配置格式并移除 headers 和 env。')
-                  }
-                }}
-              >
-                预览配置
+            <div className="ext-actions ext-heading">
+              <h3>{advanced ? '高级管理' : 'MCP 服务'}</h3>
+              <button onClick={switchView}>
+                {advanced ? (
+                  <>
+                    <ArrowLeft />
+                    返回 MCP
+                  </>
+                ) : (
+                  <>
+                    <SlidersHorizontal />
+                    高级管理
+                  </>
+                )}
               </button>
-              {!!batch.length && (
-                <>
-                  <pre>{JSON.stringify(batch, null, 2)}</pre>
-                  {conflict && (
-                    <label>
-                      <input type="checkbox" checked={replace} onChange={(e) => allowReplace(e.target.checked)} />
-                      更新同名扩展并清除原凭据，保留上一版配置供回退
-                    </label>
-                  )}
+            </div>
+            {advanced ? (
+              <>
+                <p>管理本机 MCP、CLI、HTTP API、脚本和技能。隔离脚本可限时授权，其他工具逐次确认。</p>
+                <div className="ext-actions">
+                  <button onClick={() => start({ ...blank, kind: 'stdio' })}>添加本机 MCP</button>
+                  <button onClick={() => start(blank)}>添加扩展</button>
+                  <button onClick={() => void change()}>刷新列表</button>
+                </div>
+                <details>
+                  <summary>模板中心</summary>
+                  <p>
+                    模板只填入示例配置。请核对地址和命令名，自行安装程序。仅支持 Bearer 令牌或环境变量，不支持交互式
+                    OAuth 登录。
+                  </p>
+                  <div className="ext-actions">
+                    {templates.map((t) => (
+                      <button key={t.name} onClick={() => start(t)}>
+                        {t.name}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+                <details>
+                  <summary>导入与导出</summary>
+                  <p>
+                    接受 mcpServers、Aria 扩展包和 SKILL.md。导入不会执行命令。请移除 headers 和 env，保存后单独配置。
+                  </p>
+                  <input
+                    aria-label="选择扩展文件"
+                    type="file"
+                    accept=".json,.md"
+                    onChange={(e) => {
+                      void file(e.target.files?.[0])
+                      e.target.value = ''
+                    }}
+                  />
+                  <textarea
+                    aria-label="扩展 JSON"
+                    rows={5}
+                    value={raw}
+                    onChange={(e) => {
+                      paste(e.target.value)
+                      preview([])
+                      allowReplace(false)
+                    }}
+                  />
                   <button
-                    disabled={conflict && !replace}
-                    onClick={() =>
-                      void change(
-                        {
-                          action: 'import',
-                          replace: conflict && replace,
-                          entries: batch.map((config) => ({ config })),
-                        },
-                        '已导入，所有扩展均处于停用状态。',
-                      )
-                    }
+                    onClick={() => {
+                      try {
+                        allowReplace(false)
+                        preview(imported(raw))
+                        warn('')
+                      } catch {
+                        warn('无法解析，请检查配置格式并移除 headers 和 env。')
+                      }
+                    }}
                   >
-                    确认导入 {batch.length} 项
+                    预览配置
                   </button>
-                </>
-              )}
-              <p>导出不含凭据字段，包含命令参数和正文，请先核对。</p>
-              <div className="ext-actions">
-                {exportButtons(panel.items)}
-                {exportButtons(panel.items, true)}
-              </div>
-            </details>
-            {!!panel.items.length && (
+                  {!!batch.length && (
+                    <>
+                      <pre>{JSON.stringify(batch, null, 2)}</pre>
+                      {conflict && (
+                        <label>
+                          <input type="checkbox" checked={replace} onChange={(e) => allowReplace(e.target.checked)} />
+                          更新同名扩展并清除原凭据，保留上一版配置供回退
+                        </label>
+                      )}
+                      <button
+                        disabled={conflict && !replace}
+                        onClick={() =>
+                          void change(
+                            {
+                              action: 'import',
+                              replace: conflict && replace,
+                              entries: batch.map((config) => ({ config })),
+                            },
+                            '已导入，所有扩展均处于停用状态。',
+                          )
+                        }
+                      >
+                        确认导入 {batch.length} 项
+                      </button>
+                    </>
+                  )}
+                  <p>导出不含凭据字段，包含命令参数和正文，请先核对。</p>
+                  <div className="ext-actions">
+                    {exportButtons(panel.items)}
+                    {exportButtons(panel.items, true)}
+                  </div>
+                </details>
+              </>
+            ) : (
+              <>
+                <p>
+                  {items.length
+                    ? '仅当前助手可用，每次调用前都需确认。'
+                    : '还没有 MCP 服务。使用服务商提供的网址连接，保存后再选择启用。'}
+                </p>
+                <button className="primary" onClick={() => start(blank)}>
+                  <Plus />
+                  添加服务
+                </button>
+              </>
+            )}
+            {(advanced ? items.length > 0 : items.length > 5) && (
               <label>
-                搜索扩展或工具
+                {advanced ? '搜索扩展或工具' : '搜索服务或工具'}
                 <input type="search" value={filter} onChange={(e) => search(e.target.value)} />
               </label>
             )}
-            {panel.items
+            {items
               .filter((x) =>
                 [x.name, ...x.tools.map((t) => t.name)].some((n) =>
                   n.toLowerCase().includes(filter.trim().toLowerCase()),
                 ),
               )
               .map(row)}
-            <details>
-              <summary>调用记录 · {panel.logs.length}</summary>
-              {panel.logs.map((l, i) => (
-                <p key={l.time + '-' + i}>
-                  {new Date(l.time).toLocaleString()} · {l.name} / {l.operation} · {l.status} · {l.ms} ms
-                </p>
-              ))}
-            </details>
+            {advanced && (
+              <details>
+                <summary>调用记录 · {panel.logs.length}</summary>
+                {panel.logs.map((l, i) => (
+                  <p key={l.time + '-' + i}>
+                    {new Date(l.time).toLocaleString()} · {l.name} / {l.operation} · {l.status} · {l.ms} ms
+                  </p>
+                ))}
+              </details>
+            )}
           </>
         )}
+        {!panel &&
+          (error ? <button onClick={() => void change()}>重试</button> : !busy && <p role="status">正在读取服务…</p>)}
         {panel && draft && (
           <>
+            <h3>{advanced ? (key ? '编辑扩展' : '添加扩展') : key ? '编辑 MCP 服务' : '添加 MCP 服务'}</h3>
+            {advanced && (
+              <label>
+                扩展类型
+                <select
+                  value={draft.kind}
+                  onChange={(e) =>
+                    start(
+                      {
+                        ...blank,
+                        name: draft.name,
+                        kind: e.target.value as ExtensionConfig['kind'],
+                      },
+                      key,
+                    )
+                  }
+                >
+                  {Object.entries(kinds).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
-              扩展类型
-              <select
-                value={draft.kind}
-                onChange={(e) =>
-                  start(
-                    {
-                      ...blank,
-                      name: draft.name,
-                      kind: e.target.value as ExtensionConfig['kind'],
-                    },
-                    key,
-                  )
-                }
-              >
-                {Object.entries(kinds).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              扩展名称
+              {advanced ? '扩展名称' : '服务名称'}
               <input value={draft.name} onChange={(e) => edit({ ...draft, name: e.target.value })} />
             </label>
             {draft.kind === 'script' ? (
@@ -460,9 +528,11 @@ export function ExtensionCenter() {
                 <label>
                   {local ? '程序路径或命令名' : '服务地址（HTTPS 或本机 HTTP）'}
                   <input
+                    placeholder={draft.kind === 'mcp' ? 'https://example.com/mcp' : undefined}
                     value={draft.target}
                     onChange={(e) => {
                       edit({ ...draft, target: e.target.value })
+                      protect('')
                       trust(false)
                     }}
                   />
@@ -479,6 +549,7 @@ export function ExtensionCenter() {
                       ...draft,
                       args: e.target.value ? e.target.value.split('\n') : [],
                     })
+                    protect('')
                     trust(false)
                   }}
                 />
@@ -492,43 +563,70 @@ export function ExtensionCenter() {
               </label>
             )}
             {!['script', 'skill'].includes(draft.kind) && (
-              <label>
-                {local ? '环境变量 JSON' : 'Bearer Token'} · 加密保存，留空仅同地址同参数保留原值
-                <input
-                  disabled={clear}
-                  type="password"
-                  autoComplete="off"
-                  value={secret}
-                  onChange={(e) => protect(e.target.value)}
-                />
-              </label>
+              <details open={advanced || !!key || undefined}>
+                <summary>{local ? '环境变量' : '身份验证'}（可选）</summary>
+                <label>
+                  {local ? '环境变量 JSON' : 'Bearer Token'} · 加密保存{key && '，留空仅同地址同参数保留原值'}
+                  <input
+                    disabled={clear}
+                    type="password"
+                    autoComplete="off"
+                    value={secret}
+                    onChange={(e) => {
+                      protect(e.target.value)
+                      trust(false)
+                    }}
+                  />
+                </label>
+                {draft.kind === 'mcp' && <p>仅支持 Bearer Token，不支持网页登录。</p>}
+              </details>
             )}
-            <label>
-              匹配关键词（逗号分隔）
-              <input
-                value={draft.keywords.join(',')}
-                onChange={(e) =>
-                  edit({
-                    ...draft,
-                    keywords: e.target.value ? e.target.value.split(/[,，]/) : [],
-                  })
-                }
-              />
-            </label>
-            <label>
-              技能说明 · 匹配后发给模型
-              <textarea
-                rows={4}
-                value={draft.instructions}
-                onChange={(e) => edit({ ...draft, instructions: e.target.value })}
-              />
-            </label>
+            {advanced && (
+              <>
+                <label>
+                  匹配关键词（逗号分隔）
+                  <input
+                    value={draft.keywords.join(',')}
+                    onChange={(e) =>
+                      edit({
+                        ...draft,
+                        keywords: e.target.value ? e.target.value.split(/[,，]/) : [],
+                      })
+                    }
+                  />
+                </label>
+                <label>
+                  技能说明 · 匹配后发给模型
+                  <textarea
+                    rows={4}
+                    value={draft.instructions}
+                    onChange={(e) => edit({ ...draft, instructions: e.target.value })}
+                  />
+                </label>
+              </>
+            )}
             {!!panel.items.find((i) => i.key === key)?.secretKeys.length && (
               <label>
-                <input type="checkbox" checked={clear} onChange={(e) => forget(e.target.checked)} />
+                <input
+                  type="checkbox"
+                  checked={clear}
+                  onChange={(e) => {
+                    forget(e.target.checked)
+                    trust(false)
+                  }}
+                />
                 保存时移除原凭据
               </label>
             )}
+            {key &&
+              panel.items.some(
+                (item) =>
+                  item.key === key &&
+                  item.secretKeys.length > 0 &&
+                  (item.kind !== draft.kind ||
+                    item.target !== draft.target ||
+                    JSON.stringify(item.args) !== JSON.stringify(draft.args)),
+              ) && <p>连接配置已更改，保存时不会沿用原凭据。如需验证，请重新填写。</p>}
             {local && <p>本机程序不在沙箱内，可访问本机文件和网络。仅使用可信程序。</p>}
             {mcp && (
               <label>
@@ -537,12 +635,19 @@ export function ExtensionCenter() {
               </label>
             )}
             <div className="ext-actions">
-              {mcp && (
-                <button disabled={!draft.name.trim() || !trusted} onClick={() => save(draft, true)}>
+              {advanced && mcp && (
+                <button
+                  disabled={!draft.name.trim() || !draft.target.trim() || !trusted}
+                  onClick={() => save(draft, true)}
+                >
                   测试连接
                 </button>
               )}
-              <button disabled={!draft.name.trim() || (!!mcp && !trusted)} onClick={() => save(draft)}>
+              <button
+                className="primary"
+                disabled={!draft.name.trim() || (!!mcp && (!trusted || !draft.target.trim()))}
+                onClick={() => save(draft)}
+              >
                 {mcp ? '连接并保存' : '保存扩展'}
               </button>
               <button
@@ -560,6 +665,6 @@ export function ExtensionCenter() {
       </fieldset>
       {error && <p role="alert">{error}</p>}
       {(busy || status) && <p role="status">{busy ? '正在处理…' : status}</p>}
-    </details>
+    </section>
   )
 }

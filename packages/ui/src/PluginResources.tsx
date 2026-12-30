@@ -3,7 +3,7 @@ import { Versions, Sources, Review } from './PackageManagement'
 import { ExtensionCenter } from './ExtensionCenter'
 import { PluginPreferences } from './PluginPreferences'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
-import { Blocks, Download, RefreshCw, PackageCheck, Server, ArrowRight, FolderOpen, FileJson } from 'lucide-react'
+import { Plug, Blocks, Download, RefreshCw, PackageCheck, Server, ArrowRight, FolderOpen, FileJson } from 'lucide-react'
 import type {
   PluginDiagnostics,
   LocalPluginPreview,
@@ -49,14 +49,16 @@ async function importTemplate(t: ModelTemplate, origin: string) {
 type Installed = RegistryPanel['installed'][number]
 
 export function PluginResources({
-  resources,
+  page,
   navigate,
   children,
 }: {
-  resources: boolean
+  page: SpacePage
   navigate: (page: SpacePage) => void
   children: ReactNode
 }) {
+  const resources = page === 'resources'
+  const mcp = page === 'mcp' || page === 'extensions'
   const [review, setReview] = useState<import('@aria/contracts').PackageReview>()
   const [panel, setPanel] = useState<RegistryPanel>()
   const [busy, setBusy] = useState(false)
@@ -166,6 +168,7 @@ export function PluginResources({
 
   // Only an opted-in assistant with a due check may sync on entry.
   useEffect(() => {
+    if (mcp) return
     let active = true
     setError('')
     setBusy(true)
@@ -204,7 +207,7 @@ export function PluginResources({
     return () => {
       active = false
     }
-  }, [reload, resources])
+  }, [reload, resources, mcp])
 
   async function change(action: RegistryAction) {
     if (!panel || busy) return
@@ -355,18 +358,48 @@ export function PluginResources({
       </>
     )
   }
+  const tabs = (
+    <nav className="plugin-tabs" aria-label="插件分类">
+      <button
+        disabled={!mcp && busy}
+        aria-current={!resources && !mcp ? 'page' : undefined}
+        onClick={() => navigate('plugins')}
+      >
+        <PackageCheck />
+        已安装插件
+      </button>
+      <button
+        disabled={!mcp && busy}
+        aria-current={resources ? 'page' : undefined}
+        onClick={() => navigate('resources')}
+      >
+        <Blocks />
+        资源中心
+      </button>
+      {localCore && !remote && (
+        <button disabled={!mcp && busy} aria-current={mcp ? 'page' : undefined} onClick={() => navigate('mcp')}>
+          <Plug />
+          MCP
+        </button>
+      )}
+    </nav>
+  )
+  if (mcp)
+    return (
+      <>
+        {tabs}
+        <div className="library">
+          <ExtensionCenter
+            key={assistant + page}
+            advanced={page === 'extensions'}
+            switchView={() => navigate(page === 'mcp' ? 'extensions' : 'mcp')}
+          />
+        </div>
+      </>
+    )
   return (
     <>
-      <nav className="plugin-tabs" aria-label="插件分类">
-        <button disabled={busy} aria-current={!resources ? 'page' : undefined} onClick={() => navigate('plugins')}>
-          <PackageCheck />
-          已安装插件
-        </button>
-        <button disabled={busy} aria-current={resources ? 'page' : undefined} onClick={() => navigate('resources')}>
-          <Blocks />
-          资源中心
-        </button>
-      </nav>
+      {tabs}
       {!resources && (
         <div hidden={!!preview} className="installed-plugins">
           {children}
@@ -480,7 +513,6 @@ export function PluginResources({
           </section>
         )}
         {!resources && localCore && !remote && panel?.desktop && !preview && <PluginStudio />}
-        {!resources && localCore && !remote && panel && !preview && <ExtensionCenter key={assistant} />}
         {!resources && localCore && !remote && panel && !preview && (
           <PluginPreferences key={'settings-' + assistant} available={panel.system ?? { shell: panel.shell }} />
         )}

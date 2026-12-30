@@ -103,7 +103,8 @@ export function Settings({
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const account = page === 'model-account'
-  const section = page === 'resources' ? 'plugins' : account ? 'models' : page
+  const section =
+    page === 'extensions' || page === 'mcp' || page === 'resources' ? 'plugins' : account ? 'models' : page
   const active = account && !desktopManagement ? 'workspace' : section
   const { title } = pages[active]
   const local = section === 'models'
@@ -112,7 +113,17 @@ export function Settings({
     heading.current?.closest('.space-scroll')?.scrollTo({ top: 0 })
     const original = document.title
     document.title =
-      (page === 'resources' ? '资源中心 · ' : account && desktopManagement ? '账号与服务器 · ' : '') + title + ' · Aria'
+      (page === 'extensions'
+        ? '高级管理 · '
+        : page === 'mcp'
+          ? 'MCP · '
+          : page === 'resources'
+            ? '资源中心 · '
+            : account && desktopManagement
+              ? '账号与服务器 · '
+              : '') +
+      title +
+      ' · Aria'
     if (!document.activeElement?.closest('.plugin-tabs, .model-tabs')) heading.current?.focus({ preventScroll: true })
     return () => {
       document.title = original
@@ -217,7 +228,7 @@ export function Settings({
           ) : remote ? (
             <PluginManager panel={panel} onPanel={onPanel} />
           ) : (
-            <PluginResources resources={page === 'resources'} navigate={navigate}>
+            <PluginResources page={page} navigate={navigate}>
               <PluginManager panel={panel} onPanel={onPanel} />
             </PluginResources>
           )}
