@@ -1,3 +1,4 @@
+import { useHistorySearch } from './useHistorySearch'
 import { useEffect, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import type { ConversationItem, CodexSummary } from '@aria/contracts'
@@ -7,7 +8,7 @@ import { templates, visibleHistory } from './efficiency'
 import './commands.css'
 
 type Entry = { label: string; hint: string; run: () => void; disabled?: boolean }
-const tabs = ['命令', '对话', '模板', '后台任务'] as const
+const tabs = ['命令', '对话', '正文', '模板', '后台任务'] as const
 type Tab = (typeof tabs)[number]
 const states = ['全部', '运行中', '待处理', '已完成', '失败', '已取消']
 function status(row: ConversationItem | CodexSummary) {
@@ -38,7 +39,7 @@ export function CommandPalette({
   agents: CodexSummary[]
   board: Board | undefined
   actions: Entry[]
-  select: (id: string, agent: boolean) => void
+  select: (id: string, agent: boolean, query?: string) => void
   flows: (id: string) => void
   append: (text: string) => void
   blocked: string
@@ -47,6 +48,7 @@ export function CommandPalette({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const field = useRef<HTMLInputElement>(null)
+  const body = useHistorySearch()
   const [query, search] = useState('')
   const [tab, set] = useState<Tab>('命令')
   const [filter, filterBy] = useState('全部')
@@ -62,6 +64,7 @@ export function CommandPalette({
     return () => clearInterval(timer)
   }, [tab, refresh])
   function change(next: Tab) {
+    body.reset()
     set(next)
     search('')
     move(0)
@@ -95,15 +98,24 @@ export function CommandPalette({
   }
   const term = query.trim().toLowerCase()
   const tasksEntry = { label: '后台任务', hint: '查看进度与结果', run: () => change('后台任务') }
-  const list: Entry[] = (
-    tab === '后台任务'
-      ? tasks.filter((t) => filter === '全部' || filter === t.state)
-      : tab === '对话'
-        ? conversations
-        : tab === '模板'
-          ? prompts
-          : [...actions, tasksEntry, ...prompts, ...conversations]
-  ).filter((item) => item.label.toLowerCase().includes(term))
+  const progress = body.state
+  const hits = progress?.hits ?? []
+  const more = !!progress && !progress.error && progress.done < progress.items.length
+  const list: Entry[] =
+    tab === '正文'
+      ? hits.map(({ item, count }) => ({
+          label: item.title,
+          hint: ('id' in item ? 'Codex' : '对话') + (item.archived ? ' · 已归档' : '') + ' · ' + count + ' 条消息',
+          run: () => select('id' in item ? item.id : item.conversationId, 'id' in item, query.trim()),
+        }))
+      : (tab === '后台任务'
+          ? tasks.filter((t) => filter === '全部' || filter === t.state)
+          : tab === '对话'
+            ? conversations
+            : tab === '模板'
+              ? prompts
+              : [...actions, tasksEntry, ...prompts, ...conversations]
+        ).filter((item) => item.label.toLowerCase().includes(term))
   const active = Math.min(index, list.length - 1)
   function dismiss() {
     dialog.current?.close()
@@ -131,16 +143,32 @@ export function CommandPalette({
         <Search />
         <input
           ref={field}
-          aria-description={list[active] ? list[active].label + ' · ' + list[active].hint : '没有匹配的结果'}
+          aria-description={
+            list[active]
+              ? list[active].label + ' · ' + list[active].hint
+              : tab === '正文'
+                ? '输入关键词，按 Enter 搜索正文'
+                : '没有匹配的结果'
+          }
           aria-label="搜索命令或对话"
           placeholder={tab === '命令' ? '搜索操作、模板或对话标题' : '搜索' + tab}
+          maxLength={tab === '正文' ? 200 : undefined}
+          spellCheck={false}
+          autoComplete="off"
           value={query}
           onChange={(e) => {
+            body.reset()
             search(e.target.value)
             move(0)
           }}
           onKeyDown={(e) => {
-            if (composing(e.nativeEvent) || !list.length) return
+            if (composing(e.nativeEvent)) return
+            if (tab === '正文' && e.key === 'Enter' && !progress) {
+              e.preventDefault()
+              void body.run(query, history)
+              return
+            }
+            if (!list.length) return
             if (e.key === 'Enter') {
               e.preventDefault()
               if (list[active]) execute(list[active])
@@ -164,6 +192,37 @@ export function CommandPalette({
           </button>
         ))}
       </div>
+      {tab === '正文' && (
+        <div className="history-search">
+          <span role={progress?.error ? 'alert' : 'status'}>
+            {progress?.error ??
+              (!progress
+                ? '搜索当前助手的最近和已归档对话，每批 20 个。'
+                : (progress.busy ? '正在搜索 ' : more ? '已搜索 ' : '搜索完成 ') +
+                  progress.done +
+                  ' / ' +
+                  progress.items.length +
+                  ' · ' +
+                  hits.length +
+                  ' 个匹配' +
+                  (progress.partial ? ' · ' + progress.partial + ' 个记录不完整' : '') +
+                  (progress.failed ? ' · ' + progress.failed + ' 个读取失败' : ''))}
+          </span>
+          <button
+            disabled={!query.trim()}
+            onClick={() => {
+              if (progress?.busy) body.reset()
+              else {
+                if (!more) move(0)
+                void body.run(query, history, more)
+              }
+              field.current?.focus()
+            }}
+          >
+            {progress?.busy ? '取消搜索' : more ? '继续搜索' : progress ? '重新搜索' : '搜索正文'}
+          </button>
+        </div>
+      )}
       {tab === '后台任务' && (
         <label>
           每个对话的最近任务及工作流
@@ -186,9 +245,20 @@ export function CommandPalette({
           <button key={i} disabled={item.disabled} data-active={active === i} onClick={() => execute(item)}>
             <span>{item.label}</span>
             <small>{item.hint}</small>
+            {tab === '正文' && hits[i] && (
+              <span className="history-excerpt">
+                {hits[i].before}
+                <mark>{hits[i].match}</mark>
+                {hits[i].after}
+              </span>
+            )}
           </button>
         ))}
-        {!list.length && <p role="status">{tab === '后台任务' ? '暂无匹配的任务' : '没有匹配的结果'}</p>}
+        {!list.length &&
+          (tab !== '正文' ||
+            (progress && !progress.error && !progress.busy && !more && progress.done > progress.failed)) && (
+            <p role="status">{tab === '后台任务' ? '暂无匹配的任务' : '没有匹配的结果'}</p>
+          )}
       </div>
     </dialog>
   )

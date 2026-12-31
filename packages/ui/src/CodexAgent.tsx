@@ -369,6 +369,7 @@ export function CodexAgent({
   busy,
   setBusy,
   warning,
+  pendingFind,
   outerError,
   clearError,
 }: {
@@ -391,6 +392,7 @@ export function CodexAgent({
   setBusy: (value: boolean) => void
   setAgentLinks: (links: CodexSummary['handoffs']) => void
   warning: string
+  pendingFind: import('./chat/MessageFind').PendingFind | undefined
   outerError: string
   clearError: () => void
 }) {
@@ -421,6 +423,7 @@ export function CodexAgent({
   )
   const selected = pending[index]
   const trace = useTrace({
+    pendingFind,
     pending,
     selectPending,
     engine: 'codex',

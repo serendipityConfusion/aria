@@ -346,3 +346,137 @@ test('窄屏查找千条对话，循环定位未挂载消息和分页原文，�
     await host.close()
   }
 })
+
+test('跨对话正文按批搜索，归档命中可定位，读取失败不影响其他结果', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  const items = Array.from({ length: 21 }, (_, i) => ({
+    conversationId: 'doc' + i,
+    title: '文档' + i,
+    updated: 100 - i,
+    archived: i === 20,
+  }))
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'conversations') return items
+    if (url === 'conversations/doc2') throw Error('NOT_FOUND')
+    if (url === 'conversations/doc20') return snapshot(['原文 [a.*]', '答复 [A.*]'])
+    if (/^conversations\/doc\d+$/.test(url)) return snapshot(['无关的正文'])
+    if (url.endsWith('/requests') || url.endsWith('/audit')) return []
+    if (url.endsWith('/poll')) return idle()
+  })
+  try {
+    await page.goto('http://localhost/')
+    const draft = page.getByLabel('发送消息')
+    await draft.fill('保留草稿')
+    await page.keyboard.press('Meta+k')
+    const panel = page.getByRole('dialog', { name: '命令面板' })
+    await panel.getByText('正文', { exact: true }).click()
+    const input = panel.getByRole('textbox')
+    await input.fill('[a.*]')
+    expect(host.calls.some((c) => c.url.startsWith('conversations/doc'))).toBe(false)
+    await input.press('Enter')
+    await expect(panel.getByRole('status')).toContainText('已搜索 20 / 21')
+    await expect(panel.getByRole('status')).toContainText('1 个读取失败')
+    expect(host.calls.some((c) => c.url === 'conversations/doc20')).toBe(false)
+    await panel.getByText('继续搜索').click()
+    const result = panel.locator('.command-list button')
+    await expect(result).toContainText('已归档')
+    await expect(result).toContainText('2 条消息')
+    await expect(result.locator('mark')).toHaveText('[a.*]')
+    if (process.platform === 'darwin')
+      await expect(panel).toHaveScreenshot('body-search.png', { maxDiffPixelRatio: 0.005 })
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await input.press('Enter')
+    await expect(page.locator('.found-message')).toContainText('原文')
+    await expect(page.getByLabel('查找消息')).toHaveValue('[a.*]')
+    await page.getByLabel('查找消息').press('Enter')
+    await expect(page.locator('.found-message')).toContainText('答复')
+    await page.goBack()
+    await expect(draft).toHaveValue('保留草稿')
+    expect(JSON.stringify(host.calls)).not.toContain('[a.*]')
+  } finally {
+    await host.close()
+  }
+})
+
+test('跨对话查找 Codex 只读正文，改词取消旧结果，打开后定位且不发送', async ({ page }) => {
+  const id = crypto.randomUUID()
+  const agent = {
+    id,
+    title: '构建记录',
+    path: '',
+    status: 'idle',
+    model: 'mock',
+    updated: 1000,
+    waiting: false,
+    revision: 1,
+    approvals: [],
+    entries: [
+      { id: 'a', kind: 'user', title: '', text: '旧关键词' },
+      { id: 'b', kind: 'answer', title: '', text: '新关键词' },
+      { id: 'c', kind: 'command', text: '新关键词', title: 'build' },
+    ],
+  }
+  const delayed = Promise.withResolvers<void>()
+  let reads = 0
+  const host = await localHost(page, ({ url, body }) => {
+    if (url === 'agent/list') return { available: true, items: [agent] }
+    if (url === 'agent/models') return { provider: 'mock', models: [] }
+    if (url === 'agent/transcript') return ++reads === 1 ? delayed.promise.then(() => agent) : agent
+    if (url === 'agent/poll') return (body as { revision: number }).revision === -1 ? agent : null
+  })
+  try {
+    await page.goto('http://localhost/')
+    await expect(page.getByText('构建记录', { exact: true })).toBeVisible()
+    await page.keyboard.press('Control+k')
+    const panel = page.getByRole('dialog', { name: '命令面板' })
+    await panel.getByText('正文', { exact: true }).click()
+    const input = panel.getByRole('textbox')
+    await input.fill('旧关键词')
+    await input.press('Enter')
+    await expect.poll(() => reads).toBe(1)
+    await input.fill('新关键词')
+    await panel.getByText('搜索正文').click()
+    await expect(panel.locator('mark')).toHaveText('新关键词')
+    delayed.resolve()
+    await expect(panel.locator('.command-list')).toContainText('1 条消息')
+    expect(host.calls.some((c) => c.url === 'agent/poll')).toBe(false)
+    await panel.locator('.command-list button').click()
+    await expect(page.locator('.found-message')).toContainText('新关键词')
+    expect(host.calls.some((c) => c.url === 'agent/send')).toBe(false)
+  } finally {
+    delayed.resolve()
+    await host.close()
+  }
+})
+
+for (const reason of ['WORKSPACE_EXPIRED', 'FORBIDDEN'])
+  test('正文搜索失去访问权限时清除命中，停止读取后续对话 ' + reason, async ({ page }) => {
+    const items = Array.from({ length: 6 }, (_, i) => ({
+      conversationId: 'room' + i,
+      title: '记录' + i,
+      updated: 10 - i,
+    }))
+    const host = await localHost(page, ({ url }) => {
+      if (url === 'conversations') return items
+      if (url === 'conversations/room2') throw Error(reason)
+      if (url.startsWith('conversations/room')) return snapshot(['关键词'])
+    })
+    try {
+      await page.goto('http://localhost/')
+      await expect(page.getByText('记录0', { exact: true })).toBeVisible()
+      await page.keyboard.press('Control+k')
+      const panel = page.getByRole('dialog', { name: '命令面板' })
+      await panel.getByText('正文', { exact: true }).click()
+      await panel.getByRole('textbox').fill('关键词')
+      await panel.getByText('搜索正文').click()
+      if (reason === 'WORKSPACE_EXPIRED') {
+        await expect(page.getByText('登录已失效，请重新登录服务器。')).toBeVisible()
+        await expect(page.getByRole('button', { name: '重新连接' })).toBeVisible()
+        await expect(panel).toHaveCount(0)
+      } else await expect(panel.getByRole('alert')).toContainText('请求校验未通过')
+      await expect(panel.locator('.command-list button')).toHaveCount(0)
+      expect(host.calls.some((c) => c.url === 'conversations/room4')).toBe(false)
+    } finally {
+      await host.close()
+    }
+  })

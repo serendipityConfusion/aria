@@ -1,4 +1,4 @@
-import { useMessageFind } from '../chat/MessageFind'
+import { type PendingFind, useMessageFind } from '../chat/MessageFind'
 import { flushSync } from 'react-dom'
 import { revealRow } from '../chat/HistoryRow'
 import { composing } from '../dialog'
@@ -18,6 +18,7 @@ import type { PendingItem } from './pending'
 import './conversation.css'
 
 type Source = {
+  pendingFind: PendingFind | undefined
   id: string
   transfer: Transfer
   hasTabs: boolean
@@ -182,7 +183,15 @@ export function useTrace(source: Source) {
   const chat = useRef<HTMLDivElement>(null)
   const [focus, setFocus] = useState<{ conversation: string; id: string } | null>(null)
   const [visited, setVisited] = useState<string>()
-  const find = useMessageFind(id, chat, hasTabs ? source.snapshot : undefined, transfer, active, setActive)
+  const find = useMessageFind(
+    id,
+    chat,
+    hasTabs ? source.snapshot : undefined,
+    transfer,
+    active,
+    setActive,
+    source.pendingFind,
+  )
   const target = useRef<{ conversation: string; item: TraceEvent | PendingItem } | null>(null)
   const [missing, setMissing] = useState('')
   useEffect(() => {

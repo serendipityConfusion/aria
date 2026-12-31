@@ -99,3 +99,35 @@
 .workspace > aside > header .brand {
   margin-right: auto;
 }
+.history-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  justify-content: space-between;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.history-search button {
+  flex: none;
+  padding: var(--space-2);
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: var(--r-s);
+}
+.history-search + .command-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.history-search + .command-list small {
+  max-width: none;
+}
+.command-list .history-excerpt {
+  grid-column: 1/-1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.history-excerpt mark {
+  background: var(--accent);
+  color: var(--on-accent);
+}

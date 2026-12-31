@@ -263,11 +263,21 @@ cat >/dev/null
       items: [],
     })
     const { id, revision } = (await post('agent/create', { workspace: 'scratch' })) as { id: string; revision: number }
+    await expect(post('agent/transcript', { id })).rejects.toThrow('NOT_FOUND')
     const sent = await post('agent/send', { id, revision, text: '测试', messageId: randomUUID() })
     expect(sent).toMatchObject({ id })
     await expect
       .poll(async () => ((await post('agent/poll', { id, revision: -1 })) as { status: string }).status)
       .toBe('failed')
+    const transcript = await post('agent/transcript', { id })
+    expect(transcript).toMatchObject({
+      id,
+      entries: expect.arrayContaining([expect.objectContaining({ kind: 'user', text: '测试' })]),
+    })
+    expect(transcript).not.toHaveProperty('settings')
+    await expect(
+      host.request({ assistant: 'life', method: 'POST', url: 'agent/transcript', body: { id } }),
+    ).rejects.toThrow('NOT_FOUND')
     expect(JSON.parse(await readFile(join(dir, 'first-frame'), 'utf8'))).toMatchObject({ method: 'initialize' })
   } finally {
     await host.close()

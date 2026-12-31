@@ -98,6 +98,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const sourceDrafts = useRef(new Map<string, string>())
   const [agentId, setAgentId] = useState(agentFromUrl)
   const onMac = localCore && !remote
+  const [lookup, setLookup] = useState<{ id: string; agent: boolean; query: string }>()
   const [palette, showPalette] = useState(false)
   const [canSwitch, enableSwitch] = useState(false)
   function commands() {
@@ -289,7 +290,15 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const offline = !!disconnected
   const { notice, notify } = useNotice()
   const prompt = transfer.frozen ? undefined : taskPrompt(snapshot, projectMode, onMac, files)
+  const pendingFind =
+    lookup && lookup.agent === !!agentId && lookup.id === (agentId || id) && !page
+      ? { query: lookup.query, consume: () => setLookup(undefined) }
+      : undefined
+  useEffect(() => {
+    if (lookup && !pendingFind) setLookup(undefined)
+  }, [lookup, agentId, id, page])
   const trace = useTrace({
+    pendingFind: agentId ? undefined : pendingFind,
     pending: directPending(snapshot?.task, prompt),
     engine: 'direct',
     id,
@@ -1270,7 +1279,15 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           board={board}
           refresh={refreshCommands}
           close={() => showPalette(false)}
-          select={(next, agent) => {
+          select={(next, agent, query) => {
+            if (query) {
+              setLookup({ id: next, agent, query })
+              setShowTrace(false)
+              if (!page && agent === !!agentId && next === (agentId || id)) {
+                if (innerWidth <= 760) setSide(false)
+                return
+              }
+            }
             if (text) sourceDrafts.current.set(draftKey, text)
             if (agent) selectAgent(next)
             else select(next)
@@ -1429,6 +1446,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             setBusy={setSending}
             setAgentLinks={setAgentLinks}
             warning={codexUnavailable}
+            pendingFind={pendingFind}
             outerError={error || listError}
             clearError={clearFeedback}
           />

@@ -3,20 +3,13 @@ import { flushSync } from 'react-dom'
 import { ChevronUp, ChevronDown, Search, X } from 'lucide-react'
 import type { ChatSnapshot, CodexSnapshot } from '@aria/contracts'
 import type { Transfer } from '../handoff/useHandoff'
-import { inChat } from '../trace/codex-chat'
+import { rows, literal } from './message-text'
 import { composing } from '../dialog'
 import { revealOffset } from './Output'
 import { revealRow } from './HistoryRow'
 import './message-find.css'
 
 type View = ChatSnapshot | CodexSnapshot
-type Row = { id: string; text: string }
-function rows(view: View, prefix = ''): Row[] {
-  return 'entries' in view
-    ? view.entries.filter((e) => inChat(e) && e.kind !== 'notice').map((e) => ({ id: prefix + e.id, text: e.text }))
-    : view.messages.map((m) => ({ id: prefix + m.seq, text: m.content }))
-}
-
 function locate(root: HTMLElement, id: string, offset: number, pattern: RegExp) {
   const selector = '[data-find="' + CSS.escape(id) + '"]'
   const slot = root.querySelector('.history-slot' + selector)
@@ -70,6 +63,7 @@ function locate(root: HTMLElement, id: string, offset: number, pattern: RegExp) 
   }
 }
 
+export type PendingFind = { query: string; consume: () => void }
 export function useMessageFind(
   id: string,
   chat: RefObject<HTMLDivElement | null>,
@@ -77,8 +71,10 @@ export function useMessageFind(
   transfer: Transfer,
   active: boolean,
   setActive: (value: boolean) => void,
+  pending: PendingFind | undefined,
 ) {
   const [opened, setOpen] = useState('')
+  const [seed, setSeed] = useState({ query: '', version: 0 })
   const field = useRef<HTMLInputElement>(null)
   const previous = useRef<HTMLElement | null>(null)
   const open = !!id && opened === id && !!view && !active
@@ -89,11 +85,20 @@ export function useMessageFind(
     }
     const focus = document.activeElement
     previous.current = focus instanceof HTMLElement && !focus.closest('dialog') ? focus : null
+    setSeed({ query: '', version: 0 })
     setActive(false)
     setOpen(id)
   }
+  useEffect(() => {
+    if (!pending || !view || active || transfer.timeline.loading) return
+    previous.current = null
+    setSeed((s) => ({ query: pending.query, version: s.version + 1 }))
+    setOpen(id)
+    pending.consume()
+  }, [pending, view, active, id, transfer.timeline.loading])
   function close() {
     setOpen('')
+    setSeed({ query: '', version: 0 })
     const target = previous.current
     if (target?.isConnected && target !== document.body) target.focus({ preventScroll: true })
     else
@@ -135,31 +140,39 @@ export function useMessageFind(
           查找对话内容
         </button>
       ) : null,
-    findBar: open ? <FindBar key={id} view={view} transfer={transfer} field={field} chat={chat} close={close} /> : null,
+    findBar: open ? (
+      <FindBar
+        initial={seed.query}
+        key={id + ':' + seed.version}
+        view={view}
+        transfer={transfer}
+        field={field}
+        chat={chat}
+        close={close}
+      />
+    ) : null,
   }
 }
 function FindBar({
+  initial,
   view,
   transfer,
   field,
   chat,
   close,
 }: {
+  initial: string
   view: View
   transfer: Transfer
   field: RefObject<HTMLInputElement | null>
   chat: RefObject<HTMLDivElement | null>
   close: () => void
 }) {
-  const [text, search] = useState('')
+  const [text, search] = useState(initial)
   const [index, move] = useState(0)
   const [repeat, jumpAgain] = useState(0)
   const query = text.trim()
-  // Search literal text without changing UTF-16 offsets through case conversion.
-  const pattern = useMemo(
-    () => (query ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu') : null),
-    [query],
-  )
+  const pattern = useMemo(() => literal(query), [query])
   const { timeline, incoming } = transfer
   const include = !!incoming?.inline && !timeline.loading && !timeline.failed
   const matches = useMemo(() => {

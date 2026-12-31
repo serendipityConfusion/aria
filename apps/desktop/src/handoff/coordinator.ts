@@ -553,6 +553,7 @@ export class Coordinator {
         'agent/cancelLogin',
         'agent/cancelOAuth',
         'agent/poll',
+        'agent/transcript',
         'agent/models',
         'agent/defaults',
         'agent/resources',

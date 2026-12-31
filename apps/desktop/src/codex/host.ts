@@ -197,15 +197,21 @@ export class CodexHost {
     this.previews.set(key, { client, result })
     return result
   }
-  private async load(assistant: string, id: string) {
+  private async stored(assistant: string, id: string): Promise<Saved> {
     const key = assistant + ':' + id
     const cached = this.sessions.get(key)
-    if (cached) return cached
+    if (cached) return cached.state
     const { rows } = await this.db
       .sql()
       .query<Row>('SELECT payload FROM desktop_codex WHERE id=$1 AND assistant=$2', [id, assistant])
     if (!rows[0] || this.closed) throw Error('NOT_FOUND')
-    const state: Saved = JSON.parse(unprotect(this.key, key, rows[0].payload))
+    return JSON.parse(unprotect(this.key, key, rows[0].payload))
+  }
+  private async load(assistant: string, id: string) {
+    const key = assistant + ':' + id
+    const cached = this.sessions.get(key)
+    if (cached) return cached
+    const state = await this.stored(assistant, id)
     const native = state.settings?.gateway ? null : await this.profile(state.profile)
     const session =
       this.sessions.get(key) ??
@@ -553,6 +559,21 @@ export class CodexHost {
       }
     }
     if (!uuid(b.id)) throw Error('INVALID_MESSAGE')
+    if (url === 'agent/transcript') {
+      // Reading history must not activate an idle session or load its provider.
+      const state = await this.stored(assistant, b.id)
+      this.check()
+      if (this.closed || draft(state)) throw Error('NOT_FOUND')
+      const entries = state.entries
+        .filter(
+          (e) =>
+            !e.agent &&
+            !e.networkRetries &&
+            (e.kind === 'user' || e.kind === 'answer' || (e.kind === 'plan' && e.title === '建议方案')),
+        )
+        .map(({ id, kind, title, text }) => ({ id, kind, title, text }))
+      return { id: b.id, entries, truncated: state.truncated }
+    }
     const session = await this.load(assistant, b.id)
     this.check()
     if (this.closed || this.sessions.get(assistant + ':' + b.id) !== session) throw Error('NOT_FOUND')
