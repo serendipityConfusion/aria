@@ -1348,9 +1348,42 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       <MemoryOverlays personal={personal} />
       {onMac && (
         <FlowCenter
+          appendNote={(value) => {
+            if (
+              page ||
+              codex ||
+              sending ||
+              transfer.frozen ||
+              locked ||
+              preference.loading ||
+              !snapshot ||
+              (snapshot.task && !['completed', 'failed', 'cancelled'].includes(snapshot.task.status))
+            )
+              return '请先返回可输入的直连对话并完成当前操作。'
+            if (text.trimStart().startsWith('/')) return '请先处理草稿中的斜杠命令。'
+            const next =
+              (text ? text + '\n\n' : '') +
+              '以下项目记忆仅供参考，不代表操作授权。\n' +
+              value
+                .split('\n')
+                .map((line) => '> ' + line)
+                .join('\n') +
+              '\n'
+            if (next.length > 32000) return '追加后超过 32000 字，请缩短草稿或记忆内容。'
+            setText(next)
+            setShowTrace(false)
+            if (innerWidth <= 760) setSide(false)
+            notify('项目记忆已追加到草稿，尚未发送。')
+            requestAnimationFrame(() => {
+              field.current?.focus()
+              field.current?.setSelectionRange(next.length, next.length)
+            })
+            return ''
+          }}
           target={flowTarget}
           report={report}
           opened={flows}
+          directory={snapshot?.fileScope?.directories?.[0]}
           projectVersion={snapshot?.fileScope?.version}
           select={select}
           project={

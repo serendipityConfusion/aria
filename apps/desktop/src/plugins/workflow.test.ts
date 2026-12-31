@@ -85,7 +85,35 @@ test('encrypted assistant queue serializes claims, recovers uncertain work and i
     expect(await read('two')).toEqual([])
     const saved = await read('one')
     expect(saved).toMatchObject([{ source: '常用命令', text: 'pnpm test' }])
-    await call({ action: 'forget', project: 'one', id: saved[0]!.id })
+    const quote = { action: 'quoteNote', project: 'one', id: saved[0]!.id }
+    const edit = { ...quote, action: 'editNote', text: ' pnpm lint ' }
+    const before = (await call()).revision
+    expect(await call(quote)).toBe('pnpm test')
+    expect((await call()).revision).toBe(before)
+    for (const request of [quote, edit]) {
+      await expect(call(request, 'life')).rejects.toThrow()
+      await expect(call({ ...request, project: 'two' })).rejects.toThrow()
+      await expect(call({ ...request, projectVersion: 2 })).rejects.toThrow()
+      revoked = true
+      await expect(call(request)).rejects.toThrow()
+      revoked = false
+    }
+    await expect(call({ ...edit, text: ' ' })).rejects.toThrow()
+    await expect(call({ ...edit, text: 'x'.repeat(2001) })).rejects.toThrow()
+    const updates = await Promise.allSettled([call(edit), call(edit)])
+    expect(updates.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    await expect(call(quote)).rejects.toThrow()
+    await expect(call({ ...start, project: 'one', note: quote.id })).rejects.toThrow()
+    await expect(call({ ...quote, action: 'forget' })).rejects.toThrow()
+    const [latest] = await read('one')
+    expect(latest).toMatchObject({
+      source: '常用命令',
+      text: 'pnpm lint',
+      created: saved[0]!.created,
+      edited: expect.any(Number),
+    })
+    expect(await call({ ...quote, id: latest!.id })).toBe('pnpm lint')
+    await call({ action: 'forget', project: 'one', id: latest!.id })
     await call({ action: 'parallel', parallel: 1 })
     const a = (await call({ ...start, tokens: 5 })).runs[0]!.id
     const b = (await call(start)).runs[0]!.id
@@ -125,7 +153,11 @@ test('encrypted assistant queue serializes claims, recovers uncertain work and i
     revoked = true
     await expect(notes('one')).rejects.toThrow()
     revoked = false
-    await call({ action: 'forget', id: note.id, project: 'one' })
+    await call({ action: 'editNote', project: 'one', id: note.id, text: 'corrected evidence' })
+    const [edited] = await notes('one')
+    expect(edited).toMatchObject({ source: note.source, text: 'corrected evidence' })
+    await call({ action: 'forget', id: edited!.id, project: 'one' })
+    expect((await call()).runs.find((r) => r.id === reuse.id)?.note).toBe('private evidence')
     expect(await notes('one')).toEqual([])
     expect(JSON.stringify((await db.sql().query('SELECT * FROM desktop_workflows')).rows)).not.toMatch(
       /private evidence|内部草稿/,
@@ -243,16 +275,26 @@ test('desktop project notes follow the granted folder across conversations and r
     const notes = (project: string) => post({ action: 'notes', project, projectVersion: 1 })
     expect(await notes(b)).toMatchObject([{ text: '项目的验证约定' }])
     expect(await notes(other)).toEqual([])
+    const original = ((await notes(b)) as Experience[])[0]!
+    const quote = { action: 'quoteNote', project: b, projectVersion: 1, id: original.id }
+    expect(await post(quote)).toBe('项目的验证约定')
+    await post({ ...quote, action: 'editNote', project: a, text: '新的验证约定' })
+    await expect(post(quote)).rejects.toThrow()
+    const updated = ((await notes(b)) as Experience[])[0]!
+    expect(updated.source).toBe(original.source)
+    expect(await post({ ...quote, id: updated.id })).toBe('新的验证约定')
     await runtime.devices.selectDirectory(
       owner,
       { revision: (await runtime.devices.status(owner)).revision, version: 1, confirm: true, directory: null },
       a,
     )
     await expect(notes(a)).rejects.toThrow()
+    await expect(post({ ...quote, project: a, id: updated.id })).rejects.toThrow()
     expect(mac.requests).toHaveLength(0)
     await host.close()
     host = await open()
-    expect(await notes(b)).toMatchObject([{ text: '项目的验证约定' }])
+    expect(await notes(b)).toMatchObject([{ text: '新的验证约定' }])
+    expect(await post({ ...quote, id: updated.id })).toBe('新的验证约定')
   } finally {
     await host.close()
     await rm(dir, { recursive: true, force: true })

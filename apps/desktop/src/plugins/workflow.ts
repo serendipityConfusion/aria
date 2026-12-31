@@ -86,10 +86,24 @@ export async function workflowProvider(
           requireValid(b.parallel === 1 || b.parallel === 2 || b.parallel === 3)
           state.parallel = b.parallel
           break
-        case 'forget':
-          requireValid(project)
-          state.notes = notes.filter((n) => n.project !== project || n.id !== b.id)
+        case 'quoteNote':
+        case 'editNote':
+        case 'forget': {
+          const index = notes.findIndex((n) => n.project === project && n.id === b.id)
+          const note = notes[index]
+          requireValid(project && note)
+          if (b.action === 'quoteNote') return note.text
+          if (b.action === 'forget') {
+            notes.splice(index, 1)
+            break
+          }
+          const manual = ['偏好', '技术栈', '常用命令'].includes(note.source)
+          requireValid(typeof b.text === 'string' && b.text.trim() && b.text.length <= (manual ? 2000 : 32000))
+          // An old preview must never silently refer to edited content in another window.
+          notes.splice(index, 1)
+          notes.unshift({ ...note, id: randomUUID(), text: b.text.trim(), edited: Date.now() })
           break
+        }
         case 'projectNote': {
           requireValid(project && notes.length < 200)
           requireValid(b.category === '偏好' || b.category === '技术栈' || b.category === '常用命令')

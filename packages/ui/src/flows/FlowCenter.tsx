@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import {
   inputFor,
@@ -152,6 +152,8 @@ function Task({
   )
 }
 export function FlowCenter({
+  directory,
+  appendNote,
   target,
   report,
   opened,
@@ -159,6 +161,8 @@ export function FlowCenter({
   project,
   select,
 }: {
+  directory: { alias: string; path: string } | undefined
+  appendNote: (text: string) => string
   target: string | Template
   report: (board: Board) => void
   opened: number
@@ -189,11 +193,17 @@ export function FlowCenter({
     set((old) => (old && old.revision >= v.revision ? old : v))
   }
   useEffect(() => schedule(update, () => fail('任务中心暂时不可用，请重新打开核对。')), [])
-  useEffect(() => {
+  const append = useRef(appendNote)
+  useLayoutEffect(() => {
+    append.current = appendNote
+  }, [appendNote])
+  useLayoutEffect(() => {
     const request = ++noteRequest.current
     choose('')
     list([])
     if (!project || !open) return
+    fail('')
+    notify('')
     void api<Experience[]>('workflows', { action: 'notes', project, projectVersion }).then(
       (n) => {
         if (request === noteRequest.current) list(n)
@@ -206,6 +216,29 @@ export function FlowCenter({
       noteRequest.current++
     }
   }, [project, open, projectVersion])
+  async function quote(id: string, keepOpen: boolean) {
+    if (busy) return
+    const request = noteRequest.current
+    lock(true)
+    fail('')
+    notify('')
+    try {
+      const text = await api<string>('workflows', { action: 'quoteNote', id, project, projectVersion })
+      if (request !== noteRequest.current || !dialog.current?.open) return
+      if (typeof text !== 'string' || !text.trim()) throw Error('INVALID_MESSAGE')
+      const issue = append.current(text)
+      if (issue) fail(issue)
+      else if (editor || keepOpen || raw) notify('已追加到对话草稿，尚未发送。关闭工作流即可查看。')
+      else dialog.current.close()
+    } catch {
+      if (request !== noteRequest.current) return
+      list([])
+      choose('')
+      fail('项目记忆或目录授权已变化，请重新打开工作流核对。')
+    } finally {
+      lock(false)
+    }
+  }
   function load(t: Template) {
     edit({ t, key: Date.now() })
     fail('')
@@ -231,18 +264,25 @@ export function FlowCenter({
       }
       if (action === 'start') dialog.current?.scrollTo(0, 0)
       if (action === 'save') notify('模板已保存。')
-      if (action === 'remember' || action === 'projectNote' || action === 'forget') {
+      if (action === 'remember' || action === 'editNote' || action === 'projectNote' || action === 'forget') {
         if (scope !== noteRequest.current) return true
         const request = ++noteRequest.current
-        choose('')
         try {
           const next = await api<Experience[]>('workflows', { action: 'notes', project, projectVersion })
           if (request !== noteRequest.current) return true
           list(next)
-          notify(action !== 'forget' ? '已保存到当前项目。' : '已删除经验。')
+          choose((current) => (next.some((n) => n.id === current) ? current : ''))
+          notify(
+            action === 'editNote'
+              ? '项目记忆已更新。已创建任务的副本保持不变。'
+              : action !== 'forget'
+                ? '已保存到当前项目。'
+                : '已删除经验。',
+          )
         } catch {
           if (request === noteRequest.current) {
             list([])
+            choose('')
             fail('修改已保存，请重新打开工作流刷新项目记忆。')
           }
         }
@@ -252,9 +292,11 @@ export function FlowCenter({
       fail(
         run
           ? '未找到匹配的完成回执，请先在阶段对话中处理。'
-          : action === 'save'
-            ? '保存失败，请使用新的模板名称并检查格式。'
-            : '操作未完成，请核对预算、参数、任务状态和存储空间。',
+          : action === 'editNote' || action === 'forget'
+            ? '无法修改，请核对项目授权或重新打开工作流读取最新内容。'
+            : action === 'save'
+              ? '保存失败，请使用新的模板名称并检查格式。'
+              : '操作未完成，请核对预算、参数、任务状态和存储空间。',
       )
     } finally {
       lock(false)
@@ -373,6 +415,9 @@ export function FlowCenter({
                 <ProjectNotes
                   key={JSON.stringify([project, projectVersion])}
                   save={async (category, text) => !!(await act({ action: 'projectNote', project, category, text }))}
+                  edit={async (id, text) => !!(await act({ action: 'editNote', id, text, project }))}
+                  quote={quote}
+                  directory={[directory?.alias, directory?.path].filter(Boolean).join(' / ')}
                   notes={notes}
                   note={note}
                   set={choose}

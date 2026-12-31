@@ -145,3 +145,28 @@
   box-shadow: inset 0 0 0 1px var(--accent);
   font-weight: 600;
 }
+.project-notes .flow-row input {
+  min-width: 0;
+  flex: 1 1 210px;
+}
+.project-notes article .flow-row button {
+  padding: var(--space-2);
+  font-size: var(--fs-sm);
+}
+.project-notes article .note-actions button:first-child:enabled {
+  color: var(--accent);
+  background: var(--tint);
+}
+
+.project-notes article .note-actions {
+  justify-content: flex-start;
+  margin-bottom: 0;
+}
+.project-notes .note-actions button:last-child {
+  color: var(--danger);
+  margin-left: auto;
+}
+.project-notes article pre {
+  min-height: 0;
+  overflow-wrap: anywhere;
+}

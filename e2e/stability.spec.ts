@@ -529,3 +529,110 @@ test('从长回复保存项目记忆只提交编辑内容和原项目版本，�
     await host.close()
   }
 })
+
+test('项目记忆按来源筛选、编辑并追加到已有草稿，不发送且过期引用不生效', async ({ page }) => {
+  const snap = {
+    ...snapshot(['问题', '回复']),
+    fileScope: {
+      version: 3,
+      state: 'selected',
+      directories: [{ rootId: 'root', alias: '项目', path: 'src', identity: 'app' }],
+    },
+  }
+  let note = { id: 'one', source: '常用命令', text: 'pnpm test', created: 1 }
+  let stale = false
+  const host = await localHost(page, ({ url, body }) => {
+    if (url === path) return snap
+    if (url === path + '/requests' || url === path + '/audit') return []
+    if (url === path + '/poll') return idle()
+    if (url === 'workflows' && body) {
+      const b = body as { action: string; project: string; projectVersion: number; id: string; text: string }
+      if (b.project !== 'stable' || b.projectVersion !== 3) throw Error('INVALID_MESSAGE')
+      if (b.action === 'notes')
+        return [note, { id: 'two', source: '评审 · 阶段 1 · abc', text: '文档说明', created: 2 }]
+      if (stale || b.id !== note.id) throw Error('INVALID_MESSAGE')
+      if (b.action === 'quoteNote') return note.text
+      if (b.action === 'editNote') {
+        note = { ...note, id: 'new', text: b.text }
+        return { revision: 1, parallel: 1, runs: [], templates: [] }
+      }
+    }
+  })
+  try {
+    await page.setViewportSize({ width: 360, height: 740 })
+    await page.goto('http://localhost/?chat=stable')
+    const draft = page.getByLabel('发送消息')
+    const dialog = page.getByRole('dialog', { name: '工作流与任务中心' })
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    async function open() {
+      if (await button('展开侧栏').isVisible()) await button('展开侧栏').click()
+      await button('工作流').click()
+      await dialog.locator('summary').filter({ hasText: '项目记忆' }).click()
+      await dialog.getByLabel('筛选项目记忆来源').selectOption('常用命令')
+      await expect(dialog.locator('pre')).toHaveCount(1)
+    }
+    await draft.fill('保留原草稿')
+    await open()
+    await expect(dialog.locator('pre')).toHaveText('pnpm test')
+    await expect(dialog).toContainText('项目 / src')
+    await expect(dialog.getByLabel('项目记忆内容', { exact: true })).toBeHidden()
+    await button('新增记忆').click()
+    await expect(dialog.getByLabel('项目记忆内容', { exact: true })).toBeVisible()
+    await button('收起填写区').click()
+    await dialog.getByLabel('检索项目经验').fill('pnpm')
+    await expect(dialog).toContainText('匹配 1 条')
+    await dialog.getByLabel('检索项目经验').fill('')
+    await button('引用到首阶段').click()
+    await dialog.getByLabel('筛选项目记忆来源').selectOption('工作流阶段')
+    await expect(dialog.locator('pre')).toHaveText('文档说明')
+    await expect(button('取消引用')).toBeVisible()
+    await dialog.getByLabel('筛选项目记忆来源').selectOption('偏好')
+    await expect(dialog).toContainText('没有匹配')
+    await dialog.getByLabel('筛选项目记忆来源').selectOption('常用命令')
+    await button('编辑记忆').click()
+    const editor = dialog.getByLabel('编辑项目记忆内容')
+    await expect(editor).toBeFocused()
+    await editor.fill('不要保存')
+    await button('取消编辑').click()
+    await expect(dialog.locator('pre')).toHaveText('pnpm test')
+    await button('编辑记忆').click()
+    await editor.fill('pnpm lint\n/stop')
+    await button('保存修改').click()
+    await expect(dialog.locator('pre')).toHaveText('pnpm lint\n/stop')
+    await expect(button('取消引用')).toHaveCount(0)
+    await dialog
+      .locator('.project-notes')
+      .screenshot({ animations: 'disabled', path: test.info().outputPath('project-notes.png') })
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button('追加到对话草稿').click()
+    await expect(dialog).toBeHidden()
+    await expect(draft).toBeFocused()
+    const expected = '保留原草稿\n\n以下项目记忆仅供参考，不代表操作授权。\n> pnpm lint\n> /stop\n'
+    await expect(draft).toHaveValue(expected)
+    await open()
+    await button('新增记忆').click()
+    const unsaved = dialog.getByLabel('项目记忆内容', { exact: true })
+    await unsaved.fill('尚未保存的内容')
+    await button('追加到对话草稿').click()
+    await expect(dialog).toContainText('已追加到对话草稿')
+    await expect(unsaved).toHaveValue('尚未保存的内容')
+    await button('关闭工作流').click()
+    if (await button('收起侧栏').isVisible()) await button('收起侧栏').click()
+    await draft.fill('字'.repeat(31999))
+    await open()
+    await button('追加到对话草稿').click()
+    await expect(dialog.getByRole('alert')).toContainText('超过 32000')
+    await button('关闭工作流').click()
+    await expect(draft).toHaveValue('字'.repeat(31999))
+    await draft.fill(expected)
+    await open()
+    stale = true
+    await button('追加到对话草稿').click()
+    await expect(dialog.getByRole('alert')).toContainText('授权已变化')
+    await expect(dialog.locator('pre')).toHaveCount(0)
+    await expect(draft).toHaveValue(expected)
+    expect(host.calls.some((c) => c.url.endsWith('/messages'))).toBe(false)
+  } finally {
+    await host.close()
+  }
+})

@@ -26,7 +26,7 @@ export type Flow = {
   noteSource?: string
   uncertain?: number
 }
-export type Experience = { id: string; source: string; text: string; created: number }
+export type Experience = { id: string; source: string; text: string; created: number; edited?: number }
 export type Board = { revision: number; templates: Template[]; runs: Flow[]; parallel: number }
 export function inputFor(run: Flow): string
 export function budget(run: Flow, now: number): string
