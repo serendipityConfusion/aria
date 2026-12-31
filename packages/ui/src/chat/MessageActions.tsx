@@ -1,4 +1,4 @@
-import { GitBranch, Pencil, RotateCcw } from 'lucide-react'
+import { FolderPlus, GitBranch, Pencil, RotateCcw } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { CopyButton } from '../CopyButton'
 import { backdrop } from '../dialog'
@@ -10,9 +10,11 @@ export function MessageActions({
   message,
   act,
   branch = true,
+  save,
 }: {
   message: Message
   branch?: boolean
+  save?: (() => void) | undefined
   act?: ((action: Action) => void) | undefined
 }) {
   const user = message.role === 'user'
@@ -23,6 +25,11 @@ export function MessageActions({
       <button title={action} aria-label={action} onClick={() => act(action)}>
         <Icon />
       </button>
+      {save && message.content.trim() && (
+        <button title="保存为模板或项目记忆" aria-label="保存为模板或项目记忆" onClick={save}>
+          <FolderPlus />
+        </button>
+      )}
       {branch && (
         <button title="从这里分支" aria-label="从这里分支" onClick={() => act('从这里分支')}>
           <GitBranch />

@@ -159,7 +159,7 @@ export function FlowCenter({
   project,
   select,
 }: {
-  target: string
+  target: string | Template
   report: (board: Board) => void
   opened: number
   projectVersion: number | undefined
@@ -262,7 +262,8 @@ export function FlowCenter({
   }
   useEffect(() => {
     if (opened) {
-      if (target) edit(undefined)
+      if (typeof target !== 'string') load(target)
+      else if (target) edit(undefined)
       toggle(true)
       available([])
       void api<{ id: string; name: string; version: string }[]>('workflows/skills').then(available, () =>
@@ -274,7 +275,11 @@ export function FlowCenter({
   useEffect(() => {
     if (open) {
       dialog.current?.showModal()
-      if (target) {
+      if (typeof target !== 'string') {
+        const prompt = dialog.current?.querySelector<HTMLTextAreaElement>('section textarea')
+        prompt?.focus()
+        prompt?.scrollIntoView({ block: 'center' })
+      } else if (target) {
         const row = dialog.current?.querySelector<HTMLElement>('[data-flow="' + CSS.escape(target) + '"]')
         row?.focus()
         row?.scrollIntoView({ block: 'start' })

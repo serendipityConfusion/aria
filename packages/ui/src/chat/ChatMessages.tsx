@@ -1,4 +1,6 @@
-import { useMemo } from 'react'
+import type { Template } from '@aria/contracts/workflows'
+import { SaveMessage } from '../flows/SaveMessage'
+import { useMemo, useState } from 'react'
 import { HistoryRow } from './HistoryRow'
 import { MessageActions, useMessageActions } from './MessageActions'
 import { RunCenter } from './RunCenter'
@@ -23,6 +25,7 @@ import { MemoryReferences, type Personal } from '../plugins/memory'
 type Task = NonNullable<ChatSnapshot['task']>
 
 export function ChatMessages({
+  reuseTemplate,
   regenerate,
   input,
   fill,
@@ -54,6 +57,7 @@ export function ChatMessages({
   summary,
   results,
 }: {
+  reuseTemplate: (t: Template) => void
   regenerate: (value: string) => Promise<void>
   input: string
   fill: (text: string, branch: boolean) => void
@@ -95,10 +99,20 @@ export function ChatMessages({
   )
   const disabled =
     sending || !!draft || !!(snapshot?.task && !['completed', 'failed', 'cancelled'].includes(snapshot.task.status))
+  const [saving, save] = useState<string>()
   const actions = useMessageActions(snapshot?.messages ?? [], input, fill, regenerate, disabled)
   return (
     <>
       {snapshot && actions.dialog}
+      {snapshot && saving !== undefined && (
+        <SaveMessage
+          reuse={reuseTemplate}
+          conversation={id}
+          scope={snapshot.fileScope}
+          content={saving}
+          close={() => save(undefined)}
+        />
+      )}
       {id && !snapshot && !error && <LoaderCircle className="spin loading" />}
       {snapshot && (
         <article aria-live="polite">
@@ -111,6 +125,7 @@ export function ChatMessages({
               const row = messages.get(seq)
               if (!row) return null
               const { m, defer } = row
+              const saveMessage = localCore && !remote && !transfer.frozen ? () => save(m.content) : undefined
               return (
                 <HistoryRow findId={String(seq)} defer={defer} turn={m.role === 'user' ? String(seq) : undefined}>
                   {() =>
@@ -119,7 +134,11 @@ export function ChatMessages({
                         <div className="user" data-find={m.seq} data-turn={m.seq}>
                           <p>{m.content}</p>
                         </div>
-                        <MessageActions message={m} act={disabled ? undefined : (action) => actions.start(m, action)} />
+                        <MessageActions
+                          save={saveMessage}
+                          message={m}
+                          act={disabled ? undefined : (action) => actions.start(m, action)}
+                        />
                         {summary(String(m.seq))}
                       </>
                     ) : (
@@ -129,6 +148,7 @@ export function ChatMessages({
                           text={m.content}
                           actions={
                             <MessageActions
+                              save={saveMessage}
                               message={m}
                               act={disabled ? undefined : (action) => actions.start(m, action)}
                             />

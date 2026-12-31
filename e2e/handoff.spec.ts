@@ -1578,3 +1578,73 @@ directTest('用量明细按连接冻结单价，缺失不补零，导出不含�
   })
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
+
+directTest('单条消息保存为模板，重名不覆盖，再次打开可填参数且不发送', async ({ page, direct }) => {
+  const { host, button, requests, field } = direct
+  const count = requests.length
+  await field.fill('输入框草稿')
+  await page.setViewportSize({ width: 360, height: 740 })
+  const user = page.locator('.user-actions').getByRole('button', { name: '保存为模板或项目记忆' })
+  await user.click()
+  const dialog = page.getByRole('dialog', { name: '保存消息' })
+  const content = dialog.getByLabel('保存内容')
+  await expect(content).toHaveValue('整理旅行计划')
+  await expect(button('项目记忆')).toBeDisabled()
+  await expect(button('保存模板')).toBeDisabled()
+  await dialog.getByLabel('模板名称').fill('旅行计划')
+  await content.fill('安排{{地点')
+  await expect(dialog.getByRole('alert')).toContainText('参数')
+  await expect(button('保存模板')).toBeDisabled()
+  await content.fill('安排杭州的行程')
+  await content.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 4))
+  await button('插入参数').click()
+  await expect(content).toHaveValue('安排{{参数1}}的行程')
+  await expect(content).toBeFocused()
+  await expect
+    .poll(() => content.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd)))
+    .toBe('参数1')
+  await page.keyboard.insertText('地点')
+  await expect(content).toHaveValue('安排{{地点}}的行程')
+  await expect(dialog).toContainText('使用时填写 · 地点')
+  await dialog.screenshot({ animations: 'disabled', path: test.info().outputPath('save-template.png') })
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await button('保存模板').click()
+  await expect(dialog.getByRole('status')).toContainText('已保存')
+  await button('打开模板').click()
+  await expect(page.getByLabel('阶段 1 指令')).toHaveValue('安排{{地点}}的行程')
+  await expect(page.getByLabel('阶段 1 指令')).toBeFocused()
+  await button('关闭工作流').click()
+  await expect(field).toHaveValue('输入框草稿')
+  await page.locator('.answer').getByRole('button', { name: '保存为模板或项目记忆' }).click()
+  await expect(content).toHaveValue('回复完成')
+  await dialog.getByLabel('模板名称').fill('旅行计划')
+  await button('保存模板').click()
+  await expect(dialog.getByRole('alert')).toContainText('重名')
+  await expect(content).toHaveValue('回复完成')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.answer').getByRole('button', { name: '保存为模板或项目记忆' })).toBeFocused()
+  await expect(field).toHaveValue('输入框草稿')
+  const stored = await host.request({ assistant: 'main', url: 'workflows', method: 'GET' })
+  expect(stored).toMatchObject({
+    runs: [],
+    templates: [
+      {
+        name: '旅行计划',
+        version: 1,
+        stages: [{ role: 'execute', skill: '', confirm: true, needs: [], prompt: '安排{{地点}}的行程' }],
+      },
+    ],
+  })
+  expect(JSON.stringify(stored)).not.toMatch(/输入框草稿|回复完成|整理旅行计划|mock.example|local:/)
+  expect(await host.request({ assistant: 'life', url: 'workflows', method: 'GET' })).toMatchObject({ templates: [] })
+  await page.reload()
+  await button('展开侧栏').click()
+  await button('工作流').click()
+  await page.locator('summary').filter({ hasText: '我的模板' }).click()
+  await button('旅行计划').click()
+  await expect(page.getByLabel('阶段 1 指令')).toHaveValue('安排{{地点}}的行程')
+  await page.getByLabel('参数 · 地点').fill('杭州')
+  await expect(button('创建任务并预览')).toBeDisabled()
+  expect(requests).toHaveLength(count)
+})

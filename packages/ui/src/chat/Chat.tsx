@@ -1,7 +1,7 @@
 import { type ConnectionIssue, retryDelay, terminalReadError, useNotice } from './Feedback'
 import { CommandPalette } from './CommandPalette'
 import { contextSize } from './efficiency'
-import type { Board } from '@aria/contracts/workflows'
+import type { Board, Template } from '@aria/contracts/workflows'
 import { FlowCenter } from '../flows/FlowCenter'
 import { composing } from '../dialog'
 import { SendConfirm } from './SendConfirm'
@@ -124,7 +124,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     window.addEventListener('keydown', open)
     return () => window.removeEventListener('keydown', open)
   }, [])
-  const [flowTarget, targetFlow] = useState('')
+  const [flowTarget, targetFlow] = useState<string | Template>('')
   const [flows, openFlows] = useState(0)
   const agents = useAgentHistory(onMac)
   const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
@@ -1514,6 +1514,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   />
                 )}
                 <ChatMessages
+                  reuseTemplate={(template) => {
+                    targetFlow(template)
+                    openFlows((v) => v + 1)
+                  }}
                   key={id}
                   regenerate={(value) => send(value, undefined, undefined, true)}
                   input={text}

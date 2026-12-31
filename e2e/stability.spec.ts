@@ -480,3 +480,52 @@ for (const reason of ['WORKSPACE_EXPIRED', 'FORBIDDEN'])
       await host.close()
     }
   })
+
+test('从长回复保存项目记忆只提交编辑内容和原项目版本，取消不提交', async ({ page }) => {
+  const answer = '长'.repeat(4001) + '末尾'
+  const snap = {
+    ...snapshot(['原始问题', answer]),
+    fileScope: {
+      version: 3,
+      state: 'selected',
+      directories: [{ rootId: 'root', alias: '测试项目', path: 'src', identity: 'project' }],
+    },
+  }
+  const writes: unknown[] = []
+  const host = await localHost(page, ({ url, body }) => {
+    if (url === path) return snap
+    if (url === path + '/requests' || url === path + '/audit') return []
+    if (url === path + '/poll') return idle()
+    if (url === 'workflows' && body) {
+      writes.push(body)
+      return { revision: 1, runs: [], templates: [], parallel: 1 }
+    }
+  })
+  try {
+    await page.goto('http://localhost/?chat=stable')
+    const save = page.locator('.answer').getByRole('button', { name: '保存为模板或项目记忆' })
+    await save.click()
+    const dialog = page.getByRole('dialog', { name: '保存消息' })
+    await expect(dialog.getByLabel('保存内容')).toHaveValue(answer)
+    await expect(dialog.getByRole('alert')).toContainText('4000')
+    await dialog.getByRole('button', { name: '项目记忆', exact: true }).click()
+    await expect(dialog).toContainText('测试项目 / src')
+    await expect(dialog.getByRole('alert')).toContainText('2000')
+    await expect(dialog.getByText('保存项目记忆')).toBeDisabled()
+    await dialog.getByText('取消').click()
+    expect(writes).toEqual([])
+    await save.click()
+    await dialog.getByRole('button', { name: '项目记忆', exact: true }).click()
+    await dialog.getByLabel('项目记忆类型').selectOption('常用命令')
+    await dialog.getByLabel('保存内容').fill('pnpm test')
+    await dialog.screenshot({ animations: 'disabled', path: test.info().outputPath('save-project-note.png') })
+    await dialog.getByText('保存项目记忆').click()
+    await expect(dialog.getByRole('status')).toContainText('已保存到')
+    expect(writes).toEqual([
+      { action: 'projectNote', project: 'stable', projectVersion: 3, category: '常用命令', text: 'pnpm test' },
+    ])
+    expect(host.calls.some((c) => c.url.endsWith('/messages'))).toBe(false)
+  } finally {
+    await host.close()
+  }
+})

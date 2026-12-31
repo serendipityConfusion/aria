@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import { projectSearch } from '@aria/contracts/workflows'
 import type { Experience } from '@aria/contracts/workflows'
 
+export const categories = ['偏好', '技术栈', '常用命令']
 export function ProjectNotes({
   notes,
   note,
@@ -37,7 +38,7 @@ export function ProjectNotes({
       </summary>
       <p>仅保存在本机当前项目。引用后才会随工作流发送，命令不会自动运行。</p>
       <select aria-label="项目记忆类型" value={category} onChange={(e) => categoryChange(e.target.value)}>
-        {['偏好', '技术栈', '常用命令'].map((c) => (
+        {categories.map((c) => (
           <option key={c}>{c}</option>
         ))}
       </select>
