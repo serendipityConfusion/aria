@@ -25,6 +25,7 @@ export function HandoffHistory({ transfer, summary }: { transfer: Transfer; summ
               ? view.entries.filter(inChat).map((e, i, all) => (
                   <HistoryRow
                     key={e.id}
+                    findId={id + ':' + e.id}
                     defer={i < all.length - 12}
                     turn={e.kind === 'user' ? id + ':' + e.id : undefined}
                   >
@@ -39,19 +40,20 @@ export function HandoffHistory({ transfer, summary }: { transfer: Transfer; summ
               : view.messages.map((m, i) => (
                   <HistoryRow
                     key={m.seq}
+                    findId={id + ':' + m.seq}
                     defer={i < view.messages.length - 12}
                     turn={m.role === 'user' ? id + ':' + m.seq : undefined}
                   >
                     {() =>
                       m.role === 'user' ? (
                         <Fragment key={m.seq}>
-                          <div className="user" data-turn={id + ':' + m.seq}>
+                          <div className="user" data-find={id + ':' + m.seq} data-turn={id + ':' + m.seq}>
                             <p>{m.content}</p>
                           </div>
                           {summary(id + ':' + m.seq)}
                         </Fragment>
                       ) : (
-                        <Answer key={m.seq} text={m.content} />
+                        <Answer findId={id + ':' + m.seq} key={m.seq} text={m.content} />
                       )
                     }
                   </HistoryRow>

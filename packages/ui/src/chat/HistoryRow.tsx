@@ -28,10 +28,12 @@ function observe(node: HTMLElement, update: (visible: boolean) => void) {
 }
 
 export function HistoryRow({
+  findId,
   defer,
   turn,
   children,
 }: {
+  findId: string
   defer: boolean
   turn?: string | undefined
   children: () => ReactNode
@@ -66,6 +68,7 @@ export function HistoryRow({
     <div
       ref={slot}
       className="history-slot"
+      data-find={mounted ? undefined : findId}
       data-turn={mounted ? undefined : turn}
       style={mounted ? undefined : { height: height.current }}
       onFocus={() => focus(true)}

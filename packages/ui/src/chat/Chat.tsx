@@ -1445,6 +1445,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   {trace.tabs}
                   {currentItem && (
                     <QuickMenu className="chat-details" label="对话详情" below trigger={<Ellipsis />}>
+                      {trace.findButton}
                       <HistoryActions
                         item={{ ...currentItem, handoffs: transfer.links }}
                         controls={controls}
@@ -1457,6 +1458,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             </header>
             {trace.panel}
             <div {...trace.chatProps}>
+              {trace.findBar}
               {trace.notice}
               <div
                 className={'dialog ' + (!hasMessages ? 'blank' : '')}

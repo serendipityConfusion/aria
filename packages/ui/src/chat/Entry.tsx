@@ -17,7 +17,7 @@ export function Entry({
   if (e.kind === 'user')
     return (
       <>
-        <div className="user" data-turn={turn}>
+        <div className="user" data-find={turn} data-turn={turn}>
           <p>
             {e.title && <small>{e.title} · </small>}
             {e.text}
@@ -27,12 +27,14 @@ export function Entry({
       </>
     )
   if (e.kind === 'answer')
-    return <Answer actions={actions} remember={remember} text={e.text} streaming={e.status === 'inProgress'} />
+    return (
+      <Answer findId={turn} actions={actions} remember={remember} text={e.text} streaming={e.status === 'inProgress'} />
+    )
   if (e.kind === 'notice') return <p className="agent-notice">{e.title === '模型切换' ? display(e.text) : e.text}</p>
   if (e.kind === 'plan')
     return (
       <div className="agent-proposal">
-        <Answer remember={remember} text={e.text} streaming={e.status === 'inProgress'} />
+        <Answer findId={turn} remember={remember} text={e.text} streaming={e.status === 'inProgress'} />
       </div>
     )
   return null

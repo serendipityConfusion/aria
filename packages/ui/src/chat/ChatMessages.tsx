@@ -112,11 +112,11 @@ export function ChatMessages({
               if (!row) return null
               const { m, defer } = row
               return (
-                <HistoryRow defer={defer} turn={m.role === 'user' ? String(seq) : undefined}>
+                <HistoryRow findId={String(seq)} defer={defer} turn={m.role === 'user' ? String(seq) : undefined}>
                   {() =>
                     m.role === 'user' ? (
                       <>
-                        <div className="user" data-turn={m.seq}>
+                        <div className="user" data-find={m.seq} data-turn={m.seq}>
                           <p>{m.content}</p>
                         </div>
                         <MessageActions message={m} act={disabled ? undefined : (action) => actions.start(m, action)} />
@@ -125,6 +125,7 @@ export function ChatMessages({
                     ) : (
                       <>
                         <Answer
+                          findId={String(seq)}
                           text={m.content}
                           actions={
                             <MessageActions

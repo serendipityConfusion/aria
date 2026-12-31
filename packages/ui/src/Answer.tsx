@@ -5,18 +5,21 @@ import { Bookmark } from 'lucide-react'
 import { Markdown } from './Markdown'
 
 export function Answer({
+  findId,
   text,
   streaming = false,
   remember,
   actions,
 }: {
   actions?: ReactNode
+  findId?: string
   text: string
   streaming?: boolean
   remember?: (() => void) | undefined
 }) {
   return (
     <div
+      data-find={findId}
       className={streaming ? 'answer streaming' : 'answer'}
       aria-label={streaming ? '正在生成回复' : undefined}
       aria-busy={streaming}

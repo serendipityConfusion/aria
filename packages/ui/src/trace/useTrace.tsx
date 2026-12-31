@@ -1,3 +1,4 @@
+import { useMessageFind } from '../chat/MessageFind'
 import { flushSync } from 'react-dom'
 import { revealRow } from '../chat/HistoryRow'
 import { composing } from '../dialog'
@@ -181,6 +182,7 @@ export function useTrace(source: Source) {
   const chat = useRef<HTMLDivElement>(null)
   const [focus, setFocus] = useState<{ conversation: string; id: string } | null>(null)
   const [visited, setVisited] = useState<string>()
+  const find = useMessageFind(id, chat, hasTabs ? source.snapshot : undefined, transfer, active, setActive)
   const target = useRef<{ conversation: string; item: TraceEvent | PendingItem } | null>(null)
   const [missing, setMissing] = useState('')
   useEffect(() => {
@@ -363,6 +365,7 @@ export function useTrace(source: Source) {
     inspectNetwork: () => {
       if (network) inspect(network)
     },
+    ...find,
     tabs,
     panel: hasTabs && panel,
     chatProps: {

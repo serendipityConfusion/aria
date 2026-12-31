@@ -851,6 +851,7 @@ export function CodexAgent({
               </span>
               {trace.tabs}
               <QuickMenu className="agent-details" label="对话详情" below trigger={<Ellipsis />}>
+                {trace.findButton}
                 <div className="menu-info">
                   {statusLabel(snapshot)}
                   <small>{modelLabel}</small>
@@ -908,6 +909,7 @@ export function CodexAgent({
         </header>
         {trace.panel}
         <div {...trace.chatProps}>
+          {trace.findBar}
           {trace.notice}
           {project && (
             <div className="agent-scope">
@@ -976,6 +978,7 @@ export function CodexAgent({
                 {snapshot &&
                   entries.map((e, i) => (
                     <HistoryRow
+                      findId={e.id}
                       key={e.id}
                       defer={i < entries.length - 24 && e.id !== snapshot.runId && editing?.id !== e.id}
                       turn={e.kind === 'user' ? e.id : undefined}
@@ -983,7 +986,7 @@ export function CodexAgent({
                       {() => (
                         <>
                           {editing?.id === e.id ? (
-                            <div className="user" data-turn={e.id}>
+                            <div className="user" data-find={e.id} data-turn={e.id}>
                               <div className="agent-edit">
                                 <textarea
                                   autoFocus

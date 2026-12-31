@@ -210,6 +210,13 @@ test('Codex 长历史从调用链路定位未挂载的旧工具，轮询恢复�
     await page.getByRole('button', { name: /定位到第.*轮对话/ }).click()
     await expect(page.locator('.tool-row > summary')).toBeFocused()
     await expect(page.locator('.tool-row > summary')).toBeInViewport()
+    await page.getByRole('button', { name: '对话详情' }).click()
+    await page.getByRole('button', { name: '查找对话内容' }).click()
+    const find = page.getByLabel('查找消息')
+    await expect(find).toBeFocused()
+    await find.fill('历史记录99')
+    await expect(page.locator('.found-message')).toBeInViewport()
+    await find.press('Escape')
     await expect(draft).toHaveValue('不要发送')
     expect(host.calls.some((c) => c.url === 'agent/send')).toBe(false)
   } finally {
@@ -267,6 +274,74 @@ test('权限失效停止自动重连，手动重新读取后恢复原草稿', as
     await expect(page.getByText('核对后的结果')).toBeVisible()
     await expect(page.getByLabel('发送消息')).toHaveValue('请保留')
     expect(reads).toBe(3)
+  } finally {
+    await host.close()
+  }
+})
+
+test('窄屏查找千条对话，循环定位未挂载消息和分页原文，保留输入焦点与草稿', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  const texts = Array.from({ length: 1000 }, (_, i) => '记录' + i)
+  texts[1] = '**Needle** 在开头，needle 再次出现'
+  texts[520] = 'İ 中间 NEEDLE [a.*]'
+  texts[999] = '甲'.repeat(11999) + '😀' + '乙'.repeat(13100) + 'needle 在末页'
+  const snap = snapshot(texts)
+  const host = await localHost(page, ({ url }) => {
+    if (url === path) return snap
+    if (url === path + '/requests' || url === path + '/audit') return []
+    if (url === path + '/poll') return idle()
+  })
+  try {
+    await page.goto('http://localhost/?chat=stable')
+    const draft = page.getByLabel('发送消息')
+    await expect(page.locator('.paged-output')).toBeInViewport()
+    await draft.fill('草稿')
+    await page.keyboard.press('Control+f')
+    const field = page.getByLabel('查找消息')
+    await expect(field).toBeFocused()
+    await field.fill('needle')
+    const bar = page.locator('.message-find')
+    const found = page.locator('.found-message')
+    await expect(bar.getByRole('status')).toHaveText('1 / 3')
+    await expect(found).toContainText('在开头')
+    await expect(found).toBeInViewport()
+    await expect(bar.locator('mark')).toHaveText('Needle')
+    const highlighted = () =>
+      page.evaluate(() => Array.from(CSS.highlights.get('aria-match') ?? [], (r) => r.toString()))
+    await expect.poll(highlighted).toEqual(['Needle'])
+    if (process.platform === 'darwin')
+      await expect(bar).toHaveScreenshot('find-compact.png', { maxDiffPixelRatio: 0.005 })
+    await field.press('Enter')
+    await expect(found).toContainText('中间')
+    await expect.poll(highlighted).toEqual(['NEEDLE'])
+    await expect(found).toBeInViewport()
+    await field.press('Shift+Enter')
+    await expect(found).toContainText('在开头')
+    await bar.getByLabel('上一条匹配').click()
+    await expect(found.locator('pre')).toContainText('在末页')
+    await expect(found.locator('pre')).toBeInViewport()
+    await expect
+      .poll(() => found.locator('pre').evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(2)
+    await field.fill('😀')
+    await expect(found.locator('pre')).toHaveText(/^😀/)
+    await page.getByRole('group', { name: '输出分页' }).getByText('末页').click()
+    await expect(found.locator('pre')).toContainText('在末页')
+    await field.press('Enter')
+    await expect(found.locator('pre')).toHaveText(/^😀/)
+    await field.fill('[a.*]')
+    await expect(bar.locator('mark')).toHaveText('[a.*]')
+    await expect(found).toContainText('中间')
+    expect(JSON.stringify(host.calls)).not.toContain('[a.*]')
+    await field.fill('找不到的消息')
+    await expect(bar).toContainText('无匹配')
+    await expect(found).toHaveCount(0)
+    await expect.poll(highlighted).toEqual([])
+    expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await field.press('Escape')
+    await expect(draft).toBeFocused()
+    await expect(draft).toHaveValue('草稿')
+    expect(host.calls.some((c) => c.url.endsWith('/messages'))).toBe(false)
   } finally {
     await host.close()
   }

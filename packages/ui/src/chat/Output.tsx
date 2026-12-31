@@ -1,11 +1,28 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 const pageSize = 12000
+const jumps = new WeakMap<Element, (offset: number) => void>()
+export function revealOffset(node: Element, offset: number) {
+  jumps.get(node)?.(offset)
+}
 // Keep surrogate pairs intact even at page boundaries.
 function edge(text: string, n: number) {
   return n > 0 && n < text.length && /[\uDC00-\uDFFF]/.test(text[n]!) ? n - 1 : n
 }
 export function Output({ text, live = false }: { text: string; live?: boolean }) {
   const [index, select] = useState(0)
+  const pagesRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = pagesRef.current
+    if (!node) return
+    function jump(offset: number) {
+      const page = Math.floor(offset / pageSize)
+      select(offset >= edge(text, (page + 1) * pageSize) ? page + 1 : page)
+    }
+    jumps.set(node, jump)
+    return () => {
+      jumps.delete(node)
+    }
+  }, [text, live])
   const tail = useRef<HTMLPreElement>(null)
   useLayoutEffect(() => {
     const node = tail.current
@@ -32,7 +49,7 @@ export function Output({ text, live = false }: { text: string; live?: boolean })
   const pages = Math.ceil(text.length / pageSize)
   const current = Math.min(index, pages - 1)
   return (
-    <div className="paged-output">
+    <div ref={pagesRef} className="paged-output">
       <div role="group" aria-label="输出分页">
         <button disabled={!current} onClick={() => select(current - 1)}>
           上一页
