@@ -1,6 +1,6 @@
 import { composing, backdrop } from '../dialog'
 import { useEffect, useRef, useState } from 'react'
-import { Archive, ArchiveRestore, Pencil, Trash2 } from 'lucide-react'
+import { Star, StarOff, Archive, ArchiveRestore, Pencil, Trash2 } from 'lucide-react'
 import type { ConversationItem, CodexSummary, CodexSnapshot } from '@aria/contracts'
 import { maxConversationTitle, type HistoryChange } from '@aria/contracts/history'
 import { previous, readSegments } from '../handoff/segments'
@@ -9,6 +9,7 @@ import { api, ApiError, message, removeConversation } from '../api'
 type HistoryItem = ConversationItem | CodexSummary
 export type HistoryAction = { item: HistoryItem; kind: 'rename' | 'delete' }
 export type HistoryControls = {
+  favorites: { has: (row: HistoryItem) => boolean; toggle: (row: HistoryItem) => void; temporary: boolean }
   edit: (action: HistoryAction) => void
   archive: (item: HistoryItem) => Promise<void>
 }
@@ -28,6 +29,7 @@ export function HistoryActions({
   controls: HistoryControls
   disabled: boolean
 }) {
+  const starred = controls.favorites.has(item)
   const [failure, setFailure] = useState('')
   const [pending, setPending] = useState(false)
   const locked = item.handoffs?.some(
@@ -47,6 +49,10 @@ export function HistoryActions({
       <button disabled={disabled || locked} onClick={() => controls.edit({ item, kind: 'rename' })}>
         <Pencil />
         重命名
+      </button>
+      <button disabled={pending} onClick={() => controls.favorites.toggle(item)}>
+        {starred ? <StarOff /> : <Star />}
+        {starred ? '取消收藏对话' : '收藏对话'}
       </button>
       <button
         className="archive-chat"
@@ -90,7 +96,7 @@ export function HistoryDialog({
 }: {
   action: HistoryAction
   cancel: () => void
-  done: (action: HistoryAction) => void
+  done: (action: HistoryAction, removedSegments?: string[]) => void
 }) {
   const { item, kind } = action
   const rename = kind === 'rename'
@@ -185,7 +191,10 @@ export function HistoryDialog({
         return
       }
     }
-    done(action)
+    done(
+      action,
+      earlier?.map((part) => (part.revision === undefined ? 'direct:' : 'codex:') + part.id),
+    )
   }
   return (
     <dialog

@@ -6,7 +6,7 @@
 }
 .space {
   display: grid;
-  grid-template-columns: clamp(232px, 22vw, 264px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
   background: var(--canvas);
@@ -860,4 +860,10 @@
   margin-top: 6px;
   color: var(--muted);
   line-height: 1.6;
+}
+
+.settings-home button:hover:enabled {
+  border-color: var(--accent);
+  box-shadow: var(--lift);
+  background: var(--surface);
 }

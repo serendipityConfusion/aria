@@ -1168,6 +1168,8 @@ for (const draft of ['', '已有新草稿']) {
 directTest('交接只保留一条侧栏记录，归档、恢复和删除覆盖整段历史', async ({ page, direct }) => {
   const { open, button, host } = direct
   const url = page.url()
+  await button('对话详情').click()
+  await button('收藏对话').click()
   await open('乙')
   await button('交接对话').click()
   await button('确认交接').click()
@@ -1176,11 +1178,13 @@ directTest('交接只保留一条侧栏记录，归档、恢复和删除覆盖�
   await button('展开侧栏').click()
   const row = page.locator('nav .conversation-row')
   await expect(row).toHaveCount(1)
+  await expect(row).toHaveAttribute('data-day', '收藏')
   await button('对话详情').click()
   await button('归档对话').click()
   await expect(row).toHaveCount(0)
   await page.getByRole('button', { name: /已归档/ }).click()
   await expect(row).toHaveCount(1)
+  await expect(row).toHaveAttribute('data-day', '收藏')
   await button('对话详情').click()
   await button('取消归档').click()
   await button('最近对话').click()
@@ -1193,6 +1197,9 @@ directTest('交接只保留一条侧栏记录，归档、恢复和删除覆盖�
   await button('确认删除').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(row).toHaveCount(0)
+  expect(
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('aria.history.favorites.'))),
+  ).toEqual([])
   expect(await host.request({ assistant: 'main', method: 'GET', url: 'conversations' })).toEqual([])
 })
 test('无 CLI 时空白旧网关可手动改用直连，保留草稿且不自动发送', async ({ page }) => {

@@ -19,6 +19,10 @@
   --space-3: 12px;
   --space-4: 16px;
   --action-size: 32px;
+  --icon-sm: 16px;
+  --icon: 18px;
+  --sidebar-width: clamp(240px, 21vw, 284px);
+  --lift: 0 4px 16px var(--shadow);
   --reading-line: 1.75;
   --panel-padding: 14px 16px;
   --motion: 160ms ease-out;
@@ -176,8 +180,8 @@ summary:focus-visible {
   outline-offset: 3px;
 }
 svg {
-  width: 18px;
-  height: 18px;
+  width: var(--icon);
+  height: var(--icon);
   stroke-width: 1.8;
   flex: none;
 }
@@ -224,6 +228,29 @@ img[src='aria.svg'] {
 dialog[open],
 .commands {
   animation: aria-enter var(--motion);
+}
+@keyframes aria-slide-right {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+@keyframes aria-slide-left {
+  from {
+    opacity: 0;
+    translate: -20px 0;
+  }
+}
+@keyframes aria-reveal {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes aria-pop {
+  from {
+    opacity: 0;
+    scale: 0.985;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

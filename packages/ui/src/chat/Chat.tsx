@@ -62,6 +62,7 @@ import type { PickerControl } from '../ModelPicker'
 import type { Option } from '../model-options'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { ChatSidebar } from './ChatSidebar'
+import { useHistoryFavorites } from './history-favorites'
 import { ChatWelcome } from './ChatWelcome'
 import { ChatMessages } from './ChatMessages'
 import { ChatComposer } from './ChatComposer'
@@ -462,8 +463,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       clearTimeout(timer)
     }
   }, [locating, id, agentId, page])
+  const favorites = useHistoryFavorites(items, agents.items)
+  const removeFavorite = favorites.remove
   const forget = useCallback(
     (removedId: string, agent = false) => {
+      removeFavorite((agent ? 'codex:' : 'direct:') + removedId)
       setEditing((prev) => {
         if (!prev) return null
         const item = prev.item
@@ -492,10 +496,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       refreshHistory(!agent)
       if (agent) refreshModel((v) => v + 1)
     },
-    [select, refreshHistory],
+    [select, refreshHistory, removeFavorite],
   )
   const edited = useCallback(
-    ({ item, kind }: HistoryAction) => {
+    ({ item, kind }: HistoryAction, removedSegments: string[] = []) => {
+      for (const key of removedSegments) removeFavorite(key)
       setEditing(null)
       const agent = 'id' in item
       const removed = kind === 'delete' ? (agent ? item.id : item.conversationId) : undefined
@@ -503,9 +508,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       else refreshHistory(agent)
       changes.current?.postMessage({ agent, removed })
     },
-    [forget, refreshHistory],
+    [forget, refreshHistory, removeFavorite],
   )
   const controls: HistoryControls = {
+    favorites,
     edit: setEditing,
     async archive(item) {
       const agent = 'id' in item
@@ -1122,7 +1128,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }
   const navigation = !side && (
     <>
-      <button ref={sidebarButton} aria-label="展开侧栏" onClick={() => setSide(true)}>
+      <button ref={sidebarButton} aria-label="展开侧栏" title="展开侧栏" onClick={() => setSide(true)}>
         <Menu />
       </button>
       {!empty && (
@@ -1175,7 +1181,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         <ChatSidebar
           flows={onMac ? () => openFlows((v) => v + 1) : undefined}
           side={side}
-          close={() => setSide(false)}
+          close={() => {
+            setSide(false)
+            requestAnimationFrame(() => sidebarButton.current?.focus({ preventScroll: true }))
+          }}
           create={() => select('')}
           select={(next) => (next === id ? innerWidth <= 760 && setSide(false) : select(next))}
           selectAgent={(next) => (next === agentId ? innerWidth <= 760 && setSide(false) : selectAgent(next))}

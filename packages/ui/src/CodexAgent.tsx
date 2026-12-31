@@ -2,6 +2,7 @@ import { composing } from './dialog'
 import { codexName } from '@aria/contracts/codex-profile'
 import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Star,
   ArrowUp,
   ChevronLeft,
   ChevronRight,
@@ -188,10 +189,12 @@ export function useAgentHistory(enabled: boolean) {
   return { items, error, available, warning }
 }
 export function AgentButton({
+  starred,
   s,
   current,
   select,
 }: {
+  starred: boolean
   s: CodexSummary
   current: string
   select: (id: string) => void
@@ -202,7 +205,7 @@ export function AgentButton({
       title={s.scratch ? s.title : s.path}
       onClick={() => select(s.id)}
     >
-      {s.scratch ? <MessageCircle /> : <FolderOpen />}
+      {starred ? <Star className="history-star" /> : s.scratch ? <MessageCircle /> : <FolderOpen />}
       <span>{s.title}</span>
       {s.waiting ? <b>待确认</b> : working(s) ? <LoaderCircle className="spin" aria-label={statusLabel(s)} /> : null}
     </button>
