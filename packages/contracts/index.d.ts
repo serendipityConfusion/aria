@@ -19,6 +19,7 @@ export type TimelineEvent = {
 export type ConversationAttention =
   'permission' | 'shell' | 'write' | 'calendar' | 'reconcile' | 'device' | 'retry' | 'input' | 'paused' | 'files'
 export type ConversationItem = {
+  latestTask?: 'running' | 'waiting_input' | 'completed' | 'failed' | 'cancelled'
   attention?: ConversationAttention
   handoffs?: HandoffStatus[]
   conversationId: string
@@ -28,6 +29,7 @@ export type ConversationItem = {
 }
 export type AnswerPreview = { taskId: string; stepId: string; messageSeq: number; text: string }
 export type ConversationModel = {
+  inputBudget?: number
   reasoningEffort?: ReasoningEffort
   id: string | null
   name: string

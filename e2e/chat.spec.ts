@@ -97,6 +97,11 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
     const url = origin + '/api/conversations/' + id
     const before = await (await api.get(url)).json()
     expect(before.task.status).toBe('waiting_input')
+    const latest = async () =>
+      (await (await api.get(origin + '/api/conversations')).json()).find(
+        (row: { conversationId: string }) => row.conversationId === id,
+      ).latestTask
+    expect(await latest()).toBe('waiting_input')
     await page.reload()
     await expect(page.getByText(/请把邮件原文发给我/)).toBeVisible()
     await send('明天把报表发给我。')
@@ -104,6 +109,7 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
     const after = await (await api.get(url)).json()
     expect(after.task.taskId).toBe(before.task.taskId)
     expect(after.task.status).toBe('completed')
+    expect(await latest()).toBe('completed')
     expect(after.messages).toHaveLength(4)
     const cursor = after.lastEventSeq
     const replay = await page.evaluate(

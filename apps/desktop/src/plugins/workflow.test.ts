@@ -75,6 +75,17 @@ test('encrypted assistant queue serializes claims, recovers uncertain work and i
       body: body ? { projectVersion: 1, ...body } : body,
     }) as Promise<Board>
   try {
+    const manualNote = { action: 'projectNote', category: '常用命令', text: ' pnpm test ', project: 'one' }
+    await expect(call({ ...manualNote, projectVersion: 2 })).rejects.toThrow()
+    await expect(call({ ...manualNote, text: ' ' })).rejects.toThrow()
+    await expect(call({ ...manualNote, category: '未知' })).rejects.toThrow()
+    expect(await call(manualNote)).not.toHaveProperty('notes')
+    store = await open()
+    const read = (project: string) => call({ action: 'notes', project }) as unknown as Promise<Experience[]>
+    expect(await read('two')).toEqual([])
+    const saved = await read('one')
+    expect(saved).toMatchObject([{ source: '常用命令', text: 'pnpm test' }])
+    await call({ action: 'forget', project: 'one', id: saved[0]!.id })
     await call({ action: 'parallel', parallel: 1 })
     const a = (await call({ ...start, tokens: 5 })).runs[0]!.id
     const b = (await call(start)).runs[0]!.id

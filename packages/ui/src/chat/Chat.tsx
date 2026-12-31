@@ -1,8 +1,11 @@
+import { CommandPalette } from './CommandPalette'
+import { contextSize } from './efficiency'
+import type { Board } from '@aria/contracts/workflows'
 import { FlowCenter } from '../flows/FlowCenter'
 import { composing } from '../dialog'
 import { SendConfirm } from './SendConfirm'
 import { sendImpact, taskPrompt, uncertainCommand } from './task-prompt'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useMemo, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bookmark,
   Folder,
@@ -94,6 +97,39 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const sourceDrafts = useRef(new Map<string, string>())
   const [agentId, setAgentId] = useState(agentFromUrl)
   const onMac = localCore && !remote
+  const [palette, showPalette] = useState(false)
+  const [canSwitch, enableSwitch] = useState(false)
+  function commands() {
+    enableSwitch(!!document.querySelector('.workspace .model-trigger:enabled'))
+    showPalette(true)
+  }
+  const [board, report] = useState<Board>()
+  const rates = useMemo(() => {
+    const prices = new Map<string, number>()
+    for (const run of [...(board?.runs ?? [])].reverse())
+      for (const target of run.targets)
+        if (target.rate > 0) prices.set(JSON.stringify([target.binding, target.version]), target.rate)
+    return prices
+  }, [board])
+  useEffect(() => {
+    function open(e: KeyboardEvent) {
+      if (
+        e.key.toLowerCase() !== 'k' ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.shiftKey ||
+        e.altKey ||
+        e.repeat ||
+        composing(e) ||
+        document.querySelector('dialog:modal')
+      )
+        return
+      e.preventDefault()
+      commands()
+    }
+    window.addEventListener('keydown', open)
+    return () => window.removeEventListener('keydown', open)
+  }, [])
+  const [flowTarget, targetFlow] = useState('')
   const [flows, openFlows] = useState(0)
   const agents = useAgentHistory(onMac)
   const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
@@ -1102,7 +1138,17 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     </>
   )
   const codexUnavailable = agents.available === false ? agents.warning : ''
+  const refreshCommands = useCallback(() => {
+    void refreshList()
+    refreshHistory(true)
+  }, [refreshList, refreshHistory])
+  const historySize = useMemo(() => contextSize(snapshot, ''), [snapshot])
+  const used = historySize + contextSize(undefined, text)
+  const budget =
+    conversationModel?.inputBudget ??
+    (!conversationModel?.id && settings ? settings.contextWindow - settings.maxOutputTokens : undefined)
   const picker: PickerControl = {
+    taskHint: { text, used, budget, rates, threshold: settings?.compact?.triggerRatio ?? 0.8 },
     available: !!agents.available,
     compatibility: empty && !codex && noModel ? agents.warning : codexUnavailable,
     transfer,
@@ -1141,9 +1187,83 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const hasMessages = !!snapshot?.events.length || !!transfer.incoming?.inline
   return (
     <>
+      {palette && (
+        <CommandPalette
+          items={items}
+          agents={agents.items}
+          board={board}
+          refresh={refreshCommands}
+          close={() => showPalette(false)}
+          select={(next, agent) => {
+            if (text) sourceDrafts.current.set(draftKey, text)
+            if (agent) selectAgent(next)
+            else select(next)
+          }}
+          flows={(run) => {
+            targetFlow(run)
+            openFlows((v) => v + 1)
+          }}
+          blocked={
+            page
+              ? '请先返回对话'
+              : sending || transfer.frozen || locked
+                ? '请先完成当前操作'
+                : text.length > 31900
+                  ? '请先缩短草稿'
+                  : ''
+          }
+          append={(value) => {
+            setText(text ? text + '\n' + value : value)
+            if (innerWidth <= 760) setSide(false)
+            requestAnimationFrame(() =>
+              document
+                .querySelector<HTMLTextAreaElement>('.workspace .composer textarea[aria-label="发送消息"]')
+                ?.focus(),
+            )
+          }}
+          actions={[
+            {
+              label: '新对话',
+              hint: '开始新的对话',
+              disabled: sending,
+              run: () => {
+                if (text) sourceDrafts.current.set(draftKey, text)
+                select('')
+              },
+            },
+            {
+              label: '切换模型',
+              hint: page ? '返回对话后切换' : !canSwitch ? '当前暂不可切换' : '打开模型选择器',
+              disabled: !!page || !canSwitch,
+              run: () => document.querySelector<HTMLButtonElement>('.workspace .model-trigger')?.click(),
+            },
+            {
+              label: '打开设置',
+              hint: '工作区',
+              disabled: sending || !settings,
+              run: () => openPage(remote ? 'workspace' : 'settings'),
+            },
+            ...(page ? [{ label: '返回对话', hint: '关闭设置', run: back }] : []),
+            ...(onMac && !page
+              ? [
+                  {
+                    label: '工作流与项目记忆',
+                    hint: '本机',
+                    run: () => {
+                      targetFlow('')
+                      openFlows((v) => v + 1)
+                    },
+                  },
+                ]
+              : []),
+          ]}
+        />
+      )}
       <MemoryOverlays personal={personal} />
       {onMac && (
         <FlowCenter
+          target={flowTarget}
+          report={report}
           opened={flows}
           projectVersion={snapshot?.fileScope?.version}
           select={select}
@@ -1179,7 +1299,15 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       <main hidden={!!page && !!settings} className={'workspace ' + (side ? 'open' : '')}>
         {!page && editing && <HistoryDialog action={editing} cancel={() => setEditing(null)} done={edited} />}
         <ChatSidebar
-          flows={onMac ? () => openFlows((v) => v + 1) : undefined}
+          commands={commands}
+          flows={
+            onMac
+              ? () => {
+                  targetFlow('')
+                  openFlows((v) => v + 1)
+                }
+              : undefined
+          }
           side={side}
           close={() => {
             setSide(false)

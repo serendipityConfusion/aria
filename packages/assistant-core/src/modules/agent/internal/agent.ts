@@ -357,9 +357,13 @@ export class Agent implements AgentCommands, AgentQueries {
     if (!items.length) return items
     const pending = new Map<string, import('@aria/contracts').ConversationAttention>()
     for (const row of await this.queue.attention(owner)) pending.set(row.id, row.kind)
+    const latest = new Map(items.map((item) => [item.conversationId, item]))
     for (const row of await this.tasks.attention(owner)) {
+      const item = latest.get(row.id)
+      if (item) item.latestTask = row.status
+      if (row.status !== 'running' && row.status !== 'waiting_input') continue
       if (row.phase) pending.set(row.id, row.phase === 'prepared' ? 'calendar' : 'reconcile')
-      else if (!pending.has(row.id)) pending.set(row.id, 'input')
+      else if (row.status === 'waiting_input' && !pending.has(row.id)) pending.set(row.id, 'input')
     }
     for (const item of items) {
       const kind = pending.get(item.conversationId)

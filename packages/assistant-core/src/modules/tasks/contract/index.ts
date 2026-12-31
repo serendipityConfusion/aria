@@ -90,7 +90,7 @@ export type ApplyResult =
   | Readonly<{ ok: false; code: TaskErrorCode; detail?: string; snapshot?: TaskSnapshot }>
 
 export interface TaskManager {
-  attention(owner: Pick<Scope, 'userId' | 'assistantId'>): Promise<{ id: string; phase: string | null }[]>
+  attention(owner: Pick<Scope, 'userId' | 'assistantId'>): Promise<{ id: string; status: TaskStatus; phase: string | null }[]>
   removeConversation(scope: Scope): Promise<void>
   /** 参与事务。成功时修订号加 1；相同 actionId 重放返回原结果。 */
   apply(action: TaskAction): Promise<ApplyResult>

@@ -350,6 +350,7 @@ export class ModelRegistry {
     return {
       id,
       name: r.main.view.name,
+      inputBudget: r.main.view.contextWindow - r.main.view.maxOutputTokens,
       model: r.main.view.model,
       profile: r.primary.profileId,
       ...(r.main.view.reasoningEffort ? { reasoningEffort: r.main.view.reasoningEffort } : {}),

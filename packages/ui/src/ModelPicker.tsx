@@ -1,3 +1,4 @@
+import { recommend } from './chat/efficiency'
 import { backdrop, composing } from './dialog'
 import { ChevronDown, Eye, EyeOff, Search, SlidersHorizontal, X } from 'lucide-react'
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
@@ -29,6 +30,7 @@ import './picker.css'
 import './provider-picker.css'
 
 export type PickerControl = {
+  taskHint?: { text: string; used: number; threshold: number; budget?: number | undefined; rates: Map<string, number> }
   available: boolean
   compatibility: string
   transfer: Transfer
@@ -129,6 +131,11 @@ export function ModelPicker({
   )
   const defaultRow = saved?.effort && !boundRow?.efforts.includes(saved.effort) ? undefined : boundRow
   const rows = visibleModels(options, prefs, source, query, hidden)
+  const hint = control.taskHint
+  const suggestion =
+    open && !defaults && hint?.text.trim() && !hidden && !query
+      ? recommend(rows, hint.text, hint.used, hint.rates)
+      : undefined
   const pending =
     candidate !== undefined
       ? rows.find((r) => refKey(r) === candidate)
@@ -674,6 +681,14 @@ export function ModelPicker({
                       </div>
                     )}
                     <div ref={list} className="picker-list" role="group" aria-label="可用模型">
+                      {suggestion && (
+                        <button className="model-suggestion" disabled={busy} onClick={() => choose(suggestion.row)}>
+                          <strong>
+                            推荐 · {suggestion.row.model} · {suggestion.row.providerName}
+                          </strong>
+                          <small>{suggestion.reason}</small>
+                        </button>
+                      )}
                       <ModelRows
                         rows={rows}
                         source={source}

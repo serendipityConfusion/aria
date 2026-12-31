@@ -151,6 +151,9 @@ export function ChatComposer({
   localCore: boolean
   needsModel: (input: string) => boolean
 }) {
+  const context = picker.taskHint
+  const ratio = context?.budget ? context.used / context.budget : 0
+  const nearingLimit = !!context && ratio >= context.threshold
   const budget = snapshot?.task?.stepBudget
   const { transfer } = picker
   const { frozen } = transfer
@@ -338,10 +341,28 @@ export function ChatComposer({
         >
           <details key={id} className="task-options">
             <summary>
-              任务设置{localCore && !remote && <span>{modes[projectMode][0]}</span>}
+              任务设置{nearingLimit && !noModel && <span>上下文约 {Math.round(ratio * 100)}%</span>}
+              {localCore && !remote && <span>{modes[projectMode][0]}</span>}
               {stepLimit !== undefined && <span>{stepLimit} 步</span>}
             </summary>
             <div className="task-options-body">
+              {!!context?.budget && !noModel && (
+                <div className="context-meter">
+                  <progress
+                    aria-label="上下文估算"
+                    max={context.budget}
+                    value={Math.min(context.used, context.budget)}
+                  />
+                  <span>
+                    上下文约 {Math.round(ratio * 100)}% · 剩余约{' '}
+                    {Math.max(0, context.budget - context.used).toLocaleString()} tokens
+                  </span>
+                  <small>
+                    按消息和草稿估算，已预留输出。系统提示与工具可能占用额外空间。
+                    {nearingLimit && (id ? '建议压缩上下文或缩短输入。' : '建议缩短输入。')}
+                  </small>
+                </div>
+              )}
               <div className="task-actions">
                 {localCore && !remote && (
                   <ProjectModePicker

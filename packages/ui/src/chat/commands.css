@@ -1,0 +1,101 @@
+.command-palette {
+  width: min(560px, 94vw);
+  max-height: 85dvh;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+.command-palette[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.command-palette :is(.command-search, .command-tabs, label) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.command-palette .command-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  margin: 0;
+  font-size: var(--fs-input);
+}
+.command-tabs button {
+  flex: 1;
+  white-space: nowrap;
+  padding: var(--space-2) var(--space-1);
+  font-size: var(--fs-sm);
+}
+.command-tabs button[aria-pressed='true'],
+.command-search:focus-within ~ .command-list button[data-active='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.command-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--line);
+  padding: var(--space-1);
+}
+.command-list button,
+.command-palette label {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  padding: var(--space-2);
+  min-height: 42px;
+  gap: var(--space-2);
+  font-size: var(--fs-sm);
+}
+.command-list button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.command-list small {
+  flex: none;
+  max-width: 55%;
+  color: var(--muted);
+}
+.command-palette label select {
+  width: auto;
+  margin: 0;
+}
+.picker-list button.model-suggestion,
+.context-meter {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  width: 100%;
+  padding: var(--space-2);
+  border-radius: var(--r-m);
+  gap: var(--space-1);
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  background: var(--tint);
+  overflow-wrap: anywhere;
+}
+.picker-list .model-suggestion small {
+  white-space: normal;
+  max-width: 100%;
+}
+.context-meter progress {
+  width: 100%;
+  height: 6px;
+}
+.context-meter small,
+.model-suggestion small {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.workspace > aside > header .brand {
+  margin-right: auto;
+}

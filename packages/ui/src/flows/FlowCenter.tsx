@@ -50,7 +50,7 @@ function Task({
   if (stop >= 0) automatic.splice(stop)
   const action = (action: string) => act({ action, id: r.id, index: i })
   return (
-    <article>
+    <article data-flow={r.id} tabIndex={-1}>
       <div className="flow-row">
         <strong>{r.template.name}</strong>
         <span>
@@ -152,11 +152,15 @@ function Task({
   )
 }
 export function FlowCenter({
+  target,
+  report,
   opened,
   projectVersion,
   project,
   select,
 }: {
+  target: string
+  report: (board: Board) => void
   opened: number
   projectVersion: number | undefined
   project: string
@@ -164,10 +168,14 @@ export function FlowCenter({
 }) {
   const [skills, available] = useState<{ id: string; name: string; version: string }[]>([])
   const [state, set] = useState<Board>()
+  useEffect(() => {
+    if (state) report(state)
+  }, [state, report])
   const [editor, edit] = useState<{ t: Template; key: number }>()
   const [error, fail] = useState('')
   const [message, notify] = useState('')
   const [open, toggle] = useState(false)
+  const noteRequest = useRef(0)
   const [notes, list] = useState<Experience[]>([])
   const [note, choose] = useState('')
   const [raw, write] = useState('')
@@ -182,20 +190,20 @@ export function FlowCenter({
   }
   useEffect(() => schedule(update, () => fail('任务中心暂时不可用，请重新打开核对。')), [])
   useEffect(() => {
+    const request = ++noteRequest.current
     choose('')
     list([])
     if (!project || !open) return
-    let stale = false
     void api<Experience[]>('workflows', { action: 'notes', project, projectVersion }).then(
       (n) => {
-        if (!stale) list(n)
+        if (request === noteRequest.current) list(n)
       },
       () => {
-        if (!stale) fail('请选择仍有授权的单一项目目录。')
+        if (request === noteRequest.current) fail('请选择仍有授权的单一项目目录。')
       },
     )
     return () => {
-      stale = true
+      noteRequest.current++
     }
   }, [project, open, projectVersion])
   function load(t: Template) {
@@ -210,6 +218,7 @@ export function FlowCenter({
       confirm(body)
       return
     }
+    const scope = noteRequest.current
     confirm(undefined)
     lock(true)
     fail('')
@@ -222,11 +231,23 @@ export function FlowCenter({
       }
       if (action === 'start') dialog.current?.scrollTo(0, 0)
       if (action === 'save') notify('模板已保存。')
-      if (action === 'remember' || action === 'forget') {
-        list(await api('workflows', { action: 'notes', project, projectVersion }))
+      if (action === 'remember' || action === 'projectNote' || action === 'forget') {
+        if (scope !== noteRequest.current) return true
+        const request = ++noteRequest.current
         choose('')
-        notify(action === 'remember' ? '已保存到当前项目。' : '已删除经验。')
+        try {
+          const next = await api<Experience[]>('workflows', { action: 'notes', project, projectVersion })
+          if (request !== noteRequest.current) return true
+          list(next)
+          notify(action !== 'forget' ? '已保存到当前项目。' : '已删除经验。')
+        } catch {
+          if (request === noteRequest.current) {
+            list([])
+            fail('修改已保存，请重新打开工作流刷新项目记忆。')
+          }
+        }
       }
+      return true
     } catch {
       fail(
         run
@@ -241,6 +262,7 @@ export function FlowCenter({
   }
   useEffect(() => {
     if (opened) {
+      if (target) edit(undefined)
       toggle(true)
       available([])
       void api<{ id: string; name: string; version: string }[]>('workflows/skills').then(available, () =>
@@ -248,10 +270,17 @@ export function FlowCenter({
       )
       void board().then(update, () => fail('读取失败'))
     }
-  }, [opened])
+  }, [opened, target])
   useEffect(() => {
-    if (open) dialog.current?.showModal()
-  }, [open])
+    if (open) {
+      dialog.current?.showModal()
+      if (target) {
+        const row = dialog.current?.querySelector<HTMLElement>('[data-flow="' + CSS.escape(target) + '"]')
+        row?.focus()
+        row?.scrollIntoView({ block: 'start' })
+      }
+    }
+  }, [open, target])
   return (
     <>
       <dialog
@@ -337,6 +366,8 @@ export function FlowCenter({
               </details>
               {project ? (
                 <ProjectNotes
+                  key={JSON.stringify([project, projectVersion])}
+                  save={async (category, text) => !!(await act({ action: 'projectNote', project, category, text }))}
                   notes={notes}
                   note={note}
                   set={choose}

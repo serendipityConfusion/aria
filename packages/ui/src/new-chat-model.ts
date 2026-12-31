@@ -70,6 +70,7 @@ async function resolve(choice: ModelChoice, modelRouteId: string): Promise<Selec
       change: { ...common, ...localChange(draft) },
       preview: {
         id: binding,
+        inputBudget: draft.profile.contextWindow - draft.profile.maxOutputTokens,
         name,
         model,
         profile: draft.profile.format,
@@ -86,6 +87,7 @@ async function resolve(choice: ModelChoice, modelRouteId: string): Promise<Selec
     change: { ...common, id: entry.id },
     preview: {
       id: entry.id,
+      inputBudget: entry.contextWindow - entry.maxOutputTokens,
       name: entry.name,
       model: entry.model,
       profile: entry.format,

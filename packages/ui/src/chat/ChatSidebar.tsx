@@ -1,9 +1,22 @@
+import { visibleHistory } from './efficiency'
 import { composing } from '../dialog'
 import { RunCenter } from './RunCenter'
 import { ShellJobs } from './ShellJobs'
 import { localCore, remote } from '../api'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Search, X, Star, Workflow, ListChecks, Archive, Ellipsis, MessageCircle, PanelLeft, Plus } from 'lucide-react'
+import {
+  Command,
+  Search,
+  X,
+  Star,
+  Workflow,
+  ListChecks,
+  Archive,
+  Ellipsis,
+  MessageCircle,
+  PanelLeft,
+  Plus,
+} from 'lucide-react'
 import type { CodexSummary, ConversationItem } from '@aria/contracts'
 import { AgentButton, working } from '../CodexAgent'
 import { QuickMenu } from '../QuickMenu'
@@ -16,6 +29,7 @@ function localMidnight() {
 }
 
 export function ChatSidebar({
+  commands,
   side,
   close,
   create,
@@ -34,6 +48,7 @@ export function ChatSidebar({
   refresh,
   locatePending,
 }: {
+  commands: () => void
   side: boolean
   close: () => void
   create: () => void
@@ -70,20 +85,7 @@ export function ChatSidebar({
   const yesterday = new Date(today).setHours(-24)
   const period = (updated = 0) => (updated >= today ? '今天' : updated >= yesterday ? '昨天' : '更早')
   const rows = [...items, ...agents.items]
-  const sources = new Set<string>()
-  for (const row of rows) {
-    for (const link of row.handoffs ?? []) {
-      if (
-        link.inline &&
-        link.status === 'departed' &&
-        !link.targetRemoved &&
-        link.from &&
-        link.to?.conversationId === ('id' in row ? row.id : row.conversationId)
-      )
-        sources.add(link.from.engine + ':' + link.from.conversationId)
-    }
-  }
-  const all = rows.filter((row) => !sources.has('id' in row ? 'codex:' + row.id : 'direct:' + row.conversationId))
+  const all = visibleHistory(rows)
   const labels = {
     permission: '等待授权',
     shell: '确认运行命令',
@@ -140,6 +142,14 @@ export function ChatSidebar({
       >
         <header>
           <Brand />
+          <button
+            aria-label="命令面板"
+            title="命令面板 (⌘K / Ctrl K)"
+            aria-keyshortcuts="Meta+k Control+k"
+            onClick={commands}
+          >
+            <Command />
+          </button>
           <button ref={collapse} aria-label="收起侧栏" title="收起侧栏" onClick={close}>
             <PanelLeft />
           </button>

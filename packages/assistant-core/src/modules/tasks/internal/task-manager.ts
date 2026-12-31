@@ -65,12 +65,12 @@ export class TaskService implements TaskManager {
 
   async attention(owner: Pick<Scope, 'userId' | 'assistantId'>) {
     return (
-      await this.db.sql().query<{ id: string; phase: string | null }>(
+      await this.db.sql().query<{ id: string; status: TaskStatus; phase: string | null }>(
         `
-      SELECT t.conversation_id AS id,c.phase FROM tasks t
+      SELECT DISTINCT ON (t.conversation_id) t.conversation_id AS id,t.status,c.phase FROM tasks t
       LEFT JOIN task_calendar c ON c.task_id=t.task_id AND c.phase IN ('prepared','reconciling')
-      WHERE t.user_id=$1 AND t.assistant_id=$2 AND t.status IN ('running','waiting_input')
-      AND (c.phase IS NOT NULL OR t.status='waiting_input')`,
+      WHERE t.user_id=$1 AND t.assistant_id=$2 AND t.conversation_id NOT LIKE 'codex:%'
+      ORDER BY t.conversation_id, t.origin_message_seq DESC`,
         [owner.userId, owner.assistantId],
       )
     ).rows

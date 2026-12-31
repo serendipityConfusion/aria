@@ -90,6 +90,13 @@ export async function workflowProvider(
           requireValid(project)
           state.notes = notes.filter((n) => n.project !== project || n.id !== b.id)
           break
+        case 'projectNote': {
+          requireValid(project && notes.length < 200)
+          requireValid(b.category === '偏好' || b.category === '技术栈' || b.category === '常用命令')
+          requireValid(typeof b.text === 'string' && b.text.trim() && b.text.length <= 2000)
+          notes.unshift({ id: randomUUID(), project, source: b.category, text: b.text.trim(), created: Date.now() })
+          break
+        }
         case 'remember': {
           requireValid(project && run && notes.length < 200 && typeof b.index === 'number')
           const result = run.results[b.index]
