@@ -110,6 +110,8 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     const binding = 'local:' + randomUUID()
     const price = { input: '0.000001', output: '0', currency: 'USD' }
     await request('usage/price', { binding, price })
+    expect(await request('usage/prices', {})).toEqual([{ binding, price }])
+    expect(await host.request({ assistant: 'life', url: 'usage/prices', method: 'POST', body: {} })).toEqual([])
     for (const input of ['-1', '1e3', '0.0000001', '1000000000', 0]) {
       await expect(request('usage/price', { binding, price: { ...price, input } })).rejects.toThrow('INVALID_MESSAGE')
     }
@@ -139,7 +141,15 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     await expect(request('conversations')).rejects.toThrow('WORKSPACE_CHANGED')
     await expect(request('drafts', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
     await expect(request('devices', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
-    for (const local of ['extensions', 'shell/tools', 'shell/jobs', 'shell/settings', 'usage/ledger', 'usage/price']) {
+    for (const local of [
+      'extensions',
+      'shell/tools',
+      'shell/jobs',
+      'shell/settings',
+      'usage/ledger',
+      'usage/price',
+      'usage/prices',
+    ]) {
       await expect(request(local, undefined, id)).rejects.toThrow('FORBIDDEN')
       await expect(request(local, { secret: 'private-system-setting' }, id)).rejects.toThrow('FORBIDDEN')
     }

@@ -46,3 +46,11 @@
 .usage-ledger [role='alert'] {
   color: var(--danger);
 }
+
+.usage-controls .usage-range {
+  width: 100%;
+  margin: 0;
+}
+.usage-controls .usage-range label {
+  flex-basis: 210px;
+}

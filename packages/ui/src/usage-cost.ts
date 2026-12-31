@@ -1,3 +1,5 @@
+import { amount, decimal } from '@aria/contracts/usage-cost'
+export { amount, decimal }
 import type { ModelAttempt } from '@aria/contracts'
 type Meter = Pick<
   ModelAttempt,
@@ -16,20 +18,6 @@ export function missing(r: Meter) {
   if (r.inputTokens != null && r.outputTokens != null) return ''
   const reason = r.usageReason ? explanations[r.usageReason] : '未记录原因'
   return (r.inputTokens != null || r.outputTokens != null ? '部分回报' : '用量未知') + ' · ' + reason
-}
-// Prices are decimal strings per million tokens, with at most six fractional digits.
-function units(value: string) {
-  const [integer, fraction = ''] = value.split('.')
-  return BigInt(integer! + fraction.padEnd(6, '0'))
-}
-export function amount(r: Meter) {
-  const p = r.priceSnapshot
-  if (!p || missing(r)) return null
-  return BigInt(r.inputTokens!) * units(p.input) + BigInt(r.outputTokens!) * units(p.output)
-}
-export function decimal(n: bigint) {
-  const digits = n.toString().padStart(13, '0')
-  return (digits.slice(0, -12) + '.' + digits.slice(-12)).replace(/\.?0+$/, '')
 }
 export function costLabel(r: Meter) {
   const value = amount(r)

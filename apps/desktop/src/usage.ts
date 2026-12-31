@@ -1,3 +1,4 @@
+import { validUnitPrice as valid } from '@aria/contracts/usage-cost'
 import type { Database } from '@aria/assistant-core/platform/db'
 import type { UsageCounts, UsageLedger, UsageRow, TokenPrice } from '@aria/contracts'
 
@@ -43,7 +44,6 @@ export class Usage {
         ])
       return null
     }
-    const valid = (n: unknown) => typeof n === 'string' && /^(0|[1-9]\d{0,8})(\.\d{1,6})?$/.test(n)
     if (
       !price ||
       !valid(price.input) ||
@@ -73,17 +73,18 @@ export class Usage {
       FROM model_requests WHERE user_id=$1 AND assistant_id=$2 AND destination='本机直连' AND ($3::bigint IS NULL OR seq<$3::bigint) ORDER BY model_requests.seq DESC LIMIT 101`,
       [user, assistant, before ?? null],
     )
-    const prices = before
-      ? []
-      : (
-          await this.db
-            .sql()
-            .query<UsageLedger['prices'][number]>(
-              'SELECT binding,price FROM model_prices WHERE user_id=$1 AND assistant_id=$2',
-              [user, assistant],
-            )
-        ).rows
+    const prices = before ? [] : await this.prices(user, assistant)
     return { rows: rows.slice(0, 100), more: rows.length > 100, prices }
+  }
+  async prices(user: string, assistant: string) {
+    return (
+      await this.db
+        .sql()
+        .query<UsageLedger['prices'][number]>(
+          'SELECT binding,price FROM model_prices WHERE user_id=$1 AND assistant_id=$2',
+          [user, assistant],
+        )
+    ).rows
   }
   async read(assistant: string): Promise<UsageCounts> {
     const counts: UsageCounts = {

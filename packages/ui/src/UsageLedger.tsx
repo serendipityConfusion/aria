@@ -1,3 +1,4 @@
+import { validUnitPrice as valid } from '@aria/contracts/usage-cost'
 import { useEffect, useState } from 'react'
 import type { TokenPrice, UsageLedger as Ledger, UsageRow } from '@aria/contracts'
 import { api, message } from './api'
@@ -14,7 +15,6 @@ function Price({ route, price }: { route: Route; price: TokenPrice | undefined }
   const [error, fail] = useState('')
   const [note, notify] = useState('')
   async function save() {
-    const valid = (s: string) => /^(0|[1-9]\d{0,8})(\.\d{1,6})?$/.test(s)
     const clear = !input && !output
     if (!clear && (!valid(input) || !valid(output) || !/^[A-Z]{3}$/.test(currency))) {
       fail('请填入两项非负单价（最多 9 位整数、6 位小数）和三位币种代码。')
@@ -101,6 +101,8 @@ export function UsageLedger() {
   const [filter, choose] = useState('')
   const [routeError, setRouteError] = useState('')
   const [conversation, focusChat] = useState('')
+  const [from, setFrom] = useState('')
+  const [until, setUntil] = useState('')
   const [days, setDays] = useState(0)
   const [retryBefore, setRetryBefore] = useState<string>()
   const [onlyUnknown, toggle] = useState(false)
@@ -144,11 +146,16 @@ export function UsageLedger() {
   const start = new Date()
   start.setHours(0, 0, 0, 0)
   start.setDate(start.getDate() - days + 1)
+  const custom = days === -1
+  const lower = custom ? Date.parse(from) : days ? start.getTime() : -Infinity
+  const upper = custom ? Date.parse(until) + 60_000 : Infinity
+  const invalidRange = !(lower < upper)
   const rows =
     data?.rows.filter(
       (r) =>
         (!filter || key(r) === filter) &&
-        (!days || new Date(r.startedAt) >= start) &&
+        Date.parse(r.startedAt) >= lower &&
+        Date.parse(r.startedAt) < upper &&
         (!conversation || conversation === r.conversationId) &&
         (!onlyUnknown || amount(r) === null),
     ) ?? []
@@ -215,7 +222,24 @@ export function UsageLedger() {
               <option value={1}>今天</option>
               <option value={7}>近 7 天</option>
               <option value={30}>近 30 天</option>
+              <option value={-1}>自定义时间段</option>
             </select>
+            {custom && (
+              <fieldset className="usage-range">
+                <legend>按本机时间筛选，含结束分钟</legend>
+                <label>
+                  开始时间
+                  <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} />
+                </label>
+                <label>
+                  结束时间
+                  <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />
+                </label>
+                {invalidRange && (
+                  <p role="status">{from && until ? '结束时间不能早于开始时间。' : '请填写开始和结束时间。'}</p>
+                )}
+              </fieldset>
+            )}
             {conversation && <button onClick={() => focusChat('')}>取消对话筛选 · {conversation.slice(-8)} ×</button>}
             <label>
               <input type="checkbox" checked={onlyUnknown} onChange={(e) => toggle(e.target.checked)} />
@@ -224,14 +248,16 @@ export function UsageLedger() {
             <button disabled={busy} onClick={() => void load()}>
               刷新最近 100 笔
             </button>
-            <button disabled={!rows.length} onClick={download}>
+            <button disabled={busy || !rows.length} onClick={download}>
               导出所选明细 ({rows.length})
             </button>
           </div>
           <p role="status">
             已加载最近 {data.rows.length} 笔，以下统计和导出仅含筛选出的 {rows.length} 笔。
           </p>
-          {!rows.length && <p>{data.rows.length ? '已加载的记录中没有匹配项。' : '还没有本机直连请求。'}</p>}
+          {!invalidRange && !rows.length && (
+            <p>{data.rows.length ? '已加载的记录中没有匹配项。' : '还没有本机直连请求。'}</p>
+          )}
           {rows.length > 0 && totals(rows)}
           {groups.size > 1 && (
             <details>

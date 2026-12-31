@@ -106,13 +106,6 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     showPalette(true)
   }
   const [board, report] = useState<Board>()
-  const rates = useMemo(() => {
-    const prices = new Map<string, number>()
-    for (const run of [...(board?.runs ?? [])].reverse())
-      for (const target of run.targets)
-        if (target.rate > 0) prices.set(JSON.stringify([target.binding, target.version]), target.rate)
-    return prices
-  }, [board])
   useEffect(() => {
     function open(e: KeyboardEvent) {
       if (
@@ -1228,7 +1221,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     conversationModel?.inputBudget ??
     (!conversationModel?.id && settings ? settings.contextWindow - settings.maxOutputTokens : undefined)
   const picker: PickerControl = {
-    taskHint: { text, draftSize, used, budget, rates, threshold: settings?.compact?.triggerRatio ?? 0.8 },
+    taskHint: { text, draftSize, used, budget, threshold: settings?.compact?.triggerRatio ?? 0.8 },
     available: !!agents.available,
     compatibility: empty && !codex && noModel ? agents.warning : codexUnavailable,
     transfer,

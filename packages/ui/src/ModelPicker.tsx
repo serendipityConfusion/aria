@@ -14,6 +14,8 @@ import type {
   ModelPanel,
   ModelPrefs,
   ReasoningEffort,
+  UsageLedger,
+  TokenPrice,
 } from '@aria/contracts'
 import { effortsFor } from '@aria/contracts/reasoning'
 import { api, message, localCore, remote, damagedWorkspace } from './api'
@@ -36,7 +38,6 @@ export type PickerControl = {
     used: number
     threshold: number
     budget?: number | undefined
-    rates: Map<string, number>
   }
   available: boolean
   compatibility: string
@@ -107,6 +108,7 @@ export function ModelPicker({
   const [hidden, showHidden] = useState(false)
   const [prefs, setPrefs] = useState(() => modelPreferences().prefs())
   const [panel, setPanel] = useState<ModelPanel>()
+  const [prices, setPrices] = useState<Map<string, TokenPrice>>()
   const [directRows, setDirect] = useState<Option[]>([])
   const [catalogs, setCatalogs] = useState<Partial<Record<CodexProfile, Option[]>>>({})
   const [localIssue, setLocalIssue] = useState('')
@@ -140,8 +142,8 @@ export function ModelPicker({
   const rows = visibleModels(options, prefs, source, query, hidden)
   const hint = control.taskHint
   const suggestion =
-    open && !defaults && hint?.text.trim() && !hidden && !query
-      ? recommend(rows, hint.text, hint.used, hint.rates)
+    open && !defaults && hint?.text.trim() && !hidden && !query && prices
+      ? recommend(rows, hint.text, hint.used, prices)
       : undefined
   const pending =
     candidate !== undefined
@@ -282,12 +284,22 @@ export function ModelPicker({
     if (!open) {
       // Release references to decrypted local drafts as soon as the picker closes.
       setDirect([])
+      setPrices(undefined)
       setCatalogs({})
       setPanel(undefined)
       return
     }
     let disposed = false
     setLocalIssue('')
+    if (!defaults && localCore && !remote && !damagedWorkspace) {
+      void api<UsageLedger['prices']>('usage/prices', {})
+        .then((rates) => {
+          if (!disposed) setPrices(new Map(rates.map(({ binding, price }) => [binding, price])))
+        })
+        .catch(() => {
+          if (!disposed) setPrices(new Map())
+        })
+    } else setPrices(new Map())
     Promise.all([api<ModelPanel>('models'), remote ? [] : listDrafts().catch(() => null)])
       .then(([data, drafts]) => {
         if (disposed) return
@@ -325,7 +337,7 @@ export function ModelPicker({
     return () => {
       disposed = true
     }
-  }, [open, available, profile, snapshot?.id, retired, saved?.providerId])
+  }, [open, defaults, available, profile, snapshot?.id, retired, saved?.providerId])
   useLayoutEffect(() => {
     if (effort !== undefined && codex)
       dialog.current?.querySelector('#codex-effort-hint')?.scrollIntoView({ block: 'nearest' })

@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { reconcile } from './reconcile.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
@@ -319,4 +322,91 @@ test('scoreGroup merges recovery across three protocols on one commit', async (t
   assert.equal(pending.recovery, 1)
   assert.equal(pending.passed, false)
   assert.equal(pending.batches.find((item) => item.protocol === 'openai-responses').pending, 1)
+})
+
+test('逐笔复核快照、脱敏编号与失败重试，不修改评估记录', () => {
+  const price = { input: '2.5', output: '5', currency: 'CNY' }
+  const row = {
+    requestId: 'a',
+    status: 'failed',
+    usageState: 'reported',
+    inputTokens: 100,
+    outputTokens: 20,
+    price,
+    estimatedCost: '0.00035',
+  }
+  const retry = { ...row, requestId: 'b', status: 'succeeded', inputTokens: 0, outputTokens: 0, estimatedCost: '0' }
+  const rows = [row, retry]
+  const runs = {
+    budget: { currency: 'CNY' },
+    rows: [
+      {
+        key: 'task',
+        prompt: 'private',
+        cost: [
+          { id: 'alias', amount: '0.000350000' },
+          { id: 'b', amount: '0.000' },
+        ],
+      },
+    ],
+  }
+  const original = structuredClone({ rows, runs })
+  const aliases = { alias: 'a' }
+  const check = (a = row) => reconcile([a, retry], runs, aliases)
+  assert.deepEqual(check(), { consistent: true, currency: 'CNY', matched: 2, issues: [] })
+  assert.deepEqual({ rows, runs }, original)
+  assert.equal(check({ ...row, estimatedCost: '0.0035' }).issues[0].reason, '导出金额与用量、单价不符')
+  assert.equal(check({ ...row, price: { ...price, currency: 'USD' } }).issues[0].reason, '币种不同')
+  assert.equal(check({ ...row, usageState: 'partial', outputTokens: null }).issues[0].reason, '用量不完整')
+  assert.equal(check({ ...row, status: 'sent' }).consistent, false)
+  assert.equal(check({ ...row, price: null }).consistent, false)
+  assert.equal(reconcile(rows, runs).issues.length, 2)
+  assert.throws(() => reconcile([row, row], runs), /重复/)
+  assert.throws(() => reconcile(rows, runs, { alias: 'b' }), /重复/)
+  runs.rows[0].cost[0].amount = '1'
+  assert.equal(check().issues[0].reason, '回执金额不符')
+  runs.rows[0].cost[0].amount = null
+  assert.equal(check().consistent, false)
+  runs.rows[0].cost = '0.00035'
+  assert.equal(check().issues[0].reason, '缺少逐笔回执')
+  assert.ok(!JSON.stringify(check()).includes('private'))
+})
+
+test('核对命令只读，区分一致、精度差异和输入错误，不打印正文', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'aria-usage-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const ledger = join(root, 'aria-usage.json')
+  const runs = join(root, 'runs.json')
+  const cli = fileURLToPath(new URL('./reconcile.mjs', import.meta.url))
+  const run = () => spawnSync(process.execPath, [cli, ledger, runs], { encoding: 'utf8' })
+  const source = JSON.stringify({
+    budget: { currency: 'USD' },
+    rows: [{ key: 'one', prompt: 'sensitive', cost: [{ id: 'one', amount: '0' }] }],
+  })
+  await writeFile(runs, source)
+  const entry = {
+    requestId: 'one',
+    inputTokens: 0,
+    outputTokens: 0,
+    usageState: 'reported',
+    status: 'succeeded',
+    price: { input: '0.000001', output: '0', currency: 'USD' },
+    estimatedCost: '0',
+  }
+  const initial = JSON.stringify([entry])
+  await writeFile(ledger, initial)
+  const ok = run()
+  assert.equal(ok.status, 0)
+  assert.equal(JSON.parse(ok.stdout).matched, 1)
+  assert.equal(await readFile(ledger, 'utf8'), initial)
+  await writeFile(ledger, JSON.stringify([{ ...entry, inputTokens: 1, estimatedCost: '0.000000000001' }]))
+  const diff = run()
+  assert.equal(diff.status, 1)
+  assert.equal(JSON.parse(diff.stdout).issues[0].expected, '0.000000000001')
+  assert.doesNotMatch(diff.stdout, /sensitive/)
+  await writeFile(ledger, 'sensitive invalid JSON')
+  const bad = run()
+  assert.equal(bad.status, 2)
+  assert.doesNotMatch(bad.stderr, /sensitive/)
+  assert.equal(await readFile(runs, 'utf8'), source)
 })

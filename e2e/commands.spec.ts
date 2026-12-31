@@ -107,6 +107,58 @@ test('推荐依据草稿与容量，预览不切换，任务设置显示预留�
   }
 })
 
+test('选择器重新打开读取当前助手的连接价格，清除后显示未知，预览不发送', async ({ page }) => {
+  let failPrices = false
+  const host = await localHost(page, ({ url }) => {
+    if (failPrices && url === 'usage/prices') throw Error('UNAVAILABLE')
+  })
+  try {
+    const body = draftFixture({
+      profile: {
+        name: '核对',
+        model: 'sample',
+        format: 'openai',
+        baseUrl: 'http://127.0.0.1:5103/v1',
+        apiKey: 'fixture',
+        contextWindow: 8192,
+        maxOutputTokens: 1024,
+      },
+    })
+    await host.request({ assistant: 'main', method: 'POST', url: 'drafts', body })
+    const save = (price: { input: string; output: string; currency: string } | null) =>
+      host.request({
+        assistant: 'main',
+        method: 'POST',
+        url: 'usage/price',
+        body: { binding: 'local:' + body.next.binding, price },
+      })
+    await save({ input: '0', output: '1.25', currency: 'USD' })
+    await page.setViewportSize({ width: 360, height: 780 })
+    await page.goto('http://localhost/')
+    const field = page.getByLabel('发送消息')
+    await field.fill('润色邮件')
+    const trigger = page.getByRole('button', { name: '选择会话模型' })
+    await trigger.click()
+    const suggestion = page.locator('.model-suggestion')
+    await expect(suggestion).toContainText('输入 0 / 输出 1.25 USD')
+    expect(await suggestion.locator('small').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await save(null)
+    await trigger.click()
+    await expect(suggestion).toContainText('价格未知')
+    await page.keyboard.press('Escape')
+    failPrices = true
+    await trigger.click()
+    await expect(suggestion).toContainText('价格未知')
+    await expect(page.locator('.provider-picker')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(field).toHaveValue('润色邮件')
+    expect(host.calls.filter((c) => c.url === 'usage/ledger' || c.url.endsWith('/messages'))).toHaveLength(0)
+  } finally {
+    await host.close()
+  }
+})
+
 test('项目记忆仅按明确选择保存，项目版本随请求提交，删除需要确认', async ({ page }) => {
   const path = 'conversations/memo'
   let notes: { id: string; text: string; source: string; created: number }[] = []
@@ -154,7 +206,7 @@ test('项目记忆仅按明确选择保存，项目版本随请求提交，删�
   }
 })
 
-test('压缩后仅补计新消息和草稿，推荐仅比较对应版本的参考单价', () => {
+test('压缩后仅补计新消息和草稿，推荐按连接比较同币种的输入输出单价', () => {
   const time = (ms: number) => new Date(ms).toISOString()
   const used = contextSize(
     {
@@ -180,13 +232,26 @@ test('压缩后仅补计新消息和草稿，推荐仅比较对应版本的参�
     efforts: [],
   })
   const rows = [model('a', 2000), model('b', 3000), model('c', 100)]
+  const price = (input: string, output: string, currency = 'CNY') => ({ input, output, currency })
   const rate = new Map([
-    ['["a","v1"]', 2],
-    ['["b","old"]', 1],
-    ['["c","v1"]', 0.5],
+    ['a', price('2', '4')],
+    ['old', price('1', '1')],
+    ['c', price('0', '0')],
   ])
-  expect(recommend(rows, '润色邮件', used, rate)?.row.model).toBe('a')
+  const daily = () => recommend(rows, '润色邮件', used, rate)!
+  expect(daily().row.model).toBe('a')
   expect(recommend(rows, '总结文件', used, rate)?.row.model).toBe('b')
+  rate.set('b', price('3', '5'))
+  expect(daily().row.model).toBe('a')
+  rate.set('b', price('3', '1'))
+  expect(daily().row.model).toBe('b')
+  expect(daily().reason).toContain('各有高低')
+  rate.set('b', price('6', '8', 'USD'))
+  expect(daily().reason).toContain('币种不同')
+  expect(daily().row.model).toBe('b')
+  rate.set('a', price('0', '0', 'USD'))
+  expect(daily().reason).toContain('输入 0 / 输出 0 USD')
+  expect(daily().row.model).toBe('a')
 })
 
 test('费用保留最小精度，区分零价和缺失用量', () => {

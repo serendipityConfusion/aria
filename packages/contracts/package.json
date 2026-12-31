@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./usage-cost": "./usage-cost.js",
     "./project-intent": "./project-intent.js",
     "./hunks": "./hunks.js",
     "./codex-profile": "./codex-profile.js",
