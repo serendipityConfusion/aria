@@ -21,6 +21,14 @@ export function PluginManager({
   const [pending, setPending] = useState('')
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState('')
+  const [scope, setScope] = useState('all')
+  const visible =
+    panel?.plugins.filter((p) => {
+      if (scope === 'attention') return p.enabled && p.tools.some((t) => !t.bound)
+      if (scope === 'write') return p.tools.some((t) => t.effect === 'write')
+      if (scope === 'external') return p.tools.some((t) => t.egress.length)
+      return scope === 'all' || p.enabled === (scope === 'enabled')
+    }) ?? []
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let active = true
@@ -103,8 +111,20 @@ export function PluginManager({
                 {assistant === 'life' ? '生活助手' : '工作助手'}已开启 {panel.plugins.filter((p) => p.enabled).length} /{' '}
                 {panel.plugins.length} 个插件。停用会撤销相关工具的助手授权，重新启用时需按策略申请。
               </p>
+              <label>
+                筛选插件{' '}
+                <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                  <option value="all">全部插件</option>
+                  <option value="enabled">已启用</option>
+                  <option value="disabled">已停用</option>
+                  <option value="write">含写入权限</option>
+                  <option value="external">含数据外发</option>
+                  <option value="attention">需处理 · 工具未绑定</option>
+                </select>
+              </label>
+              {!visible.length && <p role="status">没有符合条件的插件。</p>}
               <div className="plugin-list">
-                {panel.plugins.map((p) => {
+                {visible.map((p) => {
                   const title = p.name ?? p.skills[0]?.name ?? p.id
                   const open = expanded === p.id
                   const bound = p.tools.filter((t) => t.bound)
@@ -132,6 +152,9 @@ export function PluginManager({
                             {title}
                             <small>
                               {p.id} · v{p.version}
+                              {p.tools.some((t) => t.effect === 'write') && ' · 含写入'}
+                              {p.tools.some((t) => t.egress.length) && ' · 含外发'}
+                              {p.enabled && bound.length > 0 && bound.length < p.tools.length && ' · 部分工具未绑定'}
                             </small>
                           </span>
                         </button>

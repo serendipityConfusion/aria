@@ -27,6 +27,9 @@ export function configuredProvider(
   const model = get('MODEL') ?? (mode === 'anthropic' ? 'claude-sonnet-4-6' : 'gpt-4.1-mini')
   const version = get('VERSION') ?? '2023-06-01'
   if (!model.trim() || model.length > 160 || !/^\d{4}-\d{2}-\d{2}$/.test(version)) throw Error('INVALID_MODEL')
+  const temperature = get('TEMPERATURE') === undefined ? undefined : Number(get('TEMPERATURE'))
+  if (temperature !== undefined && (!Number.isFinite(temperature) || temperature < 0 || temperature > 1))
+    throw Error('INVALID_TEMPERATURE')
   const timeoutSeconds = Number(get('TIMEOUT_SECONDS') ?? env.ARIA_MODEL_TIMEOUT_SECONDS ?? defaultTimeoutSeconds)
   if (!validTimeout(timeoutSeconds)) throw Error('INVALID_MODEL_TIMEOUT')
   const contextWindow = Number(get('CONTEXT_WINDOW') ?? 32768)
@@ -52,12 +55,13 @@ export function configuredProvider(
   const transport = timedModelFetch(fetchModel, timeoutSeconds)
   const adapter =
     mode === 'openai'
-      ? openAIProvider(key, model, transport, baseURL)
+      ? openAIProvider(key, model, transport, baseURL, temperature)
       : mode === 'openai-responses'
-        ? responsesProvider(key, model, transport, baseURL)
-        : anthropicProvider(key, model, transport, baseURL, version)
+        ? responsesProvider(key, model, transport, baseURL, temperature)
+        : anthropicProvider(key, model, transport, baseURL, version, temperature)
   return {
     ...adapter,
+    ...(temperature !== undefined && { temperature }),
     timeoutSeconds,
     proxied: !!proxy,
     contextWindow,

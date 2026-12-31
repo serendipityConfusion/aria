@@ -11,6 +11,17 @@ import type { LocalDraft } from '../model-drafts'
 import { identifyEndpoint, protocols } from '../provider-protocol'
 import { defaults } from './shared'
 
+const presets = [
+  { name: 'OpenAI', format: 'openai', ...defaults.openai },
+  { name: 'Anthropic', format: 'anthropic', ...defaults.anthropic },
+  { name: 'DeepSeek', format: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-v4-flash' },
+  {
+    name: 'Gemini',
+    format: 'openai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-2.5-flash',
+  },
+] as const
 export function ModelEditor({
   draft,
   editing,
@@ -78,6 +89,11 @@ export function ModelEditor({
   }
   return (
     <form
+      onInvalid={(e) => {
+        if (!(e.target instanceof Element)) return
+        const details = e.target.closest('details')
+        if (details) details.open = true
+      }}
       className="model-editor"
       autoComplete="off"
       onSubmit={(e) => {
@@ -92,6 +108,37 @@ export function ModelEditor({
             ? '选择服务后核对地址和模型，填写密钥。配置与密钥只保存在这台 Mac 上，并加密存储。'
             : '本机保存后即可在会话中选择。只有手动发布时，才会将配置和密钥发送给 Aria 服务端。'}
         </p>
+        {!editing && !current && (
+          <div className="model-actions model-presets" role="group" aria-label="快速接入">
+            {presets.map((p) => (
+              <button
+                key={p.name}
+                aria-pressed={
+                  draft.baseUrl === p.baseUrl &&
+                  draft.format === p.format &&
+                  draft.name === p.name &&
+                  draft.model === p.model
+                }
+                type="button"
+                onClick={() => {
+                  setModels([])
+                  setEfforts(new Map())
+                  patch({
+                    ...p,
+                    apiKey: '',
+                    proxy: '',
+                    proxyAuth: '',
+                    temperature: undefined,
+                    anthropicVersion: '2023-06-01',
+                  })
+                }}
+              >
+                {p.name}
+              </button>
+            ))}
+            <p>切换预设会重置模型列表、密钥、代理和采样设置。请核对默认模型。</p>
+          </div>
+        )}
         <label>
           服务与接口格式
           <select
@@ -177,67 +224,80 @@ export function ModelEditor({
           <p>更换接口格式或根地址后须重新输入 API Key。{!localCore && '更换代理也需重新输入。'}</p>
         )}
         <DefaultModel value={draft.model} models={models} change={(model) => patch({ model })} choose={makeDefault} />
-        <ModelCatalog
-          efforts={efforts}
-          setEffort={(model, effort) => {
-            const next = new Map(efforts)
-            if (effort) next.set(model, effort)
-            else next.delete(model)
-            setEfforts(next)
-          }}
-          profile={{ ...draft, apiKey: draft.apiKey || localKey || '' }}
-          saved={editing}
-          models={models}
-          disabled={busy}
-          update={setModels}
-          makeDefault={makeDefault}
-        />
-        <section className="context-budget">
-          <strong>上下文窗口</strong>
-          <ContextPresets value={draft.contextWindow} select={(contextWindow) => patch({ contextWindow })} />
-          <p>按服务商标注选择，或在下方输入精确的 Token 数。</p>
-          <div className="model-limits">
-            <label>
-              上下文窗口 (tokens)
-              <input
-                type="number"
-                min={2}
-                max={2147483647}
-                required
-                aria-describedby={budgetId}
-                value={draft.contextWindow || ''}
-                onChange={(e) => patch({ contextWindow: Number(e.target.value) })}
-              />
-            </label>
-            <label>
-              最大输出 tokens
-              <input
-                type="number"
-                min={1}
-                max={draft.contextWindow - 1}
-                required
-                aria-describedby={budgetId}
-                value={draft.maxOutputTokens || ''}
-                onChange={(e) => patch({ maxOutputTokens: Number(e.target.value) })}
-              />
-            </label>
-          </div>
-
-          <div id={budgetId}>
-            {draft.contextWindow > 1 &&
-              draft.maxOutputTokens > 0 &&
-              (draft.maxOutputTokens >= draft.contextWindow ? (
-                <p role="alert">最大输出必须小于上下文窗口，请调低输出或增大窗口。</p>
-              ) : (
-                <p className="budget-summary">
-                  共 {draft.contextWindow.toLocaleString('en-US')} tokens · 预留输出后可用{' '}
-                  {(draft.contextWindow - draft.maxOutputTokens).toLocaleString('en-US')}
-                </p>
-              ))}
-          </div>
-        </section>
         <details className="model-advanced" open={!!draft.proxy || undefined}>
-          <summary>{localCore ? '高级设置 · 超时' : '高级设置 · 超时和服务端代理'}</summary>
+          <summary>高级设置 · 模型列表、推理强度、上下文与采样{localCore ? '、超时' : '、超时和代理'}</summary>
+          <ModelCatalog
+            efforts={efforts}
+            setEffort={(model, effort) => {
+              const next = new Map(efforts)
+              if (effort) next.set(model, effort)
+              else next.delete(model)
+              setEfforts(next)
+            }}
+            profile={{ ...draft, apiKey: draft.apiKey || localKey || '' }}
+            saved={editing}
+            models={models}
+            disabled={busy}
+            update={setModels}
+            makeDefault={makeDefault}
+          />
+          <section className="context-budget">
+            <strong>上下文窗口</strong>
+            <ContextPresets value={draft.contextWindow} select={(contextWindow) => patch({ contextWindow })} />
+            <p>按服务商标注选择，或在下方输入精确的 Token 数。</p>
+            <div className="model-limits">
+              <label>
+                上下文窗口 (tokens)
+                <input
+                  type="number"
+                  min={2}
+                  max={2147483647}
+                  required
+                  aria-describedby={budgetId}
+                  value={draft.contextWindow || ''}
+                  onChange={(e) => patch({ contextWindow: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                最大输出 tokens
+                <input
+                  type="number"
+                  min={1}
+                  max={draft.contextWindow - 1}
+                  required
+                  aria-describedby={budgetId}
+                  value={draft.maxOutputTokens || ''}
+                  onChange={(e) => patch({ maxOutputTokens: Number(e.target.value) })}
+                />
+              </label>
+            </div>
+
+            <div id={budgetId}>
+              {draft.contextWindow > 1 &&
+                draft.maxOutputTokens > 0 &&
+                (draft.maxOutputTokens >= draft.contextWindow ? (
+                  <p role="alert">最大输出必须小于上下文窗口，请调低输出或增大窗口。</p>
+                ) : (
+                  <p className="budget-summary">
+                    共 {draft.contextWindow.toLocaleString('en-US')} tokens · 预留输出后可用{' '}
+                    {(draft.contextWindow - draft.maxOutputTokens).toLocaleString('en-US')}
+                  </p>
+                ))}
+            </div>
+          </section>
+          <label>
+            采样温度（可选）
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step="any"
+              placeholder="服务商默认"
+              value={draft.temperature ?? ''}
+              onChange={(e) => patch({ temperature: e.target.value === '' ? undefined : Number(e.target.value) })}
+            />
+          </label>
+          <p>0 到 1，数值越低输出越稳定。此入口的所有模型共用，推理模型不支持时请留空。</p>
           <label>
             模型请求超时（秒）
             <input

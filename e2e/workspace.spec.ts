@@ -265,6 +265,8 @@ test('任务设置独立于发送区，组字保留草稿，菜单和弹窗关�
         .evaluateAll((nodes) => nodes.every((node) => node.scrollWidth <= node.clientWidth)),
     ).toBe(true)
     await settings.click()
+    await expect(page).toHaveURL(/page=settings/)
+    await page.locator('.settings-home').getByRole('button', { name: /^模型/ }).click()
     await expect(page).toHaveURL(/page=models/)
     await expect(page.locator('.quick-menu')).toHaveCount(0)
     await page.keyboard.press('Escape')

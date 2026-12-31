@@ -384,3 +384,40 @@ test('repeated pending imports retain the last checked version, invalid schemas 
   const rolled = await ext.request('main', { action: 'rollback', key, revision: 3 })
   expect(rolled.items[0]).toMatchObject({ key, kind: 'script', version: 1, previous: 3, enabled: false })
 })
+
+test('CLI 试运行需要明确确认和匹配的输入，只保留状态且不更改扩展', async () => {
+  const ext = new Extensions(async () => {})
+  const config = {
+    ...base,
+    kind: 'cli',
+    target: process.execPath,
+    args: ['-e', 'process.stdin.resume(); process.stdout.write(process.env.TEST_VALUE)'],
+  }
+  const trial = {
+    action: 'trial',
+    revision: 0,
+    config,
+    params: { text: 'private-input' },
+    secrets: { TEST_VALUE: 'private-value' },
+    confirm: true,
+  }
+  for (const delta of [
+    { confirm: false },
+    { params: {} },
+    { params: { text: 2 } },
+    { revision: 1 },
+    { config: base },
+  ]) {
+    await expect(ext.request('main', { ...trial, ...delta })).rejects.toThrow()
+  }
+  expect(ext.panel('main').logs).toEqual([])
+  const result = await ext.request('main', trial)
+  expect(result).toMatchObject({
+    revision: 0,
+    items: [],
+    logs: [{ operation: 'CLI 试运行', status: '运行成功 · 标准输出 13 字节' }],
+  })
+  expect(JSON.stringify(result)).not.toContain('private-')
+  const fail = await ext.request('main', { ...trial, config: { ...config, args: ['-e', 'process.exit(1)'] } })
+  expect(fail.logs[0]?.status).toContain('运行失败')
+})

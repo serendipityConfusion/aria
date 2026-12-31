@@ -23,9 +23,11 @@ const blank: ExtensionConfig = {
 function config({ name, kind, target, args, keywords, instructions, schema }: ExtensionConfig) {
   return { name, kind, target, args, keywords, instructions, schema }
 }
-function imported(raw: string): ExtensionConfig[] {
+function imported(raw: string, advanced: boolean): ExtensionConfig[] {
+  if (raw.length > 350000) throw Error()
   const data = JSON.parse(raw)
   if (data.format === 'aria.extensions.v1') {
+    if (!advanced) throw Error()
     if (!Array.isArray(data.items) || !data.items.length || data.items.length > 32) throw Error()
     return data.items.map((entry: ExtensionConfig) => {
       if (
@@ -145,7 +147,11 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
   const [clear, forget] = useState(false)
   const [filter, search] = useState('')
   const [replace, allowReplace] = useState(false)
+  const hiddenConflict =
+    !advanced &&
+    batch.some((c) => panel?.items.some((item) => item.name === c.name && !['stdio', 'mcp'].includes(item.kind)))
   const conflict = batch.some((c) => panel?.items.some((item) => item.name === c.name))
+  const [sample, setSample] = useState('{}')
   const [trusted, trust] = useState(false)
   useEffect(() => {
     let active = true
@@ -161,6 +167,10 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
     }
   }, [])
   function start(c: ExtensionConfig, id = '') {
+    paste('')
+    preview([])
+    allowReplace(false)
+    setSample('{}')
     forget(false)
     ask('')
     edit(config(c))
@@ -180,8 +190,16 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
       const result = await api<ExtensionPanel>('extensions', body ? { revision: panel?.revision, ...body } : undefined)
       set(result)
       ask('')
+      if (body && 'action' in body && body.action === 'trial') {
+        const resultStatus = result.logs.find(
+          (l) => l.operation === 'CLI 试运行' && l.name === draft?.name.trim(),
+        )?.status
+        if (resultStatus?.startsWith('运行成功')) note(resultStatus)
+        else warn(resultStatus ?? '请核对本机运行结果。')
+        return
+      }
       if (body && 'action' in body && body.action === 'probe') {
-        note(result.logs[0]?.status ?? '已检查')
+        note(result.logs.find((l) => l.operation === '检查连接' && l.name === draft?.name.trim())?.status ?? '已检查')
         return
       }
       if (body) {
@@ -194,6 +212,10 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
         paste('')
       }
     } catch {
+      if (body && 'action' in body && body.action === 'trial') {
+        warn('无法确认试运行结果。请检查程序权限、参数格式和本机状态，再决定是否重试。')
+        return
+      }
       if (body && 'action' in body && ['probe', 'save'].includes(String(body.action))) {
         const latest = await api<ExtensionPanel>('extensions').catch(() => null)
         if (
@@ -228,7 +250,8 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
         : undefined
       void change(
         {
-          action: probe ? 'probe' : 'save',
+          ...(probe && c.kind === 'cli' ? { params: JSON.parse(sample) } : {}),
+          action: probe && c.kind === 'cli' ? 'trial' : probe ? 'probe' : 'save',
           key,
           config: { ...c, schema: JSON.parse(schema) },
           confirm: trusted,
@@ -237,7 +260,7 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
         '已保存并停用，请核对工具后启用。',
       )
     } catch {
-      warn('参数定义或环境变量必须是 JSON 对象。')
+      warn('参数定义、测试输入和环境变量必须是 JSON 对象。')
     }
   }
   async function file(f?: File) {
@@ -249,16 +272,21 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
     try {
       if (f.size > 350000) throw Error()
       const text = await f.text()
-      if (f.name.toLowerCase().endsWith('.md')) {
+      if (advanced && f.name.toLowerCase().endsWith('.md')) {
         const name = text.match(/^name:\s*(.+)$/m)?.[1] ?? f.name.replace(/\.md$/i, '')
         start({ ...blank, kind: 'skill', name, instructions: text })
         return
       }
+      const parsed = imported(text, advanced)
       paste(text)
       allowReplace(false)
-      preview(imported(text))
+      preview(parsed)
     } catch {
-      warn('请使用不含密钥的 MCP JSON、Aria 扩展包或 Markdown 文件。')
+      warn(
+        advanced
+          ? '请使用不含密钥的 MCP JSON、Aria 扩展包或 Markdown 文件。'
+          : '请使用不含 headers 和 env 的 mcpServers JSON 文件。',
+      )
     }
   }
   const local = draft && ['stdio', 'cli'].includes(draft.kind)
@@ -336,7 +364,13 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
   }
   return (
     <section className="local-install ext-center" aria-label={advanced ? '自定义扩展' : 'MCP 服务'}>
-      <fieldset disabled={busy}>
+      <fieldset
+        disabled={busy}
+        onChange={() => {
+          note('')
+          warn('')
+        }}
+      >
         {panel && !draft && (
           <>
             <div className="ext-actions ext-heading">
@@ -360,6 +394,7 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
                 <p>管理本机 MCP、CLI、HTTP API、脚本和技能。隔离脚本可限时授权，其他工具逐次确认。</p>
                 <div className="ext-actions">
                   <button onClick={() => start({ ...blank, kind: 'stdio' })}>添加本机 MCP</button>
+                  <button onClick={() => start({ ...blank, kind: 'cli' })}>添加 CLI</button>
                   <button onClick={() => start(blank)}>添加扩展</button>
                   <button onClick={() => void change()}>刷新列表</button>
                 </div>
@@ -377,75 +412,6 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
                     ))}
                   </div>
                 </details>
-                <details>
-                  <summary>导入与导出</summary>
-                  <p>
-                    接受 mcpServers、Aria 扩展包和 SKILL.md。导入不会执行命令。请移除 headers 和 env，保存后单独配置。
-                  </p>
-                  <input
-                    aria-label="选择扩展文件"
-                    type="file"
-                    accept=".json,.md"
-                    onChange={(e) => {
-                      void file(e.target.files?.[0])
-                      e.target.value = ''
-                    }}
-                  />
-                  <textarea
-                    aria-label="扩展 JSON"
-                    rows={5}
-                    value={raw}
-                    onChange={(e) => {
-                      paste(e.target.value)
-                      preview([])
-                      allowReplace(false)
-                    }}
-                  />
-                  <button
-                    onClick={() => {
-                      try {
-                        allowReplace(false)
-                        preview(imported(raw))
-                        warn('')
-                      } catch {
-                        warn('无法解析，请检查配置格式并移除 headers 和 env。')
-                      }
-                    }}
-                  >
-                    预览配置
-                  </button>
-                  {!!batch.length && (
-                    <>
-                      <pre>{JSON.stringify(batch, null, 2)}</pre>
-                      {conflict && (
-                        <label>
-                          <input type="checkbox" checked={replace} onChange={(e) => allowReplace(e.target.checked)} />
-                          更新同名扩展并清除原凭据，保留上一版配置供回退
-                        </label>
-                      )}
-                      <button
-                        disabled={conflict && !replace}
-                        onClick={() =>
-                          void change(
-                            {
-                              action: 'import',
-                              replace: conflict && replace,
-                              entries: batch.map((config) => ({ config })),
-                            },
-                            '已导入，所有扩展均处于停用状态。',
-                          )
-                        }
-                      >
-                        确认导入 {batch.length} 项
-                      </button>
-                    </>
-                  )}
-                  <p>导出不含凭据字段，包含命令参数和正文，请先核对。</p>
-                  <div className="ext-actions">
-                    {exportButtons(panel.items)}
-                    {exportButtons(panel.items, true)}
-                  </div>
-                </details>
               </>
             ) : (
               <>
@@ -460,6 +426,83 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
                 </button>
               </>
             )}
+            <details>
+              <summary>{advanced ? '导入与导出' : '粘贴或导入 MCP JSON'}</summary>
+              <p>
+                {advanced
+                  ? '接受 mcpServers、Aria 扩展包和 SKILL.md。'
+                  : '使用 mcpServers 格式。只导入为停用的服务，编辑后可测试连接。'}
+                导入不会执行命令。请移除 headers 和 env，保存后单独配置。
+              </p>
+              <input
+                aria-label="选择扩展文件"
+                type="file"
+                accept={advanced ? '.json,.md' : '.json'}
+                onChange={(e) => {
+                  void file(e.target.files?.[0])
+                  e.target.value = ''
+                }}
+              />
+              <textarea
+                aria-label="扩展 JSON"
+                rows={5}
+                value={raw}
+                onChange={(e) => {
+                  paste(e.target.value)
+                  preview([])
+                  allowReplace(false)
+                }}
+              />
+              <button
+                onClick={() => {
+                  try {
+                    allowReplace(false)
+                    preview(imported(raw, advanced))
+                    warn('')
+                  } catch {
+                    warn('无法解析，请检查配置格式并移除 headers 和 env。')
+                  }
+                }}
+              >
+                预览配置
+              </button>
+              {!!batch.length && (
+                <>
+                  <pre>{JSON.stringify(batch, null, 2)}</pre>
+                  {hiddenConflict && <p role="alert">存在同名的其他类型扩展。请修改名称或前往高级管理核对。</p>}
+                  {conflict && !hiddenConflict && (
+                    <label>
+                      <input type="checkbox" checked={replace} onChange={(e) => allowReplace(e.target.checked)} />
+                      更新同名扩展并清除原凭据，保留上一版配置供回退
+                    </label>
+                  )}
+                  <button
+                    disabled={hiddenConflict || (conflict && !replace)}
+                    onClick={() =>
+                      void change(
+                        {
+                          action: 'import',
+                          replace: conflict && replace,
+                          entries: batch.map((config) => ({ config })),
+                        },
+                        '已导入，所有扩展均处于停用状态。',
+                      )
+                    }
+                  >
+                    确认导入 {batch.length} 项
+                  </button>
+                </>
+              )}
+              {advanced && (
+                <>
+                  <p>导出不含凭据字段，包含命令参数和正文，请先核对。</p>
+                  <div className="ext-actions">
+                    {exportButtons(panel.items)}
+                    {exportButtons(panel.items, true)}
+                  </div>
+                </>
+              )}
+            </details>
             {(advanced ? items.length > 0 : items.length > 5) && (
               <label>
                 {advanced ? '搜索扩展或工具' : '搜索服务或工具'}
@@ -555,11 +598,43 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
                 />
               </label>
             )}
-            {draft.kind === 'cli' && <p>以 JSON 标准输入传递参数，读取标准输出。</p>}
+            {draft.kind === 'cli' && (
+              <>
+                <p>固定参数按行传入。程序从标准输入读取一行 JSON，结果写到标准输出。</p>
+                <div className="ext-actions">
+                  {['text', 'path'].map((field) => (
+                    <button
+                      key={field}
+                      onClick={() => {
+                        note('')
+                        warn('')
+                        define(JSON.stringify(
+                          { type: 'object', properties: { [field]: { type: 'string' } }, required: [field] },
+                          null,
+                          2,
+                        ))
+                        setSample(JSON.stringify({ [field]: field === 'text' ? '示例' : 'example.txt' }))
+                        trust(false)
+                      }}
+                    >
+                      {field === 'text' ? '使用文本参数模板' : '使用路径参数模板'}
+                    </button>
+                  ))}
+                </div>
+                <p>模板会替换下方参数定义和测试输入。</p>
+              </>
+            )}
             {!mcp && draft.kind !== 'skill' && (
               <label>
                 参数定义 · JSON Schema
-                <textarea rows={5} value={schema} onChange={(e) => define(e.target.value)} />
+                <textarea
+                  rows={5}
+                  value={schema}
+                  onChange={(e) => {
+                    define(e.target.value)
+                    trust(false)
+                  }}
+                />
               </label>
             )}
             {!['script', 'skill'].includes(draft.kind) && (
@@ -628,6 +703,44 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
                     JSON.stringify(item.args) !== JSON.stringify(draft.args)),
               ) && <p>连接配置已更改，保存时不会沿用原凭据。如需验证，请重新填写。</p>}
             {local && <p>本机程序不在沙箱内，可访问本机文件和网络。仅使用可信程序。</p>}
+            {draft.kind === 'cli' && (
+              <details
+                onToggle={(e) => {
+                  if (!e.currentTarget.open) trust(false)
+                }}
+              >
+                <summary>试运行 CLI</summary>
+                <label>
+                  测试输入 · JSON
+                  <textarea
+                    rows={3}
+                    value={sample}
+                    onChange={(e) => {
+                      setSample(e.target.value)
+                      trust(false)
+                    }}
+                  />
+                </label>
+                <pre>{JSON.stringify([draft.target, ...draft.args])}</pre>
+                <p>
+                  使用上方环境变量真实执行一次，可能修改文件或访问网络。最多等待 15
+                  秒，只记录状态和输出大小，不保存配置。
+                </p>
+                <label>
+                  <input type="checkbox" checked={trusted} onChange={(e) => trust(e.target.checked)} />
+                  允许本次运行此程序
+                </label>
+                <button
+                  disabled={!trusted || !draft.name.trim() || !draft.target.trim()}
+                  onClick={() => {
+                    trust(false)
+                    save(draft, true)
+                  }}
+                >
+                  运行测试
+                </button>
+              </details>
+            )}
             {mcp && (
               <label>
                 <input type="checkbox" checked={trusted} onChange={(e) => trust(e.target.checked)} />
@@ -635,7 +748,7 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
               </label>
             )}
             <div className="ext-actions">
-              {advanced && mcp && (
+              {mcp && (
                 <button
                   disabled={!draft.name.trim() || !draft.target.trim() || !trusted}
                   onClick={() => save(draft, true)}

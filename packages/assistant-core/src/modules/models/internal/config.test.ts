@@ -15,6 +15,8 @@ async function listen(fn?: RequestListener) {
 const base = { ARIA_MODEL_MODE: 'anthropic', ARIA_ANTHROPIC_API_KEY: 'test-key' }
 test('入口配置错误时阻止启动，私有地址必须逐个放行', () => {
   for (const env of [
+    { ...base, ARIA_ANTHROPIC_TEMPERATURE: '1.5' },
+    { ...base, ARIA_ANTHROPIC_TEMPERATURE: 'invalid' },
     { ARIA_MODEL_MODE: 'anthropic' },
     { ...base, ARIA_ANTHROPIC_BASE_URL: 'http://127.0.0.1:123/v1' },
     { ...base, ARIA_ANTHROPIC_PROXY: 'http://user:test@localhost:123' },
@@ -29,7 +31,9 @@ test('入口配置错误时阻止启动，私有地址必须逐个放行', () =>
 for (const format of ['openai', 'anthropic'] as const) {
   test(format + ' 自定义前缀经带认证代理发送，代理失败不改用直连', async () => {
     const received: { path: string | undefined; key: string | undefined; proxy: string | undefined }[] = []
-    const model = await listen((req, res) => {
+    let body = ''
+    const model = await listen(async (req, res) => {
+      for await (const chunk of req) body += chunk
       received.push({
         path: req.url,
         key: String(req.headers['x-api-key'] ?? req.headers.authorization),
@@ -65,6 +69,7 @@ for (const format of ['openai', 'anthropic'] as const) {
     const env = {
       ARIA_MODEL_MODE: format,
       ARIA_ALLOWED_PRIVATE_ORIGINS: model.url + ',' + proxy.url,
+      [prefix + '_TEMPERATURE']: '0',
       [prefix + '_API_KEY']: 'test-key',
       [prefix + '_PROXY']: proxy.url,
       [prefix + '_PROXY_AUTH']: 'user:demo',
@@ -87,6 +92,7 @@ for (const format of ['openai', 'anthropic'] as const) {
         }
       }
       expect(auth).toEqual('Basic ' + Buffer.from('user:demo').toString('base64'))
+      expect(JSON.parse(body)).toMatchObject({ temperature: 0 })
       expect(received).toEqual([
         {
           path: '/custom/v1/' + (format === 'openai' ? 'chat/completions' : 'messages'),

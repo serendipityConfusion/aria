@@ -64,6 +64,7 @@ function DesktopManagementHeader({ back }: { back: () => void }) {
 }
 
 const pages = {
+  settings: { title: '设置首页', icon: LayoutGrid },
   usage: { title: '用量', icon: History },
   personal: { title: '个人记忆', icon: Bookmark },
   workspace: { title: '账号与服务器', icon: Server },
@@ -158,7 +159,16 @@ export function Settings({
               <ArrowLeft />
               返回对话
             </button>
-            <div className="space-identity">设置</div>
+            <div className="space-identity">
+              {remote ? (
+                '设置'
+              ) : (
+                <button onClick={() => navigate('settings')} aria-current={page === 'settings' ? 'page' : undefined}>
+                  <LayoutGrid />
+                  设置首页
+                </button>
+              )}
+            </div>
           </div>
           <nav aria-label="设置">
             <h2>{remote ? '远端工作区' : localCore ? '本机工作区' : 'Web 工作区'}</h2>
@@ -185,7 +195,45 @@ export function Settings({
               </span>
             )}
           </div>
-          {page === 'usage' && localCore && !remote ? (
+          {page === 'settings' ? (
+            <div className="settings-home">
+              {(
+                [
+                  ['models', '接入模型、设置默认模型和高级参数'],
+                  ['plugins', '管理插件权限，查找可安装的插件和更新'],
+                  ['devices', '授权文件目录，管理已连接的设备'],
+                  ['personal', '查看和整理助手记住的信息'],
+                  ['workspace', '管理账号和服务器连接'],
+                  ['usage', '查看模型请求和用量记录'],
+                ] as const
+              ).map(([target, description]) => {
+                if (
+                  (!localCore && (target === 'workspace' || target === 'usage')) ||
+                  (target === 'personal' && !personal.enabled)
+                )
+                  return null
+                const { title, icon: Icon } = pages[target]
+                return (
+                  <button key={target} onClick={() => navigate(target === 'workspace' ? 'model-account' : target)}>
+                    <Icon />
+                    <span>
+                      <strong>{title}</strong>
+                      <small>{description}</small>
+                    </span>
+                  </button>
+                )
+              })}
+              {localCore && (
+                <button onClick={() => navigate('mcp')}>
+                  <Puzzle />
+                  <span>
+                    <strong>MCP 与自定义工具</strong>
+                    <small>连接服务、导入配置或测试本机 CLI</small>
+                  </span>
+                </button>
+              )}
+            </div>
+          ) : page === 'usage' && localCore && !remote ? (
             <UsagePage personal={personal} />
           ) : page === 'personal' ? (
             personal.enabled ? (

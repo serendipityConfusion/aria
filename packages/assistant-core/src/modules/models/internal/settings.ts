@@ -71,6 +71,7 @@ function envEntry(db: Database, p: Provider): Entry {
       name: p.profileId === 'demo' ? '本地演示' : '服务端 · ' + p.profileId,
       format: p.profileId,
       source: 'server',
+      ...(p.temperature !== undefined && { temperature: p.temperature }),
       ...(p.timeoutSeconds && { timeoutSeconds: p.timeoutSeconds }),
       model: p.model,
       baseUrl: p.destination ?? 'local',
@@ -92,6 +93,7 @@ function savedEntry(db: Database, p: Saved, privateOrigins: string): Entry {
       [prefix + 'BASE_URL']: p.baseUrl,
       [prefix + 'API_KEY']: apiKey,
       [prefix + 'CONTEXT_WINDOW']: String(p.contextWindow),
+      [prefix + 'TEMPERATURE']: p.temperature?.toString(),
       [prefix + 'TIMEOUT_SECONDS']: p.timeoutSeconds?.toString(),
       [prefix + 'MAX_OUTPUT_TOKENS']: String(p.maxOutputTokens),
       [prefix + 'VERSION']: p.anthropicVersion,
@@ -177,6 +179,7 @@ export class ModelRegistry {
         'proxyAuth',
         'contextWindow',
         'maxOutputTokens',
+        'temperature',
         'timeoutSeconds',
         'anthropicVersion',
         'reasoningEffort',
@@ -191,6 +194,7 @@ export class ModelRegistry {
       d.proxy.length > 1024 ||
       (d.apiKey !== undefined && typeof d.apiKey !== 'string') ||
       (d.proxyAuth !== undefined && d.proxyAuth !== null && typeof d.proxyAuth !== 'string') ||
+      (d.temperature !== undefined && (!Number.isFinite(d.temperature) || d.temperature < 0 || d.temperature > 1)) ||
       (d.timeoutSeconds !== undefined && !validTimeout(d.timeoutSeconds)) ||
       !Number.isSafeInteger(d.contextWindow) ||
       !Number.isSafeInteger(d.maxOutputTokens) ||
@@ -227,6 +231,7 @@ export class ModelRegistry {
       baseUrl,
       contextWindow: d.contextWindow,
       maxOutputTokens: d.maxOutputTokens,
+      ...(d.temperature !== undefined && { temperature: d.temperature }),
       ...(d.timeoutSeconds !== undefined && { timeoutSeconds: d.timeoutSeconds }),
       ...(d.format === 'anthropic' ? { anthropicVersion: version } : {}),
     }

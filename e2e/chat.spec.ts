@@ -167,6 +167,7 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
     await expect(
       page
         .getByRole('region', { name: '插件管理' })
+        .locator('.plugin-list')
         .getByText(/未绑定/)
         .first(),
     ).toBeVisible()

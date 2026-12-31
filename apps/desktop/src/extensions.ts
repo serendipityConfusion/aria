@@ -1,3 +1,4 @@
+import { Ajv2020 } from 'ajv/dist/2020.js'
 import type { ExtensionConfig, ExtensionPanel, ExtensionItem } from '@aria/contracts'
 import type { InstalledPlugin } from '@aria/assistant-core/manifest'
 import type { PluginRunner } from '@aria/assistant-core/contracts/tools'
@@ -181,7 +182,7 @@ export class Extensions {
     const current = state.records.find((r) => r.item.key === b.key)
     const time = Date.now()
     let saved: RecordItem | undefined
-    if (b.action === 'save' || b.action === 'probe') {
+    if (b.action === 'save' || b.action === 'probe' || b.action === 'trial') {
       if (b.key && !current) throw Error('INVALID_MESSAGE')
       const old = current?.item
       const c: ExtensionConfig = parseConfig(b.config)
@@ -190,6 +191,32 @@ export class Extensions {
         old && old.kind === c.kind && old.target === c.target && JSON.stringify(old.args) === JSON.stringify(c.args)
       const secrets = secretsFor(c, b.secrets ?? (same ? current?.secrets : {}))
       if ((c.kind === 'stdio' || c.kind === 'mcp') && b.confirm !== true) throw Error('INVALID_MESSAGE')
+      if (b.action === 'trial') {
+        if (
+          c.kind !== 'cli' ||
+          b.confirm !== true ||
+          !b.params ||
+          typeof b.params !== 'object' ||
+          Array.isArray(b.params) ||
+          Buffer.byteLength(JSON.stringify(b.params)) > 16000
+        )
+          throw Error('INVALID_MESSAGE')
+        const schema = inputSchema(c.schema)
+        if (!new Ajv2020({ ownProperties: true, strict: false }).validate(schema, b.params))
+          throw Error('INVALID_MESSAGE')
+        const signal = AbortSignal.timeout(15000)
+        const [tool] = await discover(c, secrets, signal)
+        if (!tool || this.read(id).revision !== b.revision) throw Error('STALE_REVISION')
+        let status: string
+        try {
+          const result = await invoke(c, secrets, tool, b.params as Record<string, unknown>, signal)
+          status = '运行成功 · 标准输出 ' + Buffer.byteLength(String(result.stdout)) + ' 字节'
+        } catch {
+          status = signal.aborted ? '运行超时，请核对本机状态' : '运行失败，请核对程序、参数和本机状态'
+        }
+        await this.log(id, c.name, 'CLI 试运行', time, status)
+        return this.panel(id)
+      }
       try {
         const tools = await discover(c, secrets, AbortSignal.timeout(15000))
         if (containsSecret(JSON.stringify(tools), secrets)) throw Error('SECRET')

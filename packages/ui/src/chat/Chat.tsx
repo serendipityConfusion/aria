@@ -1021,7 +1021,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         disabled={sending || !settings}
         onClick={(event) => {
           event.currentTarget.focus({ preventScroll: true })
-          openPage(remote ? 'workspace' : 'models')
+          openPage(remote ? 'workspace' : 'settings')
         }}
       >
         <SettingsIcon />

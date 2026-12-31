@@ -116,6 +116,7 @@ test('窄屏上下文档位支持精确值，切换时保留输出预算，重�
     await button('导入配置').click()
     await page.getByLabel('粘贴模型配置').fill(JSON.stringify({ ...config, contextWindow: 128000 }))
     await button('预览配置').click()
+    await page.locator('.model-advanced summary').click()
     const input = page.getByLabel('上下文窗口 (tokens)')
     const output = page.getByLabel('最大输出 tokens')
     const group = page.getByRole('group', { name: '常用上下文窗口' })
@@ -144,6 +145,49 @@ test('窄屏上下文档位支持精确值，切换时保留输出预算，重�
     await button('关闭导出').click()
     await button('编辑本机模型 测试模型').click()
     await expect(input).toHaveValue('1048576')
+  } finally {
+    await host.close()
+  }
+})
+
+test('设置首页进入模型预设，切换清空密钥，温度零传入实际测试请求', async ({ page }) => {
+  const host = await localHost(page)
+  const requests: unknown[] = []
+  try {
+    await page.exposeFunction('modelFixture', (_: unknown, body: unknown) => {
+      requests.push(body)
+      return { choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] }
+    })
+    await page.setViewportSize({ width: 320, height: 740 })
+    await page.goto('http://localhost/?page=settings')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await page.locator('.settings-home').getByRole('button', { name: /^模型/ }).click()
+    await button('新增模型').click()
+    await button('Anthropic').click()
+    await expect(page.getByLabel('接口格式', { exact: true })).toHaveValue('anthropic')
+    const key = page.getByLabel('API Key', { exact: true })
+    await key.fill('sample')
+    await button('OpenAI').click()
+    await expect(key).toHaveValue('')
+    await key.fill('test-key')
+    await expect(page.getByLabel('API 根地址')).toHaveValue('https://api.openai.com/v1')
+    const temp = page.getByLabel(/采样温度/)
+    await expect(temp).toBeHidden()
+    await page.locator('.model-advanced summary').click()
+    await temp.fill('0')
+    expect(await page.locator('.space-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button('保存到本地').click()
+    await button('本机测试 OpenAI').click()
+    await expect.poll(() => requests.length).toBe(1)
+    expect(requests[0]).toMatchObject({ temperature: 0 })
+    await button('编辑本机模型 OpenAI').click()
+    await page.locator('.model-advanced summary').click()
+    await expect(temp).toHaveValue('0')
+    await temp.fill('')
+    await button('保存到本地').click()
+    await button('本机测试 OpenAI').click()
+    await expect.poll(() => requests.length).toBe(2)
+    expect(requests[1]).not.toHaveProperty('temperature')
   } finally {
     await host.close()
   }

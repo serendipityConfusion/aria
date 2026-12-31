@@ -124,7 +124,7 @@ export function ModelCatalog(props: Props) {
       {selected && (
         <>
           <label>
-            Reasoning effort · {selected}
+            推理强度 · {selected}
             <EffortSelect
               format={profile.format}
               disabled={busy}

@@ -2,6 +2,7 @@
 // chat and assistant in the URL, and keep draft text out of history entirely.
 import { localCore, remote } from './api'
 export type SpacePage =
+  | 'settings'
   | 'usage'
   | 'personal'
   | 'workspace'
@@ -25,7 +26,7 @@ export function currentPage(): SpacePage | null {
   if (localCore && page === 'models' && params.get('tab') === 'workspace') return 'model-account'
   if (localCore && page === 'usage') return 'usage'
   if (localCore && page === 'personal') return 'personal'
-  if (page === 'settings') return 'models'
+  if (page === 'settings') return 'settings'
   return page === 'models' || page === 'devices' || page === 'plugins' ? page : null
 }
 

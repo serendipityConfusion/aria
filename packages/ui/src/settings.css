@@ -835,3 +835,29 @@
     display: none;
   }
 }
+.settings-home {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.settings-home button {
+  justify-content: flex-start;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  text-align: left;
+  white-space: normal;
+  border: 1px solid var(--line);
+  padding: 16px;
+  color: var(--text);
+}
+.settings-home svg {
+  color: var(--accent);
+  flex: none;
+}
+.settings-home small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  line-height: 1.6;
+}

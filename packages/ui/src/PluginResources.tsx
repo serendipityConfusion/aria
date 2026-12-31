@@ -288,11 +288,22 @@ export function PluginResources({
     .filter((entry) => {
       if (group && groups.includes(group) && entry.publisher?.category !== group) return false
       if (category === 'updates' && !upgrades.has(entry.digest)) return false
+      if (
+        category === 'available' &&
+        (entry.withdrawn ||
+          (entry.kind === 'desktop' && !panel?.desktop) ||
+          installedByDigest.has(entry.digest) ||
+          foreignIds.has(entry.id) ||
+          localIds.has(entry.id) ||
+          entry.kind === 'model-template' ||
+          upgrades.has(entry.digest))
+      )
+        return false
       if (category === 'installed') {
         const item = installedByDigest.get(entry.digest)
         if (!item || item.local || item.otherSource) return false
       }
-      if (!['all', 'updates', 'installed'].includes(category) && entry.kind !== category) return false
+      if (!['all', 'updates', 'installed', 'available'].includes(category) && entry.kind !== category) return false
       return [
         entry.name,
         entry.id,
@@ -647,6 +658,7 @@ export function PluginResources({
                   </strong>
                   <p>
                     {item.active ? '已启用' : '未启用'} · {item.origin}
+                    {item.update && ' · 可更新至 ' + item.update.version}
                   </p>
                   <Versions panel={panel} change={change} busy={busy} item={item} />
                   {item.diagnostics && <Dependencies data={item.diagnostics} />}
@@ -689,6 +701,7 @@ export function PluginResources({
                 <option value="plugin">纯文本技能</option>
                 <option value="desktop">桌面插件</option>
                 <option value="model-template">模型模板</option>
+                <option value="available">可安装</option>
                 <option value="installed">已安装</option>
                 <option value="updates">兼容更新</option>
               </select>

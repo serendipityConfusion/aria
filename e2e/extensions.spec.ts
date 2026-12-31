@@ -112,7 +112,13 @@ test('可导入示例包，导出时仅保留配置并排除凭据', async ({ pa
 })
 
 test('MCP 首次接入只显示网址流程，换地址重新授权，高级管理可独立访问', async ({ page }) => {
-  const host = await localHost(page, ({ url, method }) => {
+  const host = await localHost(page, ({ url, method, body }) => {
+    if (url === 'extensions' && method === 'POST' && (body as { action: string }).action === 'probe')
+      return {
+        revision: 0,
+        items: [],
+        logs: [{ operation: '检查连接', time: 1, ms: 1, name: '文档', status: '已发现 1 个工具' }],
+      }
     if (url === 'extensions' && method === 'POST')
       return {
         revision: 1,
@@ -146,7 +152,7 @@ test('MCP 首次接入只显示网址流程，换地址重新授权，高级管�
     await expect(center.getByRole('textbox')).toHaveCount(2)
     await expect(center.getByRole('combobox')).toHaveCount(0)
     await expect(center.getByLabel(/Bearer Token/)).toBeHidden()
-    await expect(button('测试连接')).toHaveCount(0)
+    await expect(button('测试连接')).toBeDisabled()
     await center.getByLabel('服务名称').fill('文档')
     const address = center.getByLabel(/服务地址/)
     await address.fill('https://example.com/mcp')
@@ -165,10 +171,14 @@ test('MCP 首次接入只显示网址流程，换地址重新授权，高级管�
     expect(await center.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     const posts = () => host.calls.filter((c) => c.url === 'extensions' && c.method === 'POST')
     expect(posts()).toHaveLength(0)
+    await button('测试连接').click()
+    await expect(center.getByText('已发现 1 个工具')).toBeVisible()
+    await expect(address).toHaveValue('https://example.org/mcp')
+    expect(posts()[0]?.body).toMatchObject({ action: 'probe', confirm: true })
     await save.click()
     await expect(center.getByText('文档 · 已停用')).toBeVisible()
-    expect(posts()).toHaveLength(1)
-    expect(posts()[0]?.body).toMatchObject({
+    expect(posts()).toHaveLength(2)
+    expect(posts()[1]?.body).toMatchObject({
       action: 'save',
       confirm: true,
       config: { kind: 'mcp', name: '文档', target: 'https://example.org/mcp' },
@@ -191,9 +201,63 @@ test('MCP 首次接入只显示网址流程，换地址重新授权，高级管�
     await expect(start).not.toBeChecked()
     await expect(button('测试连接')).toBeDisabled()
     await expect(save).toBeDisabled()
-    expect(posts()).toHaveLength(1)
+    expect(posts()).toHaveLength(2)
     await page.goBack()
     await expect(button('添加服务')).toBeVisible()
+  } finally {
+    await host.close()
+  }
+})
+
+test('MCP 首页支持文件和粘贴预览，CLI 试运行修改参数后重新确认', async ({ page }) => {
+  const host = await localHost(page)
+  try {
+    await page.setViewportSize({ width: 320, height: 720 })
+    await page.goto('http://localhost/?page=plugins&tab=mcp')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await page.getByText('粘贴或导入 MCP JSON').click()
+    await page
+      .getByLabel('扩展 JSON')
+      .fill(JSON.stringify({ mcpServers: { test: { command: 'demo', env: { KEY: 'test' } } } }))
+    await button('预览配置').click()
+    await expect(page.getByRole('alert')).toContainText('移除')
+    await page.getByLabel('选择扩展文件').setInputFiles({
+      name: 'demo.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ mcpServers: { docs: { url: 'https://example.org/mcp' } } })),
+    })
+    await expect(button('确认导入 1 项')).toBeVisible()
+    expect(host.calls.filter((c) => c.url === 'extensions' && c.method === 'POST')).toHaveLength(0)
+    await button('确认导入 1 项').click()
+    await expect(page.getByText('docs · 已停用')).toBeVisible()
+    await button('高级管理').click()
+    await button('添加 CLI').click()
+    await page.getByLabel('扩展名称').fill('测试程序')
+    await page.getByLabel('程序路径或命令名').fill('/bin/cat')
+    await button('使用文本参数模板').click()
+    await page.getByText('试运行 CLI', { exact: true }).click()
+    const trust = page.getByLabel('允许本次运行此程序')
+    await trust.check()
+    await page.getByLabel(/测试输入 · JSON/).fill('{"text":"test"}')
+    await expect(button('运行测试')).toBeDisabled()
+    await trust.check()
+    await button('运行测试').click()
+    await expect(page.getByText(/运行成功 · 标准输出/)).toBeVisible()
+    await expect(trust).not.toBeChecked()
+    expect(await page.locator('.ext-center').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button('取消编辑').click()
+    await expect(page.getByText(/测试程序 · 已停用/)).toHaveCount(0)
+    await button('添加 CLI').click()
+    await page.getByLabel('扩展名称').fill('同名')
+    await page.getByLabel('程序路径或命令名').fill('/bin/cat')
+    await button('保存扩展').click()
+    await expect(page.getByText(/同名 · 已停用/)).toBeVisible()
+    await button('返回 MCP').click()
+    await page.getByText('粘贴或导入 MCP JSON').click()
+    await page.getByLabel('扩展 JSON').fill(JSON.stringify({ mcpServers: { 同名: { command: 'demo' } } }))
+    await button('预览配置').click()
+    await expect(page.getByRole('alert')).toContainText('同名的其他类型')
+    await expect(button('确认导入 1 项')).toBeDisabled()
   } finally {
     await host.close()
   }

@@ -38,6 +38,8 @@ function connectionProblem(p: ModelDraft) {
 export function localProblem(p: ModelDraft) {
   const problem = connectionProblem(p)
   if (problem) return problem
+  if (p.temperature !== undefined && (!Number.isFinite(p.temperature) || p.temperature < 0 || p.temperature > 1))
+    return '采样温度应在 0 到 1 之间。'
   if (p.timeoutSeconds !== undefined && !validTimeout(p.timeoutSeconds)) return '模型请求超时应为 1–1800 的整数秒。'
   if (
     !modelName(p.model) ||
@@ -150,6 +152,8 @@ export function direct(
   signal: AbortSignal,
   consume: (frame: Frame) => Promise<void>,
 ) {
+  if (request.operation === 'chat' && profile.temperature !== undefined)
+    request = { ...request, body: { ...request.body, temperature: profile.temperature } }
   // A per-turn override is already encoded by the provider adapter.
   if (request.operation === 'chat' && profile.reasoningEffort) {
     const body = request.body

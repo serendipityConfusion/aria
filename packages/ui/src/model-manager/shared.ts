@@ -58,6 +58,7 @@ export function draftOf(p?: ModelEntry): ModelDraft {
     proxy: p.proxy,
     contextWindow: p.contextWindow,
     maxOutputTokens: p.maxOutputTokens,
+    ...(p.temperature !== undefined && { temperature: p.temperature }),
     ...(p.timeoutSeconds && { timeoutSeconds: p.timeoutSeconds }),
     anthropicVersion: p.anthropicVersion ?? '2023-06-01',
   }

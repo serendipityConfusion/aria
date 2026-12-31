@@ -25,6 +25,7 @@ export interface Provider {
   model: string
   destination?: string
   proxied?: boolean
+  temperature?: number
   timeoutSeconds?: number
   contextWindow?: number
   maxOutputTokens?: number
@@ -231,6 +232,7 @@ export function openAIProvider(
   model: string,
   transport?: typeof fetch,
   baseURL = 'https://api.openai.com/v1',
+  temperature?: number,
 ): Provider {
   const client = new OpenAI({
     apiKey,
@@ -277,6 +279,7 @@ export function openAIProvider(
           model,
           messages: fileHistory(messages, tools, plain),
           max_completion_tokens: max,
+          ...(temperature !== undefined && { temperature }),
           ...effortFields('openai', effort),
           store: false,
           ...(plain
@@ -349,6 +352,7 @@ export function responsesProvider(
   model: string,
   transport?: typeof fetch,
   baseURL = 'https://api.openai.com/v1',
+  temperature?: number,
 ): Provider {
   const client = new OpenAI({
     apiKey,
@@ -391,6 +395,7 @@ export function responsesProvider(
             stream: true,
             store: false,
             max_output_tokens: max,
+            ...(temperature !== undefined && { temperature }),
             ...effortFields('openai-responses', effort),
             ...(purpose === 'compact'
               ? { text: { format: { type: 'json_object' } } }
@@ -455,6 +460,7 @@ export function anthropicProvider(
   transport?: typeof fetch,
   baseURL = 'https://api.anthropic.com/v1',
   version = '2023-06-01',
+  temperature?: number,
 ): Provider {
   const client = new Anthropic({
     apiKey,
@@ -496,6 +502,7 @@ export function anthropicProvider(
             ...(live ? { stream: true } : {}),
             messages: history,
             max_tokens: max,
+            ...(temperature !== undefined && { temperature }),
             ...effortFields('anthropic', effort),
             ...(purpose === 'compact'
               ? {}
