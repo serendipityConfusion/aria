@@ -107,6 +107,16 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
       entry: { kind: 'profile', text: 'local-only-personal', pinned: false },
     })) as import('@aria/contracts').PersonalItem[]
     expect(saved?.text).toBe('local-only-personal')
+    const binding = 'local:' + randomUUID()
+    const price = { input: '0.000001', output: '0', currency: 'USD' }
+    await request('usage/price', { binding, price })
+    for (const input of ['-1', '1e3', '0.0000001', '1000000000', 0]) {
+      await expect(request('usage/price', { binding, price: { ...price, input } })).rejects.toThrow('INVALID_MESSAGE')
+    }
+    await expect(request('usage/ledger', { before: '9223372036854775808' })).rejects.toThrow('INVALID_MESSAGE')
+    expect(await request('usage/ledger', {})).toEqual({ rows: [], more: false, prices: [{ binding, price }] })
+    await request('usage/price', { binding, price: null })
+    expect(await request('usage/ledger', {})).toMatchObject({ prices: [] })
     await request('usage', { metric: 'shown' })
     await expect(request('usage', { metric: 'attached', text: 'private' })).rejects.toThrow('INVALID_MESSAGE')
     expect(await request('usage')).toMatchObject({
@@ -129,7 +139,7 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     await expect(request('conversations')).rejects.toThrow('WORKSPACE_CHANGED')
     await expect(request('drafts', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
     await expect(request('devices', undefined, id)).rejects.toThrow('INVALID_MESSAGE')
-    for (const local of ['extensions', 'shell/tools', 'shell/jobs', 'shell/settings']) {
+    for (const local of ['extensions', 'shell/tools', 'shell/jobs', 'shell/settings', 'usage/ledger', 'usage/price']) {
       await expect(request(local, undefined, id)).rejects.toThrow('FORBIDDEN')
       await expect(request(local, { secret: 'private-system-setting' }, id)).rejects.toThrow('FORBIDDEN')
     }

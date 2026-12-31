@@ -17,7 +17,7 @@ import type {
   SummaryModel,
 } from '../contract/index.js'
 import { fitFileExcerpts } from '../../../platform/file-excerpts.js'
-import { InvalidResponse } from './stream.js'
+import { InvalidResponse, report, type Report, type Usage } from './stream.js'
 import type { Provider } from './provider.js'
 import { fingerprint } from '../../../platform/hash.js'
 import type { FileSelectionInput, ChatMessage } from '../contract/index.js'
@@ -41,6 +41,14 @@ export const modelMigrations: Migration[] = [
       `ALTER TABLE model_requests ADD COLUMN action text, ADD COLUMN input_tokens int, ADD COLUMN output_tokens int,
     ADD COLUMN profile_revision int NOT NULL DEFAULT 1, ADD COLUMN destination text`,
       "UPDATE model_requests SET destination=CASE WHEN profile_id='demo' THEN 'local' ELSE 'api.openai.com' END",
+    ],
+  },
+  {
+    id: 'models/003_usage',
+    statements: [
+      'ALTER TABLE model_requests ADD COLUMN usage_state text, ADD COLUMN usage_reason text, ADD COLUMN price_snapshot jsonb',
+      'CREATE INDEX model_usage ON model_requests(user_id, assistant_id, seq)',
+      'CREATE TABLE model_prices(user_id text NOT NULL,assistant_id text NOT NULL,binding text NOT NULL,price jsonb NOT NULL,PRIMARY KEY(user_id,assistant_id,binding))',
     ],
   },
 ]
@@ -131,7 +139,11 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
   }
 
   async recover() {
-    await this.db.sql().query("UPDATE model_requests SET status='interrupted', ended_at=now() WHERE status='sent'")
+    await this.db
+      .sql()
+      .query(
+        "UPDATE model_requests SET status='interrupted', ended_at=now(),usage_state='unknown',usage_reason='interrupted' WHERE status='sent'",
+      )
   }
   async taskUsage(
     owner: Pick<Scope, 'userId' | 'assistantId'>,
@@ -166,7 +178,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       `SELECT id AS "requestId", started_at AS "startedAt", error_code AS "errorCode", step_id AS "stepId", profile_id AS "profileId", model, status, manifest->>'purpose' AS purpose, attempt, action, destination,
        manifest->>'responseIssue' AS "responseIssue",manifest->>'localBinding' AS "localBinding",manifest->>'reasoningEffort' AS "reasoningEffort",manifest->'messageSeqs' AS "messageSeqs",manifest->'toolVersions' AS "toolVersions",manifest->'resultRefs' AS "resultRefs",
        round(extract(epoch from ended_at-started_at)*1000)::int AS "durationMs",
-       input_tokens AS "inputTokens",output_tokens AS "outputTokens" 
+       input_tokens AS "inputTokens",output_tokens AS "outputTokens",usage_state AS "usageState",usage_reason AS "usageReason",price_snapshot AS "priceSnapshot"
        FROM model_requests WHERE user_id=$1 AND assistant_id=$2 AND conversation_id=$3 ORDER BY seq`,
       [scope.userId, scope.assistantId, scope.conversationId],
     )
@@ -185,8 +197,8 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       const id = randomUUID()
       await this.db.sql().query(
         `INSERT INTO model_requests
-        (id,user_id,assistant_id,conversation_id,task_id,step_id,profile_id,model,manifest,attempt,status,destination)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,'sent',$11)`,
+        (id,user_id,assistant_id,conversation_id,task_id,step_id,profile_id,model,manifest,attempt,status,destination,price_snapshot)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,'sent',$11,(SELECT price FROM model_prices WHERE user_id=$2 AND assistant_id=$3 AND binding=$12))`,
         [
           id,
           ref.userId,
@@ -203,10 +215,19 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
           }),
           attempt,
           this.provider.destination ?? (profileId === 'demo' ? 'local' : 'api.openai.com'),
+          this.provider.localBinding ?? null,
         ],
       )
       let reply
-      let measured: import('./stream.js').Usage | undefined
+      const measured: Partial<Usage> = {}
+      const record: Report = (fields) => {
+        Object.assign(measured, fields)
+      }
+      function usage(reason: string) {
+        const { prompt_tokens: a, completion_tokens: b } = measured
+        const state = a != null && b != null ? 'reported' : a != null || b != null ? 'partial' : 'unknown'
+        return [a ?? null, b ?? null, state, state === 'reported' ? null : reason]
+      }
       try {
         signal.throwIfAborted()
         reply = await this.provider.request(
@@ -218,11 +239,10 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
           step?.onPreview,
           effort,
           step?.answerOnly,
-          (usage) => {
-            measured = usage
-          },
+          record,
           step?.projectReceipt,
         )
+        if (reply.usage) report(record, reply.usage.prompt_tokens, reply.usage.completion_tokens)
         signal.throwIfAborted()
         if (
           candidates &&
@@ -239,14 +259,23 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
         await this.db
           .sql()
           .query(
-            'UPDATE model_requests SET ended_at=now(), status=$2,error_code=$3,manifest=manifest || $4::jsonb,input_tokens=$5,output_tokens=$6 WHERE id=$1',
+            'UPDATE model_requests SET ended_at=now(), status=$2,error_code=$3,manifest=manifest || $4::jsonb,input_tokens=$5,output_tokens=$6,usage_state=$7,usage_reason=$8 WHERE id=$1',
             [
               id,
               signal.aborted ? 'cancelled' : 'failed',
               code,
               JSON.stringify({ responseIssue: issue }),
-              measured?.prompt_tokens ?? null,
-              measured?.completion_tokens ?? null,
+              ...usage(
+                issue === 'truncated'
+                  ? 'incomplete'
+                  : code === 'TIMEOUT'
+                    ? 'timeout'
+                    : code === 'CANCELLED'
+                      ? 'cancelled'
+                      : code === 'INVALID_RESPONSE'
+                        ? 'invalid_response'
+                        : 'no_usage',
+              ),
             ],
           )
         if (attempt === 1 && (code === 'INVALID_RESPONSE' || code === 'TIMEOUT')) continue
@@ -254,8 +283,8 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       }
       await this.db.sql().query(
         `UPDATE model_requests SET ended_at=now(),status='succeeded',
-        action=$2,input_tokens=$3,output_tokens=$4 WHERE id=$1`,
-        [id, reply.kind, reply.usage?.prompt_tokens ?? null, reply.usage?.completion_tokens ?? null],
+        action=$2,input_tokens=$3,output_tokens=$4,usage_state=$5,usage_reason=$6 WHERE id=$1`,
+        [id, reply.kind, ...usage('no_usage')],
       )
       return reply
     }

@@ -225,7 +225,27 @@ export type SessionInfo = {
   model: string
 }
 export type Submission = { taskId: string | null; messageSeq: number | null }
+export type TokenPrice = { input: string; output: string; currency: string }
+export type UsageRow = Pick<
+  ModelAttempt,
+  | 'requestId'
+  | 'model'
+  | 'localBinding'
+  | 'startedAt'
+  | 'status'
+  | 'attempt'
+  | 'purpose'
+  | 'inputTokens'
+  | 'outputTokens'
+  | 'usageState'
+  | 'usageReason'
+  | 'priceSnapshot'
+> & { seq: string; conversationId: string }
+export type UsageLedger = { rows: UsageRow[]; prices: { binding: string; price: TokenPrice }[]; more: boolean }
 export type ModelAttempt = {
+  usageState?: 'reported' | 'partial' | 'unknown' | null
+  usageReason?: 'no_usage' | 'incomplete' | 'cancelled' | 'timeout' | 'invalid_response' | 'interrupted' | null
+  priceSnapshot?: TokenPrice | null
   /** Opaque local route at request time. The client alone resolves the model name. */
   localBinding?: string | null
   /** Stable log row ID. Absent from snapshots produced by older servers. */

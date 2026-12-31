@@ -1,5 +1,5 @@
 import type { Database } from '@aria/assistant-core/platform/db'
-import type { UsageCounts } from '@aria/contracts'
+import type { UsageCounts, UsageLedger, UsageRow, TokenPrice } from '@aria/contracts'
 
 type Counter = Exclude<keyof UsageCounts, 'files' | 'calendar' | 'memories'>
 export class Usage {
@@ -25,6 +25,65 @@ export class Usage {
     )
       throw Error('INVALID_MESSAGE')
     await this.count(assistant, metric)
+  }
+  async price(user: string, assistant: string, input: unknown) {
+    const { binding, price } = (input ?? {}) as { binding: string; price: TokenPrice | null }
+    if (
+      typeof binding !== 'string' ||
+      !/^local:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(binding)
+    )
+      throw Error('INVALID_MESSAGE')
+    if (price === null) {
+      await this.db
+        .sql()
+        .query('DELETE FROM model_prices WHERE user_id=$1 AND assistant_id=$2 AND binding=$3', [
+          user,
+          assistant,
+          binding,
+        ])
+      return null
+    }
+    const valid = (n: unknown) => typeof n === 'string' && /^(0|[1-9]\d{0,8})(\.\d{1,6})?$/.test(n)
+    if (
+      !price ||
+      !valid(price.input) ||
+      !valid(price.output) ||
+      typeof price.currency !== 'string' ||
+      !/^[A-Z]{3}$/.test(price.currency) ||
+      Object.keys(price).length !== 3
+    )
+      throw Error('INVALID_MESSAGE')
+    await this.db
+      .sql()
+      .query(
+        'INSERT INTO model_prices(user_id,assistant_id,binding,price) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(user_id,assistant_id,binding) DO UPDATE SET price=excluded.price',
+        [user, assistant, binding, JSON.stringify(price)],
+      )
+    return null
+  }
+  async ledger(user: string, assistant: string, input: unknown): Promise<UsageLedger> {
+    const { before } = (input ?? {}) as { before?: string }
+    if (
+      before !== undefined &&
+      (typeof before !== 'string' || !/^\d{1,19}$/.test(before) || BigInt(before) > 9223372036854775807n)
+    )
+      throw Error('INVALID_MESSAGE')
+    const { rows } = await this.db.sql().query<UsageRow>(
+      `SELECT seq::text AS seq,id AS "requestId",conversation_id AS "conversationId",started_at AS "startedAt",model,manifest->>'localBinding' AS "localBinding",manifest->>'purpose' AS purpose,attempt,status,input_tokens AS "inputTokens",output_tokens AS "outputTokens",usage_state AS "usageState",usage_reason AS "usageReason",price_snapshot AS "priceSnapshot"
+      FROM model_requests WHERE user_id=$1 AND assistant_id=$2 AND destination='本机直连' AND ($3::bigint IS NULL OR seq<$3::bigint) ORDER BY model_requests.seq DESC LIMIT 101`,
+      [user, assistant, before ?? null],
+    )
+    const prices = before
+      ? []
+      : (
+          await this.db
+            .sql()
+            .query<UsageLedger['prices'][number]>(
+              'SELECT binding,price FROM model_prices WHERE user_id=$1 AND assistant_id=$2',
+              [user, assistant],
+            )
+        ).rows
+    return { rows: rows.slice(0, 100), more: rows.length > 100, prices }
   }
   async read(assistant: string): Promise<UsageCounts> {
     const counts: UsageCounts = {

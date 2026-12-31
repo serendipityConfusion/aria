@@ -4,7 +4,7 @@ import { effortFields } from '@aria/contracts/reasoning'
 import { writePreviewInstruction } from '../../../platform/file-write-request.js'
 import { asksDirectoryScope } from '../../../platform/directory-scope.js'
 import { setTimeout as delay } from 'node:timers/promises'
-import { validUsage, type Usage, InvalidResponse, readDecision, readResponses } from './stream.js'
+import { validUsage, report, type Report, InvalidResponse, readDecision, readResponses } from './stream.js'
 import { demoCalendar } from './demo-calendar.js'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
@@ -40,7 +40,7 @@ export interface Provider {
     preview?: (text: string) => void,
     effort?: ReasoningEffort,
     answerOnly?: boolean,
-    record?: (usage: Usage) => void,
+    record?: Report,
     projectReceipt?: boolean,
   ): Promise<Reply>
 }
@@ -304,7 +304,7 @@ export function openAIProvider(
       }
       const result = (await response.json()) as OpenAI.ChatCompletion
       const counts = validUsage(result?.usage?.prompt_tokens, result?.usage?.completion_tokens)
-      if (counts) record?.(counts)
+      report(record, result?.usage?.prompt_tokens, result?.usage?.completion_tokens)
       if (result?.choices?.length !== 1) throw new InvalidResponse('format')
       const choice = result.choices[0]
       const usage = counts ? { usage: counts } : {}
@@ -313,7 +313,7 @@ export function openAIProvider(
           ...usage,
           kind: 'compact',
           text: choice.message.content,
-          outputTokens: result.usage?.completion_tokens ?? 0,
+          outputTokens: counts?.completion_tokens ?? 0,
         }
       }
       if (choice?.finish_reason === 'length') throw new InvalidResponse('truncated')
@@ -368,7 +368,7 @@ export function responsesProvider(
     profileId: 'openai-responses',
     destination: new URL(baseURL).host,
     model,
-    async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly) {
+    async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly, record) {
       const instructions = messages
         .filter((m) => m.role === 'system')
         .map((m) => m.content)
@@ -413,19 +413,14 @@ export function responsesProvider(
         )
         .asResponse()
       const result: OpenAI.Responses.Response = response.headers.get('content-type')?.includes('text/event-stream')
-        ? await readResponses(response, signal, purpose === 'decision' ? preview : undefined)
+        ? await readResponses(response, signal, purpose === 'decision' ? preview : undefined, record)
         : ((await response.json()) as OpenAI.Responses.Response)
+      const counts = validUsage(result?.usage?.input_tokens, result?.usage?.output_tokens)
+      if (!response.headers.get('content-type')?.includes('text/event-stream'))
+        report(record, result?.usage?.input_tokens, result?.usage?.output_tokens)
+      if (result?.status === 'incomplete') throw new InvalidResponse('truncated')
       if (result?.status !== 'completed' || !Array.isArray(result.output)) throw Error('INVALID_RESPONSE')
-      const { input_tokens, output_tokens } = result.usage ?? {}
-      const usage =
-        typeof input_tokens === 'number' &&
-        typeof output_tokens === 'number' &&
-        Number.isSafeInteger(input_tokens) &&
-        Number.isSafeInteger(output_tokens) &&
-        input_tokens >= 0 &&
-        output_tokens >= 0
-          ? { usage: { prompt_tokens: input_tokens, completion_tokens: output_tokens } }
-          : {}
+      const usage = counts ? { usage: counts } : {}
       const calls = result.output.filter((item) => item?.type === 'function_call')
       if (purpose === 'compact') {
         const text = result.output
@@ -474,7 +469,7 @@ export function anthropicProvider(
     profileId: 'anthropic',
     model,
     destination: new URL(baseURL).host,
-    async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly) {
+    async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly, record) {
       const live = purpose === 'decision' && preview
       const system = messages
         .filter((m) => m.role === 'system')
@@ -518,19 +513,19 @@ export function anthropicProvider(
         })
         .asResponse()
       if (live && response.headers.get('content-type')?.includes('text/event-stream')) {
-        const call = await readDecision(response, 'anthropic', live, signal)
+        const call = await readDecision(response, 'anthropic', live, signal, false, record)
         return { ...parse(call.name, call.args, purpose, tools, call.id), ...(call.usage ? { usage: call.usage } : {}) }
       }
       const result = (await response.json()) as Anthropic.Message
+      report(record, result?.usage?.input_tokens, result?.usage?.output_tokens)
       if (!Array.isArray(result.content)) throw Error('INVALID_RESPONSE')
-      const usage = result.usage
-        ? { usage: { prompt_tokens: result.usage.input_tokens, completion_tokens: result.usage.output_tokens } }
-        : {}
+      const counts = validUsage(result.usage?.input_tokens, result.usage?.output_tokens)
+      const usage = counts ? { usage: counts } : {}
       if (purpose === 'compact') {
         const text = result.content.map((block) => (block.type === 'text' ? block.text : '')).join('')
         if (!text || result.stop_reason !== 'end_turn' || result.content.some((b) => b.type === 'tool_use'))
           throw Error('INVALID_RESPONSE')
-        return { kind: 'compact', text, outputTokens: result.usage?.output_tokens ?? 0, ...usage }
+        return { kind: 'compact', text, outputTokens: counts?.completion_tokens ?? 0, ...usage }
       }
       const calls = result.content.filter((b) => b.type === 'tool_use')
       if (result.stop_reason !== 'tool_use' || calls.length !== 1) throw Error('INVALID_RESPONSE')

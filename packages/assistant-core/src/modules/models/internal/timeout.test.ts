@@ -5,7 +5,7 @@ import type { ModelInput } from '../contract/index.js'
 import { Models } from './models.js'
 import { configuredProvider } from './config.js'
 import { ClientModels } from './client.js'
-import { openAIProvider } from './provider.js'
+import { openAIProvider, anthropicProvider, responsesProvider } from './provider.js'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -218,8 +218,66 @@ test('failed attempts retain only their own validated token counts, independentl
   await expect(new Models(db, provider).decide(input)).rejects.toThrow('INVALID_RESPONSE')
   const updates = query.mock.calls.filter(([sql]) => sql.includes('UPDATE model_requests'))
   expect(updates.map(([, values]) => values.slice(4))).toEqual([
-    [52, 11],
-    [null, null],
+    [52, 11, 'reported', null],
+    [null, null, 'unknown', 'invalid_response'],
   ])
   expect(updates[0]![1][0]).not.toBe(updates[1]![1][0])
 })
+
+for (const stream of [true, false]) {
+  test('Responses incomplete preserves usage before retry, stream=' + stream, async () => {
+    const { db, query } = database()
+    const response = { status: 'incomplete', output: [], usage: { input_tokens: 42, output_tokens: 7 } }
+    const p = responsesProvider('test', 'test', async () =>
+      stream ? sse({ type: 'response.incomplete', response }) : Response.json(response),
+    )
+    await expect(
+      new Models(db, p).decide({ ...input, ref: { ...input.ref, profileId: p.profileId }, onPreview: () => {} }),
+    ).rejects.toThrow('INVALID_RESPONSE')
+    const updates = query.mock.calls.filter(([sql]) => sql.includes('UPDATE model_requests'))
+    expect(updates.map(([, args]) => args.slice(4))).toEqual([
+      [42, 7, 'reported', null],
+      [42, 7, 'reported', null],
+    ])
+  })
+  test('Anthropic invalid reply retains only reported input, stream=' + stream, async () => {
+    const { db, query } = database()
+    const response = { content: [], usage: { input_tokens: 22 } }
+    const p = anthropicProvider('test', 'test', async () =>
+      stream ? sse({ type: 'message_start', message: response }) : Response.json(response),
+    )
+    await expect(
+      new Models(db, p).decide({ ...input, ref: { ...input.ref, profileId: p.profileId }, onPreview: () => {} }),
+    ).rejects.toThrow('INVALID_RESPONSE')
+    const updates = query.mock.calls.filter(([sql]) => sql.includes('UPDATE model_requests'))
+    expect(updates.map(([, args]) => args.slice(4))).toEqual([
+      [22, null, 'partial', 'invalid_response'],
+      [22, null, 'partial', 'invalid_response'],
+    ])
+  })
+}
+function sse(event: object) {
+  return new Response('data: ' + JSON.stringify(event) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
+}
+test.each(['cancelled', 'timeout'] as const)(
+  'partial usage survives %s without manufacturing output',
+  async (reason) => {
+    const { db, query } = database()
+    const controller = new AbortController()
+    const p: import('./provider.js').Provider = {
+      profileId: 'openai',
+      model: 'fixture',
+      request: async (_p, _m, _max, _s, _tools, _preview, _effort, _answer, record) => {
+        record?.({ prompt_tokens: 0 })
+        if (reason === 'cancelled') controller.abort()
+        throw Error('TIMEOUT')
+      },
+    }
+    await expect(new Models(db, p).decide({ ...input, signal: controller.signal })).rejects.toThrow(
+      reason.toUpperCase(),
+    )
+    const updates = query.mock.calls.filter(([sql]) => sql.includes('UPDATE model_requests'))
+    expect(updates).toHaveLength(reason === 'cancelled' ? 1 : 2)
+    for (const [, args] of updates) expect(args.slice(4)).toEqual([0, null, 'partial', reason])
+  },
+)

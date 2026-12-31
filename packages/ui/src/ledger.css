@@ -1,0 +1,48 @@
+.usage-ledger {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.usage-ledger details {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+  background: var(--surface);
+  margin-block: var(--space-2);
+}
+.usage-ledger summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.usage-ledger fieldset,
+.usage-controls {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: end;
+  min-width: 0;
+  margin-block: var(--space-3);
+}
+.usage-ledger fieldset {
+  border: 0;
+  padding: 0;
+}
+.usage-ledger fieldset label {
+  flex: 1 1 100px;
+  min-width: 0;
+}
+.usage-ledger fieldset input,
+.usage-controls select {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.usage-ledger button {
+  color: var(--accent);
+  background: var(--tint);
+  padding: var(--space-2);
+  border-radius: var(--r-s);
+}
+.usage-ledger [role='alert'] {
+  color: var(--danger);
+}

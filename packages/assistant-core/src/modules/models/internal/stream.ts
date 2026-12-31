@@ -3,8 +3,15 @@ import type Anthropic from '@anthropic-ai/sdk'
 import type OpenAI from 'openai'
 
 export type Usage = { prompt_tokens: number; completion_tokens: number }
+export type Report = (usage: Partial<Usage>) => void
+function valid(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 2147483647
+}
+export function report(record: Report | undefined, input: unknown, output: unknown) {
+  if (valid(input) || valid(output))
+    record?.({ ...(valid(input) && { prompt_tokens: input }), ...(valid(output) && { completion_tokens: output }) })
+}
 export function validUsage(input: unknown, output: unknown): Usage | undefined {
-  const valid = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 2147483647
   return valid(input) && valid(output) ? { prompt_tokens: input, completion_tokens: output } : undefined
 }
 type Preview = (text: string) => void
@@ -69,7 +76,7 @@ export async function readDecision(
   preview: Preview,
   signal: AbortSignal,
   acceptText = false,
-  record?: (usage: Usage) => void,
+  record?: Report,
 ) {
   let content = ''
   let hasCall = false
@@ -104,8 +111,7 @@ export async function readDecision(
       if (chunk.usage) {
         input = chunk.usage.prompt_tokens
         output = chunk.usage.completion_tokens
-        const counts = validUsage(input, output)
-        if (counts) record?.(counts)
+        report(record, input, output)
       }
       if (!Array.isArray(chunk.choices)) invalid()
       if (!chunk.choices.length && chunk.usage) continue
@@ -152,7 +158,10 @@ export async function readDecision(
       }
     } else {
       const chunk = value as Anthropic.RawMessageStreamEvent
-      if (chunk.type === 'message_start') input = chunk.message.usage?.input_tokens
+      if (chunk.type === 'message_start') {
+        input = chunk.message.usage?.input_tokens
+        report(record, input, undefined)
+      }
       if (chunk.type === 'content_block_start' && chunk.content_block.type === 'tool_use') {
         if (block !== undefined) invalid('multiple')
         if (finished) invalid()
@@ -167,6 +176,7 @@ export async function readDecision(
       if (chunk.type === 'content_block_stop' && chunk.index === block) closed = true
       if (chunk.type === 'message_delta') {
         output = chunk.usage?.output_tokens
+        report(record, input, output)
         if (chunk.delta.stop_reason) {
           if (!closed || chunk.delta.stop_reason !== 'tool_use') invalid()
           finished = true
@@ -200,6 +210,7 @@ export async function readResponses(
   response: Response,
   signal: AbortSignal,
   preview?: Preview,
+  record?: Report,
 ): Promise<OpenAI.Responses.Response> {
   if (!response.body) invalid()
   const bounded = new Response(response.body.pipeThrough(new TransformStream(), { signal }))
@@ -215,12 +226,19 @@ export async function readResponses(
       invalid()
     }
     if (!chunk || typeof chunk !== 'object') invalid()
+    if (
+      chunk.type === 'response.failed' ||
+      chunk.type === 'response.incomplete' ||
+      chunk.type === 'response.completed'
+    ) {
+      report(record, chunk.response?.usage?.input_tokens, chunk.response?.usage?.output_tokens)
+    }
     switch (chunk.type) {
       case 'error':
       case 'response.failed':
         throw Error('UNAVAILABLE')
       case 'response.incomplete':
-        return invalid()
+        return invalid('truncated')
       case 'response.completed':
         if (completed || !chunk.response) invalid()
         completed = chunk.response

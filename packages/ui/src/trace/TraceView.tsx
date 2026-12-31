@@ -1,3 +1,4 @@
+import { costLabel, missing } from '../usage-cost'
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { ArrowLeft, ChevronRight, CircleAlert, CornerDownRight, Search, X } from 'lucide-react'
 import type { TraceEvent, TraceViewProps } from './types'
@@ -692,6 +693,13 @@ function ModelDetail({ request: r }: { request: NonNullable<TraceEvent['model']>
       <dd>
         输入 {r.inputTokens ?? '未记录'} / 输出 {r.outputTokens ?? '未记录'} tokens
       </dd>
+      {r.destination !== '本机直连' && r.usageReason && missing(r) && <dd>{missing(r)}</dd>}
+      {r.destination === '本机直连' && (
+        <>
+          <dt>费用</dt>
+          <dd>{costLabel(r)}</dd>
+        </>
+      )}
       {r.messageSeqs.length > 0 && (
         <>
           <dt>引用消息</dt>

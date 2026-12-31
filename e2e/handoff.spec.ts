@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { openTaskSettings } from './settings.js'
 import { draftFixture } from '../apps/desktop/src/draft-fixture.js'
 import { expect, test, type Page } from '@playwright/test'
@@ -538,6 +539,7 @@ async function directProviders(page: Page, host: Awaited<ReturnType<typeof local
       if (path.endsWith('/responses'))
         return { status: 'completed', output: [{ type: 'function_call', call_id: 'call', ...fn }] }
       return {
+        ...(JSON.stringify(body).includes('核对单价') && { usage: { prompt_tokens: 100, completion_tokens: 20 } }),
         choices: [
           { message: { tool_calls: [{ type: 'function', id: 'call', function: fn }] }, finish_reason: 'tool_calls' },
         ],
@@ -1496,4 +1498,72 @@ test('排队交接失败后可核对记录并重新选择，草稿不丢失也�
   } finally {
     await host.close()
   }
+})
+
+directTest('用量明细按连接冻结单价，缺失不补零，导出不含正文和凭据', async ({ page, direct }) => {
+  const { host, send } = direct
+  const chat = page.url()
+  await page.goto('http://localhost/?page=usage')
+  const panel = page.getByRole('region', { name: '模型用量与费用' })
+  await expect(panel).toContainText('费用未知')
+  await panel.getByText('设置模型单价').click()
+  const price = panel.getByRole('group', { name: '甲 · sample', exact: true })
+  await price.getByLabel('输入单价').fill('-1')
+  await price.getByLabel('输出单价').fill('5')
+  await price.getByText('保存单价').click()
+  await expect(price.getByRole('alert')).toContainText('非负')
+  await price.getByLabel('输入单价').fill('2.5')
+  await price.getByText('保存单价').click()
+  await expect(price.getByRole('status')).toContainText('已保存')
+  await page.goto(chat)
+  await expect(page.locator('.answer').first()).toBeVisible()
+  await send('核对单价 私密正文')
+  await page.goto('http://localhost/?page=usage')
+  await expect(panel).toContainText('估算 0.00035 CNY')
+  await panel.getByText('设置模型单价').click()
+  await price.getByLabel('输入单价').fill('9')
+  await price.getByText('保存单价').click()
+  await expect(price.getByRole('status')).toContainText('已保存')
+  await page.goto(chat)
+  await expect(page.locator('.answer')).toHaveCount(2)
+  await send('核对单价 第二次')
+  await page.setViewportSize({ width: 1100, height: 760 })
+  await page.getByRole('tab', { name: '调用链路' }).click()
+  await page.locator('.trace-row').filter({ hasText: '决策' }).last().click()
+  await expect(page.getByRole('region', { name: '事件详情' })).toContainText('估算 0.001 CNY')
+  await page.goto('http://localhost/?page=usage')
+  await expect(panel).toContainText('估算 0.001 CNY')
+  await expect(panel).toContainText('估算 0.00035 CNY')
+  await panel.getByLabel('筛选请求时间').selectOption('1')
+  await panel.getByRole('button', { name: '刷新最近 100 笔' }).click()
+  await expect(panel.getByRole('button', { name: '刷新最近 100 笔' })).toBeEnabled()
+  await expect(panel.getByLabel('筛选请求时间')).toHaveValue('1')
+  await panel.locator('summary').filter({ hasText: '对话 · 成功 · 估算 0.001 CNY' }).click()
+  await panel.getByRole('button', { name: '只看此对话' }).click()
+  await expect(panel).toContainText('估算 0.0027 CNY')
+  await panel.getByText('取消对话筛选', { exact: false }).click()
+  await page.setViewportSize({ width: 360, height: 780 })
+  await panel.getByLabel('仅费用未知').check()
+  await expect(panel).not.toContainText('估算 0.00035 CNY')
+  await panel.getByLabel('仅费用未知').uncheck()
+  const downloaded = page.waitForEvent('download')
+  await panel.getByRole('button', { name: /导出所选明细/ }).click()
+  const data = await readFile(await (await downloaded).path(), 'utf8')
+  expect(data).not.toMatch(/私密正文|整理旅行计划|回复完成|test-fixture-key|mock.example.test|local:/)
+  expect(JSON.parse(data)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        usageState: 'reported',
+        estimatedCost: '0.00035',
+        price: { input: '2.5', output: '5', currency: 'CNY' },
+      }),
+      expect.objectContaining({ usageState: 'unknown', estimatedCost: null }),
+    ]),
+  )
+  expect(await host.request({ assistant: 'life', url: 'usage/ledger', method: 'POST', body: {} })).toEqual({
+    rows: [],
+    more: false,
+    prices: [],
+  })
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
 })

@@ -192,7 +192,12 @@ test.each([true, false])('文件回执后接受正常正文，保留失败用量
   ]
   const usage = { prompt_tokens: 321, completion_tokens: 23 }
   const preview: string[] = []
-  const run = (finish_reason: string, content: string, withHistory = true, record?: (u: typeof usage) => void) => {
+  const run = (
+    finish_reason: string,
+    content: string,
+    withHistory = true,
+    record?: (u: Partial<typeof usage>) => void,
+  ) => {
     const provider = openAIProvider('test', 'fake', async () =>
       live
         ? new Response(

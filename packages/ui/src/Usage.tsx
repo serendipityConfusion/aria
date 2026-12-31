@@ -1,3 +1,4 @@
+import { UsageLedger } from './UsageLedger'
 import { useEffect, useState } from 'react'
 import type { UsageCounts } from '@aria/contracts'
 import { api, message } from './api'
@@ -35,6 +36,7 @@ export function UsagePage({ personal }: { personal: Personal }) {
         ))}
       </dl>
       <p>文件和日历使用已有本机审计，按实际派发的调用去重。其余次数从本版本开始累计。</p>
+      <UsageLedger />
     </section>
   )
 }

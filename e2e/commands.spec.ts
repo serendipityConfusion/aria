@@ -1,3 +1,4 @@
+import { amount, decimal } from '../packages/ui/src/usage-cost.js'
 import { contextSize, recommend } from '../packages/ui/src/chat/efficiency.js'
 import { expect, test } from '@playwright/test'
 import { localHost } from './local-host.js'
@@ -186,4 +187,18 @@ test('压缩后仅补计新消息和草稿，推荐仅比较对应版本的参�
   ])
   expect(recommend(rows, '润色邮件', used, rate)?.row.model).toBe('a')
   expect(recommend(rows, '总结文件', used, rate)?.row.model).toBe('b')
+})
+
+test('费用保留最小精度，区分零价和缺失用量', () => {
+  const row = {
+    status: 'succeeded',
+    inputTokens: 1,
+    outputTokens: 0,
+    priceSnapshot: { input: '0.000001', output: '0', currency: 'USD' },
+  }
+  expect(decimal(amount(row)!)).toBe('0.000000000001')
+  expect(decimal(amount({ ...row, inputTokens: 0 })!)).toBe('0')
+  expect(amount({ ...row, outputTokens: null })).toBeNull()
+  expect(amount({ ...row, priceSnapshot: null })).toBeNull()
+  expect(amount({ ...row, status: 'sent' })).toBeNull()
 })

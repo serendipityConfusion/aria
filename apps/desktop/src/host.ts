@@ -193,6 +193,16 @@ export async function openHost(
       schedule()
       return result
     }
+    if (url === 'usage/ledger' || url === 'usage/price') {
+      if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
+      if (method !== 'POST') return invalid()
+      const result =
+        url === 'usage/ledger'
+          ? await usage.ledger(owner.userId, assistantId, input.body)
+          : await usage.price(owner.userId, assistantId, input.body)
+      connection.assertWorkspace()
+      return result
+    }
     if (url === 'usage') {
       if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
       if (method === 'POST') return usage.record(assistantId, input.body)
