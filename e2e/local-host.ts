@@ -20,7 +20,9 @@ export async function localHost(
     if (!payload) return { error: 'INVALID_MESSAGE' }
     calls.push(payload)
     try {
-      return { data: (await (intercept?.(payload, () => host.request(payload)) ?? host.request(payload))) ?? null }
+      // null is a valid long-poll response. Only a missing interception falls through.
+      const result = intercept?.(payload, () => host.request(payload))
+      return { data: (await (result === undefined ? host.request(payload) : result)) ?? null }
     } catch (e) {
       return { error: (e as Error).message }
     }

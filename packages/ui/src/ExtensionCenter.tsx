@@ -270,7 +270,10 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
     allowReplace(false)
     warn('')
     try {
-      if (f.size > 350000) throw Error()
+      if (f.size > 350000) {
+        warn('文件过大，请精简到 350,000 字节以内后重新导入。')
+        return
+      }
       const text = await f.text()
       if (advanced && f.name.toLowerCase().endsWith('.md')) {
         const name = text.match(/^name:\s*(.+)$/m)?.[1] ?? f.name.replace(/\.md$/i, '')
@@ -366,7 +369,7 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
     <section className="local-install ext-center" aria-label={advanced ? '自定义扩展' : 'MCP 服务'}>
       <fieldset
         disabled={busy}
-        onChange={() => {
+        onChangeCapture={() => {
           note('')
           warn('')
         }}

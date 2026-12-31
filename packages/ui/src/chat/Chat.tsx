@@ -1,3 +1,4 @@
+import { type ConnectionIssue, retryDelay, terminalReadError, useNotice } from './Feedback'
 import { CommandPalette } from './CommandPalette'
 import { contextSize } from './efficiency'
 import type { Board } from '@aria/contracts/workflows'
@@ -284,7 +285,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const [offline, setOffline] = useState(false)
+  const [disconnected, connection] = useState<ConnectionIssue>()
+  const offline = !!disconnected
+  const { notice, notify } = useNotice()
   const prompt = transfer.frozen ? undefined : taskPrompt(snapshot, projectMode, onMac, files)
   const trace = useTrace({
     pending: directPending(snapshot?.task, prompt),
@@ -311,13 +314,21 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const bottom = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const retry = useRef<{ conversation: string; clientMessageId: string; text: string } | null>(null)
+  const [listError, setListError] = useState('')
+  const clearFeedback = () => {
+    if (error) setError('')
+    else setListError('')
+  }
   const refreshList = useCallback(async () => {
     const version = ++listVersion.current
     try {
       const items = await api<ConversationItem[]>('conversations')
-      if (version === listVersion.current) setItems(items)
+      if (version === listVersion.current) {
+        setItems(items)
+        setListError('')
+      }
     } catch (e) {
-      if (version === listVersion.current) setError(message(e))
+      if (version === listVersion.current) setListError(message(e))
     }
   }, [])
   const refreshPlugins = useCallback(
@@ -537,6 +548,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const edited = useCallback(
     ({ item, kind }: HistoryAction, removedSegments: string[] = []) => {
       for (const key of removedSegments) removeFavorite(key)
+      notify(kind === 'delete' ? '对话已删除' : '对话已重命名')
       setEditing(null)
       const agent = 'id' in item
       const removed = kind === 'delete' ? (agent ? item.id : item.conversationId) : undefined
@@ -544,7 +556,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       else refreshHistory(agent)
       changes.current?.postMessage({ agent, removed })
     },
-    [forget, refreshHistory, removeFavorite],
+    [forget, refreshHistory, removeFavorite, notify],
   )
   const controls: HistoryControls = {
     favorites,
@@ -553,6 +565,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       const agent = 'id' in item
       try {
         await organize(item, { archived: !item.archived })
+        notify(item.archived ? '已恢复到最近对话' : '对话已归档')
         changes.current?.postMessage({ agent })
       } finally {
         refreshHistory(agent)
@@ -577,7 +590,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     setLoaded(undefined)
     setPreview(null)
     follow.current = true
-    setOffline(false)
+    connection(undefined)
     if (!id) return
     background.current.get(id)?.()
     const url = 'conversations/' + encodeURIComponent(id)
@@ -586,6 +599,14 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       reading = false,
       again = false
     let timer: number | undefined
+    let attempts = 0,
+      stopped = false
+    function reconnect(reason: string) {
+      setPreview(null)
+      connection({ reason })
+      clearTimeout(timer)
+      timer = window.setTimeout(refresh, retryDelay(attempts++))
+    }
     let last = 0
     let keepAlive: (() => void) | undefined
     // Reconnecting an event stream must not silently retarget an unsent draft.
@@ -593,15 +614,16 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     let displayed: ChatSnapshot['conversationModel']
     let displayedFiles: ChatSnapshot['fileScope'] | null
     async function refresh() {
-      if (disposed) return
+      if (disposed || stopped) return
       if (reading) {
         again = true
         return
       }
+      clearTimeout(timer)
       reading = true
       try {
         const [snap, calls] = await Promise.all([api<ChatSnapshot>(url), api<ModelAttempt[]>(url + '/requests')])
-        if (disposed) return
+        if (disposed || stopped) return
         if (!displayed && snap.conversationModel)
           displayed = remote ? snap.conversationModel : await displayModel(snap.conversationModel)
         if (disposed) return
@@ -635,49 +657,89 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           else delete snap.fileScope
         }
         setLoaded({ id, snapshot: displayed ? { ...snap, conversationModel: displayed } : snap, requests })
-        setOffline(false)
+        if (stream) {
+          connection(undefined)
+          attempts = 0
+        }
         last = snap.lastEventSeq
         if (!stream) {
-          stream = conversationEvents(url, last)
+          const channel = conversationEvents(url, last)
+          stream = channel
+          function interrupt() {
+            if (stream !== channel) return
+            channel.close()
+            stream = undefined
+            if (!disposed) reconnect('对话更新中断。')
+          }
           // Only the tab that initiated a local turn may spend its local credentials.
           stream.addEventListener('model.local', (event) => {
+            if (stream !== channel) return
             keepAlive?.()
             localTurns.current.get(id)?.receive(event)
           })
           stream.onmessage = (e) => {
+            if (stream !== channel) return
             const turn = localTurns.current.get(id)
-            if (turn?.finished(JSON.parse(e.data).type)) {
-              localTurns.current.delete(id)
-              if (disposed) background.current.get(id)?.()
+            if (turn) {
+              let type: unknown
+              try {
+                type = JSON.parse(e.data).type
+              } catch {
+                interrupt()
+                return
+              }
+              if (typeof type !== 'string') {
+                interrupt()
+                return
+              }
+              if (turn.finished(type)) {
+                localTurns.current.delete(id)
+                if (disposed) background.current.get(id)?.()
+              }
             }
             if (Number(e.lastEventId) > last) void refresh()
           }
           stream.addEventListener('answer.preview', (e) => {
-            if (disposed) return
-            const value: AnswerPreview | null = JSON.parse(e.data)
+            if (disposed || stream !== channel) return
+            let value: AnswerPreview | null
+            try {
+              value = JSON.parse(e.data)
+            } catch {
+              interrupt()
+              return
+            }
+            if (value !== null && typeof value.text !== 'string') {
+              interrupt()
+              return
+            }
             setPreview(value ? { ...value, id } : null)
           })
           stream.onopen = () => {
-            if (!disposed) setOffline(false)
-          }
-          stream.onerror = () => {
-            stream?.close()
-            stream = undefined
-            if (!disposed) {
-              setPreview(null)
-              setOffline(true)
-              timer = window.setTimeout(refresh, 1600)
+            if (!disposed && stream === channel) {
+              connection(undefined)
+              attempts = 0
             }
           }
+          stream.onerror = interrupt
         }
       } catch (e) {
         if (!disposed) {
           if (e instanceof ApiError && e.code === 'NOT_FOUND') {
+            stopped = true
             forget(id)
             return
           }
-          setError(message(e))
-          timer = window.setTimeout(refresh, 4000)
+          if (terminalReadError(e)) {
+            stopped = true
+            stream?.close()
+            stream = undefined
+            connection({ reason: message(e), stopped: true })
+            setLoaded(undefined)
+            setPreview(null)
+            again = false
+            return
+          }
+          reconnect(message(e))
         }
       } finally {
         reading = false
@@ -687,9 +749,17 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         }
       }
     }
-    scopeRefresh.current = refresh
+    function online() {
+      if (attempts) void refresh()
+    }
+    window.addEventListener('online', online)
+    scopeRefresh.current = () => {
+      stopped = false
+      void refresh()
+    }
     void refresh()
     return () => {
+      window.removeEventListener('online', online)
       scopeRefresh.current = null
       disposed = true
       clearTimeout(timer)
@@ -1143,12 +1213,13 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     refreshHistory(true)
   }, [refreshList, refreshHistory])
   const historySize = useMemo(() => contextSize(snapshot, ''), [snapshot])
-  const used = historySize + contextSize(undefined, text)
+  const draftSize = useMemo(() => contextSize(undefined, text), [text])
+  const used = historySize + draftSize
   const budget =
     conversationModel?.inputBudget ??
     (!conversationModel?.id && settings ? settings.contextWindow - settings.maxOutputTokens : undefined)
   const picker: PickerControl = {
-    taskHint: { text, used, budget, rates, threshold: settings?.compact?.triggerRatio ?? 0.8 },
+    taskHint: { text, draftSize, used, budget, rates, threshold: settings?.compact?.triggerRatio ?? 0.8 },
     available: !!agents.available,
     compatibility: empty && !codex && noModel ? agents.warning : codexUnavailable,
     transfer,
@@ -1187,6 +1258,11 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const hasMessages = !!snapshot?.events.length || !!transfer.incoming?.inline
   return (
     <>
+      {notice && !page && (
+        <div className="chat-notice" role="status">
+          {notice}
+        </div>
+      )}
       {palette && (
         <CommandPalette
           items={items}
@@ -1353,8 +1429,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             setBusy={setSending}
             setAgentLinks={setAgentLinks}
             warning={codexUnavailable}
-            outerError={error}
-            clearError={() => setError('')}
+            outerError={error || listError}
+            clearError={clearFeedback}
           />
         ) : (
           <section className={empty ? 'room chat-start' : 'room'}>
@@ -1456,7 +1532,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   results={trace.results}
                   id={id}
                   snapshot={snapshot}
-                  error={error}
+                  error={error || disconnected?.reason || ''}
                   personal={personal}
                   title={title}
                   draft={draft}
@@ -1509,8 +1585,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                     setError('无法保存步数上限，当前窗口仍会使用新设置。')
                   }
                 }}
-                error={error}
-                clearError={() => setError('')}
+                error={error || listError}
+                clearError={clearFeedback}
                 canRetry={!!canRetry}
                 sending={sending}
                 send={send}
@@ -1544,7 +1620,8 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                 fallback={info.model}
                 picker={picker}
                 snapshot={snapshot}
-                offline={offline}
+                warn={setError}
+                disconnected={disconnected}
                 selectModel={selectModel}
                 openDevices={() => openPage('devices')}
                 profile={profile}

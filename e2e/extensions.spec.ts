@@ -222,6 +222,12 @@ test('MCP 首页支持文件和粘贴预览，CLI 试运行修改参数后重新
     await button('预览配置').click()
     await expect(page.getByRole('alert')).toContainText('移除')
     await page.getByLabel('选择扩展文件').setInputFiles({
+      name: 'large.json',
+      mimeType: 'application/json',
+      buffer: Buffer.alloc(350001),
+    })
+    await expect(page.getByRole('alert')).toContainText('350,000 字节')
+    await page.getByLabel('选择扩展文件').setInputFiles({
       name: 'demo.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify({ mcpServers: { docs: { url: 'https://example.org/mcp' } } })),

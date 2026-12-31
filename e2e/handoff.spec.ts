@@ -930,7 +930,7 @@ directTest('双击模型立即切换，单击保留选择和推理强度，再�
   await expect(trigger).toContainText('alternate')
   expect(changes()).toHaveLength(1)
   await trigger.click()
-  const original = picker.getByRole('button', { name: /sample · 本机 · 甲/ })
+  const original = picker.getByRole('button', { name: /^sample · 本机 · 甲/ })
   await original.click()
   await expect(button('确认切换')).toBeEnabled()
   await picker.locator('.effort-grid input[value=high]').check()

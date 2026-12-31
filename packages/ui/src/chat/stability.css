@@ -1,0 +1,47 @@
+.history-slot {
+  display: flow-root;
+}
+.sync-notice,
+.paged-output [role='group'],
+.chat-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+  padding: var(--space-2);
+  border-radius: var(--r-m);
+  background: var(--tint);
+  color: var(--ink);
+}
+.sync-notice button {
+  color: var(--accent);
+  margin-left: auto;
+}
+.chat-notice {
+  position: fixed;
+  inset: var(--space-3) auto auto 50%;
+  translate: -50% 0;
+  z-index: 6;
+  box-shadow: var(--lift);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.paged-output {
+  min-width: 0;
+  max-width: 100%;
+}
+.answer .paged-output pre,
+.answer > div > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 50dvh;
+  overflow: auto;
+  font-size: var(--fs-message);
+  line-height: var(--reading-line);
+}
+.paged-output [role='group'] button {
+  font-size: var(--fs-sm);
+  padding: var(--space-1);
+  min-height: var(--action-size);
+}

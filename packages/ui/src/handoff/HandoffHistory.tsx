@@ -1,3 +1,4 @@
+import { HistoryRow } from '../chat/HistoryRow'
 import { Fragment, type ReactNode } from 'react'
 import { Answer } from '../Answer'
 import { Entry } from '../chat/Entry'
@@ -21,24 +22,40 @@ export function HandoffHistory({ transfer, summary }: { transfer: Transfer; summ
         return (
           <Fragment key={link.handoffId}>
             {'entries' in view
-              ? view.entries.filter(inChat).map((e) => (
-                  <Fragment key={e.id}>
-                    <Entry entry={e} turn={id + ':' + e.id} remember={undefined} />
-                    {e.kind === 'user' && summary(id + ':' + e.id)}
-                  </Fragment>
+              ? view.entries.filter(inChat).map((e, i, all) => (
+                  <HistoryRow
+                    key={e.id}
+                    defer={i < all.length - 12}
+                    turn={e.kind === 'user' ? id + ':' + e.id : undefined}
+                  >
+                    {() => (
+                      <>
+                        <Entry entry={e} turn={id + ':' + e.id} remember={undefined} />
+                        {e.kind === 'user' && summary(id + ':' + e.id)}
+                      </>
+                    )}
+                  </HistoryRow>
                 ))
-              : view.messages.map((m) =>
-                  m.role === 'user' ? (
-                    <Fragment key={m.seq}>
-                      <div className="user" data-turn={id + ':' + m.seq}>
-                        <p>{m.content}</p>
-                      </div>
-                      {summary(id + ':' + m.seq)}
-                    </Fragment>
-                  ) : (
-                    <Answer key={m.seq} text={m.content} />
-                  ),
-                )}
+              : view.messages.map((m, i) => (
+                  <HistoryRow
+                    key={m.seq}
+                    defer={i < view.messages.length - 12}
+                    turn={m.role === 'user' ? id + ':' + m.seq : undefined}
+                  >
+                    {() =>
+                      m.role === 'user' ? (
+                        <Fragment key={m.seq}>
+                          <div className="user" data-turn={id + ':' + m.seq}>
+                            <p>{m.content}</p>
+                          </div>
+                          {summary(id + ':' + m.seq)}
+                        </Fragment>
+                      ) : (
+                        <Answer key={m.seq} text={m.content} />
+                      )
+                    }
+                  </HistoryRow>
+                ))}
             <div className="handoff-marker" role="status">
               已交接至 {current.to?.engine === 'codex' ? 'Codex' : 'Aria 直连'}
               {current.awaitingMessage &&

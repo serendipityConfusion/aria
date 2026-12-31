@@ -1,3 +1,4 @@
+import { Output } from './Output'
 import { ScratchReview } from './ScratchReview'
 import { useState } from 'react'
 import type { FileWritePreview, ProjectCommand, ProjectStatus } from '@aria/contracts'
@@ -90,7 +91,7 @@ function Receipt({
             </button>
           </p>
         ) : (
-          <pre>{output ?? '正在读取回执…'}</pre>
+          <Output text={output ?? '正在读取回执…'} />
         ))}
     </section>
   )

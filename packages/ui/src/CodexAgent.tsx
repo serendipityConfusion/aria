@@ -1,6 +1,8 @@
+import { type ConnectionIssue, Feedback, guardPaste, retryDelay, terminalReadError } from './chat/Feedback'
+import { HistoryRow } from './chat/HistoryRow'
 import { composing } from './dialog'
 import { codexName } from '@aria/contracts/codex-profile'
-import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Star,
   ArrowUp,
@@ -437,6 +439,8 @@ export function CodexAgent({
   const [images, setImages] = useState<{ url: string; size: number }[]>([])
   const follow = useRef(true)
   const scroll = useRef<HTMLDivElement>(null)
+  const [disconnected, connection] = useState<ConnectionIssue>()
+  const retryPoll = useRef<() => void>(() => {})
   const revision = useRef(-1)
   const live = useRef(true)
   const draftId = useRef('')
@@ -461,22 +465,46 @@ export function CodexAgent({
       return () => {
         live.current = false
       }
-    let timer: number
+    let timer: number,
+      attempts = 0,
+      reading = false,
+      closed = false
     const poll = async () => {
+      if (closed || reading) return
+      clearTimeout(timer)
+      reading = true
       let delay = 90
       try {
         const s = await api<CodexSnapshot | null>('agent/poll', { id, revision: revision.current })
+        if (closed) return
         if (s) apply(s)
+        attempts = 0
+        connection(undefined)
       } catch (e) {
-        if (!live.current) return
-        setError(message(e))
-        if (e instanceof ApiError && ['NOT_FOUND', 'WORKSPACE_CHANGED', 'FORBIDDEN'].includes(e.code)) return
-        delay = 2200
+        if (closed) return
+        if (terminalReadError(e)) {
+          attempts = 0
+          revision.current = -1
+          setSnapshot(undefined)
+          connection({ reason: message(e), stopped: true })
+          return
+        }
+        connection({ reason: message(e) })
+        delay = retryDelay(attempts++)
+      } finally {
+        reading = false
       }
-      if (live.current) timer = window.setTimeout(poll, delay)
+      if (!closed) timer = window.setTimeout(poll, delay)
     }
+    retryPoll.current = poll
+    const online = () => {
+      if (attempts) void poll()
+    }
+    window.addEventListener('online', online)
     void poll()
     return () => {
+      window.removeEventListener('online', online)
+      closed = true
       live.current = false
       clearTimeout(timer)
     }
@@ -947,104 +975,112 @@ export function CodexAgent({
                 )}
                 {snapshot &&
                   entries.map((e, i) => (
-                    <Fragment key={e.id}>
-                      {editing?.id === e.id ? (
-                        <div className="user" data-turn={e.id}>
-                          <div className="agent-edit">
-                            <textarea
-                              autoFocus
-                              aria-label="编辑失败消息"
-                              maxLength={32000}
-                              rows={Math.min(10, Math.max(2, editing.text.split('\n').length))}
-                              value={editing.text}
-                              readOnly={locked}
-                              onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
-                              onChange={(event) => setEdit({ id: e.id, text: event.target.value })}
-                              onKeyDown={(event) => {
-                                if (composing(event.nativeEvent) || busy) return
-                                if (event.key === 'Escape') setEdit(undefined)
-                                if (event.key === 'Enter' && !event.shiftKey) {
-                                  event.preventDefault()
-                                  retry()
-                                }
-                              }}
-                            />
-                            <div>
-                              {e.title && <small>仅重试文字，不附带图片、技能或记忆。</small>}
-                              <button disabled={busy} onClick={() => setEdit(undefined)}>
-                                取消
-                              </button>
-                              <button className="primary" disabled={locked || !editing.text.trim()} onClick={retry}>
-                                重试发送
-                              </button>
+                    <HistoryRow
+                      key={e.id}
+                      defer={i < entries.length - 24 && e.id !== snapshot.runId && editing?.id !== e.id}
+                      turn={e.kind === 'user' ? e.id : undefined}
+                    >
+                      {() => (
+                        <>
+                          {editing?.id === e.id ? (
+                            <div className="user" data-turn={e.id}>
+                              <div className="agent-edit">
+                                <textarea
+                                  autoFocus
+                                  aria-label="编辑失败消息"
+                                  maxLength={32000}
+                                  rows={Math.min(10, Math.max(2, editing.text.split('\n').length))}
+                                  value={editing.text}
+                                  readOnly={locked}
+                                  onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest' })}
+                                  onChange={(event) => setEdit({ id: e.id, text: event.target.value })}
+                                  onKeyDown={(event) => {
+                                    if (composing(event.nativeEvent) || busy) return
+                                    if (event.key === 'Escape') setEdit(undefined)
+                                    if (event.key === 'Enter' && !event.shiftKey) {
+                                      event.preventDefault()
+                                      retry()
+                                    }
+                                  }}
+                                />
+                                <div>
+                                  {e.title && <small>仅重试文字，不附带图片、技能或记忆。</small>}
+                                  <button disabled={busy} onClick={() => setEdit(undefined)}>
+                                    取消
+                                  </button>
+                                  <button className="primary" disabled={locked || !editing.text.trim()} onClick={retry}>
+                                    重试发送
+                                  </button>
+                                </div>
+                              </div>
                             </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <Entry
-                          entry={e}
-                          actions={
-                            messages[i] && (
-                              <MessageActions
-                                message={messages[i]}
-                                branch={!!canFork && messages[i] === history.at(-1)}
-                                act={disabled ? undefined : (action) => actions.start(messages[i]!, action)}
-                              />
-                            )
-                          }
-                          remember={
-                            personal.enabled
-                              ? () =>
-                                  personal.capture(e.text, {
-                                    engine: 'codex',
-                                    conversation: snapshot.id,
-                                    message: e.id,
-                                    title: snapshot.title,
-                                  })
-                              : undefined
-                          }
-                        />
-                      )}
-                      {snapshot.status === 'failed' && e.kind === 'user' && e.id === snapshot.runId && !editing && (
-                        <div className="agent-retry" role="group" aria-label="本轮恢复">
-                          <span role="status">
-                            {trace.networkStatus && trace.networkRetries
-                              ? '网络重试：' + trace.networkStatus + '。'
-                              : null}
-                            {snapshot.failureUncertain
-                              ? '执行结果未确认，请先核对操作记录，避免重复执行。'
-                              : retryMessage && !readOnly
-                                ? pickerDisabled
-                                  ? '本轮未完成。编辑后需手动发送。'
-                                  : '本轮未完成。编辑或切换模型后，需手动发送。'
-                                : '本轮未完成，请先核对操作记录。'}
-                          </span>
-                          {!!trace.networkRetries && (
-                            <button type="button" onClick={trace.inspectNetwork}>
-                              查看重试记录 · {trace.networkRetries} 次
-                            </button>
+                          ) : (
+                            <Entry
+                              entry={e}
+                              actions={
+                                messages[i] && (
+                                  <MessageActions
+                                    message={messages[i]}
+                                    branch={!!canFork && messages[i] === history.at(-1)}
+                                    act={disabled ? undefined : (action) => actions.start(messages[i]!, action)}
+                                  />
+                                )
+                              }
+                              remember={
+                                personal.enabled
+                                  ? () =>
+                                      personal.capture(e.text, {
+                                        engine: 'codex',
+                                        conversation: snapshot.id,
+                                        message: e.id,
+                                        title: snapshot.title,
+                                      })
+                                  : undefined
+                              }
+                            />
                           )}
-                          {retryMessage && !readOnly && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={locked}
-                                onClick={() => setEdit({ id: e.id, text: e.text })}
-                              >
-                                编辑并重试
-                              </button>
-                              {!pickerDisabled && (
-                                <button type="button" onClick={() => modelPicker.current?.open()}>
-                                  切换模型
+                          {snapshot.status === 'failed' && e.kind === 'user' && e.id === snapshot.runId && !editing && (
+                            <div className="agent-retry" role="group" aria-label="本轮恢复">
+                              <span role="status">
+                                {trace.networkStatus && trace.networkRetries
+                                  ? '网络重试：' + trace.networkStatus + '。'
+                                  : null}
+                                {snapshot.failureUncertain
+                                  ? '执行结果未确认，请先核对操作记录，避免重复执行。'
+                                  : retryMessage && !readOnly
+                                    ? pickerDisabled
+                                      ? '本轮未完成。编辑后需手动发送。'
+                                      : '本轮未完成。编辑或切换模型后，需手动发送。'
+                                    : '本轮未完成，请先核对操作记录。'}
+                              </span>
+                              {!!trace.networkRetries && (
+                                <button type="button" onClick={trace.inspectNetwork}>
+                                  查看重试记录 · {trace.networkRetries} 次
                                 </button>
                               )}
-                            </>
+                              {retryMessage && !readOnly && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={locked}
+                                    onClick={() => setEdit({ id: e.id, text: e.text })}
+                                  >
+                                    编辑并重试
+                                  </button>
+                                  {!pickerDisabled && (
+                                    <button type="button" onClick={() => modelPicker.current?.open()}>
+                                      切换模型
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           )}
-                        </div>
+                          <MemoryReferences personal={personal} refs={e.personalRefs} />
+                          {e.kind === 'user' && trace.summary(e.id)}
+                        </>
                       )}
-                      <MemoryReferences personal={personal} refs={e.personalRefs} />
-                      {e.kind === 'user' && trace.summary(e.id)}
-                    </Fragment>
+                    </HistoryRow>
                   ))}
                 <ExecutionResults results={trace.results} />
                 {running && (
@@ -1088,19 +1124,15 @@ export function CodexAgent({
                 {warning}
               </p>
             )}
-            {(error || outerError) && (
-              <div role="alert" className="error">
-                {error || outerError}
-                <button
-                  onClick={() => {
-                    setError('')
-                    clearError()
-                  }}
-                >
-                  <X />
-                </button>
-              </div>
-            )}
+            <Feedback
+              error={error || outerError}
+              clear={() => {
+                if (error) setError('')
+                else clearError()
+              }}
+              disconnected={disconnected}
+              retry={() => retryPoll.current()}
+            />
             <div className="agent-approvals">
               {pending.length > 1 && (
                 <div className="approval-nav" role="group" aria-label="切换待处理事项">
@@ -1216,7 +1248,7 @@ export function CodexAgent({
                 onChange={(e) => setText(e.target.value)}
                 onPaste={(e) => {
                   const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'))
-                  if (!files.length || running) return
+                  if (!files.length || running) return guardPaste(e, setError)
                   e.preventDefault()
                   void addImages(files)
                 }}

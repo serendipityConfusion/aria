@@ -30,7 +30,14 @@ import './picker.css'
 import './provider-picker.css'
 
 export type PickerControl = {
-  taskHint?: { text: string; used: number; threshold: number; budget?: number | undefined; rates: Map<string, number> }
+  taskHint?: {
+    text: string
+    draftSize: number
+    used: number
+    threshold: number
+    budget?: number | undefined
+    rates: Map<string, number>
+  }
   available: boolean
   compatibility: string
   transfer: Transfer

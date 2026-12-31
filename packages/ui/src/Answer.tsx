@@ -1,3 +1,4 @@
+import { Output } from './chat/Output'
 import type { ReactNode } from 'react'
 import { CopyButton } from './CopyButton'
 import { Bookmark } from 'lucide-react'
@@ -22,7 +23,14 @@ export function Answer({
     >
       <img src="/aria.svg" alt="Aria" />
       <div>
-        <Markdown text={text} />
+        {text.length > 24000 ? (
+          <>
+            {!streaming && <small>长回复按纯文本分页，复制可获取完整原文。</small>}
+            <Output text={text} live={streaming} />
+          </>
+        ) : (
+          <Markdown text={text} />
+        )}
         {!streaming && (
           <div className="message-actions" role="group" aria-label="回复操作">
             <CopyButton label="复制回复" text={text} />

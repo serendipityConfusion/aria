@@ -1,9 +1,10 @@
+import { type ConnectionIssue, Feedback, guardPaste } from './Feedback'
 import { projectIntent, conflictingProjectActions } from '@aria/contracts/project-intent'
 import { composing } from '../dialog'
 import { TaskStatus } from './TaskStatus'
 import { uncertainCommand, type TaskPrompt } from './task-prompt'
 import type { ComponentProps, RefObject } from 'react'
-import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, FoldVertical, LoaderCircle } from 'lucide-react'
 import type {
   ChatSnapshot,
   ConversationModel,
@@ -38,6 +39,7 @@ export function ChatComposer({
   saveStepLimit,
   error,
   clearError,
+  warn,
   canRetry,
   sending,
   send,
@@ -72,7 +74,7 @@ export function ChatComposer({
   inspectHandoff,
   picker,
   snapshot,
-  offline,
+  disconnected,
   selectModel,
   openDevices,
   openProject,
@@ -97,6 +99,7 @@ export function ChatComposer({
   saveStepLimit: (value: number | undefined) => void
   error: string
   clearError: () => void
+  warn: (reason: string) => void
   canRetry: boolean
   sending: boolean
   send: (value: string, upgrade?: 'modify' | 'verify') => Promise<void>
@@ -131,7 +134,7 @@ export function ChatComposer({
   inspectHandoff: (id: string) => void
   picker: PickerControl
   snapshot: ChatSnapshot | undefined
-  offline: boolean
+  disconnected: ConnectionIssue
   selectModel: (
     change: ConversationModelChange | undefined,
     effort: ReasoningEffort | undefined,
@@ -151,8 +154,11 @@ export function ChatComposer({
   localCore: boolean
   needsModel: (input: string) => boolean
 }) {
+  const offline = !!disconnected
   const context = picker.taskHint
   const ratio = context?.budget ? context.used / context.budget : 0
+  const tooLarge =
+    !!context?.budget && context.draftSize > context.budget && regular(text) && !text.startsWith('/') && !noModel
   const nearingLimit = !!context && ratio >= context.threshold
   const budget = snapshot?.task?.stepBudget
   const { transfer } = picker
@@ -264,14 +270,7 @@ export function ChatComposer({
         inspect={inspectHandoff}
         transfer={transfer}
       />
-      {error && (
-        <div className="error" role="alert">
-          {error}
-          <button onClick={clearError}>
-            <X />
-          </button>
-        </div>
-      )}
+      <Feedback key={id} error={error} clear={clearError} disconnected={disconnected} retry={refreshScope} />
       {upgrade && (
         <div className="step-pause" data-tone="waiting" data-pending={prompt.id} role="group" aria-label={prompt.label}>
           <div>
@@ -477,6 +476,14 @@ export function ChatComposer({
           )}
         </div>
       )}
+      {tooLarge && (
+        <div className="sync-notice" role="status">
+          <span>草稿预计已超出输入容量。请拆分内容或选择更大窗口的模型。</span>
+          <button disabled={pickerDisabled} onClick={() => modelPicker.current?.open()}>
+            查看可用模型
+          </button>
+        </div>
+      )}
       <div className="composer">
         {!frozen && regular(text) && <MemoryBadge personal={personal} disabled={sending} text={text} />}
         <textarea
@@ -503,6 +510,7 @@ export function ChatComposer({
                       ? '输入消息，或输入 / 查看命令'
                       : '输入消息，按 / 查看命令'
           }
+          onPaste={(e) => guardPaste(e, warn)}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !composing(e.nativeEvent)) {

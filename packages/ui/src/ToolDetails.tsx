@@ -1,3 +1,4 @@
+import { Output } from './chat/Output'
 import { useEffect, useState } from 'react'
 import type { ToolCallDetail, TimelineEvent } from '@aria/contracts'
 import { display } from './trace/display'
@@ -39,7 +40,7 @@ function Content({ detail, events, tab }: { detail: ToolCallDetail; events: Time
         {(overview || tab === '参数') && (
           <div>
             <h4>调用参数</h4>
-            <pre>{params ? JSON.stringify(params, null, 2) : '未保留有效参数'}</pre>
+            <Output text={params ? JSON.stringify(params, null, 2) : '未保留有效参数'} />
           </div>
         )}
         {(overview || tab === '结果') && (
@@ -55,13 +56,15 @@ function Content({ detail, events, tab }: { detail: ToolCallDetail; events: Time
                       ? '返回结果（仅展示字节数）'
                       : '返回结果'}
             </h4>
-            <pre>
-              {result
-                ? JSON.stringify(result, null, 2)
-                : ['pending', 'running', 'retrying'].includes(detail.status)
-                  ? '等待结果…'
-                  : '无有效结果'}
-            </pre>
+            <Output
+              text={
+                result
+                  ? JSON.stringify(result, null, 2)
+                  : ['pending', 'running', 'retrying'].includes(detail.status)
+                    ? '等待结果…'
+                    : '无有效结果'
+              }
+            />
           </div>
         )}
       </div>

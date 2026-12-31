@@ -1,3 +1,5 @@
+import { useMemo } from 'react'
+import { HistoryRow } from './HistoryRow'
 import { MessageActions, useMessageActions } from './MessageActions'
 import { RunCenter } from './RunCenter'
 import { WorkspacePanel } from './WorkspacePanel'
@@ -87,7 +89,10 @@ export function ChatMessages({
     localCore && !remote && running
       ? snapshot?.events.findLast((e) => e.taskId === snapshot.task?.taskId && e.type.startsWith('tool.'))
       : undefined
-  const messages = new Map(snapshot?.messages.map((m) => [m.seq, m]))
+  const messages = useMemo(
+    () => new Map(snapshot?.messages.map((m, index) => [m.seq, { m, defer: index < snapshot.messages.length - 24 }])),
+    [snapshot?.messages],
+  )
   const disabled =
     sending || !!draft || !!(snapshot?.task && !['completed', 'failed', 'cancelled'].includes(snapshot.task.status))
   const actions = useMessageActions(snapshot?.messages ?? [], input, fill, regenerate, disabled)
@@ -103,36 +108,47 @@ export function ChatMessages({
             key={id}
             events={snapshot.events}
             renderMessage={(seq) => {
-              const m = messages.get(seq)
-              return !m ? null : m.role === 'user' ? (
-                <>
-                  <div className="user" data-turn={m.seq}>
-                    <p>{m.content}</p>
-                  </div>
-                  <MessageActions message={m} act={disabled ? undefined : (action) => actions.start(m, action)} />
-                  {summary(String(m.seq))}
-                </>
-              ) : (
-                <>
-                  <Answer
-                    text={m.content}
-                    actions={
-                      <MessageActions message={m} act={disabled ? undefined : (action) => actions.start(m, action)} />
-                    }
-                    remember={
-                      personal.enabled
-                        ? () =>
-                            personal.capture(m.content, {
-                              engine: 'chat',
-                              conversation: id,
-                              message: String(seq),
-                              title,
-                            })
-                        : undefined
-                    }
-                  />
-                  <MemoryReferences personal={personal} refs={m.personalRefs} />
-                </>
+              const row = messages.get(seq)
+              if (!row) return null
+              const { m, defer } = row
+              return (
+                <HistoryRow defer={defer} turn={m.role === 'user' ? String(seq) : undefined}>
+                  {() =>
+                    m.role === 'user' ? (
+                      <>
+                        <div className="user" data-turn={m.seq}>
+                          <p>{m.content}</p>
+                        </div>
+                        <MessageActions message={m} act={disabled ? undefined : (action) => actions.start(m, action)} />
+                        {summary(String(m.seq))}
+                      </>
+                    ) : (
+                      <>
+                        <Answer
+                          text={m.content}
+                          actions={
+                            <MessageActions
+                              message={m}
+                              act={disabled ? undefined : (action) => actions.start(m, action)}
+                            />
+                          }
+                          remember={
+                            personal.enabled
+                              ? () =>
+                                  personal.capture(m.content, {
+                                    engine: 'chat',
+                                    conversation: id,
+                                    message: String(seq),
+                                    title,
+                                  })
+                              : undefined
+                          }
+                        />
+                        <MemoryReferences personal={personal} refs={m.personalRefs} />
+                      </>
+                    )
+                  }
+                </HistoryRow>
               )
             }}
           />

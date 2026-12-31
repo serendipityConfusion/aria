@@ -271,7 +271,11 @@ export function FileRecovery({
         </>
       ) : missing && generic ? (
         <>
-          <p>可按名称查找所有类型的文件，可读取 UTF-8 纯文本。</p>
+          <p>
+            {event.data.code === 'FILE_TOO_LARGE'
+              ? '文件过大，请用关键词检索相关段落，或拆分文件后重新选择。'
+              : '可按名称查找所有类型的文件，可读取 UTF-8 纯文本。'}
+          </p>
           <button disabled={sending} onClick={() => void send('find *')}>
             查看目录中的文件
           </button>

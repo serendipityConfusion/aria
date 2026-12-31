@@ -27,6 +27,10 @@ export function uiHost() {
 }
 
 const messages: Record<string, string> = {
+  CONTEXT_TOO_LONG: '上下文容量不足，请在任务设置中压缩历史，或缩短输入后再发送。',
+  BUDGET_EXCEEDED: '输入超出模型预算，请缩小文件范围、缩短消息或选择更大窗口的模型。',
+  TURN_TOO_LONG: '单轮内容超出压缩模型容量，请拆分内容或切换更大窗口的模型。',
+  FILE_TOO_LARGE: '文件过大，请按关键词检索相关段落或拆分文件。',
   HANDOFF_DIRECTORY: '这段对话已授权目录。请先在目录选择器中点「不读取文件」，再更换模型。',
   HANDOFF_LOCKED: '当前交接状态不允许此操作，请核对关联对话和首条消息的发送状态。',
   HANDOFF_RECIPIENT: '无法核实接收方，请检查模型和提供方配置后重新选择。',

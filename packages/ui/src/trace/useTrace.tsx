@@ -1,3 +1,5 @@
+import { flushSync } from 'react-dom'
+import { revealRow } from '../chat/HistoryRow'
 import { composing } from '../dialog'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
@@ -199,6 +201,10 @@ export function useTrace(source: Source) {
   }, [id, active, key, setActive])
   function jump(item: TraceEvent | PendingItem) {
     if (source.engine === 'codex' && item.kind === 'pending') source.selectPending(item.id)
+    if (item.kind !== 'pending' && item.turn) {
+      const slot = chat.current?.querySelector('.history-slot[data-turn="' + CSS.escape(item.turn) + '"]')
+      if (slot) flushSync(() => revealRow(slot))
+    }
     target.current = { conversation: id, item }
     setActive(false)
   }
