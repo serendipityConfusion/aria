@@ -6,6 +6,7 @@ use assistant::Assistant;
 mod calendar;
 mod client;
 mod connection;
+mod diagram;
 mod folder;
 mod model_http;
 mod protocol;
@@ -130,6 +131,7 @@ fn unbind(host: State<Assistant>, id: String) -> Result<()> {
 fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         assistant::assistant_request,
+        diagram::save_diagram,
         windows::set_window_appearance,
         windows::show_device,
         windows::show_chat,
@@ -153,6 +155,7 @@ fn main() {
                     && matches!(
                         invoke.message.command(),
                         "assistant_request"
+                            | "save_diagram"
                             | "set_window_appearance"
                             | "show_device"
                             | "model_http"

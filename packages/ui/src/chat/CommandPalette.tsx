@@ -2,34 +2,21 @@ import { useHistorySearch } from './useHistorySearch'
 import { useEffect, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import type { ConversationItem, CodexSummary } from '@aria/contracts'
-import type { Board } from '@aria/contracts/workflows'
+import { matchTask, taskStates, type TaskItem } from './task-items'
 import { backdrop, composing } from '../dialog'
 import { templates, visibleHistory } from './efficiency'
 import './commands.css'
 
 type Entry = { label: string; hint: string; run: () => void; disabled?: boolean }
-const tabs = ['命令', '对话', '正文', '模板', '后台任务'] as const
+const tabs = ['命令', '对话', '正文', '模板', '任务'] as const
 type Tab = (typeof tabs)[number]
-const states = ['全部', '运行中', '待处理', '已完成', '失败', '已取消']
-function status(row: ConversationItem | CodexSummary) {
-  if ('id' in row) {
-    if (row.waiting || row.status === 'interrupted') return '待处理'
-    if (row.status === 'idle') return ''
-    return row.status === 'completed' ? '已完成' : row.status === 'failed' ? '失败' : '运行中'
-  }
-  if (row.attention === 'retry' || row.latestTask === 'failed') return '失败'
-  if (row.attention) return '待处理'
-  return row.latestTask
-    ? { running: '运行中', completed: '已完成', cancelled: '已取消', waiting_input: '待处理' }[row.latestTask]
-    : ''
-}
 export function CommandPalette({
   items,
   agents,
-  board,
+  tasks,
   actions,
   select,
-  flows,
+  openTask,
   append,
   blocked,
   close,
@@ -37,10 +24,10 @@ export function CommandPalette({
 }: {
   items: ConversationItem[]
   agents: CodexSummary[]
-  board: Board | undefined
+  tasks: TaskItem[]
   actions: Entry[]
   select: (id: string, agent: boolean, query?: string) => void
-  flows: (id: string) => void
+  openTask: (row: TaskItem) => void
   append: (text: string) => void
   blocked: string
   close: () => void
@@ -59,7 +46,7 @@ export function CommandPalette({
   }, [])
   useEffect(() => {
     refresh()
-    if (tab !== '后台任务') return
+    if (tab !== '任务') return
     const timer = setInterval(refresh, 4000)
     return () => clearInterval(timer)
   }, [tab, refresh])
@@ -82,22 +69,14 @@ export function CommandPalette({
     disabled: !!blocked,
     run: () => append(text),
   }))
-  const tasks = history.flatMap((row, i) => {
-    const state = status(row)
-    const item = conversations[i]!
-    return state ? [{ ...item, state, hint: item.hint + ' · ' + state }] : []
-  })
-  for (const run of board?.runs ?? []) {
-    const state =
-      run.status === 'done'
-        ? '已完成'
-        : run.status === 'queued' || (run.status === 'running' && !run.reason)
-          ? '运行中'
-          : '待处理'
-    tasks.push({ label: run.template.name, state, hint: '工作流 · ' + state, run: () => flows(run.id) })
-  }
+  const taskEntries = tasks
+    .filter((row) => matchTask(row, filter, query))
+    .map((row) => ({
+      label: row.title,
+      hint: row.source + ' · ' + row.detail + (row.archived ? ' · 已归档' : ''),
+      run: () => openTask(row),
+    }))
   const term = query.trim().toLowerCase()
-  const tasksEntry = { label: '后台任务', hint: '查看进度与结果', run: () => change('后台任务') }
   const progress = body.state
   const hits = progress?.hits ?? []
   const more = !!progress && !progress.error && progress.done < progress.items.length
@@ -108,14 +87,14 @@ export function CommandPalette({
           hint: ('id' in item ? 'Codex' : '对话') + (item.archived ? ' · 已归档' : '') + ' · ' + count + ' 条消息',
           run: () => select('id' in item ? item.id : item.conversationId, 'id' in item, query.trim()),
         }))
-      : (tab === '后台任务'
-          ? tasks.filter((t) => filter === '全部' || filter === t.state)
+      : (tab === '任务'
+          ? taskEntries
           : tab === '对话'
             ? conversations
             : tab === '模板'
               ? prompts
-              : [...actions, tasksEntry, ...prompts, ...conversations]
-        ).filter((item) => item.label.toLowerCase().includes(term))
+              : [...actions, ...prompts, ...conversations]
+        ).filter((item) => tab === '任务' || item.label.toLowerCase().includes(term))
   const active = Math.min(index, list.length - 1)
   function dismiss() {
     dialog.current?.close()
@@ -123,7 +102,7 @@ export function CommandPalette({
   }
   function execute(item: Entry) {
     if (item.disabled) return
-    if (item !== tasksEntry) dismiss()
+    dismiss()
     item.run()
   }
   return (
@@ -223,9 +202,9 @@ export function CommandPalette({
           </button>
         </div>
       )}
-      {tab === '后台任务' && (
+      {tab === '任务' && (
         <label>
-          每个对话的最近任务及工作流
+          按状态定位任务
           <select
             aria-label="筛选任务状态"
             value={filter}
@@ -234,7 +213,7 @@ export function CommandPalette({
               move(0)
             }}
           >
-            {states.map((s) => (
+            {taskStates.map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -257,7 +236,7 @@ export function CommandPalette({
         {!list.length &&
           (tab !== '正文' ||
             (progress && !progress.error && !progress.busy && !more && progress.done > progress.failed)) && (
-            <p role="status">{tab === '后台任务' ? '暂无匹配的任务' : '没有匹配的结果'}</p>
+            <p role="status">{tab === '任务' ? '暂无匹配的任务' : '没有匹配的结果'}</p>
           )}
       </div>
     </dialog>

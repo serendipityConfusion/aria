@@ -22,7 +22,7 @@ export function UsagePage({ personal }: { personal: Personal }) {
     ['文件调用', counts.files],
     ['日历调用', counts.calendar],
     ['Codex 回合', counts.turns],
-    ['使用工作流模板', counts.template],
+    ['使用快捷模板', counts.template],
   ] as const
   return (
     <section className="usage-page">

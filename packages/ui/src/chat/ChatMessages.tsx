@@ -173,7 +173,7 @@ export function ChatMessages({
               )
             }}
           />
-          {localCore && !remote && running && <RunCenter items={[]} current={id} select={() => {}} />}
+          {localCore && !remote && running && <RunCenter current={id} />}
           {drawer &&
             snapshot.project &&
             snapshot.fileScope?.state === 'selected' &&

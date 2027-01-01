@@ -691,7 +691,7 @@ test('窄窗首次连接保留草稿，场景与模板只在确认后改写输�
     await expect(confirm).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(field).toHaveValue(draft)
-    await page.getByText('工作流模板', { exact: true }).click()
+    await page.getByText('快捷模板', { exact: true }).click()
     await button('周报摘要').click()
     await button('追加到末尾').click()
     await expect(field).toHaveValue(/^请保留我的原文\n请读取/)

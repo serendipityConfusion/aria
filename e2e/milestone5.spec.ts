@@ -2267,3 +2267,53 @@ test('插件市场通过签名发布、按助手自动更新和离线回退', as
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('Web · 任务只展示会话，Mermaid 通过浏览器导出', async ({ page }) => {
+  await run(async (origin) => {
+    const desktopRequests: string[] = []
+    page.on('request', (r) => {
+      if (/\/api\/(workflows|runs|shell\/jobs)/.test(r.url())) desktopRequests.push(r.url())
+    })
+    const content = '~~~mermaid\nflowchart LR\n A[提案] --> B[审批]\n~~~'
+    await page.route('**/api/conversations', (route) =>
+      route.fulfill({
+        json: [
+          { conversationId: 'diagram', title: '采购申请', latestTask: 'completed' },
+          { conversationId: 'running', title: '核对发票', latestTask: 'running' },
+        ],
+      }),
+    )
+    await page.route('**/api/conversations/diagram', (route) =>
+      route.fulfill({
+        json: {
+          messages: [{ seq: 1, role: 'assistant', content, time: new Date().toISOString() }],
+          events: [{ seq: 1, type: 'message.created', data: { role: 'assistant', messageSeq: 1 } }],
+          task: null,
+          lastEventSeq: 1,
+        },
+      }),
+    )
+    await page.route('**/api/conversations/diagram/*', (route) =>
+      route.request().url().includes('events?') ? route.fulfill({ status: 204 }) : route.fulfill({ json: [] }),
+    )
+    await page.goto(origin + '/?chat=diagram')
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await expect(page.locator('.diagram-preview img')).toBeVisible()
+    const download = page.waitForEvent('download')
+    await button('导出 SVG').click()
+    const file = await download
+    expect(file.suggestedFilename()).toBe('Aria-Mermaid.svg')
+    expect(await file.failure()).toBeNull()
+    await button('任务').click()
+    const panel = page.getByRole('dialog', { name: '任务中心' })
+    await expect(panel.locator('.task-link')).toHaveCount(2)
+    await button('运行中').click()
+    await expect(panel.locator('.task-link')).toHaveCount(1)
+    await expect(panel.locator('.task-link')).toContainText('核对发票')
+    await expect(panel.getByText('项目记忆')).toHaveCount(0)
+    await button('新建任务').click()
+    await expect(panel).toBeHidden()
+    await expect(page).toHaveURL(origin + '/')
+    expect(desktopRequests).toEqual([])
+  })
+})

@@ -39,6 +39,7 @@ export async function localHost(
             command: string,
             args: { output: { send(frame: unknown): void }; profile: unknown; body: unknown },
           ) {
+            if (command === 'save_diagram') return Reflect.get(window, 'saveDiagramFixture')(args)
             if (command !== 'model_http') return Reflect.get(window, 'invokeLocal')(command, args)
             const model = Reflect.get(window, 'modelFixture')
             if (!model) throw Error('未设置原生模型测试响应')

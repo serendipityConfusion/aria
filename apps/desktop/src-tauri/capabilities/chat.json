@@ -5,6 +5,7 @@
     "allow-set-window-appearance",
     "allow-show-device",
     "allow-assistant-request",
+    "allow-save-diagram",
     "allow-model-http",
     "allow-cancel-model-http"
   ]

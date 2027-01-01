@@ -4,6 +4,7 @@ import type { Experience } from '@aria/contracts/workflows'
 
 export const categories = ['偏好', '技术栈', '常用命令']
 export function ProjectNotes({
+  expanded,
   directory,
   notes,
   note,
@@ -13,6 +14,7 @@ export function ProjectNotes({
   edit,
   quote,
 }: {
+  expanded: boolean
   directory: string
   edit: (id: string, text: string) => Promise<boolean>
   quote: (id: string, keepOpen: boolean) => void
@@ -50,7 +52,7 @@ export function ProjectNotes({
   const [category, categoryChange] = useState('偏好')
   const [text, write] = useState('')
   return (
-    <details className="project-notes">
+    <details className="project-notes" open={expanded}>
       <summary>
         项目记忆 · 当前项目经验 · {notes.length}
         {note ? ' · 已引用到首阶段' : ''}

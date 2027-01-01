@@ -393,7 +393,7 @@ h2 {
   gap: 12px;
   margin: 12px 0 16px;
 }
-.answer img {
+.answer > img {
   width: 26px;
 }
 .answer div {
@@ -1538,38 +1538,11 @@ button.grant:hover:not(:disabled) {
 .inbox-toggle span {
   font-size: var(--fs-xs);
   margin-left: auto;
-  background: var(--surface);
   border-radius: var(--r-m);
   padding: 2px 8px;
   font-variant-numeric: tabular-nums;
-}
-.inbox-toggle span[data-active='true'] {
   background: var(--accent);
   color: var(--on-accent);
-}
-.workspace .inbox-toggle[aria-pressed='true'],
-.workspace .inbox-list button[aria-current='page'] {
-  background: var(--tint);
-  color: var(--accent);
-}
-.workspace .inbox-list button {
-  display: grid;
-  justify-content: stretch;
-  text-align: left;
-  width: 100%;
-  gap: 4px;
-  padding: 12px;
-  border-radius: var(--r-m);
-  font-size: var(--fs-base);
-}
-.inbox-list strong {
-  color: var(--accent);
-  font-size: var(--fs-sm);
-}
-.inbox-list span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .shell-progress progress {
   width: 100%;

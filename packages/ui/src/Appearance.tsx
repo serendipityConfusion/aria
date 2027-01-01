@@ -102,7 +102,7 @@ function AppearanceOptions() {
         精简首页
         <input type="checkbox" role="switch" checked={simple} onChange={() => save('simple', String(!simple))} />
       </label>
-      <small>{temporary ? '无法保存到本机，刷新后将恢复原设置。' : '精简后隐藏插画、示例和工作流模板。'}</small>
+      <small>{temporary ? '无法保存到本机，刷新后将恢复原设置。' : '精简后隐藏插画、示例和快捷模板。'}</small>
     </div>
   )
 }

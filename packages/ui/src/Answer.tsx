@@ -32,7 +32,7 @@ export function Answer({
             <Output text={text} live={streaming} />
           </>
         ) : (
-          <Markdown text={text} />
+          <Markdown text={text} streaming={streaming} />
         )}
         {!streaming && (
           <div className="message-actions" role="group" aria-label="回复操作">

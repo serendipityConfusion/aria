@@ -1,7 +1,8 @@
-import { inputFor, type Board, type Flow, type Result } from '@aria/contracts/workflows'
+import { inputFor, stageKey, type Board, type Flow, type Result } from '@aria/contracts/workflows'
 import type { ChatSnapshot, ConversationModel, ModelPanel, ModelDraft, SessionInfo } from '@aria/contracts'
 import { api, assistant, sendMessage } from '../api'
 import { conversationEvents } from '../conversation-events'
+import type { LocalDraft } from '../model-drafts'
 import { direct, findLocal, localChange, localListener, localProblem } from '../local-model'
 
 export const roles = { plan: '规划', execute: '执行（仅文本）', review: '只读评审', skill: '技能与工具' }
@@ -75,15 +76,13 @@ async function readOnly(p: ModelDraft, role: keyof typeof roles, input: string):
 }
 
 export function receipt(run: Flow) {
-  return board({ action: 'finish', id: run.id, index: run.results.length })
+  return board({ action: 'finish', ...stageKey(run) })
 }
-async function execute(run: Flow) {
-  const index = run.results.length
-  const key = { id: run.id, index }
+async function execute(run: Flow, item: LocalDraft) {
+  const key = stageKey(run)
+  const { index } = key
   const stage = run.template.stages[index]!
   const target = run.targets[index]!
-  const item = await findLocal(target.binding)
-  if (!item || item.version !== target.version || localProblem(item.profile)) throw Error()
   const input = inputFor(run)
   if (stage.role !== 'skill') {
     const result = await readOnly(item.profile, stage.role, input)
@@ -176,13 +175,22 @@ export function schedule(update: (v: Board) => void, fail: () => void) {
             .reverse()
             .slice(0, available)) {
             if (signal.aborted) break
-            const index = next.results.length
-            const claimed = await board({ action: 'claim', id: next.id, index })
+            const key = stageKey(next)
+            const target = next.targets[key.index]!
+            const item = await findLocal(target.binding).catch(() => undefined)
+            if (signal.aborted) break
+            // A stale replay binding has not sent anything. Leave it editable
+            // rather than recording an interrupted (possibly billed) request.
+            if (!item || item.version !== target.version || localProblem(item.profile)) {
+              update(await board({ action: 'modelUnavailable', ...key }))
+              continue
+            }
+            const claimed = await board({ action: 'claim', ...key })
             update(claimed)
             const run = claimed.runs.find((r) => r.id === next.id)
             if (run?.status !== 'running') continue
-            const job = execute(run)
-              .catch(() => board({ action: 'interrupt', id: next.id, index }))
+            const job = execute(run, item)
+              .catch(() => board({ action: 'interrupt', ...key }))
               .then(update, fail)
               .finally(() => jobs.delete(job))
             jobs.add(job)

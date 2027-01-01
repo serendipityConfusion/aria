@@ -43,6 +43,8 @@ async fn pick_plugin(directory: bool) -> Option<std::path::PathBuf> {
 }
 #[path = "../src/model_http.rs"]
 mod model_http;
+#[path = "../src/diagram.rs"]
+mod diagram;
 #[allow(dead_code)]
 #[path = "../src/protocol.rs"]
 mod protocol;
@@ -954,7 +956,7 @@ fn codex_agent(chat: &Webview, port: u16) {
             && hero.getBoundingClientRect().bottom <= document.querySelector('.composer').getBoundingClientRect().top
     })()"#);
     let draft = |text: &str| {
-        chat.eval(&format!(r#"{{
+        chat.eval(format!(r#"{{
             const input=document.querySelector('.agent-room textarea')
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'{text}')
             input.dispatchEvent(new Event('input',{{bubbles:true}}))
@@ -1284,7 +1286,7 @@ stream_max_retries = 0
 enabled = false
 "#),
     ).unwrap();
-    chat.eval(&r#"{
+    chat.eval(r#"{
         const localId=crypto.randomUUID(), version=crypto.randomUUID()
         const profile={name:'WK Direct',model:'gpt-6.3-astra',format:'openai',baseUrl:'http://127.0.0.1:PORT/custom/v1',proxy:'',apiKey:'wk-test-only',contextWindow:64000,maxOutputTokens:4096}
         window.__TAURI__.core.invoke('assistant_request',{payload:{method:'POST',url:'drafts',assistant:'main',body:{localId,next:{localId,version,profile}}}}).then(r=>window.directSaved=!r.error)
@@ -1453,10 +1455,172 @@ fn check_settings(app: &AppHandle, chat: &Webview) {
     eprintln!("WKWebView 已验证设置概览、模型弹窗、账号、窄窗 MCP 与独立本机管理。");
 }
 
+// A fixture in the isolated runtime exercises the bundled renderer, the real
+// review transition, and the native save sheet without a model or any files.
+fn check_diagram(app: &AppHandle, chat: &Webview) {
+    use serde_json::json;
+    let host = app.state::<assistant::Assistant>();
+    let post = |body| {
+        let frame = tauri::async_runtime::block_on(host.request(json!({
+            "assistant":"main","method":"POST","url":"workflows","body":body
+        })))
+        .unwrap();
+        assert!(frame["error"].is_null(), "{frame}");
+        frame["data"]["runs"][0].clone()
+    };
+    let task = post(
+        json!({"action":"start", "values":{}, "minutes":0,"cost":0,"tokens":0,
+        "targets":[{"binding":"local:demo","version":"version","label":"Fixture","rate":0}],
+        "template":{"version":1,"name":"图表验收","stages":[
+            {"role":"plan","prompt":"画流程图","needs":[],"skill":"","confirm":true,"reviewRequired":true}
+        ]}}),
+    );
+    let id = &task["id"];
+    for action in ["approve", "claim"] {
+        post(json!({"action":action,"id":id,"index":0}));
+    }
+    let pending = post(json!({"action":"finish","id":id,"index":0,"tokens":7,
+        "text":"~~~mermaid\nflowchart LR\n A[规划] --> B{验收}\n B -->|通过| C[完成]\n~~~"}));
+    assert_eq!(pending["status"], "review");
+    chat.eval(r#"document.querySelector('[aria-label="任务"]').click()"#)
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.task-link')?.innerText.includes('待验收')",
+    );
+    chat.eval("document.querySelector('.task-link').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.diagram-preview img')?.naturalWidth>100",
+    );
+    let src = eval(
+        chat,
+        "document.querySelector('.diagram-preview img').src.split(',')[1]",
+    );
+    let raw = serde_json::from_str::<String>(&src).unwrap_or(src);
+    let svg = diagram::decode("svg", &raw).unwrap();
+    assert!(std::str::from_utf8(&svg).unwrap().contains("验收"));
+    chat.eval("document.querySelector('.diagram-preview').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.diagram-pane img')?.width>100",
+    );
+    chat.eval(
+        r#"{
+          const pane = document.querySelector('.diagram-pane');
+          const width = pane.querySelector('img').width;
+          pane.dataset.initial = width;
+          for(const [type,scale] of [['gesturestart',1],['gesturechange',1.5],['gesturechange',2],['gestureend',2]]) {
+            const e = Object.assign(new Event(type,{bubbles:true,cancelable:true}),{scale});
+            if(pane.dispatchEvent(e)) throw Error(type);
+          }
+        }"#,
+    )
+    .unwrap();
+    expect(
+        chat,
+        "Math.abs(document.querySelector('.diagram-pane img').width - 2 * document.querySelector('.diagram-pane').dataset.initial) <= 1",
+    );
+    chat.eval(r#"document.querySelector('[aria-label="关闭图表"]').click()"#)
+        .unwrap();
+    expect(chat, "!document.querySelector('.diagram-pane')");
+    for format in ["SVG", "PNG"] {
+        chat.eval(format!(
+            "document.querySelector('[aria-label=\"导出 {format}\"]').click()"
+        ))
+        .unwrap();
+        expect(
+            chat,
+            "document.querySelector('.diagram-tools button:disabled')",
+        );
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(10), "保存面板未打开");
+            let (tx, rx) = mpsc::channel();
+            chat.with_webview(move |native| {
+                use objc2::{msg_send, runtime::AnyObject};
+                unsafe {
+                    let window = native.ns_window().cast::<AnyObject>();
+                    let sheet: *const AnyObject = msg_send![window, attachedSheet];
+                    if !sheet.is_null() {
+                        let _: () = msg_send![sheet, cancel: std::ptr::null::<AnyObject>()];
+                    }
+                    let _ = tx.send(!sheet.is_null());
+                }
+            })
+            .unwrap();
+            if rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        expect(chat,"!document.querySelector('.diagram-tools button:disabled') && !document.querySelector('.diagram').innerText.includes('导出失败')");
+    }
+    chat.eval("document.querySelector('.stage-review .primary').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('[data-flow]')?.innerText.includes('已完成 · 1/1')",
+    );
+    chat.eval("document.querySelector('.stage-tools button:last-child').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.stage-playback[open] .diagram-preview img')?.naturalWidth>100",
+    );
+    chat.eval("document.querySelector('.stage-playback .diagram-preview').click()")
+        .unwrap();
+    expect(chat, "document.querySelector('.diagram-viewer[open]')");
+    chat.eval(r#"document.querySelector('[aria-label="关闭图表"]').click()"#)
+        .unwrap();
+    expect(
+        chat,
+        "!document.querySelector('.diagram-viewer') && document.querySelector('.stage-playback[open]')",
+    );
+    chat.eval("document.querySelector('.stage-replay .primary').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.replay-origin') && document.querySelector('[data-flow]').innerText.includes('待确认 · 0/1')",
+    );
+    chat.eval("document.querySelector('.replay-origin button').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('[data-flow]')?.innerText.includes('已完成 · 1/1')",
+    );
+    chat.eval("document.querySelector('.stage-tools button').click()")
+        .unwrap();
+    expect(
+        chat,
+        "document.querySelector('.stage-locked') && document.querySelector('.stage-count select')?.value==='2'",
+    );
+    chat.eval(
+        r#"{
+          const select = document.querySelector('.stage-count select');
+          select.value = '4';
+          select.dispatchEvent(new Event('change',{bubbles:true}));
+        }"#,
+    )
+    .unwrap();
+    expect(
+        chat,
+        "document.querySelectorAll('.stage-editor [data-stage]').length===3 && document.querySelectorAll('.stage-locked').length===1",
+    );
+    eprintln!(
+        "WKWebView 已验证离线 Mermaid、模拟捏合缩放、保存面板、人工验收、阶段回放与动态追加。"
+    );
+}
+
 fn standalone(app: &AppHandle, port: u16) {
     let chat = app.get_webview("chat").unwrap();
     expect_within(&chat,"window.__ARIA_LOCAL_CORE__ && document.documentElement.dataset.management==='ready' && document.querySelector('.composer textarea')",Duration::from_secs(30));
     assert_eq!(chat.url().unwrap().as_str(), windows::LOCAL_HOME);
+    if std::env::var_os("ARIA_TEST_DIAGRAM_ONLY").is_some() {
+        return check_diagram(app, &chat);
+    }
     if std::env::var_os("ARIA_TEST_MANAGEMENT_ONLY").is_some() {
         return check_settings(app, &chat);
     }
@@ -1817,6 +1981,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             assistant::assistant_request,
+            diagram::save_diagram,
             windows::set_window_appearance,
             windows::show_device,
             windows::show_chat,
@@ -1852,7 +2017,9 @@ fn main() {
                 model_http::ModelHttp::default()
             };
             // The dedicated approval test leaves the fake destination unapproved.
-            if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_none() {
+            if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_none()
+                && std::env::var_os("ARIA_TEST_DIAGRAM_ONLY").is_none()
+            {
                 let host = std::env::var("ARIA_TEST_MODEL_HOST")?;
                 let port = std::env::var("ARIA_TEST_MODEL_PORT")?;
                 let model = Url::parse(&format!("http://{host}:{port}/"))?;

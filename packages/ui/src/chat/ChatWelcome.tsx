@@ -113,7 +113,7 @@ export function ScenarioPrompts({
       </div>
       {!!templates.length && (
         <details className="workflow-templates">
-          <summary>工作流模板</summary>
+          <summary>快捷模板</summary>
           <div>
             {templates.map((template) => (
               <button

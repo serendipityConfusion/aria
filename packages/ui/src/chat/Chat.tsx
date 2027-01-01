@@ -1,8 +1,10 @@
 import { type ConnectionIssue, retryDelay, terminalReadError, useNotice } from './Feedback'
 import { CommandPalette } from './CommandPalette'
 import { contextSize } from './efficiency'
-import type { Board, Template } from '@aria/contracts/workflows'
-import { FlowCenter } from '../flows/FlowCenter'
+import type { Board } from '@aria/contracts/workflows'
+import { TaskCenter, type TaskTarget } from '../flows/TaskCenter'
+import { TaskList } from './TaskList'
+import { taskItems, type TaskItem } from './task-items'
 import { composing } from '../dialog'
 import { SendConfirm } from './SendConfirm'
 import { sendImpact, taskPrompt, uncertainCommand } from './task-prompt'
@@ -106,7 +108,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     enableSwitch(!!document.querySelector('.workspace .model-trigger:enabled'))
     showPalette(true)
   }
-  const [board, report] = useState<Board>()
+  const [board, setBoard] = useState<Board>()
+  const report = useCallback((next: Board) => {
+    setBoard((current) => (current && current.revision >= next.revision ? current : next))
+  }, [])
   useEffect(() => {
     function open(e: KeyboardEvent) {
       if (
@@ -125,9 +130,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     window.addEventListener('keydown', open)
     return () => window.removeEventListener('keydown', open)
   }, [])
-  const [flowTarget, targetFlow] = useState<string | Template>('')
-  const [flows, openFlows] = useState(0)
+  const [taskTarget, showTasks] = useState<TaskTarget>()
   const agents = useAgentHistory(onMac)
+  const tasks = useMemo(() => taskItems(items, agents.items, board), [items, agents.items, board])
   const [loaded, setLoaded] = useState<{ id: string; snapshot: ChatSnapshot; requests: ModelAttempt[] }>()
   // 切换会话的首帧也必须匹配，不能等到 effect 清理后才隐藏旧数据。
   const current = loaded?.id === id ? loaded : undefined
@@ -1219,6 +1224,27 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     void refreshList()
     refreshHistory(true)
   }, [refreshList, refreshHistory])
+  const notesProject =
+    onMac &&
+    !codex &&
+    snapshot?.fileScope?.state === 'selected' &&
+    snapshot.fileScope.directories?.length === 1 &&
+    !snapshot.fileScope.pruned
+      ? id
+      : ''
+  function visitTask(next: string, agent = false, pending = false) {
+    showTasks(undefined)
+    if (text) sourceDrafts.current.set(draftKey, text)
+    if (next && !page && next === (agent ? agentId : id)) {
+      if (innerWidth <= 760) setSide(false)
+    } else if (agent) selectAgent(next)
+    else select(next)
+    if (pending) locate({ id: next, agent })
+  }
+  function openTask(row: TaskItem) {
+    if (row.source === '多步骤') showTasks({ id: row.id })
+    else visitTask(row.id, row.source === 'Codex', row.state === '待处理')
+  }
   const historySize = useMemo(() => contextSize(snapshot, ''), [snapshot])
   const draftSize = useMemo(() => contextSize(undefined, text), [text])
   const used = historySize + draftSize
@@ -1274,7 +1300,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         <CommandPalette
           items={items}
           agents={agents.items}
-          board={board}
+          tasks={tasks}
           refresh={refreshCommands}
           close={() => showPalette(false)}
           select={(next, agent, query) => {
@@ -1290,10 +1316,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             if (agent) selectAgent(next)
             else select(next)
           }}
-          flows={(run) => {
-            targetFlow(run)
-            openFlows((v) => v + 1)
-          }}
+          openTask={openTask}
           blocked={
             page
               ? '请先返回对话'
@@ -1335,72 +1358,70 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
               run: () => openPage(remote ? 'workspace' : 'settings'),
             },
             ...(page ? [{ label: '返回对话', hint: '关闭设置', run: back }] : []),
-            ...(onMac && !page
-              ? [
-                  {
-                    label: '工作流与项目记忆',
-                    hint: '本机',
-                    run: () => {
-                      targetFlow('')
-                      openFlows((v) => v + 1)
-                    },
-                  },
-                ]
-              : []),
+            { label: '任务中心', hint: '查看进度与结果', run: () => showTasks('list') },
+            ...(onMac && !page ? [{ label: '项目记忆', hint: '本机', run: () => showTasks('notes') }] : []),
           ]}
         />
       )}
       <MemoryOverlays personal={personal} />
-      {onMac && (
-        <FlowCenter
-          appendNote={(value) => {
-            if (
-              page ||
-              codex ||
-              sending ||
-              transfer.frozen ||
-              locked ||
-              preference.loading ||
-              !snapshot ||
-              (snapshot.task && !['completed', 'failed', 'cancelled'].includes(snapshot.task.status))
-            )
-              return '请先返回可输入的直连对话并完成当前操作。'
-            if (text.trimStart().startsWith('/')) return '请先处理草稿中的斜杠命令。'
-            const next =
-              (text ? text + '\n\n' : '') +
-              '以下项目记忆仅供参考，不代表操作授权。\n' +
-              value
-                .split('\n')
-                .map((line) => '> ' + line)
-                .join('\n') +
-              '\n'
-            if (next.length > 32000) return '追加后超过 32000 字，请缩短草稿或记忆内容。'
-            setText(next)
-            setShowTrace(false)
-            if (innerWidth <= 760) setSide(false)
-            notify('项目记忆已追加到草稿，尚未发送。')
-            requestAnimationFrame(() => {
-              field.current?.focus()
-              field.current?.setSelectionRange(next.length, next.length)
-            })
-            return ''
+      <TaskCenter
+        navigate={showTasks}
+        create={() => visitTask('')}
+        sending={sending}
+        appendNote={(value) => {
+          if (
+            page ||
+            codex ||
+            sending ||
+            transfer.frozen ||
+            locked ||
+            preference.loading ||
+            !snapshot ||
+            (snapshot.task && !['completed', 'failed', 'cancelled'].includes(snapshot.task.status))
+          )
+            return '请先返回可输入的直连对话并完成当前操作。'
+          if (text.trimStart().startsWith('/')) return '请先处理草稿中的斜杠命令。'
+          const next =
+            (text ? text + '\n\n' : '') +
+            '以下项目记忆仅供参考，不代表操作授权。\n' +
+            value
+              .split('\n')
+              .map((line) => '> ' + line)
+              .join('\n') +
+            '\n'
+          if (next.length > 32000) return '追加后超过 32000 字，请缩短草稿或记忆内容。'
+          setText(next)
+          setShowTrace(false)
+          if (innerWidth <= 760) setSide(false)
+          notify('项目记忆已追加到草稿，尚未发送。')
+          requestAnimationFrame(() => {
+            field.current?.focus()
+            field.current?.setSelectionRange(next.length, next.length)
+          })
+          return ''
+        }}
+        target={taskTarget}
+        state={board}
+        update={report}
+        directory={snapshot?.fileScope?.directories?.[0]}
+        projectVersion={snapshot?.fileScope?.version}
+        select={(next) => visitTask(next, false, true)}
+        project={notesProject}
+      >
+        <TaskList
+          active={taskTarget === 'list'}
+          tasks={tasks}
+          items={items}
+          error={listError || agents.error}
+          refresh={refreshCommands}
+          open={openTask}
+          select={visitTask}
+          permissions={() => {
+            showTasks(undefined)
+            openPage('devices')
           }}
-          target={flowTarget}
-          report={report}
-          opened={flows}
-          directory={snapshot?.fileScope?.directories?.[0]}
-          projectVersion={snapshot?.fileScope?.version}
-          select={select}
-          project={
-            !codex &&
-            snapshot?.fileScope?.state === 'selected' &&
-            snapshot.fileScope.directories?.length === 1 &&
-            !snapshot.fileScope.pruned
-              ? id
-              : ''
-          }
         />
-      )}
+      </TaskCenter>
       {page && settings && (
         <Suspense fallback={<LoaderCircle className="spin loading" />}>
           <Settings
@@ -1425,14 +1446,9 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         {!page && editing && <HistoryDialog action={editing} cancel={() => setEditing(null)} done={edited} />}
         <ChatSidebar
           commands={commands}
-          flows={
-            onMac
-              ? () => {
-                  targetFlow('')
-                  openFlows((v) => v + 1)
-                }
-              : undefined
-          }
+          tasks={() => showTasks('list')}
+          pending={tasks.filter((r) => r.state === '待处理').length}
+          projectNotes={notesProject ? () => showTasks('notes') : undefined}
           side={side}
           close={() => {
             setSide(false)
@@ -1448,12 +1464,6 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           sending={sending}
           locked={locked}
           controls={controls}
-          permissions={remote ? undefined : () => openPage('devices')}
-          locatePending={(id, agent) => locate({ id, agent })}
-          refresh={() => {
-            void refreshList()
-            refreshHistory(true)
-          }}
           settingsMenu={settingsMenu}
         />
         {codex ? (
@@ -1553,10 +1563,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
                   />
                 )}
                 <ChatMessages
-                  reuseTemplate={(template) => {
-                    targetFlow(template)
-                    openFlows((v) => v + 1)
-                  }}
+                  reuseTemplate={showTasks}
                   key={id}
                   regenerate={(value) => send(value, undefined, undefined, true)}
                   input={text}

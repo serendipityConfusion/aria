@@ -11,6 +11,7 @@ export type DirectModel = (
 
 export type UiHost = {
   direct: DirectModel
+  saveDiagram?: (format: 'svg' | 'png', data: string) => Promise<boolean>
   kind: 'desktop' | 'browser'
   request(input: WorkspaceRequest, workspaceId: string | undefined): Promise<Response>
   onSession?(session: SessionInfo): void

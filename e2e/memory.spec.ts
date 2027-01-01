@@ -192,7 +192,7 @@ test('本机记忆读写、导入与相关建议，只在点击后引用', async
     for (const [title, count] of [
       ['自动记忆', '已关闭'],
       ['日历调用', '0'],
-      ['使用工作流模板', '1'],
+      ['使用快捷模板', '1'],
     ] as const) {
       await expect(page.getByText(title, { exact: true }).locator('..').locator('dd')).toHaveText(count)
     }

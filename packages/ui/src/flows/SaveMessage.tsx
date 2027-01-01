@@ -122,8 +122,8 @@ export function SaveMessage({
         <>
           <p role="status">
             {note
-              ? '已保存到「' + original?.label + '」。下次在工作流的「项目记忆」中选择引用。'
-              : '模板「' + name.trim() + '」已保存。下次在工作流的「我的模板」中打开，选择模型后预览。'}
+              ? '已保存到「' + original?.label + '」。下次在「项目记忆」中选择引用。'
+              : '模板「' + name.trim() + '」已保存。下次在「任务 → 新建任务 → 我的模板」中打开，选择模型后预览。'}
           </p>
           <div className="step-actions">
             {!note && checked && (
@@ -152,7 +152,7 @@ export function SaveMessage({
                   fail('')
                 }}
               >
-                {!note && <span aria-hidden="true">✓ </span>}工作流模板
+                {!note && <span aria-hidden="true">✓ </span>}任务模板
               </button>
               <button
                 aria-pressed={note}

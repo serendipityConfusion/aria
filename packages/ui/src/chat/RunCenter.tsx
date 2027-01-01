@@ -1,17 +1,7 @@
 import { useState, useEffect } from 'react'
-import type { RunItem, ConversationItem } from '@aria/contracts'
+import type { RunItem } from '@aria/contracts'
 import { api } from '../api'
-function Run({
-  row,
-  title,
-  select,
-  refresh,
-}: {
-  row: RunItem
-  title: string
-  select: () => void
-  refresh: (r: RunItem) => void
-}) {
+export function RunControls({ row, refresh }: { row: RunItem; refresh: (r: RunItem) => void }) {
   const [draft, set] = useState<RunItem>()
   const [error, fail] = useState('')
   const [busy, lock] = useState(false)
@@ -33,10 +23,8 @@ function Run({
     }
   }
   return (
-    <section>
-      <button onClick={select}>
-        {title} · {row.paused || (row.active ? '处理中' : '等待下一步')}
-      </button>
+    <section className="run-center" aria-label="调度与预算">
+      <small>{row.paused || (row.active ? '处理中' : '等待下一步')}</small>
       <small>
         {Math.floor(row.elapsed / 60000)} 分钟 · {row.used} Token
         {row.unknown ? ' · ' + row.unknown + ' 笔用量未知' : ''}
@@ -82,17 +70,10 @@ function Run({
     </section>
   )
 }
-export function RunCenter({
-  items,
-  select,
-  current,
-}: {
-  current?: string
-  items: ConversationItem[]
-  select: (id: string) => void
-}) {
+export function useRuns(enabled: boolean) {
   const [rows, set] = useState<RunItem[]>([])
   useEffect(() => {
+    if (!enabled) return
     let stop = false,
       timer: number
     async function poll() {
@@ -106,25 +87,13 @@ export function RunCenter({
       stop = true
       clearTimeout(timer)
     }
-  }, [])
-  if (current) {
-    const row = rows.find((item) => item.conversationId === current)
-    if (!row?.paused) return null
-    return <p role="status">{row.paused} · 当前步骤结束后暂停。请在「待处理」里调整预算或恢复调度。</p>
-  }
-  if (!rows.length) return null
-  return (
-    <section className="run-center" aria-label="任务队列">
-      <strong>任务队列 · {rows.length}</strong>
-      {rows.map((row) => (
-        <Run
-          key={row.taskId}
-          row={row}
-          title={items.find((i) => i.conversationId === row.conversationId)?.title || '本机任务'}
-          select={() => select(row.conversationId)}
-          refresh={(next) => set((old) => old.map((x) => (x.taskId === next.taskId ? next : x)))}
-        />
-      ))}
-    </section>
-  )
+  }, [enabled])
+  return { rows, refresh: (next: RunItem) => set((old) => old.map((x) => (x.taskId === next.taskId ? next : x))) }
+}
+
+export function RunCenter({ current }: { current: string }) {
+  const { rows } = useRuns(true)
+  const row = rows.find((item) => item.conversationId === current)
+  if (!row?.paused) return null
+  return <p role="status">{row.paused} · 当前步骤结束后暂停。请在「任务」里调整预算或恢复调度。</p>
 }

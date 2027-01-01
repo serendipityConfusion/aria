@@ -3,7 +3,10 @@
   max-height: 90dvh;
   overflow: auto;
   overflow-wrap: anywhere;
-  padding: 20px;
+  --task-padding: clamp(12px, 3vw, 22px);
+  padding: 0 var(--task-padding) var(--task-padding);
+  overscroll-behavior: contain;
+  scroll-padding-block: 70px 16px;
   background: var(--canvas);
   color: var(--ink);
   border: 1px solid var(--line);
@@ -39,7 +42,7 @@
   padding: 8px 0;
   color: var(--accent);
 }
-.flow-center :is(select, textarea, pre) {
+.flow-center :is(select, textarea, pre:not(.markdown pre)) {
   max-width: 100%;
   font: inherit;
   color: inherit;
@@ -49,7 +52,7 @@
   padding: 8px;
 }
 .flow-center textarea,
-.flow-center pre {
+.flow-center pre:not(.markdown pre) {
   width: 100%;
   min-height: 80px;
   max-height: 240px;
@@ -169,4 +172,345 @@
 .project-notes article pre {
   min-height: 0;
   overflow-wrap: anywhere;
+}
+
+.flow-center .task-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--line);
+}
+.task-header h2 {
+  flex: 1;
+  font-size: var(--fs-lg);
+  outline: none;
+}
+.task-header button,
+.task-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: auto;
+  min-height: 34px;
+  padding: var(--space-2);
+  white-space: nowrap;
+}
+.flow-center .task-header button {
+  padding: var(--space-2);
+}
+.flow-center > fieldset {
+  min-inline-size: 0;
+  margin-bottom: 0;
+}
+.task-toolbar input[type='search'] {
+  height: 38px;
+  font-size: var(--fs-message);
+  margin: 0 0 var(--space-2);
+}
+.task-toolbar [role='group'],
+.stage-checks,
+.flow-center .run-center {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.flow-center .task-toolbar button {
+  padding: 6px 9px;
+  font-size: var(--fs-sm);
+  gap: 6px;
+}
+.task-toolbar {
+  margin-bottom: var(--space-2);
+}
+.task-toolbar span {
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.task-list {
+  display: grid;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+}
+.task-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: 40px 12px;
+  font-size: var(--fs-message);
+  color: var(--muted);
+  text-align: center;
+}
+.task-row,
+.flow-center .task-kinds button {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-l);
+  background: var(--surface);
+}
+.flow-center .task-link {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: inherit;
+}
+.flow-center .task-link > svg {
+  color: var(--muted);
+}
+.task-link strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-bottom: var(--space-1);
+}
+.task-link [data-attention='true'],
+.task-kinds svg,
+.task-permissions {
+  color: var(--accent);
+}
+.flow-center button:not(:disabled, .primary):hover {
+  background: var(--hover);
+}
+.flow-center .run-center {
+  padding: var(--space-2) var(--space-3);
+  margin: 0;
+  border-top: 1px solid var(--line);
+  gap: var(--space-2);
+}
+.run-center small + small {
+  margin-right: auto;
+}
+.flow-center .run-center button {
+  font-size: var(--fs-sm);
+  padding: 6px 8px;
+}
+.flow-center .run-center fieldset {
+  flex-basis: 100%;
+}
+.flow-center .task-settings {
+  margin-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+.flow-center .task-settings label {
+  flex: none;
+  font-size: var(--fs-sm);
+}
+.task-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: var(--space-3);
+}
+.flow-center .task-kinds button {
+  display: grid;
+  align-content: start;
+  text-align: left;
+  padding: var(--space-4);
+  gap: var(--space-2);
+}
+.task-local {
+  display: block;
+  margin-block: var(--space-3);
+}
+.flow-center .stage-checks {
+  gap: var(--space-2) var(--space-4);
+}
+.stage-checks .primary {
+  width: auto;
+}
+.flow-center .stage-checks label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--fs-message);
+}
+.stage-editor textarea {
+  display: block;
+}
+.stage-editor .stage-criteria textarea,
+.stage-review textarea {
+  min-height: 56px;
+}
+.flow-center .stage-review {
+  padding: var(--panel-padding);
+  border-radius: var(--r-l);
+  background: var(--soft);
+}
+.stage-review > strong {
+  color: var(--accent);
+}
+.stage-review > p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.stage-review .reject-task {
+  color: var(--danger);
+}
+.flow-center button:disabled {
+  opacity: 0.48;
+}
+.flow-center .task-toolbar button[aria-pressed='true'] {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.flow-center [aria-label='后台命令'] button {
+  display: grid;
+  justify-items: start;
+  text-align: left;
+  width: 100%;
+}
+@media (max-width: 480px) {
+  .flow-center .task-header {
+    gap: var(--space-1);
+  }
+  .flow-center .task-toolbar button {
+    padding: 5px 6px;
+  }
+  .flow-center .task-link {
+    padding: var(--space-3);
+  }
+  .flow-center .stage-checks {
+    gap: var(--space-2);
+  }
+}
+
+.flow-center .stage-sample {
+  margin-top: var(--space-3);
+  font-size: var(--fs-sm);
+  color: var(--accent);
+}
+.stage-actions,
+.stage-tools,
+.stage-tools button,
+.stage-count button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.stage-tools {
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+}
+.flow-center .stage-tools button,
+.flow-center .stage-count button,
+.flow-center .replay-origin button {
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  background: var(--tint);
+  padding: 7px 9px;
+}
+.flow-center .stage-heading {
+  justify-content: flex-start;
+  margin-top: 0;
+}
+.stage-actions {
+  margin-left: auto;
+}
+.flow-center .stage-actions button {
+  padding: 7px;
+  color: var(--muted);
+}
+.flow-center .stage-actions button:last-child:enabled {
+  color: var(--danger);
+}
+.flow-center .stage-checks.stage-needs {
+  margin-block: var(--space-3);
+  font-size: var(--fs-sm);
+}
+.flow-center .stage-count label {
+  flex: none;
+}
+.flow-center .stage-locked {
+  padding: 2px var(--space-3);
+  border-radius: var(--r-m);
+  background: var(--soft);
+}
+.stage-locked summary {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.stage-confirm,
+.stage-playback {
+  width: min(600px, 94vw);
+  max-height: 86dvh;
+  overscroll-behavior: contain;
+  padding: 0 var(--task-padding) var(--task-padding);
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-2);
+}
+.stage-playback::backdrop,
+.stage-confirm::backdrop {
+  background: var(--scrim);
+}
+.stage-confirm {
+  width: min(400px, 92vw);
+}
+.stage-confirm .stage-checks {
+  justify-content: flex-end;
+}
+.stage-playback .playback-controls {
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.stage-playback .playback-controls select {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.stage-playback .playback-controls button {
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  padding: 8px;
+}
+.flow-center .stage-playback .stage-replay,
+.replay-origin {
+  background: var(--soft);
+  padding: var(--space-3);
+  border-radius: var(--r-m);
+  font-size: var(--fs-message);
+}
+.stage-replay p,
+.replay-origin {
+  line-height: 1.6;
+}
+.flow-center .stage-playback .stage-replay {
+  margin-bottom: 0;
+}
+@media (max-width: 480px) {
+  .stage-playback .playback-controls {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+  .stage-playback .playback-controls select {
+    order: -1;
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+  .stage-playback .playback-controls button {
+    padding-inline: 12px;
+  }
+  .flow-center .stage-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .flow-center .stage-actions button {
+    padding: 8px 12px;
+  }
+  .flow-center .stage-heading select {
+    margin-left: auto;
+  }
 }

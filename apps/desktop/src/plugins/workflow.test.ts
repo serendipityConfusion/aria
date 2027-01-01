@@ -8,7 +8,19 @@ import { expect, test, vi } from 'vitest'
 import { randomBytes } from 'node:crypto'
 import { Database } from '@aria/assistant-core/platform/db'
 import { createPgliteDriver } from '@aria/assistant-core/platform/pglite'
-import { template, inputFor, parameters, fill, totals, type Board, type Experience } from '@aria/contracts/workflows'
+import {
+  template,
+  inputFor,
+  parameters,
+  fill,
+  firstEditable,
+  stageHistory,
+  stageKey,
+  totals,
+  type Board,
+  type Flow,
+  type Experience,
+} from '@aria/contracts/workflows'
 import { workflowProvider } from './workflow.js'
 
 const first = { role: 'plan', prompt: '规划 {{主题}}', needs: [], skill: '', confirm: true }
@@ -37,11 +49,96 @@ test('strict portable templates, ordered dependencies and literal parameter expa
       { role: 'skill', skill: 'clock.city', confirm: false },
       { role: 'review', skill: 'clock.city' },
       { prompt: '{{bad name}}' },
+      { acceptance: '{{bad name}}' },
+      { acceptance: 'x'.repeat(2001) },
+      { acceptance: null },
+      { reviewRequired: 'true' },
       { prompt: '{{a}}', token: 'key' },
     ].map((p) => ({ ...t, stages: [{ ...first, ...p }] })),
   ])
     expect(() => template(v)).toThrow()
   expect(() => fill('{{constructor}}', {})).toThrow()
+})
+test('human review survives reload, pins the exact draft, counts rework and only advances approved output', async () => {
+  const db = new Database(await createPgliteDriver())
+  const key = randomBytes(32)
+  const open = () =>
+    workflowProvider(
+      db,
+      key,
+      () => {},
+      async () => {
+        throw Error()
+      },
+      async () => [],
+      async () => [],
+    )
+  try {
+    let provider = await open()
+    const post = async (body: object) => {
+      const board = (await provider.request({ assistant: 'main', method: 'POST', url: 'workflows', body })) as Board
+      return board.runs[0]!
+    }
+    const reviewed = {
+      ...t,
+      stages: [
+        { ...first, reviewRequired: true, acceptance: '核对 {{目标}}' },
+        { ...second, reviewRequired: true },
+      ],
+    }
+    expect(parameters(template(reviewed))).toEqual(['主题', '目标'])
+    await expect(post({ ...start, template: reviewed })).rejects.toThrow()
+    const run = await post({ ...start, template: reviewed, values: { ...start.values, 目标: '覆盖率' }, tokens: 9 })
+    expect(inputFor(run)).toContain('验收要求：核对 覆盖率')
+    const initial = stageKey(run)
+    await post({ ...initial, action: 'approve' })
+    await post({ ...initial, action: 'claim' })
+    const draft = await post({ ...initial, action: 'finish', text: 'bad draft', tokens: 9 })
+    expect(draft.status).toBe('review')
+    expect(draft.results).toEqual([])
+    expect(totals(draft)).toEqual({ tokens: 9, cost: 0.000018, unknown: 0 })
+    provider = await open()
+    expect(await post({ action: 'recover' })).toEqual(draft)
+    const old = stageKey(draft)
+    for (const action of ['approve', 'claim', 'retry', 'finish', 'remember'])
+      await expect(post({ ...old, action, text: 'skip', tokens: 1 })).rejects.toThrow()
+    await expect(post({ ...old, action: 'reject', feedback: '  ' })).rejects.toThrow()
+    const revision = await post({ ...old, action: 'reject', feedback: '补充遗漏项' })
+    expect(revision.status).toBe('confirm')
+    expect(inputFor(revision)).toContain('补充遗漏项')
+    expect(inputFor(revision)).toContain('bad draft')
+    await expect(post({ ...initial, action: 'approve' })).rejects.toThrow()
+    await post({ ...old, action: 'approve' })
+    expect((await post({ ...old, action: 'claim' })).reason).toContain('Token')
+    await post({ ...old, action: 'limits', cost: 0, minutes: 0, tokens: 20 })
+    await post({ ...old, action: 'approve' })
+    await post({ ...old, action: 'claim' })
+    await expect(post({ ...initial, action: 'finish', text: 'stale', tokens: 2 })).rejects.toThrow()
+    const revised = await post({ ...old, action: 'finish', text: 'good draft', tokens: 5 })
+    expect(totals(revised).tokens).toBe(14)
+    await expect(post({ ...old, action: 'accept' })).rejects.toThrow()
+    const accept = { ...stageKey(revised), action: 'accept' }
+    const next = await post(accept)
+    await expect(post(accept)).rejects.toThrow()
+    expect(next.status).toBe('queued')
+    expect(totals(next).tokens).toBe(14)
+    expect(inputFor(next)).toContain('good draft')
+    expect(inputFor(next)).not.toMatch(/bad draft|补充遗漏项/)
+    const last = stageKey(next)
+    await post({ ...last, action: 'claim' })
+    const final = await post({ ...last, action: 'finish', text: 'final', tokens: null })
+    expect(final.status).toBe('review')
+    expect(totals(final).unknown).toBe(1)
+    const done = await post({ ...stageKey(final), action: 'accept' })
+    expect(done.status).toBe('done')
+    expect(done.results).toMatchObject([
+      { acceptedAt: expect.any(Number) },
+      { text: 'final', acceptedAt: expect.any(Number) },
+    ])
+    expect(totals(done)).toEqual(totals(final))
+  } finally {
+    await db.close()
+  }
 })
 test('encrypted assistant queue serializes claims, recovers uncertain work and isolates project experience', async () => {
   const db = new Database(await createPgliteDriver())
@@ -232,6 +329,22 @@ test('a different task in the stage conversation cannot supply a receipt, even w
     const result = (await post(finish)).runs[0]!
     expect(result.results).toEqual([{ text: 'verified', tokens: null, conversation: 'chat' }])
     await expect(post(finish)).rejects.toThrow()
+    const reviewed = (
+      await post({ ...start, template: { ...t, stages: [{ ...stage, reviewRequired: true }, second] } })
+    ).runs[0]!
+    const task = stageKey(reviewed)
+    await post({ ...task, action: 'approve' })
+    await post({ ...task, action: 'claim' })
+    await post({ ...task, action: 'attach', conversation: 'stage2' })
+    const draft = (await post({ ...task, action: 'finish', text: 'spoof', tokens: 5 })).runs[0]!
+    expect(draft.pendingReview).toMatchObject({ text: 'verified', tokens: null, conversation: 'stage2' })
+    const stopped = (await post({ ...stageKey(draft), action: 'reject', feedback: '未满足要求' })).runs[0]!
+    expect(stopped.status).toBe('stopped')
+    expect(stopped.results).toEqual([])
+    expect(stopped.revisions).toMatchObject([{ conversation: 'stage2', feedback: '未满足要求' }])
+    expect(totals(stopped).unknown).toBe(1)
+    for (const action of ['retry', 'approve', 'claim', 'accept', 'finish'])
+      await expect(post({ ...stageKey(stopped), action })).rejects.toThrow()
   } finally {
     await db.close()
   }
@@ -312,3 +425,229 @@ test('project retrieval finds literal paths and source tasks without duplicating
   expect(await find('pnpm test')).toEqual(['2'])
   expect(await find('财务报销')).toEqual([])
 })
+
+async function flowStore(check: (post: (body: object) => Promise<Flow>, read: () => Promise<Board>) => Promise<void>) {
+  const db = new Database(await createPgliteDriver())
+  const key = randomBytes(32)
+  const open = () =>
+    workflowProvider(
+      db,
+      key,
+      () => {},
+      async () => {
+        throw Error()
+      },
+      async () => [],
+      async () => [],
+    )
+  try {
+    const provider = await open()
+    await check(
+      async (body) => {
+        const state = (await provider.request({ assistant: 'main', method: 'POST', url: 'workflows', body })) as Board
+        return state.runs[0]!
+      },
+      async () => (await open()).request({ assistant: 'main', method: 'GET', url: 'workflows' }) as Promise<Board>,
+    )
+  } finally {
+    await db.close()
+  }
+}
+
+test('editing only the unexecuted suffix invalidates old approvals but preserves live receipts and budget', () =>
+  flowStore(async (post, read) => {
+    const run = await post({ ...start, cost: 50, values: { ...start.values, extra: 'discard' } })
+    const original = stageKey(run)
+    expect(run.values).toEqual(start.values)
+    const edit = {
+      action: 'edit',
+      from: 0,
+      id: run.id,
+      stages: [first, second],
+      targets: [target, target],
+      values: start.values,
+    }
+    const preview = await post(edit)
+    expect(preview.status).toBe('confirm')
+    await expect(post(edit)).rejects.toThrow()
+    await expect(post({ ...original, action: 'approve' })).rejects.toThrow()
+    const key = stageKey(preview)
+    const queued = await post({ ...key, action: 'approve' })
+    expect(firstEditable(queued)).toBe(0)
+    await expect(post({ ...edit, ...key })).rejects.toThrow()
+    const active = await post({ ...key, action: 'claim' })
+    expect(firstEditable(active)).toBe(1)
+    const change = {
+      action: 'edit',
+      ...key,
+      from: 1,
+      stages: [
+        { ...second, prompt: '整理 {{主题}}' },
+        { ...second, needs: [1] },
+      ],
+      targets: [{ ...target, label: 'new', rate: 1 }, target],
+      values: { 主题: '新目标' },
+    }
+    await expect(post(change)).rejects.toThrow()
+    await post({ ...key, action: 'pause' })
+    for (const patch of [
+      { from: 0 },
+      { targets: [target] },
+      { values: {} },
+      { stages: [{ ...second, needs: [1] }, second] },
+      { targets: [target, { ...target, rate: 0 }] },
+      { stages: [{ ...second, role: 'skill', skill: 'missing', confirm: true }, second] },
+    ])
+      await expect(post({ ...change, ...patch })).rejects.toThrow()
+    const edited = await post(change)
+    expect(edited.prompts).toEqual(['规划 内部草稿', '整理 新目标', '复查'])
+    expect(edited.targets.map((t) => t.label)).toEqual(['mock', 'new', 'mock'])
+    expect(edited.status).toBe('running')
+    expect(edited.cost).toBe(50)
+    await expect(post(change)).rejects.toThrow()
+    await expect(post({ ...original, action: 'finish', text: 'old', tokens: 5 })).rejects.toThrow()
+    const next = await post({ ...key, action: 'finish', text: 'live', tokens: 5 })
+    expect(next.status).toBe('paused')
+    expect(inputFor(next)).toContain('live')
+    expect(totals(next).tokens).toBe(5)
+    const saved = (await read()).runs[0]!
+    expect(saved).toEqual(next)
+    const trim = { action: 'edit', ...stageKey(next), from: 1, stages: [], targets: [], values: {} }
+    const done = await post(trim)
+    expect(done.status).toBe('done')
+    expect(done.results).toEqual(next.results)
+    const appended = await post({ ...change, ...stageKey(done) })
+    expect(appended.status).toBe('confirm')
+    expect(appended.results).toEqual(done.results)
+    await expect(post({ ...stageKey(next), action: 'approve' })).rejects.toThrow()
+  }))
+
+test('a running stage may finish while editing, but recovery and review cannot be overwritten', () =>
+  flowStore(async (post) => {
+    const run = await post({ ...start, template: { ...t, stages: [{ ...first, reviewRequired: true }, second] } })
+    const key = stageKey(run)
+    const edit = { ...key, action: 'edit', from: 1, stages: [second], targets: [target], values: {} }
+    await post({ ...key, action: 'approve' })
+    await post({ ...key, action: 'claim' })
+    await post({ ...key, action: 'pause' })
+    const check = await post({ ...key, action: 'interrupt' })
+    expect(firstEditable(check)).toBe(1)
+    const retried = await post({ ...key, action: 'retry' })
+    expect(firstEditable(retried)).toBe(1)
+    await expect(post({ ...edit, from: 0 })).rejects.toThrow()
+    await post({ ...key, action: 'approve' })
+    await post({ ...key, action: 'claim' })
+    await post({ ...key, action: 'pause' })
+    const review = await post({ ...key, action: 'finish', text: 'check me', tokens: 5 })
+    const edited = await post(edit)
+    expect(edited.pendingReview).toEqual(review.pendingReview)
+    await expect(post({ ...stageKey(review), action: 'accept' })).rejects.toThrow()
+    const next = await post({ ...stageKey(edited), action: 'accept' })
+    expect(next.status).toBe('paused')
+    expect(next.uncertain).toBe(1)
+    await post({ ...stageKey(next), action: 'approve' })
+    await post({ ...stageKey(next), action: 'claim' })
+    await post({ ...stageKey(next), action: 'pause' })
+    await post({ ...stageKey(next), action: 'finish', text: 'reviewed', tokens: 3 })
+    const extended = await post({ ...edit, ...stageKey(next), from: 2 })
+    expect(extended.status).toBe('confirm')
+    expect(extended.results).toHaveLength(2)
+  }))
+
+test('history replays every draft with its own input, reuses only preceding results and charges only new calls', () =>
+  flowStore(async (post, read) => {
+    const run = await post({
+      ...start,
+      tokens: 100,
+      template: { ...t, stages: [first, { ...second, reviewRequired: true }, { ...second, needs: [1] }] },
+      targets: [target, target, target],
+    })
+    const key = stageKey(run)
+    await post({ ...key, action: 'approve' })
+    await post({ ...key, action: 'claim' })
+    const queued = await post({ ...key, action: 'finish', text: 'plan', tokens: 11 })
+    const sent = [inputFor(queued)]
+    await post({ ...stageKey(queued), action: 'claim' })
+    const draft = await post({ ...stageKey(queued), action: 'finish', text: 'draft', tokens: 6 })
+    const reject = await post({ ...stageKey(draft), action: 'reject', feedback: 'rewrite' })
+    expect(firstEditable(reject)).toBe(2)
+    sent.push(inputFor(reject))
+    await post({ ...stageKey(reject), action: 'approve' })
+    await post({ ...stageKey(reject), action: 'claim' })
+    const revised = await post({ ...stageKey(reject), action: 'finish', text: 'second version', tokens: 8 })
+    const replay = { id: run.id, action: 'replay', from: 1, attempt: 1, continue: false }
+    const preview = await post(replay)
+    expect(inputFor(preview)).toBe(sent[1])
+    expect(preview.pendingReview).toBeUndefined()
+    expect(preview.status).toBe('confirm')
+    expect(preview.results).toMatchObject([{ text: 'plan', reused: true }])
+    expect(firstEditable(preview)).toBe(1)
+    expect(preview.template.stages).toHaveLength(2)
+    expect(totals(preview)).toEqual({ tokens: 0, cost: 0, unknown: 0 })
+    const branch = stageKey(preview)
+    await post({ ...branch, action: 'approve' })
+    await post({ ...branch, action: 'claim' })
+    const changed = await post({ ...branch, action: 'finish', text: 'different', tokens: 9 })
+    const completed = await post({ ...stageKey(changed), action: 'accept' })
+    expect(completed.status).toBe('done')
+    expect(totals(completed).tokens).toBe(9)
+    await post({ ...stageKey(revised), action: 'accept' })
+    const saved = (await read()).runs.find((r) => r.id === run.id)!
+    expect(saved.status).toBe('queued')
+    expect(saved.results[1]!.text).toBe('second version')
+    expect(totals(saved).tokens).toBe(25)
+    expect(stageHistory(saved).map((r) => inputFor(saved, r.index, r.attempt))).toEqual([inputFor(run), ...sent])
+    const initial = await post({ ...replay, attempt: 0, continue: true })
+    expect(inputFor(initial)).toBe(sent[0])
+    expect(initial.template.stages).toHaveLength(3)
+    expect(initial.revisions).toEqual([])
+    const fromFirst = await post({ ...replay, from: 0, attempt: 0 })
+    expect(fromFirst.results).toEqual([])
+    expect(inputFor(fromFirst)).toBe(inputFor(run))
+    for (const patch of [{ attempt: 2 }, { attempt: -1 }, { from: 2, attempt: 0 }, { planVersion: 1 }]) {
+      await expect(post({ ...replay, ...patch })).rejects.toThrow()
+    }
+  }))
+
+test('replaying a revised stage keeps feedback only for the original input, with independent billing', () =>
+  flowStore(async (post, read) => {
+    const startRun = await post({
+      ...start,
+      template: { ...t, stages: [first, { ...second, reviewRequired: true }] },
+      targets: [{ ...target, rate: 0 }, target],
+    })
+    const key = stageKey(startRun)
+    await post({ ...key, action: 'approve' })
+    await post({ ...key, action: 'claim' })
+    const next = await post({ ...key, action: 'finish', text: 'shared', tokens: null })
+    await post({ ...stageKey(next), action: 'claim' })
+    const old = await post({ ...stageKey(next), action: 'finish', text: 'only for the old stage', tokens: 9 })
+    const retry = await post({ ...stageKey(old), action: 'reject', feedback: 'private feedback' })
+    await post({ ...stageKey(retry), action: 'approve' })
+    await post({ ...stageKey(retry), action: 'claim' })
+    const final = await post({ ...stageKey(retry), action: 'finish', text: 'revised', tokens: 11 })
+    const branched = await post({ action: 'replay', id: final.id, from: 1, attempt: 1, continue: false })
+    expect(totals(branched)).toEqual({ tokens: 0, unknown: 0, cost: 0 })
+    const limit = await post({ ...stageKey(branched), action: 'limits', minutes: 0, tokens: 20, cost: 1 })
+    expect(limit.cost).toBe(1)
+    const edit = {
+      action: 'edit',
+      id: branched.id,
+      from: 1,
+      stages: [branched.template.stages[1]],
+      targets: [target],
+      values: {},
+      keepDraft: true,
+    }
+    const same = await post(edit)
+    expect(inputFor(same)).toContain('private feedback')
+    const changed = await post({
+      ...edit,
+      planVersion: same.planVersion,
+      targets: [{ ...target, binding: 'local:other' }],
+    })
+    expect(inputFor(changed)).not.toMatch(/private feedback|only for the old stage/)
+    expect(inputFor(changed)).toContain('shared')
+    expect(stageHistory(changed)).toHaveLength(1)
+    expect((await read()).runs[1]).toEqual(final)
+  }))

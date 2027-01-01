@@ -46,4 +46,4 @@ ARIA_DEFAULT_MODEL=demo pnpm dev
 
 ## 常用入口
 
-[模型与交接](docs/user-guide/models.md) · [聊天与停止任务](docs/user-guide/chat.md) · [工作流与任务中心](docs/user-guide/workflows.md) · [个人记忆](docs/user-guide/memory.md) · [Codex](docs/user-guide/codex.md) · [技能与插件](docs/user-guide/plugins.md) · [常见问题](docs/user-guide/troubleshooting.md)
+[模型与交接](docs/user-guide/models.md) · [聊天与停止任务](docs/user-guide/chat.md) · [任务中心与多步骤任务](docs/user-guide/workflows.md) · [个人记忆](docs/user-guide/memory.md) · [Codex](docs/user-guide/codex.md) · [技能与插件](docs/user-guide/plugins.md) · [常见问题](docs/user-guide/troubleshooting.md)

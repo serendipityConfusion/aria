@@ -7,7 +7,7 @@
 | 我想做什么 | 操作指南 |
 | --- | --- |
 | 首次运行 | [Mac 构建与首次使用](user-guide/desktop.md) · [Web 与远端账号](development/web.md) |
-| 选择模型和继续任务 | [配置提供方](user-guide/models.md#管理模型) · [同机交接](user-guide/models.md#同机对话交接) · [对话、调用链路和命令](user-guide/chat.md) |
+| 选择模型和继续任务 | [配置提供方](user-guide/models.md#管理模型) · [同机交接](user-guide/models.md#同机对话交接) · [对话、调用链路和命令](user-guide/chat.md) · [任务中心与人工验收](user-guide/workflows.md) |
 | 使用本机资料 | [目录与检索](user-guide/files.md) · [个人记忆](user-guide/memory.md) · [系统日历](user-guide/calendar.md) |
 | 修改项目 | [直连修改、验证与撤销](user-guide/projects.md) · [Codex 原生能力](user-guide/codex.md) |
 | 扩展能力 | [技能导入与插件安装](user-guide/plugins.md) · [资源中心](development/registry.md) |
