@@ -3,22 +3,23 @@ mod embedding;
 mod plugin_package;
 
 use assistant::Assistant;
+use device_settings::pick_folder as pick_settings_folder;
 mod calendar;
 mod client;
 mod connection;
+mod device_settings;
 mod diagram;
 mod folder;
 mod model_http;
 mod protocol;
 mod store;
 mod windows;
-use client::lock;
 use security_framework::passwords::{get_generic_password, set_generic_password};
 use store::Result;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    Manager, State,
+    Manager,
 };
 
 fn skill_home() -> Option<std::path::PathBuf> {
@@ -108,41 +109,13 @@ fn helper_seed(expected: &str) -> Result<[u8; 32]> {
     host.read_exact(&mut seed).map_err(|_| DENIED)?;
     Ok(seed)
 }
-#[tauri::command]
-async fn status(host: State<'_, Assistant>) -> Result<serde_json::Value> {
-    client::refresh_folders(&host.local).await?;
-    Ok(lock(&host.local)?.local_state())
-}
-#[tauri::command]
-async fn choose(host: State<'_, Assistant>, alias: String, exclude: Vec<String>) -> Result<()> {
-    let path = rfd::AsyncFileDialog::new()
-        .set_title("选择 Aria 可访问的文件目录")
-        .pick_folder()
-        .await
-        .ok_or("已取消选择")?;
-    let binding = folder::Folder::bind(path.path(), alias.trim(), exclude)
-        .map_err(|_| "请选择有效的非链接目录，检查别名和排除项")?;
-    lock(&host.local)?.add_folder(binding)
-}
-#[tauri::command]
-fn unbind(host: State<Assistant>, id: String) -> Result<()> {
-    lock(&host.local)?.remove_folder(&id)
-}
 fn commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         assistant::assistant_request,
         diagram::save_diagram,
         windows::set_window_appearance,
-        windows::show_device,
-        windows::show_chat,
-        windows::show_models,
-        windows::show_workspace,
         model_http::model_http,
         model_http::cancel_model_http,
-        status,
-        model_http::revoke_model_origin,
-        choose,
-        unbind,
     ]
 }
 fn main() {
@@ -150,17 +123,15 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(move |invoke| {
             let label = invoke.message.webview_ref().label();
-            if label != "device"
-                && !(label == "chat"
-                    && matches!(
-                        invoke.message.command(),
-                        "assistant_request"
-                            | "save_diagram"
-                            | "set_window_appearance"
-                            | "show_device"
-                            | "model_http"
-                            | "cancel_model_http"
-                    ))
+            if label != "chat"
+                || !matches!(
+                    invoke.message.command(),
+                    "assistant_request"
+                        | "save_diagram"
+                        | "set_window_appearance"
+                        | "model_http"
+                        | "cancel_model_http"
+                )
             {
                 invoke.resolver.reject("此窗口无权执行本机操作");
                 return true;
@@ -189,15 +160,15 @@ fn main() {
                 tauri::WebviewUrl::App("assistant/index.html".into()),
             )?;
             let show = MenuItem::with_id(app, "show", "打开对话", true, None::<&str>)?;
-            let device = MenuItem::with_id(app, "device", "本机管理", true, None::<&str>)?;
+            let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &device, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "show" => windows::open_chat(app),
-                    "device" => windows::open_device(app),
+                    "settings" => windows::open_settings(app),
                     "quit" => app.exit(0),
                     _ => (),
                 })

@@ -12,7 +12,8 @@ import type {
   TimelineEvent,
 } from '@aria/contracts'
 import { api, assistant, message } from './api'
-import { DeviceWindow } from './Desktop'
+import { hasNativeSettings } from './desktop-settings'
+import { LocalFolders } from './LocalFolders'
 import { SettingsDialog } from './SettingsDialog'
 import { pendingId, permissionTitle } from './trace/pending'
 
@@ -309,6 +310,58 @@ export function FileRecovery({
     </section>
   )
 }
+function FolderCapabilities({ state }: { state: DeviceStatus }) {
+  const { device, enabled } = state
+  return (
+    <>
+      {state.fileSearchEnabled && (
+        <p>
+          允许检索目录及子目录中的各类文件名和 UTF-8 文本内容。电脑返回相对路径、大小、修改时间和命中行号。
+          {!state.fileReadEnabled && '通用检索未启用读取，候选不会交给模型。'}
+        </p>
+      )}
+      {state.fileReadEnabled && <p>允许读取 UTF-8 文本文件。</p>}
+      {((state.fileSearchEnabled && state.fileReadEnabled) || state.searchEnabled) && (
+        <p>
+          在会话中选择目录后，模型可以按需浏览目录、查询属性、检索、统计和选读文本。只列目录时不自动读取正文。
+          {enabled ? '未授权的文件会逐份申请读取权限。' : '已绑定范围内无需逐份确认。'}
+        </p>
+      )}
+      {state.reportReadEnabled && (
+        <p>周报插件可{state.searchEnabled ? '检索和' : ''}读取 64 KiB 以内的 Markdown 周报。</p>
+      )}
+      {device?.online &&
+        (((state.fileReadEnabled || state.fileSearchEnabled) && !state.filesSupported) ||
+          (state.searchEnabled && !state.searchSupported)) && (
+          <p>此电脑需升级桌面端以支持已启用的工具。请从菜单栏退出 Aria，再打开新版。</p>
+        )}
+      {(state.fileReadEnabled || state.reportReadEnabled) && <p>默认接收方为 {state.destination}</p>}
+      {!enabled && <p>工作与生活助手均能使用上述已绑定的能力，无需单独申请。</p>}
+      {!state.available && !localCore && <p>请先在服务端启用 files 插件并绑定 files.search 或 files.read。</p>}
+    </>
+  )
+}
+
+function FolderGuidance({ state, bound }: { state: DeviceStatus; bound: boolean }) {
+  return bound ? (
+    <>
+      {state.fileSearchEnabled && state.filesSupported && (
+        <p>试试「列出目录下的文件」「find *.pdf」或「grep 订单退款」。</p>
+      )}
+      {state.fileReadEnabled && state.filesSupported && <p>指定文本路径可以直接发送「读取文件 src/main.ts」。</p>}
+      {state.reportReadEnabled && (
+        <p>
+          <SampleReport /> · 将示例保存到绑定目录，再发送「总结周报 第 50 周.md」。
+        </p>
+      )}
+    </>
+  ) : (
+    state.available && (
+      <p>未全局绑定的目录可在会话内单独授权。{!state.device?.online && '请等待电脑上线并同步策略。'}</p>
+    )
+  )
+}
+
 export function Devices() {
   const [state, setState] = useState<DeviceStatus>()
   const [error, setError] = useState('')
@@ -354,103 +407,74 @@ export function Devices() {
   const history = state.history.filter((item) => Object.hasOwn(events, item.event))
   return (
     <section className="devices">
-      <h3>
-        <Laptop />
-        个人电脑
-        <DeviceWindow compact />
-      </h3>
-      {!device && localCore ? (
-        <p>正在启动本机工具…</p>
-      ) : !device ? (
-        <p>此工作区没有已连接的电脑。请在 Mac 本机工作区使用文件和日历工具。</p>
+      {hasNativeSettings() ? (
+        <>
+          <LocalFolders info={state} pending={pending} change={change} />
+          {device && roots.length > 0 && (
+            <details className="folder-capabilities">
+              <summary>目录访问说明</summary>
+              <FolderCapabilities state={state} />
+              <FolderGuidance state={state} bound={roots.some((r) => r.bound)} />
+            </details>
+          )}
+        </>
       ) : (
         <>
-          <strong>{device.name}</strong> · {device.online ? '在线 · 策略已同步' : '离线或等待同步'}
-          <p>
-            指纹 <code>{fingerprint(device.fingerprint)}</code>
-          </p>
-          <div className="device-box">
-            <strong>
-              <FolderCheck />
-              {roots.length ? '文件目录' : '尚未选择目录'}
-            </strong>
-            {!roots.length ? (
-              <p>在聊天输入框旁点「读取目录」，即可添加并授权本会话。</p>
-            ) : (
-              <>
-                {state.fileSearchEnabled && (
-                  <p>
-                    允许检索目录及子目录中的各类文件名和 UTF-8 文本内容。电脑返回相对路径、大小、修改时间和命中行号。
-                    {!state.fileReadEnabled && '通用检索未启用读取，候选不会交给模型。'}
-                  </p>
-                )}
-                {state.fileReadEnabled && <p>允许读取 UTF-8 文本文件。</p>}
-                {((state.fileSearchEnabled && state.fileReadEnabled) || state.searchEnabled) && (
-                  <p>
-                    在会话中选择目录后，模型可以按需浏览目录、查询属性、检索、统计和选读文本。只列目录时不自动读取正文。
-                    {enabled ? '未授权的文件会逐份申请读取权限。' : '已绑定范围内无需逐份确认。'}
-                  </p>
-                )}
-                {state.reportReadEnabled && (
-                  <p>周报插件可{state.searchEnabled ? '检索和' : ''}读取 64 KiB 以内的 Markdown 周报。</p>
-                )}
-                {device.online &&
-                  (((state.fileReadEnabled || state.fileSearchEnabled) && !state.filesSupported) ||
-                    (state.searchEnabled && !state.searchSupported)) && (
-                    <p>此电脑需升级桌面端以支持已启用的工具。请从菜单栏退出 Aria，再打开新版。</p>
-                  )}
-                {(state.fileReadEnabled || state.reportReadEnabled) && <p>默认接收方为 {state.destination}</p>}
-                {!enabled && <p>工作与生活助手均能使用上述已绑定的能力，无需单独申请。</p>}
-                {!state.available && !localCore && (
-                  <p>请先在服务端启用 files 插件并绑定 files.search 或 files.read。</p>
-                )}
-                <p>
-                  只给单个会话授权时，在聊天输入框旁选择目录即可。此处为全局绑定，首个根目录可供未设置范围的默认模型会话使用。解除绑定会撤销该目录下的会话授权。
-                </p>
-                {roots.map((root) => (
-                  <div key={root.id} className="bound-root">
-                    <strong>{root.alias}</strong>
-                    <button
-                      disabled={busy || (!root.bound && (!device.online || !state.available))}
-                      className={root.bound ? '' : 'grant'}
-                      onClick={() => change({ kind: root.bound ? 'unbind' : 'bind', rootId: root.id, revision })}
-                    >
-                      {pending && 'rootId' in pending && pending.rootId === root.id
-                        ? root.bound
-                          ? '正在解除…'
-                          : '正在绑定…'
-                        : root.bound
-                          ? '解除目录绑定'
-                          : '绑定文件目录'}
-                    </button>
-                  </div>
-                ))}
-                {roots.some((r) => r.bound) ? (
-                  <>
-                    {state.fileSearchEnabled && state.filesSupported && (
-                      <p>试试「列出目录下的文件」「find *.pdf」或「grep 订单退款」。</p>
-                    )}
-                    {state.fileReadEnabled && state.filesSupported && (
-                      <p>指定文本路径可以直接发送「读取文件 src/main.ts」。</p>
-                    )}
-                    {state.reportReadEnabled && (
-                      <p>
-                        <SampleReport /> · 将示例保存到绑定目录，再发送「总结周报 第 50 周.md」。
-                      </p>
-                    )}
-                  </>
+          <h3>
+            <Laptop />
+            个人电脑
+          </h3>
+          {!device && localCore ? (
+            <p>正在启动本机工具…</p>
+          ) : !device ? (
+            <p>此工作区没有已连接的电脑。请在 Mac 本机工作区使用文件和日历工具。</p>
+          ) : (
+            <>
+              <strong>{device.name}</strong> · {device.online ? '在线 · 策略已同步' : '离线或等待同步'}
+              <p>
+                指纹 <code>{fingerprint(device.fingerprint)}</code>
+              </p>
+              <div className="device-box">
+                <strong>
+                  <FolderCheck />
+                  {roots.length ? '文件目录' : '尚未选择目录'}
+                </strong>
+                {!roots.length ? (
+                  <p>在聊天输入框旁点「读取目录」，即可添加并授权本会话。</p>
                 ) : (
-                  state.available && (
-                    <p>未全局绑定的目录可在会话内单独授权。{!device.online && '请等待电脑上线并同步策略。'}</p>
-                  )
+                  <>
+                    <FolderCapabilities state={state} />
+                    <p>
+                      只给单个会话授权时，在聊天输入框旁选择目录即可。此处为全局绑定，首个根目录可供未设置范围的默认模型会话使用。解除绑定会撤销该目录下的会话授权。
+                    </p>
+                    {roots.map((root) => (
+                      <div key={root.id} className="bound-root">
+                        <strong>{root.alias}</strong>
+                        <button
+                          disabled={busy || (!root.bound && (!device.online || !state.available))}
+                          className={root.bound ? '' : 'grant'}
+                          onClick={() => change({ kind: root.bound ? 'unbind' : 'bind', rootId: root.id, revision })}
+                        >
+                          {pending && 'rootId' in pending && pending.rootId === root.id
+                            ? root.bound
+                              ? '正在解除…'
+                              : '正在绑定…'
+                            : root.bound
+                              ? '解除目录绑定'
+                              : '绑定文件目录'}
+                        </button>
+                      </div>
+                    ))}
+                    <FolderGuidance state={state} bound={roots.some((r) => r.bound)} />
+                  </>
                 )}
-              </>
-            )}
-          </div>
-          {!localCore && (
-            <button disabled={busy} onClick={() => setConfirm({ kind: 'revoke', deviceId: device.id, revision })}>
-              撤销电脑
-            </button>
+              </div>
+              {!localCore && (
+                <button disabled={busy} onClick={() => setConfirm({ kind: 'revoke', deviceId: device.id, revision })}>
+                  撤销电脑
+                </button>
+              )}
+            </>
           )}
         </>
       )}

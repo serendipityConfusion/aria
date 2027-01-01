@@ -162,6 +162,12 @@ impl Local {
         self.add_folder(folder)?;
         Ok(id)
     }
+    pub fn folder_alias(&self, id: &str) -> Result<String> {
+        self.config
+            .root(id)
+            .map(|f| f.alias.clone())
+            .map_err(|_| "ROOT_CHANGED")
+    }
     pub fn remove_folder(&mut self, id: &str) -> Result<()> {
         self.config.root(id)?;
         self.remove_folders(&[id.to_owned()])

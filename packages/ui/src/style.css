@@ -92,21 +92,6 @@ input:where(:not([hidden], [type='radio'], [type='checkbox'], [type='file'], [ty
   color: inherit;
   stroke-width: 2;
 }
-.device-window {
-  justify-content: flex-start;
-  gap: 10px;
-  color: var(--text);
-}
-.device-window svg {
-  color: var(--accent);
-}
-.devices button.device-shortcut {
-  margin: 0 0 0 auto;
-  font-weight: 400;
-}
-.devices button.device-shortcut svg {
-  width: 15px;
-}
 h2 {
   font-size: var(--fs-xs);
   color: var(--muted);

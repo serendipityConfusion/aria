@@ -24,7 +24,7 @@ export function Answer({
       aria-label={streaming ? '正在生成回复' : undefined}
       aria-busy={streaming}
     >
-      <img src="/aria.svg" alt="Aria" />
+      <img src="./aria.svg" alt="Aria" />
       <div>
         {text.length > 24000 ? (
           <>

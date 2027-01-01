@@ -25,6 +25,8 @@
 | 自托管服务 | 管理 Web 入口和账号。管理库支持 PGlite 或 PostgreSQL，远端账号工作区分别使用 PGlite | [HTTP](../../apps/server/src/composition/http.ts) · [工作区契约](../../packages/assistant-core/src/composition/workspace.ts) |
 | Codex | 管理原生线程、项目和 CLI 能力。Aria 负责对话入口、受控工具及同机交接 | [Codex 宿主](../../apps/desktop/src/codex/host.ts) · [交接协调](../../apps/desktop/src/handoff/coordinator.ts) |
 
+Mac 对话和设置共用应用内的同一个 WebView。设备设置由 [Rust 宿主](../../apps/desktop/src-tauri/src/device_settings.rs)核对当前工作区和设置分类后处理，目录路径由系统选择器提供。移除目录和撤销模型连接授权需要系统确认。
+
 Mac 不依赖本机 Web 端口。登录远端切换整个工作区，不能让服务器接管 Mac 工具。浏览器本机模型由浏览器请求，Mac 本机模型经原生网络请求，服务端入口由服务端请求。用户选择的模型服务可能位于外部网络。
 
 ## 上下文与连续性

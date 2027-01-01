@@ -4,7 +4,9 @@ import {
   Bookmark,
   ChevronRight,
   History,
-  Laptop,
+  Folder,
+  Info,
+  Radio,
   LayoutGrid,
   Puzzle,
   Server,
@@ -14,13 +16,16 @@ import type { DeviceStatus, ModelChoice, SessionInfo } from '@aria/contracts'
 import { api, localCore, remote } from './api'
 import { retiredDefaultLabel, retiredGateway, savedModelName } from './model-preferences'
 import { spaceUrl, type SpacePage } from './space'
+import { hasNativeSettings, phaseLabel, useDesktopSettings } from './desktop-settings'
 import { useLocalDay } from './useLocalDay'
 
 export const settingsPages = {
   settings: { title: '设置概览', icon: LayoutGrid },
   models: { title: '模型', icon: SlidersHorizontal },
-  devices: { title: '目录与权限', icon: Laptop },
+  devices: { title: '目录与权限', icon: Folder },
   workspace: { title: '账号与服务器', icon: Server },
+  connection: { title: '设备与连接', icon: Radio },
+  about: { title: '关于 Aria', icon: Info },
   plugins: { title: '插件', icon: Puzzle },
   personal: { title: '个人记忆', icon: Bookmark },
   usage: { title: '用量', icon: History },
@@ -34,13 +39,16 @@ type Navigation = { groups: Group[]; navigate: (page: SpacePage) => void }
 export function settingsGroups(assistant: string, memory: boolean): Group[] {
   const workspace: Detail[] = remote ? [] : ['models', 'devices']
   if (localCore) workspace.push('workspace')
+  if (hasNativeSettings()) workspace.push('connection')
   const tools: Detail[] = ['plugins']
   if (memory && !remote) tools.push('personal')
   if (localCore && !remote) tools.push('usage')
-  return [
+  const groups: Group[] = [
     { title: remote ? '远端工作区' : localCore ? '本机工作区' : 'Web 工作区', items: workspace },
     { title: assistant, items: tools },
   ]
+  if (hasNativeSettings()) groups.push({ title: '应用', items: ['about'] })
+  return groups
 }
 
 export function SettingsNavigation({
@@ -123,9 +131,12 @@ function directorySummary({ device, roots, bound }: DeviceStatus) {
   if (!device) return localCore ? '本机工具未连接' : '未连接电脑'
   if (!device.online) return '电脑离线'
   const folders = roots ?? (device.root ? [{ bound }] : [])
-  if (!folders.length) return '尚未选择目录'
-  const attached = folders.filter((folder) => folder.bound).length
-  return folders.length + ' 个目录 · ' + (attached ? attached + ' 个已绑定' : '按会话授权')
+  return folderSummary(folders.length, folders.filter((folder) => folder.bound).length)
+}
+
+function folderSummary(total: number, attached: number) {
+  if (!total) return '尚未选择目录'
+  return total + ' 个目录 · ' + (attached ? attached + ' 个已绑定' : '按会话授权')
 }
 
 export function SettingsOverview({
@@ -136,18 +147,20 @@ export function SettingsOverview({
 }: Navigation & { info: SessionInfo; saved: ModelChoice | null }) {
   const [devices, setDevices] = useState('正在读取…')
   const [usage, setUsage] = useState('正在读取…')
+  const { state: mac, error: macError } = useDesktopSettings('overview')
   const today = useLocalDay()
   useEffect(() => {
     if (remote) return
     let active = true
-    void api<DeviceStatus>('devices')
-      .then(directorySummary)
-      .then((summary) => {
-        if (active) setDevices(summary)
-      })
-      .catch(() => {
-        if (active) setDevices('暂时无法读取目录')
-      })
+    if (!hasNativeSettings())
+      void api<DeviceStatus>('devices')
+        .then(directorySummary)
+        .then((summary) => {
+          if (active) setDevices(summary)
+        })
+        .catch(() => {
+          if (active) setDevices('暂时无法读取目录')
+        })
     if (localCore) {
       setUsage('正在读取…')
       void api<number>('usage/today')
@@ -164,8 +177,16 @@ export function SettingsOverview({
   }, [today])
   const summaries: Record<Detail, string> = {
     models: modelSummary(info, saved),
-    devices,
+    devices: mac
+      ? mac.phase === 'online'
+        ? folderSummary(mac.folderCount, mac.boundCount)
+        : '待同步'
+      : macError
+        ? '暂时无法读取目录'
+        : devices,
     workspace: '使用本机工作区',
+    connection: mac ? phaseLabel(mac.phase) : macError ? '暂时无法读取状态' : '正在读取…',
+    about: mac?.version ? '版本 ' + mac.version : '应用信息',
     plugins: localCore ? '已安装插件、资源中心、MCP' : '已安装插件、资源中心',
     personal: '已启用',
     usage,

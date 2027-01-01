@@ -1,6 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
-import { pathToFileURL } from 'node:url'
-import { resolve } from 'node:path'
+import { test as base, expect, type Page } from '@playwright/test'
+import { localHost } from './local-host.js'
 
 const now = Date.now()
 const snapshot = {
@@ -36,211 +35,299 @@ const snapshot = {
     ],
   },
 }
-async function launch(page: Page, starting = false) {
-  await page.addInitScript(
-    ({ initial, starting }) => {
-      let state = starting ? null : initial
-      const calls: string[] = []
-      Object.assign(window, {
-        calls,
-        update: (next: typeof state) => {
-          state = next
-        },
-        __TAURI__: {
-          core: {
-            invoke: async (cmd: string, args: unknown) => {
-              if (cmd === 'status') {
-                if (!state) throw Error('not ready')
-                Reflect.set(window, 'statusArgs', args)
-                return state
-              }
-              if (cmd === 'choose' || cmd === 'revoke_model_origin') Reflect.set(window, cmd, args)
-              if (cmd === 'unbind') Reflect.set(window, 'removed', args)
-              calls.push(cmd)
-            },
-          },
-        },
-      })
-    },
-    { initial: snapshot, starting },
-  )
-  await page.goto(pathToFileURL(resolve('apps/desktop/ui/index.html')).href)
-}
-const calls = (page: Page) => page.evaluate(() => Reflect.get(window, 'calls'))
-const update = (page: Page, state: unknown) => page.evaluate((s) => Reflect.get(window, 'update')(s), state)
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
-test('概览仅显示本机资源，断线后不展示过期权限', async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 680 })
-  await launch(page)
-  await expect(page.getByRole('heading', { name: '连接概览' })).toBeVisible()
-  await expect(page.getByText('我的 MacBook', { exact: true }).first()).toBeVisible()
-  await expect(page.getByText('已绑定', { exact: true }).filter({ visible: true })).toBeVisible()
-  await expect(page.getByText('系统日历')).toHaveCount(0)
-  await expect(page.locator('#calendar, #calendar-form')).toHaveCount(0)
-  await expect(page.locator('.events').getByText('检索文件')).toHaveCount(0)
-  await button(page, '连接详情').click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('mac-01')
-  await expect(dialog).toContainText('1234 5678 90ab cdef')
-  await expect(dialog).toContainText('本机私有管道')
-  await page.keyboard.press('Escape')
-  await update(page, {
-    ...snapshot,
-    status: '连接中断，正在重连',
-    connection: { ...snapshot.connection, phase: 'reconnecting', connectedAt: null, policy: null },
+// The Mac harness checks actual native sheets. Here the fixture controls
+// cancellation, disconnection and resynchronization in the packaged UI.
+async function desktop(page: Page) {
+  const state = structuredClone(snapshot)
+  const system = { confirm: false, unavailable: false }
+  const host = await localHost(page, ({ url, method, body }) => {
+    const { version, folders, connection, modelOrigins, revision } = state
+    const { phase } = connection
+    if (url === 'devices')
+      return {
+        device: { name: state.name, online: phase === 'online' },
+        roots: folders,
+        revision,
+        available: true,
+        enabled: true,
+        grants: [],
+        history: [],
+        filesSupported: true,
+        fileSearchEnabled: true,
+      }
+    if (url === 'devices/change') {
+      const { kind, rootId } = body as { kind: string; rootId: string }
+      const folder = folders.find((f) => f.id === rootId)
+      if (!folder) throw Error('ROOT_CHANGED')
+      folder.bound = kind === 'bind'
+      state.revision++
+      return true
+    }
+    if (!url.startsWith('desktop/settings/')) return
+    if (system.unavailable) throw Error('UNAVAILABLE')
+    if (method === 'GET') {
+      if (url === 'desktop/settings/overview')
+        return { phase, version, folderCount: folders.length, boundCount: folders.filter((f) => f.bound).length }
+      if (url === 'desktop/settings/connection') return state
+      if (url === 'desktop/settings/devices') return { phase, folders }
+      if (url === 'desktop/settings/models') return { modelOrigins }
+      if (url === 'desktop/settings/about') return { version }
+      throw Error('FORBIDDEN')
+    }
+    if (!system.confirm) return false
+    const { action, alias, id, origin } = body as { action: string; alias: string; id: string; origin: string }
+    if (action === 'removeFolder') state.folders = folders.filter((f) => f.id !== id)
+    else if (action === 'addFolder') {
+      if (folders.some((f) => f.alias === alias)) throw Error('DIRECTORY_ALIAS_EXISTS')
+      folders.push({ id: 'new-root', alias, bound: false })
+    } else if (action === 'revokeOrigin') state.modelOrigins = modelOrigins.filter((o) => o !== origin)
+    else throw Error('FORBIDDEN')
+    return true
   })
-  await expect(page.getByText('正在重连', { exact: true })).toBeVisible()
-  await expect(page.getByText('已绑定', { exact: true }).filter({ visible: true })).toHaveCount(0)
-  await expect(page.getByText('待同步', { exact: true }).filter({ visible: true })).toHaveCount(1)
-  expect(await calls(page)).toEqual([])
-})
-
-test('只有主动操作才请求系统访问，移除目录和撤销模型授权需要确认', async ({ page }) => {
-  await page.setViewportSize({ width: 460, height: 600 })
-  await launch(page)
-  await button(page, '文件目录').click()
-  await expect(page.getByText('项目资料', { exact: true }).filter({ visible: true })).toBeVisible()
-  await button(page, '移除目录').click()
-  await button(page, '取消').click()
-  await expect(button(page, '系统日历')).toHaveCount(0)
-  expect(await calls(page)).toEqual([])
-  await button(page, '设备活动').click()
-  await expect(page.locator('.events').getByText('检索文件')).toHaveCount(0)
-  await button(page, '连接概览').click()
-  const revoke = button(page, '撤销授权 https://example.org')
-  await revoke.click()
-  await button(page, '取消').click()
-  expect(await calls(page)).toEqual([])
-  await revoke.click()
-  await button(page, '确认撤销授权').click()
-  expect(await calls(page)).toEqual(['revoke_model_origin'])
-  expect(await page.evaluate(() => Reflect.get(window, 'revoke_model_origin'))).toEqual({
-    origin: 'https://example.org',
+  await page.addInitScript(() => {
+    Object.assign(window, { __ARIA_DESKTOP__: true })
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: (s: string) => Reflect.set(window, 'copied', s) },
+    })
   })
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(460)
-})
-
-test('本机管理不提供 Web 配对或工具共享，远端工作区须手动打开', async ({ page }) => {
-  await launch(page)
-  await expect(page.locator('#connected')).toBeVisible()
-  await expect(page.locator('#tool-mode, #open-web, #pair, #sharing, #disconnect, #cancel-pair')).toHaveCount(0)
-  await expect(page.getByLabel('配对码')).toHaveCount(0)
-  expect(await page.evaluate(() => Reflect.get(window, 'statusArgs'))).toBeUndefined()
-  await expect(page.locator('#open-workspace')).toBeHidden()
-  await page.getByText('高级', { exact: true }).click()
-  expect(await calls(page)).toEqual([])
-  await button(page, '远端工作区').click()
-  expect(await calls(page)).toEqual(['show_workspace'])
-})
-
-test('设备活动仅展示本机连接与策略，不触发工具请求', async ({ page }) => {
-  await launch(page)
-  await button(page, '查看全部').click()
-  await expect(button(page, '工具调用')).toHaveCount(0)
-  await expect(page.getByRole('listitem')).toHaveCount(2)
-  await button(page, '连接').click()
-  await expect(page.getByRole('listitem')).toContainText('已连接本机助手')
-  await button(page, '策略').click()
-  await expect(page.getByRole('listitem')).toContainText('策略已同步')
-  expect(await calls(page)).toEqual([])
-})
-
-test('本机工具暂不可用仍可管理远端工作区，重试成功后保留高级设置', async ({ page }) => {
-  await launch(page, true)
-  await expect(page.locator('#startup')).toContainText('正在重试')
-  await expect(page.locator('#connected')).toBeHidden()
-  await page.getByText('高级', { exact: true }).click()
-  await button(page, '远端工作区').click()
-  expect(await calls(page)).toEqual(['show_workspace'])
-  await update(page, snapshot)
-  await expect(page.locator('#connected')).toBeVisible()
-  await expect(page.locator('#startup')).toBeHidden()
-  await expect(button(page, '远端工作区')).toBeVisible()
-})
-
-test('从本机管理返回对话', async ({ page }) => {
-  await launch(page)
-  await button(page, '返回对话').click({ timeout: 2000 })
-  expect(await calls(page)).toEqual(['show_chat'])
-})
-
-test('本机管理可打开提供方管理', async ({ page }) => {
-  await page.setViewportSize({ width: 450, height: 520 })
-  await launch(page)
-  await button(page, '提供方管理').click()
-  expect(await calls(page)).toEqual(['show_models'])
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-})
-
-test('本机管理在缩放后保留标签顺序、当前页面和表单', async ({ page }) => {
-  await page.setViewportSize({ width: 1080, height: 760 })
-  await launch(page)
-  const tabs = page.getByRole('navigation', { name: '本机管理' })
-  const names = ['连接概览', '文件目录', '设备活动', '提供方管理']
-  await expect(tabs.getByRole('button')).toHaveText(names)
-  await tabs.getByRole('button', { name: '文件目录' }).click()
-  const alias = page.getByLabel('目录别名')
-  await alias.fill('保留的目录别名')
-  for (const width of [450, 768, 1440]) {
-    await page.setViewportSize({ width, height: 520 })
-    await expect(tabs.getByRole('button')).toHaveText(names)
-    await expect(tabs.locator('[aria-current]')).toHaveText('文件目录')
-    await expect(alias).toHaveValue('保留的目录别名')
-    const boxes = await tabs.getByRole('button').evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const { left, right, top } = button.getBoundingClientRect()
-        return { left, right, top, fits: button.scrollWidth <= button.clientWidth }
-      }),
-    )
-    expect(
-      boxes.every(
-        (b, i) => b.fits && b.top === boxes[0]!.top && b.right <= width && (!i || b.left >= boxes[i - 1]!.right),
-      ),
-    ).toBe(true)
+  return {
+    state,
+    system,
+    host,
+    requests: () => host.calls.filter((c) => c.url.startsWith('desktop/settings/')),
+    changes: () =>
+      host.calls
+        .filter((c) => c.method === 'POST' && (c.url.startsWith('desktop/settings/') || c.url === 'devices/change'))
+        .map((c) => c.body),
   }
-  await tabs.getByRole('button', { name: '设备活动' }).click()
-  await expect(page.getByRole('heading', { name: '设备活动' })).toBeFocused()
-  await page.keyboard.press('Escape')
-  expect(await calls(page)).toEqual(['show_chat'])
+}
+const test = base.extend<{ mac: Awaited<ReturnType<typeof desktop>> }>({
+  mac: async ({ page }, use) => {
+    const mac = await desktop(page)
+    try {
+      await use(mac)
+    } finally {
+      await mac.host.close()
+    }
+  },
+})
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const copied = (page: Page) => page.evaluate(() => Reflect.get(window, 'copied'))
+const fits = async (page: Page) =>
+  expect(
+    await page
+      .locator('.space-side,.space-scroll,.device-box,.settings-list')
+      .evaluateAll((elements) => elements.length > 0 && elements.every((el) => el.scrollWidth <= el.clientWidth)),
+  ).toBe(true)
+async function capture(page: Page, file: string) {
+  await fits(page)
+  await page.locator('.space').screenshot({ path: test.info().outputPath(file + '.png') })
+}
+
+test('设置快捷键和菜单栏打开同一概览，分类按需读取，返回原对话保留草稿', async ({ page, mac }) => {
+  await page.setViewportSize({ width: 1080, height: 760 })
+  await page.goto('http://localhost/?assistant=life')
+  const input = page.getByLabel('发送消息')
+  await input.fill('继续写我的草稿')
+  expect(mac.requests()).toEqual([])
+  await input.press('Meta+,')
+  const overview = page.locator('.settings-home')
+  await expect(overview).toContainText('在线 · 策略已同步')
+  await expect(overview).toContainText('版本 0.1.7')
+  await expect(page.locator('.management-tabs,.device-window,.model-tabs')).toHaveCount(0)
+  expect(mac.requests().every((c) => c.url === 'desktop/settings/overview')).toBe(true)
+  await capture(page, 'overview')
+  await overview.getByRole('button', { name: /^关于 Aria/ }).click()
+  await expect(page.locator('.aria-about')).toContainText('版本 0.1.7')
+  await expect
+    .poll(() => page.locator('.aria-about img').evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0)
+  await button(page, '复制版本号').click()
+  expect(await copied(page)).toBe('0.1.7')
+  await page.evaluate(() => window.dispatchEvent(new Event('aria-open-settings')))
+  await expect(overview).toBeVisible()
+  await page.setViewportSize({ width: 450, height: 520 })
+  await capture(page, 'overview-small')
+  await button(page, '返回对话').click()
+  await expect(page).toHaveURL('http://localhost/?assistant=life')
+  await expect(input).toHaveValue('继续写我的草稿')
+  expect(mac.changes()).toEqual([])
 })
 
-test('多目录分别显示绑定状态，移除时只提交被确认的目录标识', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 620 })
-  await launch(page)
-  await update(page, {
-    ...snapshot,
-    folders: [
-      { id: 'one', alias: '项目资料', bound: true },
-      { id: 'two', alias: '第二个资料目录', bound: false },
-    ],
-  })
-  await button(page, '文件目录').click()
-  await expect(page.locator('#folder-list .folder-row').first()).toContainText('已绑定')
-  await expect(page.locator('#folder-list .folder-row').last()).toContainText('按会话授权')
-  await button(page, '移除目录 第二个资料目录').click()
-  await expect(page.getByRole('dialog')).toContainText('第二个资料目录')
-  await button(page, '确认移除目录').click()
-  expect(await page.evaluate(() => Reflect.get(window, 'removed'))).toEqual({ id: 'two' })
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+test('设备与连接可核对指纹、筛选活动，断线后清除过期权限与记录', async ({ page, mac }) => {
+  await page.setViewportSize({ width: 1080, height: 760 })
+  await page.goto('http://localhost/?page=connection')
+  const connection = page.locator('.connection-page')
+  await expect(connection).toContainText('我的 MacBook')
+  await expect(connection).toContainText('本机私有管道')
+  await expect(connection).toContainText('已关闭')
+  await expect(page.locator('.connection-events li')).toHaveCount(2)
+  await expect(connection).not.toContainText('检索文件')
+  await page.getByText('连接详情', { exact: true }).click()
+  await expect(connection).toContainText('1234 5678 90ab cdef')
+  await capture(page, 'connection')
+  await button(page, '复制设备 ID').click()
+  expect(await copied(page)).toBe('mac-01')
+  await button(page, '复制本机指纹').click()
+  expect(await copied(page)).toBe(snapshot.fingerprint)
+  await button(page, '连接').click()
+  await expect(page.locator('.connection-events li')).toContainText('已连接本机助手')
+  await button(page, '策略').click()
+  await expect(page.locator('.connection-events li')).toContainText('策略已同步')
+  await page.setViewportSize({ width: 360, height: 660 })
+  await capture(page, 'connection-small')
+  mac.state.status = '连接中断，正在重连'
+  mac.state.connection.phase = 'reconnecting'
+  mac.state.connection.activity = []
+  await expect(connection).toContainText('暂无设备活动')
+  await expect(connection).toContainText('正在重连')
+  await expect(connection).not.toContainText('已关闭')
+  await expect(connection.locator('.connection-metrics dd')).toHaveText(['—', '待同步', '待同步'])
+  await expect(button(page, '策略')).toHaveAttribute('aria-pressed', 'true')
+  expect(mac.changes()).toEqual([])
+  expect(mac.requests().every((c) => c.url === 'desktop/settings/connection')).toBe(true)
 })
 
-test('添加目录仅提交本机别名与排除项，刷新保留标签并清除过期活动', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 680 })
-  await launch(page)
-  await button(page, '文件目录').click()
-  await page.getByLabel('目录别名').fill('  私人资料  ')
-  await page.getByLabel('排除的子目录名').fill('草稿， 私人, ')
-  await button(page, '添加目录…').click()
-  expect(await page.evaluate(() => Reflect.get(window, 'choose'))).toEqual({
-    alias: '私人资料',
-    exclude: ['草稿', '私人'],
-  })
-  await button(page, '设备活动').click()
-  await expect(page.locator('#history')).toContainText('已连接本机助手')
-  await update(page, { ...snapshot, connection: { ...snapshot.connection, activity: [] } })
-  await expect(page.locator('#history')).toHaveText('暂无设备活动')
-  await expect(page.locator('.management-tabs [aria-current]')).toHaveText('设备活动')
-  expect(await calls(page)).toEqual(['choose'])
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+test('目录可绑定和解除，移除仅提交指定目录标识，取消保持原状', async ({ page, mac }) => {
+  mac.state.folders.push({ id: 'two', alias: '第二个资料目录', bound: false })
+  await page.goto('http://localhost/?page=devices')
+  const roots = page.locator('.bound-root')
+  await expect(roots.first()).toContainText('已绑定')
+  await expect(roots.last()).toContainText('按会话授权')
+  await expect(page.locator('.device-shortcut,.device-window')).toHaveCount(0)
+  expect(mac.changes()).toEqual([])
+  await roots.last().getByRole('button', { name: '绑定文件目录' }).click()
+  await expect(roots.last()).toContainText('已绑定')
+  await roots.first().getByRole('button', { name: '解除目录绑定' }).click()
+  await expect(roots.first()).toContainText('按会话授权')
+  expect(mac.changes()).toEqual([
+    { kind: 'bind', rootId: 'two', revision: 8 },
+    { kind: 'unbind', rootId: 'local-a', revision: 9 },
+  ])
+  const remove = button(page, '移除目录 第二个资料目录')
+  await remove.click()
+  await expect(remove).toBeEnabled()
+  await expect(roots).toHaveCount(2)
+  mac.system.confirm = true
+  await remove.click()
+  await expect(roots).toHaveCount(1)
+  await expect(roots).toContainText('项目资料')
+  expect(mac.changes().slice(-2)).toEqual(Array(2).fill({ action: 'removeFolder', id: 'two' }))
+  await page.getByText('目录访问说明').click()
+  await expect(page.locator('.folder-capabilities')).toContainText('允许检索')
+  await expect(button(page, '关闭助手级授权')).toBeVisible()
+})
+
+test('添加目录保留未提交的表单，只向系统提交别名和排除项', async ({ page, mac }) => {
+  await page.setViewportSize({ width: 1080, height: 760 })
+  await page.goto('http://localhost/?page=devices')
+  await button(page, '添加目录').click()
+  const alias = page.getByLabel('目录别名')
+  const exclusions = page.getByLabel('排除的子目录名')
+  await alias.fill('  私人资料  ')
+  await exclusions.fill('草稿， 私人, ')
+  await capture(page, 'folders')
+  for (const width of [450, 320, 760, 1024]) {
+    await page.setViewportSize({ width, height: 580 })
+    await expect(alias).toHaveValue('  私人资料  ')
+    await expect(page.locator('.space-category')).toHaveValue('devices')
+    await fits(page)
+    if (width === 450) await capture(page, 'folders-small')
+  }
+  expect(mac.changes()).toEqual([])
+  const choose = button(page, '选择目录…')
+  await choose.click()
+  await expect(choose).toBeEnabled()
+  await expect(alias).toHaveValue('  私人资料  ')
+  expect(mac.changes()).toEqual([{ action: 'addFolder', alias: '私人资料', exclude: ['草稿', '私人'] }])
+  mac.system.confirm = true
+  await alias.fill('项目资料')
+  await choose.click()
+  await expect(page.locator('.local-folders')).toContainText('目录别名已被使用')
+  await expect(exclusions).toHaveValue('草稿， 私人, ')
+  await alias.fill('私人资料')
+  await choose.click()
+  await expect(alias).toHaveCount(0)
+  await expect(page.locator('.bound-root').last()).toContainText('私人资料')
+  await expect(page.locator('.bound-root').last()).toContainText('按会话授权')
+  await button(page, '添加目录').click()
+  await expect(alias).toHaveValue('')
+  await expect(exclusions).toHaveValue('')
+})
+
+test('模型连接授权可撤销，取消保留，窄窗无需第二套导航', async ({ page, mac }) => {
+  await page.setViewportSize({ width: 450, height: 620 })
+  await page.goto('http://localhost/?page=settings')
+  await page.getByRole('combobox', { name: '设置分类' }).selectOption('models')
+  const revoke = button(page, '撤销授权 https://example.org')
+  await expect(revoke).toBeVisible()
+  await expect(page.locator('.management-tabs,.model-tabs')).toHaveCount(0)
+  expect(mac.changes()).toEqual([])
+  await capture(page, 'models-small')
+  await revoke.click()
+  await expect(revoke).toBeEnabled()
+  mac.system.confirm = true
+  await revoke.click()
+  await expect(revoke).toHaveCount(0)
+  await expect(page.locator('.connection-grants')).toContainText('已撤销授权')
+  await expect(page.getByRole('combobox', { name: '设置分类' })).toHaveValue('models')
+  expect(mac.changes()).toEqual(Array(2).fill({ action: 'revokeOrigin', origin: 'https://example.org' }))
+})
+
+test('本机状态读取失败时仍可使用账号设置，自动重试后恢复，离开页面停止读取', async ({ page, mac }) => {
+  mac.system.unavailable = true
+  await page.clock.install()
+  await page.goto('http://localhost/?page=connection')
+  await expect(page.locator('.space-scroll')).toContainText('正在重试')
+  await page.getByRole('link', { name: '账号与服务器' }).click()
+  await expect(page.getByLabel('服务器网址')).toBeVisible()
+  await page.getByRole('link', { name: '设备与连接' }).click()
+  await expect(page.locator('.space-scroll')).toContainText('正在重试')
+  mac.system.unavailable = false
+  await expect(page.locator('.connection-page')).toContainText('我的 MacBook')
+  await page.getByRole('link', { name: '关于 Aria' }).click()
+  await expect(page.locator('.aria-about')).toContainText('版本 0.1.7')
+  const count = mac.requests().length
+  await page.clock.fastForward(8_000)
+  expect(mac.requests()).toHaveLength(count)
+  expect(mac.changes()).toEqual([])
+})
+
+test('重连时概览同步更新连接和目录摘要，不读取具体目录或授权', async ({ page, mac }) => {
+  await page.clock.install()
+  await page.goto('http://localhost/?page=settings')
+  const home = page.locator('.settings-home')
+  await expect(home).toContainText('1 个目录 · 1 个已绑定')
+  mac.state.connection.phase = 'reconnecting'
+  await page.clock.fastForward(5100)
+  await expect(home).toContainText('正在重连')
+  await expect(home).toContainText('待同步')
+  await expect(home).not.toContainText('已绑定')
+  mac.state.connection.phase = 'online'
+  mac.state.folders[0]!.bound = false
+  await page.clock.fastForward(5100)
+  await expect(home).toContainText('在线 · 策略已同步')
+  await expect(home).toContainText('1 个目录 · 按会话授权')
+  expect(mac.requests().every((c) => c.url === 'desktop/settings/overview')).toBe(true)
+  expect(mac.host.calls.some((c) => c.url === 'devices')).toBe(false)
+})
+
+test('菜单栏可收起快捷菜单打开设置，切换时保护未保存的模型弹窗', async ({ page, mac }) => {
+  await page.goto('http://localhost/')
+  await button(page, '设置快捷菜单').click()
+  await expect(page.locator('.quick-menu')).toBeVisible()
+  await page.evaluate(() => window.dispatchEvent(new Event('aria-open-settings')))
+  await expect(page.locator('.quick-menu')).toHaveCount(0)
+  await expect(page.locator('.settings-home')).toBeVisible()
+  await page.getByRole('link', { name: '模型', exact: true }).click()
+  await button(page, '新增模型').click()
+  await page.getByLabel('提供方名称').fill('保留编辑内容')
+  await page.evaluate(() => window.dispatchEvent(new Event('aria-open-settings')))
+  await page.evaluate(() => window.dispatchEvent(new Event('aria-return-chat')))
+  await expect(page.getByLabel('提供方名称')).toHaveValue('保留编辑内容')
+  await button(page, '关闭').click()
+  await page.keyboard.press('Meta+,')
+  await expect(page.locator('.settings-home')).toBeVisible()
+  expect(mac.changes()).toEqual([])
 })

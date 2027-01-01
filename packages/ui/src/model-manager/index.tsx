@@ -24,6 +24,8 @@ import { Routing } from './Routing'
 import { ModelConfirm } from './ModelConfirm'
 import { ModelEditor } from './ModelEditor'
 import { LocalModels } from './LocalModels'
+import { hasNativeSettings } from '../desktop-settings'
+import { ConnectionGrants } from '../DeviceConnection'
 import { ModelTransfer } from './ModelTransfer'
 import { exportModel } from './transfer'
 import { ModelHistory, ServerModels } from './ServerModels'
@@ -43,7 +45,6 @@ export function ModelManager({
   currentModel,
   picker,
   hidden,
-  management,
   codex,
   chooseModel,
   localChanged,
@@ -54,7 +55,6 @@ export function ModelManager({
   currentModel: ConversationModel | undefined
   picker: PickerControl
   hidden: boolean
-  management: boolean
   codex: boolean
   chooseModel: (id: string) => void
   localChanged: () => void
@@ -420,8 +420,7 @@ export function ModelManager({
       )}
     </>
   )
-  // Native management keeps its two tabs usable while a provider is being drafted.
-  const creating = draft && !editing && !current && !management
+  const creating = draft && !editing && !current
   const editor = draft && panel && (
     <ModelEditor
       draft={draft}
@@ -550,6 +549,7 @@ export function ModelManager({
               transfer={showTransfer}
             />
           )}
+          {!hidden && hasNativeSettings() && <ConnectionGrants />}
           {!localCore && section === 'server' && (
             <ServerModels
               panel={panel}

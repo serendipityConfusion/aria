@@ -1,7 +1,7 @@
 export function Brand() {
   return (
     <div className="brand">
-      <img src="/aria.svg" alt="" />
+      <img src="./aria.svg" alt="" />
       Aria
     </div>
   )

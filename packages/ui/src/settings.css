@@ -961,11 +961,26 @@
   }
 }
 @media (max-width: 760px) and (max-height: 560px) {
+  .settings:has(.settings-home) {
+    padding-block: 8px;
+  }
+  .settings:has(.settings-home) .space-title {
+    margin-bottom: 6px;
+  }
   .settings-home {
-    gap: 14px;
+    gap: 8px;
+  }
+  .settings-home h2 {
+    line-height: 18px;
+    padding-bottom: 4px;
   }
   .settings-list button {
-    min-height: 46px;
-    padding-block: 9px;
+    min-height: 40px;
+    padding-block: 6px;
+  }
+  @media (pointer: coarse) {
+    .settings-list button {
+      min-height: 44px;
+    }
   }
 }

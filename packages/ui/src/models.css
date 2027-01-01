@@ -1,8 +1,3 @@
-/* 本机管理在页头切换页面，正文保留提供方与账号分类。 */
-.model-space {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-}
 :is(.model-tabs, .plugin-tabs) {
   display: flex;
   gap: 16px;

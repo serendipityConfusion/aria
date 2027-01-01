@@ -23,7 +23,7 @@
 
 ## 拟定的导航和用语
 
-侧栏固定「设置」，旁边标明当前工作区与助手。设置页按能力展示「模型」「目录与权限」「插件」「个人记忆」「用量」「账号与服务器」。插件下保留技能、工具与资源浏览，分别说明能做什么和执行需要何种授权。Mac 原生目录选择与管理窗口继续使用系统能力。保留旧链接、浏览器后退和返回焦点。远端只开放现有允许的页面，避免展示本机目录等不可用入口。
+侧栏固定「设置」，旁边标明当前工作区与助手。设置页按能力展示「模型」「目录与权限」「插件」「个人记忆」「用量」「账号与服务器」。插件下保留技能、工具与资源浏览，分别说明能做什么和执行需要何种授权。Mac 的目录选择、移除目录和撤销连接授权使用系统弹窗。保留旧链接、浏览器后退和返回焦点。远端只开放现有允许的页面，避免展示本机目录等不可用入口。
 
 | 位置 | 用户看到的操作 | 生效范围 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@
 | 设置 → 目录与权限 | 管理可选目录 / 全局绑定 | 单独说明默认可用范围和解除绑定将撤销相关会话授权的影响。 |
 | 任务设置 | 项目模式 / 步数上限 | 常驻显示当前权限，展开后核对目录、可用工具、写入与命令限制、接收方和最近请求。模式随下一任务生效，任务结束恢复自动。步数按本机、账号、工作区和助手保存，下一轮或继续时生效。仅对适用的直连任务展示。 |
 
-依据见[默认继承](../../packages/ui/src/model-manager/index.tsx#L516)、[交接时机](../../packages/ui/src/handoff/HandoffDialog.tsx#L77)、[添加目录](../../apps/desktop/ui/index.html#L158)、[会话范围](../../packages/ui/src/DirectoryPicker.tsx#L585)、[全局绑定](../../packages/ui/src/Devices.tsx#L392)、[任务模式](../../packages/ui/src/chat/ProjectModePicker.tsx#L48)、[步数](../../packages/ui/src/chat/StepLimit.tsx#L73)及[路由](../../packages/ui/src/space.ts#L7)。
+依据见[默认继承](../../packages/ui/src/model-manager/index.tsx#L516)、[交接时机](../../packages/ui/src/handoff/HandoffDialog.tsx#L77)、[添加目录](../../packages/ui/src/LocalFolders.tsx)、[会话范围](../../packages/ui/src/DirectoryPicker.tsx#L585)、[全局绑定](../../packages/ui/src/Devices.tsx#L392)、[任务模式](../../packages/ui/src/chat/ProjectModePicker.tsx#L48)、[步数](../../packages/ui/src/chat/StepLimit.tsx#L73)及[路由](../../packages/ui/src/space.ts#L7)。
 
 ## 分批实施与验收
 

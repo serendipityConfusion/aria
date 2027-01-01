@@ -1,0 +1,223 @@
+.connection-page {
+  display: grid;
+  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.device-name,
+.aria-about,
+.origin-grant,
+.root-actions,
+.activity-filters,
+.connection-details dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.device-name,
+.aria-about {
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.device-name > svg {
+  color: var(--accent);
+  width: 28px;
+  height: 28px;
+}
+.device-name > div,
+.aria-about > div {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.device-name > span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  background: var(--soft);
+  padding: 4px 10px;
+  border-radius: var(--r-l);
+}
+.device-name > span[data-online='true'] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.connection-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-block: 16px;
+}
+.connection-page :is(dl, dd, ol) {
+  margin-inline: 0;
+}
+.connection-page dt {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.connection-metrics dd {
+  margin-block-start: 4px;
+  font-weight: 500;
+}
+.connection-page details {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.connection-page summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+}
+.connection-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 12px 0 0;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: var(--fs-sm);
+}
+.connection-details code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.connection-details button,
+.aria-about button {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  padding: 6px;
+  flex-shrink: 0;
+  max-width: 50%;
+}
+.activity-filters {
+  margin-block: 14px;
+  gap: 4px;
+}
+.activity-filters button,
+.origin-grant button {
+  padding: 6px 12px;
+  font-size: var(--fs-sm);
+  border-radius: var(--r-m);
+  color: var(--muted);
+}
+.activity-filters button[aria-pressed='true'],
+.devices button.add-folder {
+  background: var(--tint);
+  color: var(--accent);
+}
+.activity-filters button:hover,
+.origin-grant button:hover:enabled,
+.connection-details button:hover,
+.aria-about button:hover {
+  background: var(--hover);
+}
+.settings .connection-events {
+  list-style: none;
+  margin-block: 0;
+  padding-block: 4px;
+}
+.connection-events li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: var(--fs-sm);
+  padding-block: 12px;
+}
+.connection-events svg,
+.connection-events time {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.connection-events li + li,
+.origin-grant + .origin-grant {
+  border-top: 1px solid var(--line);
+}
+.connection-grants .device-box {
+  margin-top: 12px;
+  padding-block: 4px;
+}
+.origin-grant {
+  justify-content: space-between;
+  padding-block: 8px;
+}
+.origin-grant button {
+  flex: none;
+}
+.settings .remove-access {
+  color: var(--danger);
+  background: transparent;
+}
+.settings .devices .bound-root {
+  flex-wrap: wrap;
+  padding-block: 12px;
+}
+.local-folders > p:first-child {
+  margin-bottom: 12px;
+}
+.root-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.devices button.add-folder {
+  gap: 6px;
+  margin-top: 12px;
+}
+.folder-entry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 14px;
+}
+.folder-entry label {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.folder-entry input {
+  margin: 0;
+  height: 40px;
+  font: inherit;
+  min-width: 0;
+  padding-inline: 10px;
+}
+.folder-entry :is(button, p) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.settings .devices .folder-capabilities {
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+}
+.settings .connection-grants p + p,
+.local-folders > [role],
+.folder-capabilities summary {
+  margin-block: 8px;
+}
+@media (max-width: 560px) {
+  .folder-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .connection-details {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .connection-details dt:not(:first-child) {
+    margin-top: 8px;
+  }
+  .connection-events li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .connection-events time {
+    grid-column: 2;
+  }
+  .connection-metrics {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .connection-metrics div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+}

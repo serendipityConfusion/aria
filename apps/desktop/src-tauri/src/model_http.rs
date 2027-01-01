@@ -165,7 +165,7 @@ async fn approve(
         if !state.is_allowed(home, url)? {
             let (source, origin) = origin_pair(home, url);
             let (action, detail) = if state.persistent(home).is_some() {
-                ("允许并记住", format!("允许本机助手直接连接 {origin}？\n\n这台 Mac 会记住该地址的授权。可在「本机管理 → 连接概览」撤销。"))
+                ("允许并记住", format!("允许本机助手直接连接 {origin}？\n\n这台 Mac 会记住该地址的授权。可在「设置 → 模型 → 连接授权」撤销。"))
             } else {
                 ("允许", format!("允许 Aria（{source}）在本次应用运行期间，从这台 Mac 直接访问模型服务 {origin}？"))
             };
@@ -197,14 +197,6 @@ async fn approve(
         return Err("destination");
     }
     Ok(())
-}
-
-#[tauri::command]
-pub async fn revoke_model_origin(
-    host: State<'_, crate::assistant::Assistant>,
-    origin: String,
-) -> Result<(), &'static str> {
-    crate::client::lock(&host.local)?.set_model_origin(&origin, false)
 }
 
 #[tauri::command]

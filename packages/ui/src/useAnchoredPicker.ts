@@ -27,6 +27,7 @@ export function useAnchoredPicker(
       modal.style.bottom =
         Math.max(10, Math.min(innerHeight - rect.top + 8, innerHeight - modal.offsetHeight - 10)) + 'px'
     }
+    modal.dataset.anchoredPicker = ''
     modal.showModal()
     position()
     if (!matchMedia('(pointer: coarse)').matches) search?.current?.focus({ preventScroll: true })
@@ -34,7 +35,7 @@ export function useAnchoredPicker(
     observer.observe(modal)
     // A native menu or history navigation can change pages without clicking the backdrop.
     const dismiss = () => setOpen(false)
-    const events = ['aria-open-models', 'aria-open-workspace', 'aria-return-chat', 'popstate']
+    const events = ['aria-open-settings', 'aria-open-models', 'aria-open-workspace', 'aria-return-chat', 'popstate']
     for (const event of events) window.addEventListener(event, dismiss)
     window.addEventListener('resize', position)
     return () => {

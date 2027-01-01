@@ -1,72 +1,24 @@
 import { TokenCapacity } from './model-manager/TokenCapacity'
 import { UsagePage } from './Usage'
 import { useEffect, useRef, useState } from 'react'
-import {
-  Server,
-  ArrowLeft,
-  Bot,
-  FoldVertical,
-  Folder,
-  History,
-  Laptop,
-  LayoutGrid,
-  MessageSquare,
-  SlidersHorizontal,
-} from 'lucide-react'
+import { Bot, FoldVertical, MessageSquare } from 'lucide-react'
+import { AboutAria, DeviceConnection } from './DeviceConnection'
 import { PersonalPage, type Personal } from './plugins/memory'
 import type { PickerControl } from './ModelPicker'
 import { WorkspaceSettings } from './WorkspaceSettings'
 import { PluginResources } from './PluginResources'
 import { ModelManager, probeError } from './model-manager'
-import { openDevicePage } from './Desktop'
 import { Devices } from './Devices'
 import { PluginManager } from './PluginManager'
 import type { ConversationModel, SessionInfo, PluginPanel } from '@aria/contracts'
 import { api, assistant, message, localCore, remote } from './api'
 import type { SpacePage } from './space'
 import { settingsPages, settingsGroups, SettingsNavigation, SettingsOverview } from './SettingsNavigation'
-import '../management.css'
-
-function DesktopManagementHeader({ back }: { back: () => void }) {
-  return (
-    <div className="management-head">
-      <div className="management-bar">
-        <button className="management-back" aria-label="返回对话" onClick={back}>
-          <ArrowLeft />
-          返回对话
-        </button>
-        <div className="management-identity">
-          <img src="/aria.svg" alt="" />
-          本机管理
-        </div>
-      </div>
-      <nav className="management-tabs" aria-label="本机管理">
-        <button onClick={() => openDevicePage('overview')}>
-          <LayoutGrid />
-          连接概览
-        </button>
-        <button onClick={() => openDevicePage('files')}>
-          <Folder />
-          文件目录
-        </button>
-        <button onClick={() => openDevicePage('activity')}>
-          <History />
-          设备活动
-        </button>
-        <button aria-current="page">
-          <SlidersHorizontal />
-          提供方管理
-        </button>
-      </nav>
-    </div>
-  )
-}
 
 export function Settings({
   personal,
   info,
   page,
-  management,
   currentModel,
   picker,
   codex,
@@ -81,13 +33,12 @@ export function Settings({
   info: SessionInfo
   personal: Personal
   page: SpacePage
-  management: boolean
   currentModel: ConversationModel | undefined
   picker: PickerControl
   codex: boolean
   chooseModel: (id: string) => void
   localChanged: () => void
-  navigate: (page: SpacePage, fromManagement?: boolean) => void
+  navigate: (page: SpacePage) => void
   back: () => void
   onSession: (s: SessionInfo) => void
   panel: PluginPanel | undefined
@@ -98,22 +49,14 @@ export function Settings({
   const account = page === 'workspace'
   // Keep the model editor and non-sensitive login fields mounted when switching between them.
   const section = account && !remote ? 'models' : active
-  const { title } = settingsPages[management ? 'models' : active]
+  const { title } = settingsPages[active]
   const name = assistant === 'life' ? '生活助手' : '工作助手'
   const groups = settingsGroups(name, personal.enabled)
   useEffect(() => {
     heading.current?.closest('.space-scroll')?.scrollTo({ top: 0 })
     const original = document.title
     document.title =
-      (page === 'extensions'
-        ? '高级管理 · '
-        : page === 'mcp'
-          ? 'MCP · '
-          : page === 'resources'
-            ? '资源中心 · '
-            : account && management
-              ? '账号与服务器 · '
-              : '') +
+      (page === 'extensions' ? '高级管理 · ' : page === 'mcp' ? 'MCP · ' : page === 'resources' ? '资源中心 · ' : '') +
       title +
       ' · Aria'
     if (!document.activeElement?.closest('.plugin-tabs, .model-tabs, .space-category'))
@@ -121,21 +64,17 @@ export function Settings({
     return () => {
       document.title = original
     }
-  }, [page, title, management, account])
+  }, [page, title])
   return (
-    <main className={management ? 'space model-space' : 'space'} aria-labelledby="space-title">
-      {management ? (
-        <DesktopManagementHeader back={back} />
-      ) : (
-        <SettingsNavigation active={active} groups={groups} navigate={navigate} back={back} />
-      )}
+    <main className="space" aria-labelledby="space-title">
+      <SettingsNavigation active={active} groups={groups} navigate={navigate} back={back} />
       <div className="space-scroll" key={section}>
         <div className="settings">
           <div className="space-title">
             <h1 tabIndex={-1} id="space-title" ref={heading}>
               {title}
             </h1>
-            {page !== 'devices' && page !== 'workspace' && page !== 'settings' && (
+            {!['devices', 'workspace', 'settings', 'connection', 'about'].includes(page) && (
               <span>
                 <Bot />
                 {name}
@@ -144,6 +83,10 @@ export function Settings({
           </div>
           {page === 'settings' ? (
             <SettingsOverview groups={groups} navigate={navigate} info={info} saved={picker.saved} />
+          ) : page === 'connection' ? (
+            <DeviceConnection />
+          ) : page === 'about' ? (
+            <AboutAria />
           ) : page === 'usage' && localCore && !remote ? (
             <UsagePage personal={personal} />
           ) : page === 'personal' ? (
@@ -158,20 +101,9 @@ export function Settings({
             <WorkspaceSettings />
           ) : section === 'models' ? (
             <>
-              {localCore && management && (
-                <nav className="model-tabs" aria-label="模型设置分类">
-                  <button aria-current={!account ? 'page' : undefined} onClick={() => navigate('models', true)}>
-                    <Laptop /> 本机直连
-                  </button>
-                  <button aria-current={account ? 'page' : undefined} onClick={() => navigate('workspace', true)}>
-                    <Server /> 账号与服务器
-                  </button>
-                </nav>
-              )}
               {localCore && <WorkspaceSettings active={account} />}
               <ModelManager
                 hidden={account}
-                management={management}
                 onSession={onSession}
                 currentModel={currentModel}
                 picker={picker}

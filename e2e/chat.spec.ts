@@ -354,7 +354,10 @@ test('本机免登录 → 邮件润色追问 → 刷新续接 → 重启回放 �
   }
 })
 
-test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，支持快捷键、助手和本机管理', async ({ page, browser }) => {
+test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，支持快捷键和助手切换，设置不暴露本机操作', async ({
+  page,
+  browser,
+}) => {
   const dir = await mkdtemp(join(tmpdir(), 'aria-desktop-chat-'))
   const socket = createServer()
   socket.listen(0, '127.0.0.1')
@@ -510,9 +513,11 @@ test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，
     await expect(activity).toHaveCount(0)
     await expect(box).toHaveValue('未发送的草稿')
     await box.press('Meta+,')
-    await expect(page.getByRole('heading', { name: '目录与权限' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '设置概览' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '设备与连接' })).toHaveCount(0)
     await page.getByRole('link', { name: '目录与权限' }).click()
-    await expect(button('打开本机管理')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '目录与权限' })).toBeVisible()
+    await expect(page.locator('.device-shortcut, .local-folders')).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(box).toBeFocused()
     await expect(box).toHaveValue('未发送的草稿')
@@ -527,10 +532,12 @@ test('旧版 Web 容器兼容测试，同一服务下两个页面共享历史，
     await expect(button('伦敦现在几点？')).toHaveCount(0)
     await expect(button('设置')).toBeVisible()
     await box.fill('先保留这条草稿')
-    await page.route('**/__aria_desktop__/device', (route) => route.abort())
-    const manage = page.waitForRequest(origin + '/__aria_desktop__/device')
-    await openSettings(page, '本机管理')
-    await manage
+    await button('设置快捷菜单').click()
+    await expect(page.locator('.device-window')).toHaveCount(0)
+    await button('目录与权限').click()
+    await expect(page.locator('.space-side [aria-current]')).toHaveText('目录与权限')
+    await button('返回对话').click()
+    await expect(box).toHaveValue('先保留这条草稿')
   } finally {
     await web.close()
     if (proc.exitCode === null && proc.signalCode === null) {

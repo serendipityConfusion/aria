@@ -43,11 +43,11 @@ import {
 import { QuickMenu } from '../QuickMenu'
 import { serverBinding, useNewChatModel } from '../new-chat-model'
 import { api, sendMessage, assistant, scoped, ApiError, message, session } from '../api'
-import { currentPage, currentSpace, pushPage, returnToChat, type SpacePage } from '../space'
+import { currentPage, pushPage, returnToChat, type SpacePage } from '../space'
 import { useHandoff } from '../handoff/useHandoff'
 import { HandoffDialog } from '../handoff/HandoffDialog'
 import { useTrace } from '../trace/useTrace'
-import { desktop, desktopManagement, DeviceWindow } from '../Desktop'
+import { desktop } from '../desktop-settings'
 import { MemoryOverlays, useMemoryPlugin } from '../plugins/memory'
 import type {
   HandoffEnd,
@@ -84,7 +84,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }, [])
   const [preview, setPreview] = useState<(AnswerPreview & { id: string }) | null>(null)
   const follow = useRef(true)
-  const [{ page, management }, setSpace] = useState(currentSpace)
+  const [page, setSpace] = useState(currentPage)
   const [editing, setEditing] = useState<HistoryAction | null>(null)
   const changes = useRef<BroadcastChannel | null>(null)
   const listVersion = useRef(0)
@@ -198,7 +198,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const selectAgent = useCallback(
     (key: string, created = false) => {
       history.pushState(null, '', scoped(key ? '?agent=' + encodeURIComponent(key) : location.pathname))
-      setSpace(currentSpace())
+      setSpace(currentPage())
       setPendingDirectory(undefined)
       setId('')
       if (!created) {
@@ -374,7 +374,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       }
       if (push) {
         history.pushState(null, '', scoped(next ? '?chat=' + encodeURIComponent(next) : location.pathname))
-        setSpace(currentSpace())
+        setSpace(currentPage())
       }
       if (next !== fromUrl() && !push) return
       if (!next) {
@@ -394,7 +394,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   )
   useEffect(() => {
     const listener = () => {
-      setSpace(currentSpace())
+      setSpace(currentPage())
       if (fromUrl() !== id || agentFromUrl() !== agentId) select(fromUrl(), false)
     }
     window.addEventListener('popstate', listener)
@@ -402,32 +402,39 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }, [select, id, agentId])
   const sidebarButton = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
-  const openPage = useCallback((next: SpacePage, fromManagement = false) => {
+  const openPage = useCallback((next: SpacePage) => {
     if (!currentPage() && document.activeElement instanceof HTMLElement)
       returnFocus.current =
         (document.activeElement.closest('.quick-menu') &&
           document.querySelector<HTMLElement>('.settings-shortcuts[aria-expanded=true]')) ||
         document.activeElement
     if (remote && next !== 'plugins') next = 'workspace'
-    pushPage(next, fromManagement && desktopManagement && !remote)
-    setSpace(currentSpace())
+    pushPage(next)
+    setSpace(currentPage())
     if (innerWidth <= 760) setSide(false)
   }, [])
   useEffect(() => {
     if (!desktop) return
-    const models = () => openPage('models', true)
-    const workspace = () => openPage('workspace', true)
+    const settings = () => {
+      // Menus and pickers dismiss on the same event. Leave editors and confirmations intact.
+      if (!document.querySelector('dialog:modal:not([data-anchored-picker])')) openPage('settings')
+    }
+    const models = () => openPage('models')
+    const workspace = () => openPage('workspace')
+    window.addEventListener('aria-open-settings', settings)
     window.addEventListener('aria-open-workspace', workspace)
     window.addEventListener('aria-open-models', models)
-    document.documentElement.dataset.management = 'ready'
+    document.documentElement.dataset.settings = 'ready'
     return () => {
+      delete document.documentElement.dataset.settings
+      window.removeEventListener('aria-open-settings', settings)
       window.removeEventListener('aria-open-workspace', workspace)
       window.removeEventListener('aria-open-models', models)
     }
   }, [openPage])
   const back = useCallback(() => {
     returnToChat()
-    setSpace(currentSpace())
+    setSpace(currentPage())
   }, [])
   useEffect(() => {
     if (!page) return
@@ -447,7 +454,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   useEffect(() => {
     if (!desktop) return
     const returnChat = () => {
-      if (currentPage()) back()
+      if (currentPage() && !document.querySelector('dialog:modal:not([data-anchored-picker])')) back()
     }
     window.addEventListener('aria-return-chat', returnChat)
     return () => window.removeEventListener('aria-return-chat', returnChat)
@@ -810,24 +817,15 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const write = snapshot?.task?.write
   const locked = !!write && write.phase !== 'prepared'
   useEffect(() => {
-    if (!desktop || page) return
+    if (!desktop) return
     const shortcut = (event: KeyboardEvent) => {
-      if (
-        !event.metaKey ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        composing(event) ||
-        event.repeat ||
-        document.querySelector('dialog:modal')
-      )
-        return
-      if (event.key.toLowerCase() === 'n') {
+      if (!event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || composing(event) || event.repeat) return
+      if (!page && event.key.toLowerCase() === 'n' && !document.querySelector('dialog:modal')) {
         event.preventDefault()
         if (!sending) select('')
       } else if (event.key === ',' && info.settings && !sending) {
         event.preventDefault()
-        openPage('devices')
+        window.dispatchEvent(new Event('aria-open-settings'))
       }
     }
     window.addEventListener('keydown', shortcut)
@@ -1202,7 +1200,6 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
             用量
           </button>
         )}
-        {!remote && desktop && <DeviceWindow />}
         {localCore && (
           <button
             className="workspace-link"
@@ -1427,7 +1424,6 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           <Settings
             personal={personal}
             page={page}
-            management={management}
             navigate={openPage}
             back={back}
             panel={panel}

@@ -13,11 +13,13 @@ import { localHost } from './local-host.js'
 
 test('Mac 设置概览与侧栏共用分类，切换时保留导航和对话，旧账号链接仍有效', async ({ page }) => {
   const host = await localHost(page, ({ url }) => {
-    if (url === 'devices') return { device: { online: true }, roots: [{ bound: true }, { bound: false }] }
     if (url === 'usage/today') return 125
+    if (url === 'desktop/settings/overview')
+      return { phase: 'online', version: '0.2.28', folderCount: 2, boundCount: 1 }
+    if (url === 'desktop/settings/models') return { modelOrigins: [] }
   })
   try {
-    await page.addInitScript(() => Object.assign(window, { __ARIA_DESKTOP__: true, __ARIA_MANAGEMENT__: true }))
+    await page.addInitScript(() => Object.assign(window, { __ARIA_DESKTOP__: true }))
     await page.setViewportSize({ width: 1080, height: 760 })
     await page.goto('http://localhost/?assistant=life')
     const draft = page.getByLabel('发送消息')
@@ -26,13 +28,18 @@ test('Mac 设置概览与侧栏共用分类，切换时保留导航和对话，�
     const nav = page.getByRole('navigation', { name: '设置', exact: true })
     const title = page.getByRole('heading', { level: 1 })
     const home = page.locator('.settings-home')
-    const names = ['模型', '目录与权限', '账号与服务器', '插件', '个人记忆', '用量']
+    const names = ['模型', '目录与权限', '账号与服务器', '设备与连接', '插件', '个人记忆', '用量', '关于 Aria']
     await expect(nav.getByRole('link')).toHaveText(['设置概览', ...names])
     await expect(home.locator('strong')).toHaveText(names)
-    await expect(home.getByRole('heading')).toHaveText(['本机工作区', '生活助手'])
+    await expect(home.getByRole('heading')).toHaveText(['本机工作区', '生活助手', '应用'])
     await expect(home).toContainText('2 个目录 · 1 个已绑定')
     await expect(home).toContainText('今天 125 次直连请求')
-    await expect(home.getByRole('button')).toHaveCount(6)
+    await expect(home.getByRole('button')).toHaveCount(names.length)
+    await expect(home).toContainText('在线 · 策略已同步')
+    await expect(home).toContainText('版本 0.2.28')
+    expect(host.calls.filter((c) => c.url.startsWith('desktop/settings/')).map((c) => c.url)).toEqual([
+      'desktop/settings/overview',
+    ])
     expect(host.calls.filter((c) => ['usage/ledger', 'library', 'drafts'].includes(c.url))).toHaveLength(0)
     const original = await nav.elementHandle()
     await home.getByRole('button', { name: /^模型/ }).click()
@@ -96,11 +103,25 @@ test('概览读取失败时入口仍可用，重新进入和跨午夜时更新�
 })
 
 test('窄窗下用分组选择器切换设置，返回对话可看全项目模式说明', async ({ page }) => {
-  const host = await localHost(page)
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'desktop/settings/overview')
+      return { phase: 'online', version: '0.2.28', folderCount: 2, boundCount: 1 }
+  })
   try {
+    await page.addInitScript(() => Object.assign(window, { __ARIA_DESKTOP__: true }))
     await page.goto('http://localhost/?page=plugins')
     const nav = page.getByRole('navigation', { name: '设置', exact: true })
-    const names = ['设置概览', '模型', '目录与权限', '账号与服务器', '插件', '个人记忆', '用量']
+    const names = [
+      '设置概览',
+      '模型',
+      '目录与权限',
+      '账号与服务器',
+      '设备与连接',
+      '插件',
+      '个人记忆',
+      '用量',
+      '关于 Aria',
+    ]
     await expect(nav.getByRole('link')).toHaveText(names)
     const select = page.getByRole('combobox', { name: '设置分类', exact: true })
     for (const width of [760, 450, 375, 320]) {
@@ -118,6 +139,10 @@ test('窄窗下用分组选择器切换设置，返回对话可看全项目模�
       await expect(page.locator('.settings-home').getByRole('button', { name: /^用量 今天/ })).toBeInViewport({
         ratio: 1,
       })
+      const about = page.locator('.settings-home').getByRole('button', { name: /^关于 Aria 版本/ })
+      if (width < 450) await about.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await expect(about).toBeInViewport({ ratio: 1 })
+      await expect(page.getByRole('button', { name: '返回对话' })).toBeInViewport({ ratio: 1 })
       expect(
         await page
           .locator('.space-side, .space-scroll')
@@ -335,6 +360,7 @@ test('账号使用服务端启动模型，重启延续登录，更改密码保�
 
     const host = await localHost(page)
     try {
+      await page.addInitScript(() => Object.assign(window, { __ARIA_DESKTOP__: true }))
       await page.goto('http://localhost/?page=workspace')
       await page.getByLabel('服务器网址').fill(origin)
       await page.getByLabel('用户名').fill('user1')
@@ -342,8 +368,10 @@ test('账号使用服务端启动模型，重启延续登录，更改密码保�
       await page.getByRole('button', { name: '登录并切换工作区' }).click()
       await expect(page.locator('.sidebar-settings')).toContainText('远端 · user1')
       const firstRemote = host.calls.length
-      await page.goto('http://localhost/?page=settings')
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText('账号与服务器')
+      for (const target of ['settings', 'devices', 'connection', 'about', 'models']) {
+        await page.goto('http://localhost/?page=' + target)
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('账号与服务器')
+      }
       const nav = page.getByRole('navigation', { name: '设置', exact: true })
       await expect(nav.getByRole('link')).toHaveText(['账号与服务器', '插件'])
       await nav.getByText('插件').click()
@@ -357,7 +385,7 @@ test('账号使用服务端启动模型，重启延续登录，更改密码保�
       expect(
         host.calls
           .slice(firstRemote)
-          .filter(({ url }) => /^(devices|usage|library|drafts|personal|extensions)/.test(url)),
+          .filter(({ url }) => /^(desktop|devices|usage|library|drafts|personal|extensions)/.test(url)),
       ).toEqual([])
     } finally {
       await host.close()

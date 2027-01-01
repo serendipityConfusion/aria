@@ -1,7 +1,7 @@
-// The Mac webview permits same-origin navigation at / only. Keep the current
+// The Mac webview stays on its original document. Keep the current
 // chat and assistant in the URL, and keep draft text out of history entirely.
 import { localCore, remote } from './api'
-import { desktopManagement } from './Desktop'
+import { hasNativeSettings } from './desktop-settings'
 export type SpacePage =
   | 'settings'
   | 'usage'
@@ -9,6 +9,8 @@ export type SpacePage =
   | 'workspace'
   | 'models'
   | 'devices'
+  | 'connection'
+  | 'about'
   | 'plugins'
   | 'resources'
   | 'mcp'
@@ -26,25 +28,14 @@ export function currentPage(): SpacePage | null {
   if (localCore && page === 'models' && tab === 'workspace') return 'workspace'
   if (localCore && page === 'usage') return 'usage'
   if (localCore && page === 'personal') return 'personal'
+  if (hasNativeSettings() && (page === 'connection' || page === 'about')) return page
   if (page === 'settings') return 'settings'
   return page === 'models' || page === 'devices' || page === 'plugins' ? page : null
 }
 
-// Only a handoff from the native device view uses its management tabs.
-// A shared URL or bookmark always opens in regular settings.
-export function currentSpace() {
-  const page = currentPage()
-  const management =
-    desktopManagement && !remote && (page === 'models' || page === 'workspace') && history.state?.management === true
-  return { page, management }
-}
-
-export function spaceUrl(page: SpacePage | null, management = false) {
+export function spaceUrl(page: SpacePage | null) {
   const url = new URL(location.href)
-  if (page === 'workspace' && management) {
-    url.searchParams.set('page', 'models')
-    url.searchParams.set('tab', 'workspace')
-  } else if (page === 'resources' || page === 'mcp' || page === 'extensions') {
+  if (page === 'resources' || page === 'mcp' || page === 'extensions') {
     url.searchParams.set('page', 'plugins')
     url.searchParams.set('tab', page)
   } else {
@@ -55,17 +46,13 @@ export function spaceUrl(page: SpacePage | null, management = false) {
   return url.pathname + url.search
 }
 
-export function pushPage(page: SpacePage, management = false) {
-  const current = currentSpace()
-  if (current.page === page && current.management === management) return
+export function pushPage(page: SpacePage) {
+  const current = currentPage()
+  if (current === page) return
   // Only rewind entries created from a chat in this tab. A direct link has no
   // originating chat entry, even when the browser has an earlier site in history.
-  const depth = current.page ? history.state?.spaceDepth : 0
-  history.pushState(
-    { spaceDepth: typeof depth === 'number' ? depth + 1 : null, management },
-    '',
-    spaceUrl(page, management),
-  )
+  const depth = current ? history.state?.spaceDepth : 0
+  history.pushState({ spaceDepth: typeof depth === 'number' ? depth + 1 : null }, '', spaceUrl(page))
 }
 
 export function returnToChat() {

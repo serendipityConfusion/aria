@@ -21,7 +21,7 @@ export function Welcome({ project, tasks, children }: { tasks?: boolean; project
           <circle cx="220" cy="50" r="39" strokeDasharray="1 4" />
           <circle cx="220" cy="50" r="33" />
         </svg>
-        <img src="/aria.svg" alt="" />
+        <img src="./aria.svg" alt="" />
       </div>
       <h1>{project ? '想在这个项目里做什么？' : tasks ? '今天想完成什么？' : '今天想聊点什么？'}</h1>
       {children}

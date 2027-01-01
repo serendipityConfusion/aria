@@ -295,13 +295,15 @@ fn open(parent: &File, name: &str, directory: bool) -> Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 impl Folder {
+    pub fn valid_options(alias: &str, exclude: &[String]) -> bool {
+        !alias.trim().is_empty()
+            && alias.len() <= 96
+            && !alias.contains('/')
+            && safe(alias)
+            && exclude.iter().all(|s| safe(s) && !s.contains('/'))
+    }
     pub fn bind(path: &Path, alias: &str, exclude: Vec<String>) -> Result<Self> {
-        if alias.trim().is_empty()
-            || alias.len() > 96
-            || alias.contains('/')
-            || !safe(alias)
-            || exclude.iter().any(|s| !safe(s) || s.contains('/'))
-        {
+        if !Self::valid_options(alias, &exclude) {
             return Err("INVALID_INPUT");
         }
         let meta = path.symlink_metadata().map_err(|_| DENIED)?;

@@ -34,7 +34,7 @@ pnpm install --frozen-lockfile
 ARIA_DEFAULT_MODEL=demo pnpm dev
 ```
 
-等待 `ARIA_READY`，打开 [localhost:3210](http://localhost:3210)，发送「伦敦现在几点？」。演示模式使用固定响应验证流程。请勿将本机管理页面暴露到公网。Web 与 Mac 独立保存会话，登录远端不会共享 Mac 文件和日历。
+等待 `ARIA_READY`，打开 [localhost:3210](http://localhost:3210)，发送「伦敦现在几点？」。演示模式使用固定响应验证流程。请勿将本地 Web 服务直接暴露到公网。Web 与 Mac 独立保存会话，登录远端不会共享 Mac 文件和日历。
 
 ## 三个场景
 

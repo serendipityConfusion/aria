@@ -326,6 +326,17 @@ pub async fn assistant_request(
     if crate::windows::model_home(&app, &view)?.as_str() != crate::windows::LOCAL_HOME {
         return Err("FORBIDDEN");
     }
+    if payload["url"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("desktop/settings/"))
+    {
+        return Ok(
+            match crate::device_settings::request(&app, &view, &host, &payload).await {
+                Ok(data) => json!({"data":data}),
+                Err(error) => json!({"error":error}),
+            },
+        );
+    }
     if payload["url"] == "personal/similarity" {
         return Ok(crate::embedding::search(&app, &view, &host, &payload)
             .await

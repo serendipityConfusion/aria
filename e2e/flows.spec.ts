@@ -3,8 +3,15 @@ import { draftFixture } from '../apps/desktop/src/draft-fixture.js'
 import { localHost } from './local-host.js'
 
 test('工作流 · 三个接收方只读取指定依赖，后台完成后可重新打开', async ({ page }) => {
-  const host = await localHost(page)
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'desktop/settings/overview')
+      return { phase: 'online', version: '0.2.28', folderCount: 0, boundCount: 0 }
+  })
   const calls: { model: string; body: string }[] = []
+  let finishPlanning!: () => void
+  const planning = new Promise<void>((resolve) => {
+    finishPlanning = resolve
+  })
   try {
     await host.request({
       assistant: 'main',
@@ -23,13 +30,15 @@ test('工作流 · 三个接收方只读取指定依赖，后台完成后可重�
         models: [{ model: 'writer' }, { model: 'critic' }],
       }),
     })
-    await page.exposeFunction('modelFixture', (p: { model: string }, body: unknown) => {
+    await page.exposeFunction('modelFixture', async (p: { model: string }, body: unknown) => {
       calls.push({ model: p.model, body: JSON.stringify(body) })
+      if (p.model === 'planner') await planning
       return {
         choices: [{ message: { content: p.model + '-answer' }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 10, completion_tokens: 6 },
       }
     })
+    await page.addInitScript(() => Object.assign(window, { __ARIA_DESKTOP__: true }))
     await page.goto('http://localhost/')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await button('任务').click()
@@ -48,9 +57,15 @@ test('工作流 · 三个接收方只读取指定依赖，后台完成后可重�
     await expect(button('确认发送并执行')).toBeVisible()
     expect(calls).toHaveLength(0)
     await button('确认发送并执行').click()
+    await expect.poll(() => calls.length).toBe(1)
     await button('关闭任务中心').click()
     await button('收起侧栏').click()
+    await page.keyboard.press('Meta+,')
+    await expect(page.locator('.settings-home')).toBeVisible()
+    finishPlanning()
     await expect.poll(() => calls.length, { timeout: 18000 }).toBe(3)
+    await button('返回对话').click()
+    await expect(page.locator('.settings-home')).toHaveCount(0)
     expect(calls.map((c) => c.model)).toEqual(['planner', 'writer', 'critic'])
     expect(calls[1]!.body).toContain('planner-answer')
     expect(calls[2]!.body).toContain('writer-answer')
@@ -70,6 +85,7 @@ test('工作流 · 三个接收方只读取指定依赖，后台完成后可重�
     await button('导入编辑').click()
     await expect(page.getByLabel('参数 · 目标')).toHaveValue('')
   } finally {
+    finishPlanning()
     await host.close()
   }
 })
