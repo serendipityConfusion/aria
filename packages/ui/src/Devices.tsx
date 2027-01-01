@@ -13,6 +13,7 @@ import type {
 } from '@aria/contracts'
 import { api, assistant, message } from './api'
 import { DeviceWindow } from './Desktop'
+import { SettingsDialog } from './SettingsDialog'
 import { pendingId, permissionTitle } from './trace/pending'
 
 const events: Record<string, string> = {
@@ -477,19 +478,27 @@ export function Devices() {
             : '开启助手级授权'}
       </button>
       {confirm && (
-        <div className="device-box" role="alert">
+        <SettingsDialog
+          title={confirm.kind === 'revoke' ? '撤销电脑？' : '关闭助手级授权？'}
+          confirm
+          busy={busy}
+          close={() => setConfirm(undefined)}
+        >
           <p>
             {confirm.kind === 'revoke'
               ? '撤销后将断开电脑并停止使用本机工具。新版桌面端无法重新配对。'
               : '关闭后工作、生活助手都可使用已启用的工具和已授权的本机资源。创建日程仍须逐次确认。旧申请和授权会失效，重新开启需要重新申请。'}
           </p>
-          <button disabled={busy} onClick={() => change(confirm)}>
-            {pending === confirm ? '正在处理…' : confirm.kind === 'revoke' ? '确认撤销' : '确认关闭'}
-          </button>
-          <button disabled={busy} onClick={() => setConfirm(undefined)}>
-            取消
-          </button>
-        </div>
+          {error && <p role="alert">{error}</p>}
+          <footer>
+            <button disabled={busy} onClick={() => setConfirm(undefined)}>
+              取消
+            </button>
+            <button className="danger" disabled={busy} onClick={() => change(confirm)}>
+              {pending === confirm ? '正在处理…' : confirm.kind === 'revoke' ? '确认撤销' : '确认关闭'}
+            </button>
+          </footer>
+        </SettingsDialog>
       )}
       {notice && (
         <p role="status" className="action-notice">
@@ -524,7 +533,7 @@ export function Devices() {
             </button>
           </div>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {!confirm && error && <p role="alert">{error}</p>}
       <details>
         <summary>配置与设备记录 · 策略 {revision}</summary>
         {history.length === 0 && <p>暂无记录</p>}

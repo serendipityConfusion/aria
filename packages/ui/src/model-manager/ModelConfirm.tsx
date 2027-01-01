@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { ConversationModel, ModelPanel } from '@aria/contracts'
 import { localCore } from '../api'
+import { SettingsDialog } from '../SettingsDialog'
 import { localSelection } from '../local-model'
 import { assistantName, formatLabel, label, usageText, type PendingChange } from './shared'
 
@@ -139,9 +140,12 @@ export function ModelConfirm({
 }) {
   const summary = (id: string | null) => panel.profiles.find((p) => p.id === id)
   return (
-    <div role="alertdialog" aria-label="确认模型变更" className="model-confirm">
-      <strong>
-        {pending.kind === 'delete'
+    <SettingsDialog
+      confirm
+      close={cancel}
+      busy={busy}
+      title={
+        pending.kind === 'delete'
           ? '删除此模型入口？'
           : pending.kind === 'assistant'
             ? '更新' + assistantName + '的模型？'
@@ -149,31 +153,34 @@ export function ModelConfirm({
               ? '更新服务端默认模型？'
               : pending.kind === 'publish'
                 ? '发布到服务端？'
-                : '删除本机模型？'}
-      </strong>
-      {confirmTarget(pending, panel, { busy, update })}
-      {pending.kind === 'discard' && localSelection(pending.item, currentModel?.id) && (
-        <p>当前会话正在使用此配置。删除后需要重新选择模型。</p>
-      )}
-      {pending.kind !== 'delete' && !('item' in pending) && impact}
-      <div className="model-actions">
-        <button
-          disabled={busy || (pending.kind === 'delete' && summary(pending.id)?.inUse && !pending.replacementId)}
-          className={pending.kind === 'delete' || pending.kind === 'discard' ? 'model-save danger' : 'model-save'}
-          onClick={() => void confirm(pending, panel)}
-        >
-          {pending.kind === 'delete'
-            ? '确认删除模型'
-            : pending.kind === 'publish'
-              ? '确认发布'
-              : pending.kind === 'discard'
-                ? '确认删除本机模型'
-                : '确认切换'}
-        </button>
-        <button disabled={busy} onClick={cancel}>
-          取消
-        </button>
+                : '删除本机模型？'
+      }
+    >
+      <div className="model-confirm">
+        {confirmTarget(pending, panel, { busy, update })}
+        {pending.kind === 'discard' && localSelection(pending.item, currentModel?.id) && (
+          <p>当前会话正在使用此配置。删除后需要重新选择模型。</p>
+        )}
+        {pending.kind !== 'delete' && !('item' in pending) && impact}
+        <div className="model-actions">
+          <button
+            disabled={busy || (pending.kind === 'delete' && summary(pending.id)?.inUse && !pending.replacementId)}
+            className={pending.kind === 'delete' || pending.kind === 'discard' ? 'model-save danger' : 'model-save'}
+            onClick={() => void confirm(pending, panel)}
+          >
+            {pending.kind === 'delete'
+              ? '确认删除模型'
+              : pending.kind === 'publish'
+                ? '确认发布'
+                : pending.kind === 'discard'
+                  ? '确认删除本机模型'
+                  : '确认切换'}
+          </button>
+          <button disabled={busy} onClick={cancel}>
+            取消
+          </button>
+        </div>
       </div>
-    </div>
+    </SettingsDialog>
   )
 }

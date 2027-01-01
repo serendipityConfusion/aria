@@ -4,6 +4,7 @@ type Candidate = {
   binding?: string | undefined
   provider: { engine: string }
   efforts: string[]
+  reasoning?: { source: string }
   direct?: { profile: { contextWindow: number; maxOutputTokens: number }; draft?: { version: string } }
 }
 
@@ -43,7 +44,8 @@ export function recommend<T extends Candidate>(
     const capacity = p ? p.contextWindow - p.maxOutputTokens : 0
     if (capacity && used >= capacity) return []
     const native = row.provider.engine === 'codex'
-    const reasoning = row.efforts.some((e) => e === 'high' || e === 'xhigh')
+    const reasoning =
+      row.reasoning?.source !== 'unknown' && row.efforts.some((e) => e === 'high' || e === 'xhigh' || e === 'max')
     const rate = row.binding && row.direct?.draft ? rates.get(row.binding) : undefined
     const score = code ? (native ? 3 : reasoning ? 2 : 1) : long ? capacity : 0
     return [{ row, capacity, score, rate }]

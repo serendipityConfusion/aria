@@ -4,6 +4,7 @@ import type {
   ConversationModelChange,
   ModelPanel,
   ModelChoice,
+  ReasoningSettings,
   CodexSettings,
 } from '@aria/contracts'
 import { api } from './api'
@@ -13,7 +14,7 @@ import type { LocalDraft } from './model-drafts'
 import { modelPreferences } from './chat/source'
 import { savedModelName, codexProfile, retiredDefaultLabel, retiredGateway, sameModel } from './model-preferences'
 import { serverBinding, codexOptions, codexSettings } from './model-options'
-import { effortsFor } from '@aria/contracts/reasoning'
+import { effortIssue, reasoningFor, type ReasoningTarget } from '@aria/contracts/reasoning'
 export { serverBinding }
 
 export function defaultLabel(panel: ModelPanel, drafts: LocalDraft[], choice: ModelChoice | null) {
@@ -47,10 +48,10 @@ async function resolve(choice: ModelChoice, modelRouteId: string): Promise<Selec
   if (choice.providerId === 'assistant') return {}
   const { binding } = choice
   if (!binding) throw Error('默认模型不可用')
-  function matches(providerId: string, model: string, format: string) {
+  function matches(providerId: string, profile: ReasoningTarget & ReasoningSettings & { maxOutputTokens: number }) {
     return (
-      (choice.providerId === 'legacy' || sameModel(choice, { providerId, model })) &&
-      (!choice.effort || effortsFor(format).some((e) => e === choice.effort))
+      (choice.providerId === 'legacy' || sameModel(choice, { providerId, model: profile.model })) &&
+      !effortIssue(reasoningFor(profile), choice.effort || profile.reasoningEffort, profile.maxOutputTokens)
     )
   }
   const [panel, draft] = await Promise.all([
@@ -59,12 +60,7 @@ async function resolve(choice: ModelChoice, modelRouteId: string): Promise<Selec
   ])
   const entry = panel.profiles.find((p) => serverBinding(p) === binding)
   const common = { confirm: true as const, revision: panel.revision, modelRouteId }
-  if (
-    draft &&
-    panel.localModels &&
-    !localProblem(draft.profile) &&
-    matches('local:' + draft.localId, draft.profile.model, draft.profile.format)
-  ) {
+  if (draft && panel.localModels && !localProblem(draft.profile) && matches('local:' + draft.localId, draft.profile)) {
     const { name, model, baseUrl } = draft.profile
     return {
       change: { ...common, ...localChange(draft) },
@@ -82,7 +78,7 @@ async function resolve(choice: ModelChoice, modelRouteId: string): Promise<Selec
       },
     }
   }
-  if (!entry || !matches('server:' + entry.id, entry.model, entry.format)) throw Error('默认模型不可用')
+  if (!entry || !matches('server:' + entry.id, entry)) throw Error('默认模型不可用')
   return {
     change: { ...common, id: entry.id },
     preview: {

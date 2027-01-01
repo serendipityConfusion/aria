@@ -5,14 +5,12 @@ import {
   Server,
   ArrowLeft,
   Bot,
-  Bookmark,
   FoldVertical,
   Folder,
   History,
   Laptop,
   LayoutGrid,
   MessageSquare,
-  Puzzle,
   SlidersHorizontal,
 } from 'lucide-react'
 import { PersonalPage, type Personal } from './plugins/memory'
@@ -20,12 +18,13 @@ import type { PickerControl } from './ModelPicker'
 import { WorkspaceSettings } from './WorkspaceSettings'
 import { PluginResources } from './PluginResources'
 import { ModelManager, probeError } from './model-manager'
-import { desktopManagement, openDevicePage } from './Desktop'
+import { openDevicePage } from './Desktop'
 import { Devices } from './Devices'
 import { PluginManager } from './PluginManager'
 import type { ConversationModel, SessionInfo, PluginPanel } from '@aria/contracts'
 import { api, assistant, message, localCore, remote } from './api'
-import { spaceUrl, type SpacePage } from './space'
+import type { SpacePage } from './space'
+import { settingsPages, settingsGroups, SettingsNavigation, SettingsOverview } from './SettingsNavigation'
 import '../management.css'
 
 function DesktopManagementHeader({ back }: { back: () => void }) {
@@ -63,20 +62,11 @@ function DesktopManagementHeader({ back }: { back: () => void }) {
   )
 }
 
-const pages = {
-  settings: { title: '设置首页', icon: LayoutGrid },
-  usage: { title: '用量', icon: History },
-  personal: { title: '个人记忆', icon: Bookmark },
-  workspace: { title: '账号与服务器', icon: Server },
-  models: { title: '模型', icon: SlidersHorizontal },
-  devices: { title: '目录与权限', icon: Laptop },
-  plugins: { title: '插件', icon: Puzzle },
-}
-
 export function Settings({
   personal,
   info,
   page,
+  management,
   currentModel,
   picker,
   codex,
@@ -91,25 +81,26 @@ export function Settings({
   info: SessionInfo
   personal: Personal
   page: SpacePage
+  management: boolean
   currentModel: ConversationModel | undefined
   picker: PickerControl
   codex: boolean
   chooseModel: (id: string) => void
   localChanged: () => void
-  navigate: (page: SpacePage) => void
+  navigate: (page: SpacePage, fromManagement?: boolean) => void
   back: () => void
   onSession: (s: SessionInfo) => void
   panel: PluginPanel | undefined
   onPanel: (panel: PluginPanel) => void
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
-  const account = page === 'model-account'
-  const section =
-    page === 'extensions' || page === 'mcp' || page === 'resources' ? 'plugins' : account ? 'models' : page
-  const active = account && !desktopManagement ? 'workspace' : section
-  const { title } = pages[active]
-  const local = section === 'models'
+  const active = page === 'extensions' || page === 'mcp' || page === 'resources' ? 'plugins' : page
+  const account = page === 'workspace'
+  // Keep the model editor and non-sensitive login fields mounted when switching between them.
+  const section = account && !remote ? 'models' : active
+  const { title } = settingsPages[management ? 'models' : active]
   const name = assistant === 'life' ? '生活助手' : '工作助手'
+  const groups = settingsGroups(name, personal.enabled)
   useEffect(() => {
     heading.current?.closest('.space-scroll')?.scrollTo({ top: 0 })
     const original = document.title
@@ -120,67 +111,23 @@ export function Settings({
           ? 'MCP · '
           : page === 'resources'
             ? '资源中心 · '
-            : account && desktopManagement
+            : account && management
               ? '账号与服务器 · '
               : '') +
       title +
       ' · Aria'
-    if (!document.activeElement?.closest('.plugin-tabs, .model-tabs')) heading.current?.focus({ preventScroll: true })
+    if (!document.activeElement?.closest('.plugin-tabs, .model-tabs, .space-category'))
+      heading.current?.focus({ preventScroll: true })
     return () => {
       document.title = original
     }
-  }, [page, title])
-  function link(target: keyof typeof pages) {
-    const destination = target === 'workspace' && !remote && localCore ? 'model-account' : target
-    const { title, icon: Icon } = pages[target]
-    return (
-      <a
-        href={spaceUrl(destination)}
-        aria-current={target === active ? 'page' : undefined}
-        onClick={(e) => {
-          if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
-          e.preventDefault()
-          navigate(destination)
-        }}
-      >
-        <Icon />
-        {title}
-      </a>
-    )
-  }
+  }, [page, title, management, account])
   return (
-    <main className={local && desktopManagement ? 'space model-space' : 'space'} aria-labelledby="space-title">
-      {local && desktopManagement ? (
+    <main className={management ? 'space model-space' : 'space'} aria-labelledby="space-title">
+      {management ? (
         <DesktopManagementHeader back={back} />
       ) : (
-        <div className="space-side">
-          <div className="space-heading">
-            <button onClick={back} aria-label="返回对话">
-              <ArrowLeft />
-              返回对话
-            </button>
-            <div className="space-identity">
-              {remote ? (
-                '设置'
-              ) : (
-                <button onClick={() => navigate('settings')} aria-current={page === 'settings' ? 'page' : undefined}>
-                  <LayoutGrid />
-                  设置首页
-                </button>
-              )}
-            </div>
-          </div>
-          <nav aria-label="设置">
-            <h2>{remote ? '远端工作区' : localCore ? '本机工作区' : 'Web 工作区'}</h2>
-            {!remote && link('models')}
-            {!remote && link('devices')}
-            {localCore && link('workspace')}
-            <h2>{name}</h2>
-            {link('plugins')}
-            {personal.enabled && link('personal')}
-            {localCore && !remote && link('usage')}
-          </nav>
-        </div>
+        <SettingsNavigation active={active} groups={groups} navigate={navigate} back={back} />
       )}
       <div className="space-scroll" key={section}>
         <div className="settings">
@@ -188,7 +135,7 @@ export function Settings({
             <h1 tabIndex={-1} id="space-title" ref={heading}>
               {title}
             </h1>
-            {page !== 'devices' && page !== 'workspace' && (
+            {page !== 'devices' && page !== 'workspace' && page !== 'settings' && (
               <span>
                 <Bot />
                 {name}
@@ -196,43 +143,7 @@ export function Settings({
             )}
           </div>
           {page === 'settings' ? (
-            <div className="settings-home">
-              {(
-                [
-                  ['models', '接入模型、设置默认模型和高级参数'],
-                  ['plugins', '管理插件权限，查找可安装的插件和更新'],
-                  ['devices', '授权文件目录，管理已连接的设备'],
-                  ['personal', '查看和整理助手记住的信息'],
-                  ['workspace', '管理账号和服务器连接'],
-                  ['usage', '查看模型请求和用量记录'],
-                ] as const
-              ).map(([target, description]) => {
-                if (
-                  (!localCore && (target === 'workspace' || target === 'usage')) ||
-                  (target === 'personal' && !personal.enabled)
-                )
-                  return null
-                const { title, icon: Icon } = pages[target]
-                return (
-                  <button key={target} onClick={() => navigate(target === 'workspace' ? 'model-account' : target)}>
-                    <Icon />
-                    <span>
-                      <strong>{title}</strong>
-                      <small>{description}</small>
-                    </span>
-                  </button>
-                )
-              })}
-              {localCore && (
-                <button onClick={() => navigate('mcp')}>
-                  <Puzzle />
-                  <span>
-                    <strong>MCP 与自定义工具</strong>
-                    <small>连接服务、导入配置或测试本机 CLI</small>
-                  </span>
-                </button>
-              )}
-            </div>
+            <SettingsOverview groups={groups} navigate={navigate} info={info} saved={picker.saved} />
           ) : page === 'usage' && localCore && !remote ? (
             <UsagePage personal={personal} />
           ) : page === 'personal' ? (
@@ -243,16 +154,16 @@ export function Settings({
                 个人记忆已停用。可在<button onClick={() => navigate('plugins')}>插件</button>中重新启用。
               </p>
             )
-          ) : page === 'workspace' ? (
+          ) : account && remote ? (
             <WorkspaceSettings />
-          ) : local ? (
+          ) : section === 'models' ? (
             <>
-              {localCore && desktopManagement && (
+              {localCore && management && (
                 <nav className="model-tabs" aria-label="模型设置分类">
-                  <button aria-current={!account ? 'page' : undefined} onClick={() => navigate('models')}>
+                  <button aria-current={!account ? 'page' : undefined} onClick={() => navigate('models', true)}>
                     <Laptop /> 本机直连
                   </button>
-                  <button aria-current={account ? 'page' : undefined} onClick={() => navigate('model-account')}>
+                  <button aria-current={account ? 'page' : undefined} onClick={() => navigate('workspace', true)}>
                     <Server /> 账号与服务器
                   </button>
                 </nav>
@@ -260,6 +171,7 @@ export function Settings({
               {localCore && <WorkspaceSettings active={account} />}
               <ModelManager
                 hidden={account}
+                management={management}
                 onSession={onSession}
                 currentModel={currentModel}
                 picker={picker}

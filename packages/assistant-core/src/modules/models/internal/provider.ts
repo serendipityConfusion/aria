@@ -1,6 +1,6 @@
 import { maxTimeoutSeconds, timedModelFetch } from '@aria/contracts/model-timeout'
-import type { ReasoningEffort } from '@aria/contracts'
-import { effortFields } from '@aria/contracts/reasoning'
+import type { ReasoningCapabilities, ReasoningEffort, ReasoningSettings } from '@aria/contracts'
+import { effortFields, reasoningFor } from '@aria/contracts/reasoning'
 import { writePreviewInstruction } from '../../../platform/file-write-request.js'
 import { asksDirectoryScope } from '../../../platform/directory-scope.js'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -21,6 +21,7 @@ export type Reply = (Intent | Decision | Selection | { kind: 'compact'; text: st
 export interface Provider {
   localBinding?: string
   reasoningEffort?: ReasoningEffort
+  reasoning?: ReasoningCapabilities
   profileId: string
   model: string
   destination?: string
@@ -227,13 +228,20 @@ function fileHistory(messages: readonly ChatMessage[], tools: readonly ModelTool
   return prefix
 }
 
+function controls(format: string, model: string, baseUrl: string, reasoning: ReasoningSettings['reasoning']) {
+  const { source, ...capabilities } = reasoningFor({ format, model, baseUrl, ...(reasoning && { reasoning }) })
+  return source === 'unknown' ? undefined : capabilities
+}
+
 export function openAIProvider(
   apiKey: string,
   model: string,
   transport?: typeof fetch,
   baseURL = 'https://api.openai.com/v1',
   temperature?: number,
+  config?: ReasoningSettings['reasoning'],
 ): Provider {
+  const reasoning = controls('openai', model, baseURL, config)
   const client = new OpenAI({
     apiKey,
     baseURL,
@@ -246,6 +254,7 @@ export function openAIProvider(
   })
   return {
     profileId: 'openai',
+    ...(reasoning && { reasoning }),
     destination: new URL(baseURL).host,
     model,
     async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly, record, projectReceipt) {
@@ -280,7 +289,7 @@ export function openAIProvider(
           messages: fileHistory(messages, tools, plain),
           max_completion_tokens: max,
           ...(temperature !== undefined && { temperature }),
-          ...effortFields('openai', effort),
+          ...effortFields('openai', effort, baseURL, reasoning),
           store: false,
           ...(plain
             ? {}
@@ -353,7 +362,9 @@ export function responsesProvider(
   transport?: typeof fetch,
   baseURL = 'https://api.openai.com/v1',
   temperature?: number,
+  config?: ReasoningSettings['reasoning'],
 ): Provider {
+  const reasoning = controls('openai-responses', model, baseURL, config)
   const client = new OpenAI({
     apiKey,
     baseURL,
@@ -366,6 +377,7 @@ export function responsesProvider(
   })
   return {
     profileId: 'openai-responses',
+    ...(reasoning && { reasoning }),
     destination: new URL(baseURL).host,
     model,
     async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly, record) {
@@ -396,7 +408,7 @@ export function responsesProvider(
             store: false,
             max_output_tokens: max,
             ...(temperature !== undefined && { temperature }),
-            ...effortFields('openai-responses', effort),
+            ...effortFields('openai-responses', effort, baseURL, reasoning),
             ...(purpose === 'compact'
               ? { text: { format: { type: 'json_object' } } }
               : {
@@ -456,7 +468,9 @@ export function anthropicProvider(
   baseURL = 'https://api.anthropic.com/v1',
   version = '2023-06-01',
   temperature?: number,
+  config?: ReasoningSettings['reasoning'],
 ): Provider {
+  const reasoning = controls('anthropic', model, baseURL, config)
   const client = new Anthropic({
     apiKey,
     baseURL,
@@ -467,6 +481,7 @@ export function anthropicProvider(
   })
   return {
     profileId: 'anthropic',
+    ...(reasoning && { reasoning }),
     model,
     destination: new URL(baseURL).host,
     async request(purpose, messages, max, signal, tools = [], preview, effort, answerOnly, record) {
@@ -498,7 +513,7 @@ export function anthropicProvider(
             messages: history,
             max_tokens: max,
             ...(temperature !== undefined && { temperature }),
-            ...effortFields('anthropic', effort),
+            ...effortFields('anthropic', effort, baseURL, reasoning, max),
             ...(purpose === 'compact'
               ? {}
               : {
@@ -507,7 +522,7 @@ export function anthropicProvider(
                     description: f.description,
                     input_schema: f.parameters,
                   })),
-                  tool_choice: { type: 'any', disable_parallel_tool_use: true },
+                  tool_choice: { type: effort === 'on' ? 'auto' : 'any', disable_parallel_tool_use: true },
                 }),
           },
         })

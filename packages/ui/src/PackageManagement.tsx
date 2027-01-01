@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { RegistryPanel, RegistryAction, PackageReview } from '@aria/contracts'
+import { SettingsDialog } from './SettingsDialog'
 type Props = { panel: RegistryPanel; busy: boolean; change: (action: RegistryAction) => Promise<void> }
 export function Versions({ panel, busy, change, item }: Props & { item: RegistryPanel['installed'][number] }) {
   const [remove, setRemove] = useState<'uninstall' | 'purge'>()
@@ -32,41 +33,46 @@ export function Versions({ panel, busy, change, item }: Props & { item: Registry
         ))}
       {item.active && !!item.skillSettings?.length && <p>同一助手切换版本时保留同标识技能的开关。工具仍需单独授权。</p>}
       {!!item.usedBy?.length && <p>请先在使用此版本的助手中停用。</p>}
-      {!remove ? (
-        <>
-          {!item.usedBy?.length && (
-            <button disabled={busy} onClick={() => setRemove('uninstall')}>
-              卸载此版
-            </button>
-          )}
-          {!used && (
-            <button disabled={busy} onClick={() => setRemove('purge')}>
-              清理所有版本
-            </button>
-          )}
-        </>
-      ) : (
-        <>
+      {!item.usedBy?.length && (
+        <button disabled={busy} onClick={() => setRemove('uninstall')}>
+          卸载此版
+        </button>
+      )}
+      {!used && (
+        <button disabled={busy} onClick={() => setRemove('purge')}>
+          清理所有版本
+        </button>
+      )}
+      {remove && (
+        <SettingsDialog
+          title={remove === 'purge' ? '清理所有版本？' : '卸载此版本？'}
+          confirm
+          busy={busy}
+          close={() => setRemove(undefined)}
+        >
           <p>
             {remove === 'purge'
               ? '删除此插件全部版本及两个助手的技能设置'
               : '删除 ' + item.version + ' 的安装副本' + (versions.length === 1 ? '及两个助手的技能设置' : '')}
             ，无法撤销。保留原文件、会话和审计记录。
           </p>
-          <button
-            disabled={busy}
-            onClick={() =>
-              void change({ kind: remove, digest: item.digest, versions: item.versions, confirm: true }).then(() =>
-                setRemove(undefined),
-              )
-            }
-          >
-            确认删除 {item.id}
-          </button>
-          <button disabled={busy} onClick={() => setRemove(undefined)}>
-            取消
-          </button>
-        </>
+          <footer>
+            <button disabled={busy} onClick={() => setRemove(undefined)}>
+              取消
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={() =>
+                void change({ kind: remove, digest: item.digest, versions: item.versions, confirm: true }).then(() =>
+                  setRemove(undefined),
+                )
+              }
+            >
+              确认删除 {item.id}
+            </button>
+          </footer>
+        </SettingsDialog>
       )}
     </details>
   )

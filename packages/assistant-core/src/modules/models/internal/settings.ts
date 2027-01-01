@@ -21,7 +21,7 @@ import { configuredProvider, modelModes, profilePrefix } from './config.js'
 import { noModel, type Provider } from './provider.js'
 import { validTimeout } from '@aria/contracts/model-timeout'
 import { ClientModels, validBudget } from './client.js'
-import { effortsFor } from '@aria/contracts/reasoning'
+import { effortIssue, reasoningFor, relayEfforts, validReasoning } from '@aria/contracts/reasoning'
 import { Models } from './models.js'
 
 export const settingsMigrations: Migration[] = [
@@ -71,6 +71,7 @@ function envEntry(db: Database, p: Provider): Entry {
       name: p.profileId === 'demo' ? '本地演示' : '服务端 · ' + p.profileId,
       format: p.profileId,
       source: 'server',
+      ...(p.reasoning && { reasoning: { provider: p.reasoning } }),
       ...(p.temperature !== undefined && { temperature: p.temperature }),
       ...(p.timeoutSeconds && { timeoutSeconds: p.timeoutSeconds }),
       model: p.model,
@@ -101,6 +102,7 @@ function savedEntry(db: Database, p: Saved, privateOrigins: string): Entry {
       [prefix + 'PROXY_AUTH']: proxyAuth ?? undefined,
     },
     p.format,
+    p.reasoning,
   )
   if (p.reasoningEffort) provider.reasoningEffort = p.reasoningEffort
   provider.recipient = fingerprint([provider.recipient, credentialId])
@@ -166,7 +168,7 @@ export class ModelRegistry {
       }
     }
   }
-  private validate(d: ModelDraft, old?: Saved): Saved {
+  private validate(d: ModelDraft, old?: Saved, loading = false): Saved {
     if (
       !fields(d, [
         'id',
@@ -183,11 +185,13 @@ export class ModelRegistry {
         'timeoutSeconds',
         'anthropicVersion',
         'reasoningEffort',
+        'reasoning',
       ]) ||
       (d.id !== undefined && !old) ||
       !text(d.name, 64) ||
       !text(d.model, 160) ||
-      (d.reasoningEffort !== undefined && !effortsFor(d.format).includes(d.reasoningEffort)) ||
+      !validReasoning(d.format, d.reasoning) ||
+      (d.reasoningEffort !== undefined && !relayEfforts(d.format).includes(d.reasoningEffort)) ||
       !text(d.baseUrl, 1024) ||
       !modelModes.some((format) => format === d.format) ||
       typeof d.proxy !== 'string' ||
@@ -211,6 +215,11 @@ export class ModelRegistry {
     if (!this.allowedOrigins.includes(target.origin) || (proxy && !this.allowedProxies.includes(proxy)))
       throw Error('ENDPOINT_DENIED')
     const baseUrl = target.href.replace(/\/+$/, '')
+    // A catalog refresh must not make older encrypted configurations unreadable.
+    if (!loading && d.reasoningEffort) {
+      const controls = reasoningFor({ ...d, baseUrl, model: d.model.trim() })
+      if (effortIssue(controls, d.reasoningEffort, d.maxOutputTokens)) throw Error('INVALID_REASONING_EFFORT')
+    }
     const reuse = old && old.format === d.format && old.baseUrl === baseUrl && old.proxy === proxy
     const apiKey = d.apiKey?.trim() || (reuse ? old.apiKey : '')
     if (!apiKey) throw Error('MODEL_KEY_REQUIRED')
@@ -223,6 +232,7 @@ export class ModelRegistry {
       credentialId: reuse && old.apiKey === apiKey && old.proxyAuth === proxyAuth ? old.credentialId : randomUUID(),
       name: d.name.trim(),
       ...(d.reasoningEffort ? { reasoningEffort: d.reasoningEffort } : {}),
+      ...(d.reasoning && { reasoning: d.reasoning }),
       model: d.model.trim(),
       format: d.format,
       apiKey,
@@ -266,7 +276,7 @@ export class ModelRegistry {
         this.state = JSON.parse(unprotect(this.config.key, this.user + ':models:' + this.revision, row.payload))
         for (const stored of this.state.profiles) {
           const { credentialId, ...draft } = stored
-          const validated = this.validate(draft, stored)
+          const validated = this.validate(draft, stored, true)
           this.entries.set(stored.id, savedEntry(this.db, validated, this.privateOrigins))
         }
         // An old explicit demo route must not start following a real deployment

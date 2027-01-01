@@ -17,14 +17,21 @@ import type {
   UsageLedger,
   TokenPrice,
 } from '@aria/contracts'
-import { effortsFor } from '@aria/contracts/reasoning'
 import { api, message, localCore, remote, damagedWorkspace } from './api'
 import { listDrafts, checkDraft } from './model-drafts'
 import { localProblem, httpWarning, localChange, localSelection, isLocal } from './local-model'
 import type { Transfer } from './handoff/useHandoff'
 import { modelPreferences } from './chat/source'
 import { codexProfile, refKey, savedModelName, retiredGateway, sameModel, switchAllowed } from './model-preferences'
-import { serverBinding, directOptions, codexOptions, codexSettings, codexChoice, type Option } from './model-options'
+import {
+  serverBinding,
+  directOptions,
+  directEffortWarning,
+  codexOptions,
+  codexSettings,
+  codexChoice,
+  type Option,
+} from './model-options'
 import { ProviderMenu, ModelDetails, visibleModels } from './ProviderMenu'
 import { ModelRows } from './ModelRows'
 import { useAnchoredPicker } from './useAnchoredPicker'
@@ -138,7 +145,10 @@ export function ModelPicker({
         ? row.binding === saved.binding
         : sameModel(saved, row) && row.binding === saved.binding),
   )
-  const defaultRow = saved?.effort && !boundRow?.efforts.includes(saved.effort) ? undefined : boundRow
+  const invalidEffort = boundRow?.direct
+    ? directEffortWarning(boundRow, saved?.effort)
+    : saved?.effort && !boundRow?.efforts.includes(saved.effort)
+  const defaultRow = invalidEffort ? undefined : boundRow
   const rows = visibleModels(options, prefs, source, query, hidden)
   const hint = control.taskHint
   const suggestion =
@@ -387,6 +397,8 @@ export function ModelPicker({
     return { providerId, model, ...(binding && { binding }), ...(pendingEffort && { effort: pendingEffort }) }
   }
   function preview(row: Option) {
+    const issue = directEffortWarning(row, pendingEffort)
+    if (issue) return setError(issue)
     setOpen(false)
     returnToChat?.()
     void control.transfer.preview(transferChoice(row))
@@ -424,6 +436,8 @@ export function ModelPicker({
         : { providerId, model, ...(binding && { binding }), ...(preset && { effort: preset }) }
     try {
       const d = target.direct
+      const issue = directEffortWarning(target, preset)
+      if (issue) throw Error(issue)
       const draft = d?.draft && localSelection(d.draft, d.id)
       if (d?.draft && !draft) throw Error('本机模型不可用，请重新选择。')
       if (draft) await checkDraft(draft)
@@ -448,7 +462,7 @@ export function ModelPicker({
           : undefined
         await direct.change(
           change,
-          effortsFor(d.profile.format).find((e) => e === preset),
+          target.reasoning?.levels.find((e) => e === preset),
           target,
         )
       } else if (codex && (recoverProfile || codexProfile(target) === codex.profile))
@@ -741,7 +755,7 @@ export function ModelPicker({
                   </section>
                   <div className="model-info">
                     <ModelDetails
-                      key={pending?.source}
+                      key={pending && 'details:' + refKey(pending)}
                       row={pending}
                       value={pendingEffort}
                       change={(value) => setEffort({ value, defaultOnly })}

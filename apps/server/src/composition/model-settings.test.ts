@@ -163,8 +163,18 @@ test('服务端默认与助手独立覆盖热切换，重启恢复，拒绝复�
   for (const reasoningEffort of ['unknown', null, 1]) {
     expect((await post({ ...save, profile: { ...profile, reasoningEffort } })).statusCode).toBe(400)
   }
-  const initial = (await post({ ...save, profile: { ...profile, reasoningEffort: 'high' } })).json()
+  for (const reasoning of [
+    { provider: { levels: ['low'] } },
+    { override: [] },
+    { override: ['high', 'unsafe'] },
+    { provider: { levels: ['high'], headers: { key: 'ignored' } } },
+  ]) {
+    expect((await post({ ...save, profile: { ...profile, reasoning, reasoningEffort: 'high' } })).statusCode).toBe(400)
+  }
+  const reasoning = { provider: { levels: ['low', 'medium'], defaultEffort: 'low' }, override: ['low', 'high'] }
+  const initial = (await post({ ...save, profile: { ...profile, reasoning, reasoningEffort: 'high' } })).json()
   const item = initial.profiles.find((p: { name: string }) => p.name === profile.name)
+  expect(item.reasoning).toEqual(reasoning)
   const change = { kind: 'default', revision: initial.revision, main: item.id, compact: null }
   expect((await post(change)).statusCode).toBe(400)
   const saved = (await post({ ...change, confirm: true })).json()
@@ -190,6 +200,8 @@ test('服务端默认与助手独立覆盖热切换，重启恢复，拒绝复�
       'conversations/' + conversationId + '/messages',
     )
   expect((await submit('unsupported')).statusCode).toBe(400)
+  expect((await submit('medium')).statusCode).toBe(400)
+  expect((await submit('max')).statusCode).toBe(400)
   expect((await submit('low')).statusCode).toBe(202)
   await runtime.idle()
   expect(requests.slice(-2).map((r) => r.effort)).toEqual(['low', 'low'])

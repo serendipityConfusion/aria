@@ -5,12 +5,13 @@ import type {
   ModelChoice,
   ModelPanel,
   ProviderDescriptor,
+  ReasoningSettings,
 } from '@aria/contracts'
-import { effortsFor } from '@aria/contracts/reasoning'
+import { reasoningFor, type ModelReasoning } from '@aria/contracts/reasoning'
 import { describeProtocol } from './provider-protocol'
 import { codexName } from '@aria/contracts/codex-profile'
 import { remote } from './api'
-import { localProblem } from './local-model'
+import { effortWarning, localProblem } from './local-model'
 import { modelBindings, type LocalDraft } from './model-drafts'
 
 type Profile = ModelPanel['profiles'][number]
@@ -24,11 +25,18 @@ export type Option = ModelChoice & {
   source: string
   label: string
   efforts: string[]
+  reasoning?: ModelReasoning
   saved: string
   ultra?: string | undefined
   direct?: { id: string | null; profile: Profile | LocalDraft['profile']; draft?: LocalDraft }
 }
 const capabilities = { switchModelInSession: true, handoff: true }
+
+export function directEffortWarning(row: Option, value?: string) {
+  return row.direct && row.reasoning
+    ? effortWarning(row.reasoning, value || row.saved || undefined, row.direct.profile.maxOutputTokens)
+    : ''
+}
 
 export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[] {
   const rows: Option[] = []
@@ -36,10 +44,18 @@ export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[]
     providerId: string,
     providerName: string,
     direct: NonNullable<Option['direct']>,
-    models: { model: string; binding?: string | undefined; reasoningEffort?: string | undefined }[],
+    models: (ReasoningSettings & { model: string; binding?: string | undefined })[],
   ) {
     const { profile } = direct
-    const efforts = effortsFor(profile.format)
+    const entries = models.map((m) => ({
+      ...m,
+      controls: reasoningFor({
+        format: profile.format,
+        baseUrl: profile.baseUrl,
+        model: m.model || profile.model,
+        ...(m.reasoning && { reasoning: m.reasoning }),
+      }),
+    }))
     const provider: ProviderDescriptor = {
       id: providerId,
       name: providerName,
@@ -47,14 +63,14 @@ export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[]
       capabilities: { ...capabilities, handoff: ['openai', 'openai-responses', 'anthropic'].includes(profile.format) },
       format: profile.format as ProviderDescriptor['format'],
       baseUrl: profile.baseUrl,
-      models: models.map(({ model, reasoningEffort }) => ({
+      models: entries.map(({ model, reasoningEffort, controls }) => ({
         id: model,
-        efforts,
+        efforts: controls.source === 'unknown' ? [] : controls.levels,
         ...(reasoningEffort && { defaultEffort: reasoningEffort }),
       })),
     }
     const protocol = describeProtocol(provider)
-    for (const { model, binding, reasoningEffort } of models) {
+    for (const { model, binding, reasoningEffort, controls } of entries) {
       rows.push({
         providerId,
         providerName,
@@ -64,7 +80,8 @@ export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[]
         model,
         ...(binding && { binding }),
         label: direct.id === null ? '跟随助手默认' : model,
-        efforts,
+        efforts: controls.levels,
+        reasoning: controls,
         saved: reasoningEffort ?? '',
         direct: direct.draft ? { ...direct, id: binding! } : direct,
       })
@@ -87,7 +104,7 @@ export function directOptions(panel: ModelPanel, drafts: LocalDraft[]): Option[]
       'server:' + p.id,
       (remote ? '远端 · ' : p.name.startsWith('服务端 · ') ? '' : '服务端 · ') + p.name,
       { id: p.id, profile: p },
-      [{ model: p.model, reasoningEffort: p.reasoningEffort, binding: serverBinding(p) }],
+      [{ ...p, binding: serverBinding(p) }],
     )
   return rows
 }

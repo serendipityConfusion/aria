@@ -1,3 +1,4 @@
+import { relayEfforts } from '@aria/contracts/reasoning'
 import type { Scope } from '../platform/scope.js'
 import { randomUUID } from 'node:crypto'
 import { CalendarStore, calendarMigrations } from '../modules/tasks/internal/calendar.js'
@@ -130,10 +131,12 @@ export async function createRuntime(
   await routes.init()
   const route = (scope: Scope) => routes.forScope(scope)
   const profile = (scope: Scope) => {
-    const { primary, recipient } = route(scope)
+    const { primary, recipient, main } = route(scope)
+    const { localBinding, reasoningEffort } = main.provider
+    const reasoning = localBinding ? { levels: relayEfforts(primary.profileId) } : main.provider.reasoning
     return scope.conversationId.startsWith('codex:') && options.localDeviceKey
       ? { ...primary, profileId: 'codex', recipient: scope.conversationId }
-      : { ...primary, recipient }
+      : { ...primary, recipient, ...(reasoning && { reasoning }), ...(reasoningEffort && { reasoningEffort }) }
   }
   const bindings = options.bindings ?? ['clock.now']
   const compactConfig = (scope: Scope | string) => {

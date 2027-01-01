@@ -802,6 +802,7 @@ directTest('API 交接时选定推理强度，重启后首发使用所选档位'
   const { host, button, open, send, requests, picker } = direct
   const before = requests.length
   await open('乙')
+  await picker.getByRole('button', { name: '自定义…' }).click()
   const high = picker.locator('.effort-grid input[value=high]')
   await expect(high).toBeVisible()
   await high.check()
@@ -848,6 +849,7 @@ directTest('首发前换直连模型重新确认已选摘要，保留当前草�
   await expect(field).toHaveValue('暂存的草稿')
   await expect(button('选择会话模型')).toContainText('sample')
   await open('丙')
+  await picker.getByRole('button', { name: '自定义…' }).click()
   await picker.locator('.effort-grid input[value=medium]').check()
   await button('更换接收方').click()
   await expect(summary).toHaveText(text!)
@@ -889,6 +891,7 @@ directTest(
     const before = requests.length
     await open('丁')
     const level = (value: string) => picker.locator('.effort-grid input[value=' + value + ']')
+    await picker.getByRole('button', { name: '自定义…' }).click()
     await expect(level('minimal')).toHaveCount(0)
     await level('low').check()
     await button('原地切换').click()
@@ -908,6 +911,7 @@ directTest(
       await expect(page).toHaveURL(url)
     }
     await open('丁', 'alternate')
+    await picker.getByRole('button', { name: '自定义…' }).click()
     await change('medium')
     await button('选择会话模型').click()
     await expect(level('medium')).toBeChecked()
@@ -949,6 +953,7 @@ directTest('双击模型立即切换，单击保留选择和推理强度，再�
   const original = picker.getByRole('button', { name: /^sample · 本机 · 甲/ })
   await original.click()
   await expect(button('确认切换')).toBeEnabled()
+  await picker.getByRole('button', { name: '自定义…' }).click()
   await picker.locator('.effort-grid input[value=high]').check()
   await original.dblclick()
   await expect(picker).toHaveCount(0)

@@ -1,4 +1,5 @@
 import { composing } from '../dialog'
+import { SettingsDialog } from '../SettingsDialog'
 import { useEffect, useRef, useState } from 'react'
 import { Cloud, Laptop, SlidersHorizontal } from 'lucide-react'
 import type {
@@ -8,12 +9,13 @@ import type {
   ModelPanel,
   ModelChange,
   SessionInfo,
-  ReasoningEffort,
+  ReasoningSettings,
 } from '@aria/contracts'
 import { api, ApiError, localCore, message, session } from '../api'
-import { checkDraft, listDrafts, removeDraft, saveDraft, type LocalDraft } from '../model-drafts'
+import { checkDraft, listDrafts, removeDraft, saveDraft, reasoningSettings, type LocalDraft } from '../model-drafts'
 import { isLocal, localProblem, localSelection, testLocal } from '../local-model'
 import { ModelPicker, type PickerControl } from '../ModelPicker'
+import { outdatedEfforts } from '../ModelCatalog'
 import { defaultLabel } from '../new-chat-model'
 import { modelName } from '../local-response'
 import '../models.css'
@@ -33,6 +35,7 @@ const sections = [
   { id: 'server', name: '服务端模型', Icon: Cloud },
   { id: 'defaults', name: '默认设置', Icon: SlidersHorizontal },
 ] as const
+const root = (url: string) => url.trim().replace(/\/+$/, '')
 type Section = (typeof sections)[number]['id']
 
 export function ModelManager({
@@ -40,6 +43,7 @@ export function ModelManager({
   currentModel,
   picker,
   hidden,
+  management,
   codex,
   chooseModel,
   localChanged,
@@ -50,6 +54,7 @@ export function ModelManager({
   currentModel: ConversationModel | undefined
   picker: PickerControl
   hidden: boolean
+  management: boolean
   codex: boolean
   chooseModel: (id: string) => void
   localChanged: () => void
@@ -67,7 +72,7 @@ export function ModelManager({
   const [drafts, setDrafts] = useState<LocalDraft[]>([])
   const [testedId, setTestedId] = useState<string>()
   const [editing, setEditing] = useState<LocalDraft>()
-  const [efforts, setEfforts] = useState(new Map<string, ReasoningEffort>())
+  const [efforts, setEfforts] = useState(new Map<string, ReasoningSettings>())
   const [models, setModels] = useState<string[]>([])
   const [transfer, setTransfer] = useState<string>()
   const [pending, setPending] = useState<PendingChange>()
@@ -139,7 +144,9 @@ export function ModelManager({
   const original = editing?.profile
   const sameProxy = !!original && original.proxy === draft?.proxy
   const localKey =
-    sameProxy && original.format === draft?.format && original.baseUrl === draft?.baseUrl ? original.apiKey : undefined
+    sameProxy && original.format === draft?.format && root(original.baseUrl) === root(draft.baseUrl)
+      ? original.apiKey
+      : undefined
   const localAuth = sameProxy ? original.proxyAuth : undefined
   const savedOrigin = original && URL.parse(original.baseUrl)?.origin
   const canTryResponses =
@@ -171,9 +178,8 @@ export function ModelManager({
     setError('')
     setStatus('正在从本机测试 ' + formatLabel(draft.format) + '…')
     try {
-      const { reasoningEffort: _, ...trial } = draft
-      const reasoningEffort = efforts.get(draft.model.trim())
-      await testLocal(editing, { ...trial, apiKey, ...(reasoningEffort ? { reasoningEffort } : {}) })
+      const { reasoningEffort: _, reasoning: __, ...trial } = draft
+      await testLocal(editing, { ...trial, apiKey, ...efforts.get(draft.model.trim()) })
       setStatus(formatLabel(draft.format) + ' · 本机直连正常，编辑未保存')
     } catch (e) {
       setStatus('')
@@ -193,8 +199,10 @@ export function ModelManager({
     setBusy(true)
     setError('')
     try {
+      const { reasoningEffort: _, reasoning: __, ...connection } = profile
       const clean = {
-        ...profile,
+        ...connection,
+        ...efforts.get(profile.model.trim()),
         apiKey: profile.apiKey || localKey || '',
         proxyAuth: profile.proxyAuth === null ? null : profile.proxyAuth || localAuth || '',
         name: profile.name.trim(),
@@ -211,15 +219,14 @@ export function ModelManager({
       }
       if (drafts.some((d) => d.localId !== editing?.localId && d.profile.name === clean.name))
         throw Error('本机已有同名模型，请换一个名称。')
-      const effort = efforts.get(clean.model)
-      if (effort) clean.reasoningEffort = effort
-      else delete clean.reasoningEffort
       const item = await saveDraft(clean, config.revision, editing, { models, efforts })
+      const [conflict] = outdatedEfforts(clean, models, efforts)
       setDrafts([item, ...drafts.filter((d) => d.localId !== item.localId)])
       reset()
       setSection('local')
       if (editing && localSelection(editing, currentModel?.id)) localChanged()
-      setStatus(localProblem(clean) ? '已保存到本地。' + localProblem(clean) : '已保存到本地，可直接用于会话。')
+      if (conflict) setError('已保存到本地。' + conflict + ' 的原推理强度已保留，使用前请重新选择或调整模型设置。')
+      else setStatus(localProblem(clean) ? '已保存到本地。' + localProblem(clean) : '已保存到本地，可直接用于会话。')
       scroll()
     } catch (e) {
       setError(message(e))
@@ -278,14 +285,28 @@ export function ModelManager({
     }
   }
   function patch(delta: Partial<ModelDraft>) {
-    if (
-      draft &&
-      ((delta.baseUrl !== undefined && delta.baseUrl !== draft.baseUrl) ||
-        (delta.format && (draft.format === 'anthropic') !== (delta.format === 'anthropic')))
-    )
+    if (!draft) return
+    const changedRoot = delta.baseUrl !== undefined && root(delta.baseUrl) !== root(draft.baseUrl)
+    const changedFormat = delta.format && delta.format !== draft.format
+    if (changedRoot || (changedFormat && (draft.format === 'anthropic') !== (delta.format === 'anthropic')))
       setModels([])
-    if (delta.format && delta.format !== draft?.format) setEfforts(new Map())
-    if (draft) setDraft({ ...draft, ...delta })
+    if (changedRoot || changedFormat) setEfforts(new Map())
+    else if (
+      (delta.apiKey !== undefined && delta.apiKey !== draft.apiKey) ||
+      (delta.anthropicVersion !== undefined && delta.anthropicVersion !== draft.anthropicVersion)
+    ) {
+      // A new account or API version can advertise different controls.
+      setEfforts((previous) => {
+        const next = new Map(previous)
+        for (const [model, settings] of previous) {
+          const { reasoning, ...choice } = settings
+          if (reasoning?.provider)
+            next.set(model, reasoning.override ? { ...choice, reasoning: { override: reasoning.override } } : choice)
+        }
+        return next
+      })
+    }
+    setDraft({ ...draft, ...delta, ...(changedRoot && { apiKey: '' }) })
     setStatus('')
     setError('')
   }
@@ -340,9 +361,9 @@ export function ModelManager({
       return
     }
     setEditing(local)
-    const saved = new Map<string, ReasoningEffort>()
+    const saved = new Map<string, ReasoningSettings>()
     for (const m of local ? [local.profile, ...(local.models ?? [])] : p ? [p] : [])
-      if (m.reasoningEffort) saved.set(m.model, m.reasoningEffort)
+      if (m.reasoningEffort || m.reasoning) saved.set(m.model, reasoningSettings(m))
     setEfforts(saved)
     setModels(local?.models?.map((m) => m.model) ?? [])
     if (!localCore && local?.profile.id && !panel?.profiles.some((p) => p.id === local.profile.id)) {
@@ -399,6 +420,35 @@ export function ModelManager({
       )}
     </>
   )
+  // Native management keeps its two tabs usable while a provider is being drafted.
+  const creating = draft && !editing && !current && !management
+  const editor = draft && panel && (
+    <ModelEditor
+      draft={draft}
+      editing={editing}
+      current={current}
+      localKey={localKey}
+      localAuth={localAuth}
+      panel={panel}
+      busy={busy}
+      feedback={feedback}
+      efforts={efforts}
+      setEfforts={setEfforts}
+      models={models}
+      setModels={setModels}
+      patch={patch}
+      saveLocal={saveLocal}
+      tryResponses={tryResponses}
+      prepareResponses={prepareResponses}
+      cancel={() => {
+        reset()
+        scroll()
+      }}
+      canTryResponses={canTryResponses}
+      canPrepareResponses={canPrepareResponses}
+      currentModel={currentModel}
+    />
+  )
   return (
     <div className="model-manager" ref={top} hidden={hidden}>
       {!panel ? (
@@ -417,42 +467,8 @@ export function ModelManager({
             scroll()
           }}
         />
-      ) : pending ? (
-        <ModelConfirm
-          pending={pending}
-          panel={panel}
-          busy={busy}
-          currentModel={currentModel}
-          confirm={confirm}
-          cancel={() => setPending(undefined)}
-          update={setPending}
-        />
-      ) : draft ? (
-        <ModelEditor
-          draft={draft}
-          editing={editing}
-          current={current}
-          localKey={localKey}
-          localAuth={localAuth}
-          panel={panel}
-          busy={busy}
-          feedback={feedback}
-          efforts={efforts}
-          setEfforts={setEfforts}
-          models={models}
-          setModels={setModels}
-          patch={patch}
-          saveLocal={saveLocal}
-          tryResponses={tryResponses}
-          prepareResponses={prepareResponses}
-          cancel={() => {
-            reset()
-            scroll()
-          }}
-          canTryResponses={canTryResponses}
-          canPrepareResponses={canPrepareResponses}
-          currentModel={currentModel}
-        />
+      ) : draft && !creating ? (
+        editor
       ) : (
         <>
           {codex ? (
@@ -517,7 +533,7 @@ export function ModelManager({
               ))}
             </nav>
           )}
-          {feedback}
+          {!creating && feedback}
           {section === 'local' && (
             <LocalModels
               drafts={drafts}
@@ -563,6 +579,22 @@ export function ModelManager({
           )}
           {!localCore && section === 'server' && <ModelHistory history={panel.history} />}
         </>
+      )}
+      {!hidden && pending && panel && (
+        <ModelConfirm
+          pending={pending}
+          panel={panel}
+          busy={busy}
+          currentModel={currentModel}
+          confirm={confirm}
+          cancel={() => setPending(undefined)}
+          update={setPending}
+        />
+      )}
+      {!hidden && creating && (
+        <SettingsDialog title="新增模型" busy={busy} close={reset}>
+          {editor}
+        </SettingsDialog>
       )}
     </div>
   )

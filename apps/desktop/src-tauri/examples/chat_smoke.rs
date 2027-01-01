@@ -289,6 +289,8 @@ fn check_local_model(chat: &Webview) {
     }}"#)).unwrap();
     if std::env::var_os("ARIA_TEST_STANDALONE").is_some() {
         expect(chat, r#"document.querySelector('[aria-label="Model reasoning effort"]:enabled')"#);
+        chat.eval(r#"{ const effort=document.querySelector('[aria-label="Model reasoning effort"]'); effort.value='custom'; effort.dispatchEvent(new Event('change',{bubbles:true})) }"#).unwrap();
+        expect(chat, r#"document.querySelector('[aria-label="Model reasoning effort"] option[value=low]')"#);
         chat.eval(r#"{ const effort=document.querySelector('[aria-label="Model reasoning effort"]'); effort.value='low'; effort.dispatchEvent(new Event('change',{bubbles:true})) }"#).unwrap();
     }
     chat.eval("document.querySelector('.catalog-heading button').click()").unwrap();
@@ -328,7 +330,9 @@ fn check_local_model(chat: &Webview) {
         expect(chat, "document.querySelector('.model-trigger:enabled')?.innerText.includes('本机 · aria-test-model') && document.querySelector('.composer textarea')?.value===''");
         chat.eval("document.querySelector('.model-trigger').click()").unwrap();
         // The saved low effort belongs to the original model, not aria-test-model.
-        expect(chat, r#"document.querySelector('[aria-label="Chat reasoning effort"] input:checked')?.value==='' && document.querySelector('.effort-grid input:checked').parentElement.textContent==='Default'"#);
+        expect(chat, r#"document.querySelector('[aria-label="Chat reasoning effort"] input:checked')?.value==='' && document.querySelector('.effort-grid input:checked').parentElement.textContent==='默认'"#);
+        chat.eval("document.querySelector('.effort-grid button').click()").unwrap();
+        expect(chat, "document.querySelector('.effort-grid input[value=high]')");
         chat.eval("document.querySelector('.effort-grid input[value=high]').click()").unwrap();
         expect(chat, "document.querySelector('.effort-grid input:checked')?.value==='high'");
         chat.eval("document.querySelector('.apply-model').click()").unwrap();
@@ -475,7 +479,7 @@ fn exercise(app: &AppHandle, home: Url) {
     chat.eval("document.querySelector('.trace-jump').click()").unwrap();
     expect(&chat, "document.querySelector('.trace-panel[hidden]') && document.activeElement.matches('.tool-row > summary')");
     eprintln!("WKWebView 已验证工具摘要、参数、结果与链路双向定位。");
-    open_quick_menu(&chat, ".sidebar-settings");
+    open_quick_menu(&chat, ".settings-shortcuts");
     chat.eval("document.querySelector('.directory-settings').click()")
         .unwrap();
     expect(
@@ -515,7 +519,7 @@ fn exercise(app: &AppHandle, home: Url) {
         &chat,
         "document.querySelector('.composer textarea')?.value === '切换设置时保留'",
     );
-    open_quick_menu(&chat, ".sidebar-settings");
+    open_quick_menu(&chat, ".settings-shortcuts");
     chat.eval("document.querySelector('.device-window').click()")
         .unwrap();
     visible(&device, true);
@@ -696,7 +700,7 @@ fn open_quick_menu(chat: &Webview, trigger: &str) {
 
 fn open_memories(chat: &Webview) {
     chat.eval("document.querySelector('[aria-label=展开侧栏]')?.click()").unwrap();
-    open_quick_menu(chat, ".sidebar-settings");
+    open_quick_menu(chat, ".settings-shortcuts");
     expect(chat, "document.querySelector('.memory-link')");
     chat.eval("document.querySelector('.memory-link').click()").unwrap();
     expect(chat, "document.querySelector('.memory-page .memory-primary:enabled')");
@@ -791,7 +795,7 @@ fn undo_automatic_memory(chat: &Webview) {
     check_memory_preview(chat, 1);
     eprintln!("WKWebView 已验证自动保存、撤销、关闭和保留手动引用。");
     for (before, after) in [("true", "false"), ("false", "true")] {
-        open_quick_menu(chat, ".sidebar-settings");
+        open_quick_menu(chat, ".settings-shortcuts");
         expect(chat, &format!("Boolean(document.querySelector('.memory-link'))==={before}"));
         chat.eval("document.querySelector('.plugins-shortcut').click()").unwrap();
         let selector = r#"[aria-label="插件 aria-memory"]"#;
@@ -1414,10 +1418,48 @@ enabled = false
     eprintln!("WKWebView 已验证独立 Codex 交给本机 Codex、原对话历史和草稿、沿用目录授权、首发与交接链路。");
 }
 
+fn check_settings(app: &AppHandle, chat: &Webview) {
+    let window = app.get_window("aria").unwrap();
+    let device = app.get_webview("device").unwrap();
+    expect(chat, "document.querySelector('.sidebar-settings:enabled')");
+    chat.eval("document.querySelector('.sidebar-settings').click()").unwrap();
+    expect(chat, "document.querySelector('.space-side [aria-current]')?.innerText.includes('设置概览') && document.querySelector('.settings-home')?.innerText.includes('今天 0 次直连请求')");
+    chat.eval("window.settingsNav = document.querySelector('.space-side'); document.querySelector('.settings-home button').click()").unwrap();
+    expect(chat, "window.settingsNav.isConnected && !document.querySelector('.management-tabs,.model-tabs') && document.querySelector('.local-model-actions button:enabled')");
+    chat.eval("document.querySelector('.local-model-actions button').click()").unwrap();
+    expect(chat, "document.querySelector('.settings-dialog:modal .model-editor')");
+    chat.eval("document.querySelector('.settings-dialog header button').click()").unwrap();
+    expect(chat, "window.settingsNav.isConnected && !document.querySelector('.settings-dialog')");
+    chat.eval("document.querySelector('.space-side a[href*=workspace]').click()").unwrap();
+    expect(chat, "window.settingsNav.isConnected && document.querySelector('.account-settings input[name=origin]') && !document.querySelector('.management-tabs')");
+    window.set_size(LogicalSize::new(450., 520.)).unwrap();
+    expect(chat, "innerWidth === 450 && document.querySelector('.space-category')?.offsetWidth && !document.querySelector('.space-side nav').offsetWidth");
+    chat.eval("const picker = document.querySelector('.space-category'); picker.value='plugins'; picker.dispatchEvent(new Event('change',{bubbles:true}))").unwrap();
+    expect(chat, "document.querySelector('.plugin-tabs')?.innerText.includes('MCP')");
+    chat.eval("Array.from(document.querySelectorAll('.plugin-tabs button')).find(b=>b.innerText.includes('MCP')).click()").unwrap();
+    expect(chat, "location.search.includes('page=plugins&tab=mcp') && document.querySelector('.ext-heading') && document.querySelector('.space-category').value==='plugins'");
+    windows::open_device(app);
+    visible(&device, true);
+    expect(&device, "document.querySelector('.management-tabs .open-models')?.offsetWidth");
+    device.eval("document.querySelector('.management-tabs .open-models').click()").unwrap();
+    visible(chat, true);
+    expect(chat, "document.querySelector('.management-tabs [aria-current]')?.innerText.includes('提供方管理') && !document.querySelector('.space-side')");
+    windows::show_workspace(app.clone()).unwrap();
+    expect(chat, "document.querySelector('.model-tabs [aria-current]')?.innerText.includes('账号与服务器') && document.querySelector('.account-settings')");
+    chat.eval("document.querySelector('.management-back').click()").unwrap();
+    expect(chat, "!document.querySelector('.space') && !location.search && !document.querySelector('.workspace').hidden");
+    window.set_size(LogicalSize::new(1080., 760.)).unwrap();
+    expect(chat, "innerWidth === 1080");
+    eprintln!("WKWebView 已验证设置概览、模型弹窗、账号、窄窗 MCP 与独立本机管理。");
+}
+
 fn standalone(app: &AppHandle, port: u16) {
     let chat = app.get_webview("chat").unwrap();
     expect_within(&chat,"window.__ARIA_LOCAL_CORE__ && document.documentElement.dataset.management==='ready' && document.querySelector('.composer textarea')",Duration::from_secs(30));
     assert_eq!(chat.url().unwrap().as_str(), windows::LOCAL_HOME);
+    if std::env::var_os("ARIA_TEST_MANAGEMENT_ONLY").is_some() {
+        return check_settings(app, &chat);
+    }
     if std::env::var_os("ARIA_TEST_MODEL_APPROVAL").is_some() {
         windows::show_models(app.clone()).unwrap();
         return check_first_model_approval(app, &chat);
@@ -1475,7 +1517,7 @@ fn standalone(app: &AppHandle, port: u16) {
     }"#).unwrap();
     expect(&chat,"document.querySelector('.send:disabled') && document.querySelector('.composer textarea')?.value==='未选模型' && !document.querySelector('.conversation-row')");
     chat.eval("window.addEventListener('error',e=>window.smokeError=String(e.message));window.addEventListener('unhandledrejection',e=>window.smokeError=String(e.reason))").unwrap();
-    open_quick_menu(&chat, ".sidebar-settings");
+    open_quick_menu(&chat, ".settings-shortcuts");
     expect(
         &chat,
         "document.querySelector('.workspace-link')?.innerText.includes('账号与服务器')",
@@ -1579,7 +1621,7 @@ fn standalone(app: &AppHandle, port: u16) {
     expect(&chat,"document.querySelectorAll('.library .release').length===5 && [...document.querySelectorAll('.library .release button')].slice(-2).every(b=>b.innerText.includes('停用'))");
     eprintln!("WKWebView 已验证本机 Codex 技能选择、批量预览和启用。");
     eprintln!("WKWebView 已验证离线插件包预览、取消、安装和启用，窄窗文件夹安装、默认停用与重复安装提示。");
-    chat.eval("document.querySelector('.plugin-tabs button:last-child').click()")
+    chat.eval("Array.from(document.querySelectorAll('.plugin-tabs button')).find(b=>b.innerText.includes('资源中心')).click()")
         .unwrap();
     expect(&chat, "location.search.includes('page=plugins&tab=resources') && document.querySelector('.library input[type=url]') && document.querySelector('.plugin-tabs [aria-current]')?.innerText.includes('资源中心')");
     chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
@@ -1709,7 +1751,7 @@ fn standalone(app: &AppHandle, port: u16) {
     expect(&chat, "!document.querySelector('.step-pause') && document.querySelector('.composer textarea')?.value==='保留暂停草稿' && document.querySelectorAll('article .user').length===1");
     eprintln!("WKWebView 已验证步数暂停、取消发送、保留草稿与继续执行。");
     expect(&chat, "document.body.innerText.includes('伦敦当地时间为')");
-    open_quick_menu(&chat, ".sidebar-settings");
+    open_quick_menu(&chat, ".settings-shortcuts");
     expect(&chat, "!document.querySelector('.chat-source,.device-window,.memory-link,.memory-badge,.memory-save,.memory-pending')");
     chat.eval("document.querySelector('.plugins-shortcut').click()")
         .unwrap();
@@ -1717,7 +1759,7 @@ fn standalone(app: &AppHandle, port: u16) {
     chat.eval(r#"document.querySelector('[aria-label="返回对话"]').click()"#)
         .unwrap();
     expect(&chat, "!document.querySelector('.space')");
-    open_quick_menu(&chat, ".sidebar-settings");
+    open_quick_menu(&chat, ".settings-shortcuts");
     chat.eval("document.querySelector('.workspace-link').click()")
         .unwrap();
     expect(&chat, "document.querySelector('.workspace-logout:enabled')");

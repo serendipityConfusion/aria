@@ -1,3 +1,4 @@
+import type { ReasoningSettings } from '@aria/contracts'
 import { defaultTimeoutSeconds, timedModelFetch, validTimeout } from '@aria/contracts/model-timeout'
 import { fingerprint } from '../../../platform/hash.js'
 import { endpoint, outbound } from '../../../platform/outbound.js'
@@ -16,6 +17,7 @@ export const profilePrefix = (mode: string) => 'ARIA_' + mode.replaceAll('-', '_
 export function configuredProvider(
   env: NodeJS.ProcessEnv,
   mode = env.ARIA_DEFAULT_MODEL ?? env.ARIA_MODEL_MODE ?? 'unconfigured',
+  reasoning?: ReasoningSettings['reasoning'],
 ): Provider {
   if (mode === 'unconfigured') return noModel
   if (mode === 'demo') return demoProvider
@@ -55,10 +57,10 @@ export function configuredProvider(
   const transport = timedModelFetch(fetchModel, timeoutSeconds)
   const adapter =
     mode === 'openai'
-      ? openAIProvider(key, model, transport, baseURL, temperature)
+      ? openAIProvider(key, model, transport, baseURL, temperature, reasoning)
       : mode === 'openai-responses'
-        ? responsesProvider(key, model, transport, baseURL, temperature)
-        : anthropicProvider(key, model, transport, baseURL, version, temperature)
+        ? responsesProvider(key, model, transport, baseURL, temperature, reasoning)
+        : anthropicProvider(key, model, transport, baseURL, version, temperature, reasoning)
   return {
     ...adapter,
     ...(temperature !== undefined && { temperature }),

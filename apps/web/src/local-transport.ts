@@ -45,7 +45,7 @@ self.onmessage = async (event: MessageEvent<{ profile: ModelDraft; request: Loca
     await readModelResponse(
       res.body,
       !!res.headers.get('content-type')?.includes('text/event-stream'),
-      list ? 'models' : p.format,
+      list ? { format: p.format, baseUrl: p.baseUrl } : p.format,
       report,
     )
   } catch (error) {

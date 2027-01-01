@@ -201,7 +201,8 @@ try {
       })
       if (!saved.ok) throw Error('无法创建临时模型 ' + saved.status)
       const approvalOnly = process.env.ARIA_TEST_MODEL_APPROVAL !== undefined
-      if (process.env.ARIA_TEST_STANDALONE && !approvalOnly && !process.env.ARIA_TEST_MODEL_FORMAT) {
+      const managementOnly = process.env.ARIA_TEST_MANAGEMENT_ONLY !== undefined
+      if (process.env.ARIA_TEST_STANDALONE && !approvalOnly && !managementOnly && !process.env.ARIA_TEST_MODEL_FORMAT) {
         // The mock local client sees only files selected in this temporary runtime.
         await promisify(execFile)('cargo', ['test', '--locked', 'assistant::tests::standalone', '--', '--ignored'], {
           cwd,
@@ -228,10 +229,9 @@ try {
       if (process.env.ARIA_TEST_STANDALONE) {
         const list = await (await fetch(origin + '/api/conversations')).json()
         if (list.length !== 0 || panel.revision !== 1) throw Error('本机对话修改了 Web 数据')
-        if (!approvalOnly && !process.env.ARIA_TEST_MODEL_FORMAT && !sawInstalledSkill)
+        if (!approvalOnly && !managementOnly && !process.env.ARIA_TEST_MODEL_FORMAT && !sawInstalledSkill)
           throw Error('本机模型没有收到已启用插件的技能说明')
       }
-      const managementOnly = process.env.ARIA_TEST_MANAGEMENT_ONLY !== undefined
       const approvedCalls = process.env.ARIA_TEST_STANDALONE ? 2 : 1
       if (
         process.env.ARIA_TEST_STANDALONE &&

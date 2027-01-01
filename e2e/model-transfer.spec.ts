@@ -150,7 +150,7 @@ test('窄屏上下文档位支持精确值，切换时保留输出预算，重�
   }
 })
 
-test('设置首页进入模型预设，切换清空密钥，温度零传入实际测试请求', async ({ page }) => {
+test('设置概览进入模型预设，取消不保存，切换清空密钥，温度零传入实际测试请求', async ({ page }) => {
   const host = await localHost(page)
   const requests: unknown[] = []
   try {
@@ -162,10 +162,25 @@ test('设置首页进入模型预设，切换清空密钥，温度零传入实�
     await page.goto('http://localhost/?page=settings')
     const button = (name: string) => page.getByRole('button', { name, exact: true })
     await page.locator('.settings-home').getByRole('button', { name: /^模型/ }).click()
+    const dialog = page.getByRole('dialog', { name: '新增模型', exact: true })
+    const key = page.getByLabel('API Key', { exact: true })
+    for (const cancel of ['Escape', '取消编辑']) {
+      await button('新增模型').click()
+      await expect(dialog).toBeVisible()
+      await expect(key).toHaveValue('')
+      await key.fill('unsaved')
+      await page.mouse.click(2, 2)
+      await expect(dialog).toBeVisible()
+      if (cancel === 'Escape') await page.keyboard.press('Escape')
+      else await button(cancel).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(button('新增模型')).toBeFocused()
+      await expect(page).toHaveURL(/page=models/)
+    }
+    expect(host.calls.some((call) => call.url === 'drafts' && call.method === 'POST')).toBe(false)
     await button('新增模型').click()
     await button('Anthropic').click()
     await expect(page.getByLabel('接口格式', { exact: true })).toHaveValue('anthropic')
-    const key = page.getByLabel('API Key', { exact: true })
     await key.fill('sample')
     await button('OpenAI').click()
     await expect(key).toHaveValue('')

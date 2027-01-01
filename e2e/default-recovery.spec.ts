@@ -17,6 +17,7 @@ for (const scenario of ['绑定变化', '原入口消失', '缺少密钥', '强�
           model,
           format: 'openai',
           baseUrl: 'https://mock.example.test/v1',
+          ...(scenario === '强度失效' && { reasoning: { provider: { levels: ['low', 'high'] } } }),
           apiKey: scenario === '缺少密钥' ? '' : 'fixture-only',
           contextWindow: 8192,
           maxOutputTokens: 1024,
@@ -27,7 +28,7 @@ for (const scenario of ['绑定变化', '原入口消失', '缺少密钥', '强�
         providerId: 'local:' + (scenario === '原入口消失' ? randomUUID() : draft.localId),
         model,
         binding: 'local:' + (scenario === '强度失效' ? draft.next.binding : randomUUID()),
-        effort: scenario === '强度失效' ? 'retired' : 'high',
+        effort: scenario === '强度失效' ? 'max' : 'high',
       }
       await page.setViewportSize({ width: 360, height: 580 })
       await page.goto('http://localhost/')

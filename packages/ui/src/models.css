@@ -46,7 +46,7 @@
 .model-manager fieldset:disabled button {
   opacity: 1;
 }
-.model-manager :is(fieldset, .model-confirm),
+.model-manager fieldset,
 .model-overview,
 .model-empty {
   background: var(--surface);
@@ -118,8 +118,7 @@
 .model-empty strong,
 .model-list-heading strong,
 .model-item strong,
-.model-manager legend,
-.model-confirm > strong {
+.model-manager legend {
   font-size: var(--fs-base);
   font-weight: 600;
 }
@@ -204,8 +203,28 @@
 .model-manager summary {
   cursor: pointer;
 }
-.model-manager :is(fieldset, .model-confirm) {
+.model-manager fieldset {
   margin: 16px 0;
+}
+.settings-dialog .model-editor fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.settings-dialog .model-editor legend {
+  display: none;
+}
+.settings-dialog .model-editor fieldset > .model-actions:last-child {
+  position: sticky;
+  bottom: -20px;
+  background: var(--surface);
+  padding-block: 12px 20px;
+  margin-bottom: -20px;
+  border-top: 1px solid var(--line);
+}
+.model-manager .settings-dialog {
+  scroll-padding-bottom: 84px;
 }
 .model-manager legend {
   padding-inline: 4px;

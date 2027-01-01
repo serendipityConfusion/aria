@@ -26,10 +26,16 @@ test('扩展导入不启动程序，脚本可编辑、停用、回退和删除',
     await center.getByText('编辑与检查', { exact: true }).filter({ visible: true }).click()
     await center.getByLabel('扩展名称').fill('统计字符新版')
     await center.getByText('保存扩展').click()
-    await center.getByText('统计字符新版 · 已停用 · v2').click()
+    await expect(center.getByText('统计字符新版 · 已停用 · v2')).toBeVisible()
+    // Closing the editor leaves the source row expanded.
+    await expect(center.getByText(/回退至 v1/)).toBeVisible()
     await center.getByText(/回退至 v1/).click()
     await expect(center).toContainText('统计字符 · 已停用')
     expect(await center.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await center.getByRole('button', { name: '删除', exact: true }).click()
+    await expect(page.getByRole('alertdialog', { name: '删除扩展？' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(center.getByRole('button', { name: '删除', exact: true })).toBeFocused()
     await center.getByRole('button', { name: '删除', exact: true }).click()
     await center.getByText('确认删除 统计字符').click()
     await expect(center.getByText(/统计字符 · 已停用/)).toHaveCount(0)
@@ -56,7 +62,7 @@ test('Markdown 技能可直接保存，同名导入需要确认且可以回退',
     await center.getByText('整理计划 · 已停用 · v1').click()
     await center.getByRole('button', { name: '启用', exact: true }).click()
     await expect(center).toContainText('整理计划 · 已启用')
-    await center.getByText('导入与导出').click()
+    await expect(center.getByLabel('扩展 JSON')).toBeVisible()
     await center.getByLabel('扩展 JSON').fill(
       JSON.stringify({
         format: 'aria.extensions.v1',
@@ -94,7 +100,7 @@ test('可导入示例包，导出时仅保留配置并排除凭据', async ({ pa
     await center.getByLabel(/Bearer Token/).fill('private-test-token')
     await center.getByText('保存扩展').click()
     await expect(center).toContainText('示例 API · 已停用')
-    await center.getByText('导入与导出').click()
+    await expect(center.getByText('导出扩展包')).toBeVisible()
     const ready = page.waitForEvent('download')
     await center.getByText('导出扩展包').click()
     const download = await ready
@@ -149,6 +155,7 @@ test('MCP 首次接入只显示网址流程，换地址重新授权，高级管�
     await expect(center.getByRole('button')).toHaveCount(2)
     await expect(center.getByText('模板中心')).toHaveCount(0)
     await button('添加服务').click()
+    await expect(page.getByRole('dialog', { name: '添加 MCP 服务' })).toBeVisible()
     await expect(center.getByRole('textbox')).toHaveCount(2)
     await expect(center.getByRole('combobox')).toHaveCount(0)
     await expect(center.getByLabel(/Bearer Token/)).toBeHidden()
@@ -248,7 +255,9 @@ test('MCP 首页支持文件和粘贴预览，CLI 试运行修改参数后重新
     await expect(button('运行测试')).toBeDisabled()
     await trust.check()
     await button('运行测试').click()
-    await expect(page.getByText(/运行成功 · 标准输出/)).toBeVisible()
+    await expect(page.getByRole('dialog', { name: '添加扩展' }).getByRole('status')).toContainText(
+      '运行成功 · 标准输出',
+    )
     await expect(trust).not.toBeChecked()
     expect(await page.locator('.ext-center').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await button('取消编辑').click()

@@ -58,3 +58,39 @@
     flex-basis: 100%;
   }
 }
+
+.catalog-reasoning {
+  overflow-wrap: anywhere;
+}
+.catalog-reasoning-info {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  margin: 4px 0 8px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.model-catalog .catalog-reasoning-info button {
+  margin-left: auto;
+  font-size: inherit;
+  padding: 4px;
+}
+.catalog-levels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 4px 8px;
+}
+.model-catalog .catalog-levels button {
+  font-size: inherit;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.model-catalog .catalog-levels button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
+}

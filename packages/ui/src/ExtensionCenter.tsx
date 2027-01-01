@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ExtensionPanel, ExtensionConfig, ExtensionItem } from '@aria/contracts'
 import { ArrowLeft, Plus, SlidersHorizontal } from 'lucide-react'
 import { api } from './api'
+import { SettingsDialog } from './SettingsDialog'
 const kinds = {
   mcp: 'MCP · Streamable HTTP',
   stdio: 'MCP · stdio',
@@ -181,6 +182,13 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
     warn('')
     note('')
   }
+  function cancelEditor() {
+    edit(undefined)
+    protect('')
+    trust(false)
+    note('')
+    warn('')
+  }
   async function change(body?: object, success = '已更新') {
     if (busy) return
     lock(true)
@@ -328,12 +336,31 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
               回退至 v{item.previous}（清除凭据）
             </button>
           )}
-          <button onClick={() => ask(key)}>删除</button>
+          <button
+            onClick={() => {
+              warn('')
+              note('')
+              ask(key)
+            }}
+          >
+            删除
+          </button>
           {remove === key && (
-            <>
-              <button onClick={() => void change({ action: 'delete', key })}>确认删除 {name}</button>
-              <button onClick={() => ask('')}>取消</button>
-            </>
+            <SettingsDialog
+              title={advanced ? '删除扩展？' : '删除 MCP 服务？'}
+              confirm
+              busy={busy}
+              close={() => ask('')}
+            >
+              <p>将删除「{name}」的本机配置，无法撤销。</p>
+              {error && <p role="alert">{error}</p>}
+              <footer>
+                <button onClick={() => ask('')}>取消</button>
+                <button className="danger" onClick={() => void change({ action: 'delete', key })}>
+                  确认删除 {name}
+                </button>
+              </footer>
+            </SettingsDialog>
           )}
         </div>
         {!!tools.length && (
@@ -374,7 +401,7 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
           warn('')
         }}
       >
-        {panel && !draft && (
+        {panel && (
           <>
             <div className="ext-actions ext-heading">
               <h3>{advanced ? '高级管理' : 'MCP 服务'}</h3>
@@ -534,8 +561,11 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
         {!panel &&
           (error ? <button onClick={() => void change()}>重试</button> : !busy && <p role="status">正在读取服务…</p>)}
         {panel && draft && (
-          <>
-            <h3>{advanced ? (key ? '编辑扩展' : '添加扩展') : key ? '编辑 MCP 服务' : '添加 MCP 服务'}</h3>
+          <SettingsDialog
+            title={advanced ? (key ? '编辑扩展' : '添加扩展') : key ? '编辑 MCP 服务' : '添加 MCP 服务'}
+            busy={busy}
+            close={cancelEditor}
+          >
             {advanced && (
               <label>
                 扩展类型
@@ -766,21 +796,15 @@ export function ExtensionCenter({ advanced, switchView }: { advanced: boolean; s
               >
                 {mcp ? '连接并保存' : '保存扩展'}
               </button>
-              <button
-                onClick={() => {
-                  edit(undefined)
-                  protect('')
-                  warn('')
-                }}
-              >
-                取消编辑
-              </button>
+              <button onClick={cancelEditor}>取消编辑</button>
             </div>
-          </>
+            {error && <p role="alert">{error}</p>}
+            {(busy || status) && <p role="status">{busy ? '正在处理…' : status}</p>}
+          </SettingsDialog>
         )}
       </fieldset>
-      {error && <p role="alert">{error}</p>}
-      {(busy || status) && <p role="status">{busy ? '正在处理…' : status}</p>}
+      {!draft && !remove && error && <p role="alert">{error}</p>}
+      {!draft && !remove && (busy || status) && <p role="status">{busy ? '正在处理…' : status}</p>}
     </section>
   )
 }

@@ -28,7 +28,7 @@ import {
 import { historyChange } from '@aria/contracts/history'
 import type { ReasoningEffort, StepOptions } from '@aria/contracts'
 import { automaticStepLimit, validStepLimit } from '@aria/contracts/steps'
-import { effortsFor } from '@aria/contracts/reasoning'
+import { effortIssue, effortsFor } from '@aria/contracts/reasoning'
 import { countExtension } from '@aria/contracts/file-count'
 import type { CalendarTools, CalendarUpdate } from '../../tools/contract/index.js'
 import type { WriteAction } from '@aria/contracts'
@@ -854,8 +854,13 @@ export class Agent implements AgentCommands, AgentQueries {
       this.worker.checkActive(scope)
       const prior = await this.queue.prior(scope, id, digest)
       if (prior) return prior
-      if (reasoningEffort !== undefined && !effortsFor(this.models.profile(scope).profileId).includes(reasoningEffort))
-        throw Error('INVALID_MESSAGE')
+      const profile = this.models.profile(scope)
+      const effort = reasoningEffort === undefined && !command ? profile.reasoningEffort : reasoningEffort
+      if (
+        effort !== undefined &&
+        effortIssue(profile.reasoning ?? { levels: effortsFor(profile.profileId) }, effort, profile.maxOutputTokens)
+      )
+        throw Error('INVALID_REASONING_EFFORT')
       // A previously confirmed /skill selection takes precedence over mentions in quoted data.
       if (!command && !state.forced_skill && text.includes('$')) {
         const mentions = [
@@ -876,21 +881,11 @@ export class Agent implements AgentCommands, AgentQueries {
         }
       }
       const countOnly = !state.forced_skill && countExtension(text) !== null
-      if (
-        !countOnly &&
-        command !== 'stop' &&
-        command !== 'new' &&
-        this.models.profile(scope).profileId === 'unconfigured'
-      )
+      if (!countOnly && command !== 'stop' && command !== 'new' && profile.profileId === 'unconfigured')
         throw Error('MODEL_REQUIRED')
-      if (command !== 'stop' && command !== 'new' && this.models.profile(scope).profileId === 'unavailable')
+      if (command !== 'stop' && command !== 'new' && profile.profileId === 'unavailable')
         throw Error('MODEL_UNAVAILABLE')
-      if (
-        modelRouteId !== undefined &&
-        command !== 'stop' &&
-        command !== 'new' &&
-        modelRouteId !== this.models.profile(scope).recipient
-      )
+      if (modelRouteId !== undefined && command !== 'stop' && command !== 'new' && modelRouteId !== profile.recipient)
         throw Error('PROFILE_CHANGED')
       if (
         command !== 'stop' &&

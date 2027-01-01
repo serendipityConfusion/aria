@@ -53,6 +53,7 @@ export function draftOf(p?: ModelEntry): ModelDraft {
     format: p.format === 'anthropic' || p.format === 'openai-responses' ? p.format : 'openai',
     baseUrl: p.baseUrl,
     model: p.model,
+    ...(p.reasoning ? { reasoning: p.reasoning } : {}),
     ...(p.reasoningEffort ? { reasoningEffort: p.reasoningEffort } : {}),
     apiKey: '',
     proxy: p.proxy,

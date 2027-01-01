@@ -11,30 +11,119 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { localHost } from './local-host.js'
 
-test('窄窗下设置导航文字保持完整，返回对话可看全项目模式说明', async ({ page }) => {
+test('Mac 设置概览与侧栏共用分类，切换时保留导航和对话，旧账号链接仍有效', async ({ page }) => {
+  const host = await localHost(page, ({ url }) => {
+    if (url === 'devices') return { device: { online: true }, roots: [{ bound: true }, { bound: false }] }
+    if (url === 'usage/today') return 125
+  })
+  try {
+    await page.addInitScript(() => Object.assign(window, { __ARIA_DESKTOP__: true, __ARIA_MANAGEMENT__: true }))
+    await page.setViewportSize({ width: 1080, height: 760 })
+    await page.goto('http://localhost/?assistant=life')
+    const draft = page.getByLabel('发送消息')
+    await draft.fill('切换后保留')
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    const nav = page.getByRole('navigation', { name: '设置', exact: true })
+    const title = page.getByRole('heading', { level: 1 })
+    const home = page.locator('.settings-home')
+    const names = ['模型', '目录与权限', '账号与服务器', '插件', '个人记忆', '用量']
+    await expect(nav.getByRole('link')).toHaveText(['设置概览', ...names])
+    await expect(home.locator('strong')).toHaveText(names)
+    await expect(home.getByRole('heading')).toHaveText(['本机工作区', '生活助手'])
+    await expect(home).toContainText('2 个目录 · 1 个已绑定')
+    await expect(home).toContainText('今天 125 次直连请求')
+    await expect(home.getByRole('button')).toHaveCount(6)
+    expect(host.calls.filter((c) => ['usage/ledger', 'library', 'drafts'].includes(c.url))).toHaveLength(0)
+    const original = await nav.elementHandle()
+    await home.getByRole('button', { name: /^模型/ }).click()
+    await expect(title).toHaveText('模型')
+    await expect(page.getByRole('button', { name: '新增模型' })).toBeVisible()
+    await expect(page.locator('.management-tabs, .model-tabs')).toHaveCount(0)
+    await nav.getByText('账号与服务器').click()
+    await expect(page).toHaveURL(/assistant=life&page=workspace/)
+    await page.getByLabel('用户名').fill('test')
+    await page.getByLabel('密码', { exact: true }).fill('fixture')
+    await page.goBack()
+    await expect(nav.locator('[aria-current]')).toHaveText('模型')
+    await page.goForward()
+    await expect(nav.locator('[aria-current]')).toHaveText('账号与服务器')
+    await expect(page.getByLabel('用户名')).toHaveValue('test')
+    await expect(page.getByLabel('密码', { exact: true })).toHaveValue('')
+    await nav.getByText('设置概览').click()
+    await home.getByRole('button', { name: /^插件/ }).click()
+    await page.getByRole('button', { name: 'MCP', exact: true }).click()
+    await expect(page).toHaveURL(/page=plugins&tab=mcp/)
+    await expect(nav.locator('[aria-current]')).toHaveText('插件')
+    expect(await original?.evaluate((node) => node.isConnected)).toBe(true)
+    await page.getByRole('button', { name: '返回对话' }).click()
+    await expect(draft).toHaveValue('切换后保留')
+    await page.goto('http://localhost/?assistant=life&page=models&tab=workspace')
+    await expect(title).toHaveText('账号与服务器')
+    await expect(nav.locator('[aria-current]')).toHaveText('账号与服务器')
+    await expect(page.getByLabel('服务器网址')).toBeVisible()
+    expect(host.calls.some((c) => c.url === 'workspace' && c.method === 'POST')).toBe(false)
+  } finally {
+    await host.close()
+  }
+})
+
+test('概览读取失败时入口仍可用，重新进入和跨午夜时更新统计', async ({ page }) => {
+  let failed = true
+  let requests = 3
+  const host = await localHost(page, ({ url }) => {
+    if (failed && (url === 'usage/today' || url === 'devices')) throw Error('UNAVAILABLE')
+    if (url === 'usage/today') return requests
+  })
+  try {
+    const midnight = await page.evaluate(() => new Date(2027, 0, 1).getTime())
+    await page.clock.install({ time: midnight - 60_000 })
+    await page.goto('http://localhost/?page=settings')
+    const home = page.locator('.settings-home')
+    await expect(home).toContainText('暂时无法读取目录')
+    await expect(home).toContainText('暂时无法读取用量')
+    failed = false
+    await home.getByRole('button', { name: /^账号与服务器/ }).click()
+    await expect(page.getByLabel('服务器网址')).toBeVisible()
+    await page.getByRole('link', { name: '设置概览' }).click()
+    await expect(home).toContainText('今天 3 次直连请求')
+    await expect(home).not.toContainText('暂时无法读取')
+    requests = 0
+    await page.clock.fastForward(65_000)
+    await expect(home).toContainText('今天 0 次直连请求')
+  } finally {
+    await host.close()
+  }
+})
+
+test('窄窗下用分组选择器切换设置，返回对话可看全项目模式说明', async ({ page }) => {
   const host = await localHost(page)
   try {
     await page.goto('http://localhost/?page=plugins')
-    const links = page.getByRole('navigation', { name: '设置' }).getByRole('link')
-    await expect(links).toHaveCount(6)
-    for (const width of [375, 320]) {
+    const nav = page.getByRole('navigation', { name: '设置', exact: true })
+    const names = ['设置概览', '模型', '目录与权限', '账号与服务器', '插件', '个人记忆', '用量']
+    await expect(nav.getByRole('link')).toHaveText(names)
+    const select = page.getByRole('combobox', { name: '设置分类', exact: true })
+    for (const width of [760, 450, 375, 320]) {
       await page.setViewportSize({ width, height: 520 })
-      const clipped = await links.evaluateAll((items) =>
-        items
-          .filter((item) => {
-            const range = document.createRange()
-            range.selectNodeContents(item.lastChild!)
-            const rect = item.getBoundingClientRect()
-            return (
-              range.getClientRects().length !== 1 ||
-              item.scrollWidth > item.clientWidth ||
-              rect.left < 0 ||
-              rect.right > innerWidth
-            )
-          })
-          .map((item) => item.textContent),
-      )
-      expect(clipped).toEqual([])
+      await expect(nav).toBeHidden()
+      await expect(select).toBeInViewport({ ratio: 1 })
+      await expect(select.locator('option')).toHaveText(names)
+      await expect(select).toHaveValue('plugins')
+      await select.selectOption('workspace')
+      await expect(page.getByLabel('服务器网址')).toBeVisible()
+      await expect(select).toHaveValue('workspace')
+      await expect(page.getByRole('button', { name: '返回对话' })).toBeInViewport({ ratio: 1 })
+      await select.selectOption('settings')
+      await expect(page.locator('.settings-home strong')).toHaveText(names.slice(1))
+      await expect(page.locator('.settings-home').getByRole('button', { name: /^用量 今天/ })).toBeInViewport({
+        ratio: 1,
+      })
+      expect(
+        await page
+          .locator('.space-side, .space-scroll')
+          .evaluateAll((elements) => elements.every((el) => el.scrollWidth <= el.clientWidth)),
+      ).toBe(true)
+      await page.locator('.settings-home').getByRole('button', { name: /^插件/ }).click()
     }
     await page.getByRole('button', { name: '返回对话' }).click()
     await openTaskSettings(page)
@@ -105,7 +194,7 @@ test('Mac 可清除损坏的服务器登录并直接使用本机，主动登录�
   }
 })
 
-test('账号使用服务端启动模型，重启延续登录，更改密码保留历史并撤销旧登录', async () => {
+test('账号使用服务端启动模型，重启延续登录，更改密码保留历史并撤销旧登录，远端设置隔离本机', async ({ page }) => {
   test.setTimeout(120000)
   const dir = await mkdtemp(join(tmpdir(), 'aria-remote-'))
   const requests: string[] = []
@@ -243,6 +332,36 @@ test('账号使用服务端启动模型，重启延续登录，更改密码保�
     expect(await blocked.json()).toMatchObject({ code: 'MODEL_REQUIRED' })
     expect((await command(path)).messages).toEqual(history)
     expect(requests).toHaveLength(2)
+
+    const host = await localHost(page)
+    try {
+      await page.goto('http://localhost/?page=workspace')
+      await page.getByLabel('服务器网址').fill(origin)
+      await page.getByLabel('用户名').fill('user1')
+      await page.getByLabel('密码', { exact: true }).fill('temporary-pass-two')
+      await page.getByRole('button', { name: '登录并切换工作区' }).click()
+      await expect(page.locator('.sidebar-settings')).toContainText('远端 · user1')
+      const firstRemote = host.calls.length
+      await page.goto('http://localhost/?page=settings')
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('账号与服务器')
+      const nav = page.getByRole('navigation', { name: '设置', exact: true })
+      await expect(nav.getByRole('link')).toHaveText(['账号与服务器', '插件'])
+      await nav.getByText('插件').click()
+      await expect(page.getByRole('region', { name: '插件管理' })).toBeVisible()
+      await expect(page.locator('.plugin-tabs, .management-tabs, .settings-home')).toHaveCount(0)
+      await page.setViewportSize({ width: 375, height: 640 })
+      const select = page.getByRole('combobox', { name: '设置分类' })
+      await expect(select.locator('option')).toHaveText(['账号与服务器', '插件'])
+      await select.selectOption('workspace')
+      await expect(page.getByRole('button', { name: '退出登录并返回本机' })).toBeVisible()
+      expect(
+        host.calls
+          .slice(firstRemote)
+          .filter(({ url }) => /^(devices|usage|library|drafts|personal|extensions)/.test(url)),
+      ).toEqual([])
+    } finally {
+      await host.close()
+    }
   } finally {
     await stop()
     gateway.closeAllConnections()

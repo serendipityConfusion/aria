@@ -477,11 +477,20 @@ export type PluginPanel = {
 }
 
 export type ModelFormat = 'openai' | 'openai-responses' | 'anthropic' | 'codex'
-export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-export type ModelDraft = {
+/** "on" represents a switch. An absent effort always inherits the default. */
+export type ReasoningEffort = 'none' | 'on' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type ReasoningCapabilities = {
+  levels: ReasoningEffort[]
+  defaultEffort?: ReasoningEffort
+  thinking?: 'adaptive' | 'budget'
+}
+export type ReasoningSettings = {
+  reasoningEffort?: ReasoningEffort
+  reasoning?: { provider?: ReasoningCapabilities; override?: ReasoningEffort[] }
+}
+export type ModelDraft = ReasoningSettings & {
   temperature?: number | undefined
   timeoutSeconds?: number
-  reasoningEffort?: ReasoningEffort
   id?: string
   name: string
   format: ModelFormat

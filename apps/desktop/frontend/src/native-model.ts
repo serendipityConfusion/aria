@@ -88,7 +88,7 @@ export async function nativeDirect(
         result = readModelResponse(
           bytes,
           event.stream,
-          list ? 'models' : profile.format,
+          list ? { format: profile.format, baseUrl: profile.baseUrl } : profile.format,
           (status, data, done, stream) => {
             if (signal.aborted) throw signal.reason
             return consume({ status, data, done, stream })

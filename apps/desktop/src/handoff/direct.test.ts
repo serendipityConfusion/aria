@@ -27,6 +27,7 @@ test('无 CLI 从停用网关历史交接，确认不发送、重启首发、拒
         profile: {
           format: 'openai',
           model: 'sample',
+          reasoning: { provider: { levels: ['high'] } },
           baseUrl: 'http://127.0.0.1:5103/v1',
           apiKey: 'private-placeholder',
           name: '工作',
@@ -155,6 +156,9 @@ test('无 CLI 从停用网关历史交接，确认不发送、重启首发、拒
     await expect(request('handoff/preview', { ...replacement, from: proposal.from })).rejects.toThrow('HANDOFF_LOCKED')
     await expect(
       request('handoff/preview', { ...replacement, to: { ...replacement.to, effort: 'ultra' } }),
+    ).rejects.toThrow('HANDOFF_RECIPIENT')
+    await expect(
+      request('handoff/preview', { ...replacement, to: { ...replacement.to, effort: 'low' } }),
     ).rejects.toThrow('HANDOFF_RECIPIENT')
     await expect(
       request('handoff/preview', { ...replacement, to: { providerId: 'codex:local', model: '' } }),

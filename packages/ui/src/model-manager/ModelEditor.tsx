@@ -1,7 +1,7 @@
 import { ContextPresets } from './TokenCapacity'
 import { defaultTimeoutSeconds, maxTimeoutSeconds } from '@aria/contracts/model-timeout'
 import { useId, type ReactNode } from 'react'
-import type { ConversationModel, ModelDraft, ModelEntry, ModelPanel, ReasoningEffort } from '@aria/contracts'
+import type { ConversationModel, ModelDraft, ModelEntry, ModelPanel, ReasoningSettings } from '@aria/contracts'
 import { localCore } from '../api'
 import { httpWarning, localSelection } from '../local-model'
 import { DefaultModel } from './DefaultModel'
@@ -52,8 +52,8 @@ export function ModelEditor({
   panel: ModelPanel
   busy: boolean
   feedback: ReactNode
-  efforts: Map<string, ReasoningEffort>
-  setEfforts: (next: Map<string, ReasoningEffort>) => void
+  efforts: Map<string, ReasoningSettings>
+  setEfforts: (next: Map<string, ReasoningSettings>) => void
   models: string[]
   setModels: (next: string[]) => void
   patch: (delta: Partial<ModelDraft>) => void
@@ -168,7 +168,7 @@ export function ModelEditor({
             required
             placeholder="https://example.com/v1"
             value={draft.baseUrl}
-            onChange={(e) => patch({ baseUrl: e.target.value, apiKey: '' })}
+            onChange={(e) => patch({ baseUrl: e.target.value })}
           />
         </label>
         <div className="protocol-guide" aria-live="polite">
@@ -228,12 +228,7 @@ export function ModelEditor({
           <summary>高级设置 · 模型列表、推理强度、上下文与采样{localCore ? '、超时' : '、超时和代理'}</summary>
           <ModelCatalog
             efforts={efforts}
-            setEffort={(model, effort) => {
-              const next = new Map(efforts)
-              if (effort) next.set(model, effort)
-              else next.delete(model)
-              setEfforts(next)
-            }}
+            setEfforts={setEfforts}
             profile={{ ...draft, apiKey: draft.apiKey || localKey || '' }}
             saved={editing}
             models={models}

@@ -205,11 +205,12 @@ export async function openHost(
       connection.assertWorkspace()
       return result
     }
-    if (url === 'usage') {
+    if (url === 'usage' || url === 'usage/today') {
       if (input.workspaceId !== undefined || connection.status().damaged) throw Error('FORBIDDEN')
-      if (method === 'POST') return usage.record(assistantId, input.body)
+      if (url === 'usage' && method === 'POST') return usage.record(assistantId, input.body)
       if (method !== 'GET') return invalid()
-      const counts = await usage.read(assistantId)
+      const counts =
+        url === 'usage/today' ? await usage.today(owner.userId, assistantId) : await usage.read(assistantId)
       connection.assertWorkspace()
       return counts
     }

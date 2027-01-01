@@ -23,10 +23,14 @@
   font-size: var(--fs-lg);
 }
 .appearance-heading button {
-  color: var(--accent);
+  padding: 6px var(--space-4);
+  background: var(--accent);
+  color: var(--on-accent);
   font-size: var(--fs-sm);
-  font-weight: 500;
-  padding-inline: 8px 0;
+  font-weight: 600;
+}
+.appearance-heading button:hover:enabled {
+  background: var(--accent-hover);
 }
 .theme-grid {
   display: grid;
@@ -114,7 +118,7 @@
 .reading-option button:disabled {
   color: var(--muted);
 }
-.appearance-options button:enabled:hover {
+.reading-option button:enabled:hover {
   background: transparent;
   color: var(--accent-hover);
   text-decoration: underline;

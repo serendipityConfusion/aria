@@ -1,4 +1,5 @@
 import type { ModelAttempt } from '@aria/contracts'
+import { minThinkingTokens, thinkingBudget } from '@aria/contracts/reasoning'
 import { APIConnectionError as OpenAIConnectionError, APIConnectionTimeoutError as OpenAITimeout } from 'openai'
 import {
   APIConnectionError as AnthropicConnectionError,
@@ -111,7 +112,10 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       const reply = await this.provider.request(
         'compact',
         [{ role: 'user', content: '请仅返回一个 JSON 对象 {"ok":true}。' }],
-        Math.min(this.profile().maxOutputTokens, 128),
+        Math.min(
+          this.profile().maxOutputTokens,
+          128 + thinkingBudget(this.provider.reasoningEffort, this.provider.reasoning),
+        ),
         AbortSignal.timeout(15000),
         undefined,
         undefined,
@@ -312,7 +316,13 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       '只用 aria_select_files 提交 files 中的原始 index，不得重复。已足够回答、没有更多相关项或用户仅要列表时，提交空数组结束选读。',
     ].join('\n')
     const { contextWindow, maxOutputTokens } = this.profile()
-    const max = Math.min(512, maxOutputTokens)
+    const effort = reasoningEffort ?? this.provider.reasoningEffort
+    // The client supplies the actual Anthropic thinking mode for a local relay.
+    const reserve =
+      this.provider.localBinding && this.provider.profileId === 'anthropic' && effort === 'on'
+        ? minThinkingTokens
+        : thinkingBudget(effort, this.provider.reasoning)
+    const max = Math.min(512 + reserve, maxOutputTokens)
     const fit = (excerpts: readonly (string | undefined)[] = []) => {
       const sources = read.map(({ path, text }, i) =>
         excerpts[i] === undefined ? { path, text } : { path, text: excerpts[i], excerpt: true },

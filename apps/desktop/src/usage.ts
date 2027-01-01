@@ -61,6 +61,19 @@ export class Usage {
       )
     return null
   }
+  async today(user: string, assistant: string) {
+    // Use the Mac's local day, just like the ledger's date filter. A day can span multiple pages.
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    const end = new Date(start)
+    end.setDate(end.getDate() + 1)
+    const { rows } = await this.db.sql().query<{ total: string | number }>(
+      `SELECT count(*) AS total FROM model_requests
+       WHERE user_id=$1 AND assistant_id=$2 AND destination='本机直连' AND started_at >= $3 AND started_at < $4`,
+      [user, assistant, start.toISOString(), end.toISOString()],
+    )
+    return Number(rows[0]!.total)
+  }
   async ledger(user: string, assistant: string, input: unknown): Promise<UsageLedger> {
     const { before } = (input ?? {}) as { before?: string }
     if (

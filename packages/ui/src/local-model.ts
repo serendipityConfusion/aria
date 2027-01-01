@@ -4,18 +4,25 @@ import type {
   LocalModelChunk,
   LocalModelNotice,
   ModelDraft,
+  ReasoningCapabilities,
   ConversationModelChange,
 } from '@aria/contracts'
 import { validTimeout } from '@aria/contracts/model-timeout'
-import { effortFields } from '@aria/contracts/reasoning'
+import { effortFields, effortIssue, minThinkingTokens, reasoningFor, thinkingBudget } from '@aria/contracts/reasoning'
 import { api } from './api'
-import { listDrafts, checkDraft, modelBindings, type LocalDraft } from './model-drafts'
-import { ModelResponseError, modelName, type LocalFailure, type LocalRequest } from './local-response'
+import { listDrafts, checkDraft, modelBindings, reasoningSettings, type LocalDraft } from './model-drafts'
+import { ModelResponseError, modelName, type ListedModel, type LocalFailure, type LocalRequest } from './local-response'
 import { uiHost } from './host'
 
 export const localId = (item: LocalDraft) => 'local:' + (item.binding ?? item.version)
 export const unavailableLocalModel = '此模型只在保存它的客户端可用，或已被编辑或删除。请重新选择。'
 export const isLocal = (id?: string | null) => !!id?.startsWith('local:')
+export function effortWarning(controls: ReasoningCapabilities, effort: string | undefined, max: number) {
+  const issue = effortIssue(controls, effort, max)
+  if (issue === 'budget') return `开启推理需要将最大输出设置为超过 ${minThinkingTokens} 个 Token。`
+  if (issue === 'unsupported') return `原强度 ${effort} 已不可用，请重新选择或修改模型设置。`
+  return ''
+}
 const loopback = (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 export function httpWarning(baseUrl: string) {
   const url = URL.parse(baseUrl)
@@ -60,14 +67,14 @@ export function localSelection(item: LocalDraft, id?: string | null) {
   if (!isLocal(id)) return
   const choice = modelBindings(item).find((m) => 'local:' + m.binding === id)
   if (choice) {
-    const { reasoningEffort: _, ...profile } = item.profile
+    const { reasoningEffort: _, reasoning: __, ...profile } = item.profile
     return {
       ...item,
       binding: choice.binding,
       profile: {
         ...profile,
         model: choice.model,
-        ...(choice.reasoningEffort ? { reasoningEffort: choice.reasoningEffort } : {}),
+        ...reasoningSettings(choice),
       },
     }
   }
@@ -152,13 +159,38 @@ export function direct(
   signal: AbortSignal,
   consume: (frame: Frame) => Promise<void>,
 ) {
-  if (request.operation === 'chat' && profile.temperature !== undefined)
-    request = { ...request, body: { ...request.body, temperature: profile.temperature } }
-  // A per-turn override is already encoded by the provider adapter.
-  if (request.operation === 'chat' && profile.reasoningEffort) {
-    const body = request.body
-    if (!('reasoning' in body || 'reasoning_effort' in body || 'output_config' in body))
-      request = { ...request, body: { ...body, ...effortFields(profile.format, profile.reasoningEffort) } }
+  if (request.operation === 'chat') {
+    const body = { ...request.body }
+    if (profile.temperature !== undefined) body.temperature = profile.temperature
+    // The relay knows only the protocol. Re-encode its per-turn choice for
+    // the actual local service before the request leaves this device.
+    const reasoning = body.reasoning as { effort?: unknown; enabled?: boolean } | undefined
+    const output = body.output_config as { effort?: unknown } | undefined
+    const thinking = body.thinking as { type?: unknown } | undefined
+    const choice =
+      body.reasoning_effort ??
+      reasoning?.effort ??
+      output?.effort ??
+      (reasoning?.enabled === true || thinking?.type === 'adaptive'
+        ? 'on'
+        : reasoning?.enabled === false || thinking?.type === 'disabled'
+          ? 'none'
+          : profile.reasoningEffort)
+    if (choice !== undefined) {
+      const controls = reasoningFor(profile)
+      const effort = controls.levels.find((level) => level === choice)
+      if (!effort) throw Error('当前模型不支持所选推理强度，请在模型设置中重新选择。')
+      const warning = effortWarning(controls, effort, Number(body.max_tokens ?? profile.maxOutputTokens))
+      if (warning) throw Error(warning)
+      delete body.reasoning_effort
+      delete body.reasoning
+      delete body.output_config
+      delete body.thinking
+      if (effort === 'on' && profile.format === 'anthropic' && body.tool_choice)
+        body.tool_choice = { type: 'auto', disable_parallel_tool_use: true }
+      Object.assign(body, effortFields(profile.format, effort, profile.baseUrl, controls))
+    }
+    request = { ...request, body }
   }
   return uiHost()
     .direct(profile, request, signal, consume)
@@ -171,7 +203,7 @@ export function direct(
 export async function fetchModels(profile: ModelDraft, signal: AbortSignal) {
   const problem = connectionProblem(profile)
   if (problem) throw Error(problem)
-  let names: string[] = []
+  let names: ListedModel[] = []
   let status = 0
   await direct(profile, { operation: 'list' }, signal, async (frame) => {
     status = frame.status
@@ -198,7 +230,10 @@ export async function testLocal(item: LocalDraft, p = item.profile) {
         }
       : {
           messages: [{ role: 'user', content: '请回复 OK' }],
-          [p.format === 'openai' ? 'max_completion_tokens' : 'max_tokens']: Math.min(32, p.maxOutputTokens),
+          [p.format === 'openai' ? 'max_completion_tokens' : 'max_tokens']: Math.min(
+            32 + thinkingBudget(p.reasoningEffort, reasoningFor(p)),
+            p.maxOutputTokens,
+          ),
         }
   let raw = ''
   let stream = false

@@ -1,5 +1,11 @@
-import type { ConversationModelChange, ModelChoice, ModelDraft, ReasoningEffort } from '@aria/contracts'
-import { effortsFor } from '@aria/contracts/reasoning'
+import type {
+  ConversationModelChange,
+  ModelChoice,
+  ModelDraft,
+  ReasoningEffort,
+  ReasoningSettings,
+} from '@aria/contracts'
+import { effortIssue, reasoningFor } from '@aria/contracts/reasoning'
 import { owner, validBudget, type Runtime } from '@aria/assistant-core'
 import { fingerprint } from '@aria/assistant-core/platform/hash'
 import { budget } from './preview.js'
@@ -9,7 +15,7 @@ type Draft = {
   version: string
   binding?: string
   profile: ModelDraft
-  models?: { model: string; binding: string; reasoningEffort?: string }[]
+  models?: (ReasoningSettings & { model: string; binding: string })[]
 }
 export type Recipient = {
   draftVersion?: string
@@ -36,15 +42,17 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
       throw Error('HANDOFF_RECIPIENT')
     }
     function verified(
-      profile: Pick<ModelDraft, 'name' | 'baseUrl' | 'model' | 'contextWindow' | 'maxOutputTokens' | 'proxy'> & {
-        format: string
-      },
+      profile: Pick<ModelDraft, 'name' | 'baseUrl' | 'model' | 'contextWindow' | 'maxOutputTokens' | 'proxy'> &
+        ReasoningSettings & {
+          format: string
+        },
       change: ConversationModelChange,
       version: string,
     ) {
       const url = URL.parse(profile.baseUrl)
       const { format, contextWindow, maxOutputTokens } = profile
-      const effort = effortsFor(format).find((e) => e === choice.effort)
+      const controls = reasoningFor(profile)
+      const effort = controls.levels.find((e) => e === choice.effort)
       if (
         !url ||
         !['http:', 'https:'].includes(url.protocol) ||
@@ -61,7 +69,7 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
         contextWindow > 2147483647 ||
         contextWindow <= maxOutputTokens ||
         maxOutputTokens <= 0 ||
-        (choice.effort && !effort)
+        effortIssue(controls, choice.effort || profile.reasoningEffort, maxOutputTokens)
       )
         return invalid()
       return {
@@ -81,15 +89,17 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
           contextWindow,
           maxOutputTokens,
           'apiKey' in profile ? profile.apiKey : undefined,
-          'reasoningEffort' in profile ? profile.reasoningEffort : undefined,
+          profile.reasoningEffort,
           'anthropicVersion' in profile ? profile.anthropicVersion : undefined,
+          ...(profile.reasoning ? [profile.reasoning] : []),
         ]),
       }
     }
     if (providerId.startsWith('local:') && panel.localModels && binding?.startsWith('local:')) {
       const all = await drafts()
       const matches = all.flatMap((d) => {
-        const models = [{ binding: d.binding ?? d.version, model: d.profile.model }, ...(d.models ?? [])]
+        const { model, reasoning, reasoningEffort } = d.profile
+        const models = [{ binding: d.binding ?? d.version, model, reasoning, reasoningEffort }, ...(d.models ?? [])]
         return models.filter((m) => 'local:' + m.binding === binding).map((m) => ({ d, m, models }))
       })
       const match = matches[0]
@@ -107,10 +117,12 @@ export function recipients(runtime: Runtime, drafts: () => Promise<Draft[]>) {
       )
         return invalid()
       const { format, contextWindow, maxOutputTokens } = profile
+      const { reasoning: _, reasoningEffort: __, ...connection } = profile
+      const { reasoning, reasoningEffort } = match.m
       if (!validBudget(binding, { format, contextWindow, maxOutputTokens })) return invalid()
       return {
         ...verified(
-          { ...profile, model },
+          { ...connection, model, ...(reasoning && { reasoning }), ...(reasoningEffort && { reasoningEffort }) },
           { ...common, id: binding, local: { format, contextWindow, maxOutputTokens } },
           version,
         ),

@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Boxes, Check, Clock3, Cloud, Laptop, Server, Star, Terminal } from 'lucide-react'
 import { codexRequestEffort } from '@aria/contracts/reasoning'
 import type { ModelPrefs } from '@aria/contracts'
 import { effortHint } from './CodexResources'
-import type { Option } from './model-options'
+import { effortLabel } from './EffortSelect'
+import { directEffortWarning, type Option } from './model-options'
 import { rankModels, refKey } from './model-preferences'
 
 const filters = [
@@ -96,6 +97,7 @@ export function ModelDetails({
   disabled: boolean
   scope: 'chat' | 'handoff' | 'default' | 'locked'
 }) {
+  const [custom, setCustom] = useState(false)
   if (!row)
     return (
       <section className="model-details empty">
@@ -107,6 +109,17 @@ export function ModelDetails({
       </section>
     )
   const codex = row.provider.engine === 'codex'
+  const unknown = row.reasoning?.source === 'unknown'
+  const collapsed = unknown && !custom && !value
+  const warning = directEffortWarning(row, value)
+  const inherited = row.saved || row.reasoning?.defaultEffort
+  const defaultLabel = codex
+    ? row.saved
+      ? 'Default · ' + row.saved
+      : 'Default'
+    : inherited
+      ? '默认 · ' + effortLabel(inherited)
+      : '默认'
   const adjustable = scope !== 'locked'
   const defaultOnly = scope === 'default'
   const hint = defaultOnly
@@ -124,7 +137,8 @@ export function ModelDetails({
         <strong>{row.protocol.name}</strong>
         <small title={row.protocol.detail}>{row.protocol.detail}</small>
       </div>
-      {adjustable && row.efforts.length > 0 ? (
+      {warning && <p role="alert">{warning}</p>}
+      {adjustable && (row.efforts.length > 0 || (!codex && value)) ? (
         <fieldset
           className="effort-options"
           aria-label={codex ? 'Codex reasoning effort' : 'Chat reasoning effort'}
@@ -133,7 +147,7 @@ export function ModelDetails({
         >
           <legend>{defaultOnly ? '新对话默认推理强度' : '推理强度'}</legend>
           <div className="effort-grid">
-            {[...new Set(['', ...row.efforts])].map((level) => (
+            {[...new Set(['', ...(collapsed ? [] : row.efforts)])].map((level) => (
               <label key={level}>
                 <input
                   type="radio"
@@ -142,17 +156,24 @@ export function ModelDetails({
                   checked={value === level}
                   onChange={() => change(level)}
                 />
-                {level === 'xhigh' ? 'Extra High' : level || (row.saved ? 'Default · ' + row.saved : 'Default')}
+                {!level ? defaultLabel : !codex ? effortLabel(level) : level === 'xhigh' ? 'Extra High' : level}
                 {value === level && <Check />}
               </label>
             ))}
+            {collapsed && (
+              <button type="button" onClick={() => setCustom(true)}>
+                自定义…
+              </button>
+            )}
           </div>
           <small id={hintId} aria-live="polite">
+            {unknown && '服务商未提供档位，请按接口说明选择。'}
             {hint}
           </small>
         </fieldset>
       ) : (
-        row.provider.format !== 'demo' && <p>{adjustable ? '该入口未提供推理档位。' : '沿用当前模型设置。'}</p>
+        row.provider.format !== 'demo' &&
+        (!adjustable || codex) && <p>{adjustable ? '该入口未提供推理档位。' : '沿用当前模型设置。'}</p>
       )}
     </section>
   )

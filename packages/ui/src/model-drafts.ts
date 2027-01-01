@@ -1,5 +1,5 @@
 import { api, localCore } from './api'
-import type { ModelDraft, ReasoningEffort } from '@aria/contracts'
+import type { ModelDraft, ReasoningSettings } from '@aria/contracts'
 
 // IndexedDB 以来源隔离。当前工作区为单用户，两位助手共用本机模型配置。
 export type LocalDraft = {
@@ -7,7 +7,7 @@ export type LocalDraft = {
   version: string
   binding?: string
   // Extra models belong to the encrypted local record, never to the publishable profile.
-  models?: { model: string; binding: string; reasoningEffort?: ReasoningEffort }[]
+  models?: (ReasoningSettings & { model: string; binding: string })[]
   source?: { origin: string; id: string; version: string }
   published?: boolean
   serverRevision: number
@@ -116,9 +116,14 @@ async function change(db: IDBDatabase, localId: string, expected: string | undef
   await committed(tx)
 }
 
+// Never spread a whole profile into the per-model settings or its siblings.
+export function reasoningSettings({ reasoning, reasoningEffort }: ReasoningSettings): ReasoningSettings {
+  return { ...(reasoning && { reasoning }), ...(reasoningEffort && { reasoningEffort }) }
+}
+
 export function modelBindings(item: LocalDraft) {
   return [
-    { model: item.profile.model, binding: item.binding ?? item.version, reasoningEffort: item.profile.reasoningEffort },
+    { model: item.profile.model, binding: item.binding ?? item.version, ...reasoningSettings(item.profile) },
     ...(item.models ?? []),
   ]
 }
@@ -142,7 +147,7 @@ export function saveDraft(
   serverRevision: number,
   previous?: LocalDraft,
   options: {
-    efforts?: ReadonlyMap<string, ReasoningEffort>
+    efforts?: ReadonlyMap<string, ReasoningSettings>
     published?: boolean
     models?: string[]
     source?: LocalDraft['source']
@@ -158,13 +163,12 @@ export function saveDraft(
     const names = new Set(options.models ?? previous?.models?.map((m) => m.model))
     names.delete(profile.model)
     const efforts =
-      options.efforts ?? new Map(previous ? modelBindings(previous).map((m) => [m.model, m.reasoningEffort]) : [])
+      options.efforts ?? new Map(unchanged ? modelBindings(previous).map((m) => [m.model, reasoningSettings(m)]) : [])
     const models = Array.from(names, (model) => {
-      const effort = efforts.get(model)
       return {
         model,
         binding: existing.get(model) ?? crypto.randomUUID(),
-        ...(effort ? { reasoningEffort: effort } : {}),
+        ...efforts.get(model),
       }
     })
     const published =
@@ -177,6 +181,7 @@ export function saveDraft(
         previous.profile.temperature === profile.temperature &&
         previous.profile.timeoutSeconds === profile.timeoutSeconds &&
         previous.profile.reasoningEffort === profile.reasoningEffort &&
+        JSON.stringify(previous.profile.reasoning) === JSON.stringify(profile.reasoning) &&
         previous.profile.name === profile.name
       )
     const source = options.source ?? previous?.source

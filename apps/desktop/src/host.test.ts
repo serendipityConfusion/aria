@@ -119,6 +119,8 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
     expect(await request('usage/ledger', {})).toEqual({ rows: [], more: false, prices: [{ binding, price }] })
     await request('usage/price', { binding, price: null })
     expect(await request('usage/ledger', {})).toMatchObject({ prices: [] })
+    expect(await request('usage/today')).toBe(0)
+    await expect(request('usage/today', { metric: 'shown' })).rejects.toThrow('INVALID_MESSAGE')
     await request('usage', { metric: 'shown' })
     await expect(request('usage', { metric: 'attached', text: 'private' })).rejects.toThrow('INVALID_MESSAGE')
     expect(await request('usage')).toMatchObject({
@@ -147,6 +149,7 @@ test('默认空模型，登录切换隔离工作区，离线不回退，退出�
       'shell/jobs',
       'shell/settings',
       'usage/ledger',
+      'usage/today',
       'usage/price',
       'usage/prices',
     ]) {

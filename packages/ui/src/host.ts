@@ -109,6 +109,7 @@ const messages: Record<string, string> = {
   PROFILE_CHANGED: '模型已在其他窗口变更。消息未发送，请核对当前模型后再发送。',
   MODEL_TEST_FAILED: '连接测试失败，已保留原入口。请测试连接并核对配置。',
   INVALID_MODEL_CONFIG: '请检查模型名称、协议、版本和上下文预算。',
+  INVALID_REASONING_EFFORT: '当前模型无法使用这个推理强度，请重新选择档位或检查最大输出设置。',
   INVALID_ENDPOINT: '请使用有效的 HTTP(S) 地址，不含认证信息、查询参数或片段。',
   ENDPOINT_DENIED:
     '地址未获服务端放行。公网模型请检查 ARIA_ALLOWED_MODEL_ORIGINS，内网或回环地址请检查 ARIA_ALLOWED_PRIVATE_ORIGINS，自定义代理请检查 ARIA_ALLOWED_PROXY_ORIGINS。',

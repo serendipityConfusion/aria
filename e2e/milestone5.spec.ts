@@ -80,7 +80,13 @@ test('外观即时切换并跨标签页保留，精简首页不影响草稿和�
     await simple.uncheck()
     await radio('深海夜色').press('ArrowRight')
     await expect(radio('冰川蓝')).toBeChecked()
-    await button('完成').click()
+    const done = button('完成')
+    await expect(done).toBeInViewport({ ratio: 1 })
+    await expect(done).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await done.hover()
+    await expect(done).toHaveCSS('text-decoration-line', 'none')
+    await done.click()
+    await expect(button('外观')).toBeFocused()
     await button('收起侧栏').click()
     await expect(page.locator('.prompts')).toBeVisible()
     await input.fill('伦敦现在几点？')
@@ -221,6 +227,21 @@ test('设置独立导航、前进后退和返回对话保留会话及草稿，�
     const conversation = page.url()
     await input.fill('请保留我的草稿')
     await expect(button('设置与审计')).toHaveCount(0)
+    await button('设置').click()
+    await expect(title('设置概览')).toBeVisible()
+    const overview = page.locator('.settings-home')
+    await expect(overview.getByRole('heading')).toHaveText(['Web 工作区', '生活助手'])
+    await expect(overview.locator('strong')).toHaveText(['模型', '目录与权限', '插件'])
+    await expect(overview).toContainText('本地演示')
+    await expect(overview).not.toContainText('MCP')
+    await expect(page.getByRole('navigation', { name: '设置', exact: true }).getByRole('link')).toHaveText([
+      '设置概览',
+      '模型',
+      '目录与权限',
+      '插件',
+    ])
+    await button('返回对话').click()
+    await expect(input).toHaveValue('请保留我的草稿')
     await openSettings(page, '模型')
     await expect(title('模型')).toBeVisible()
     await expect(page).toHaveURL(/page=models/)
@@ -1194,6 +1215,8 @@ for (const format of ['openai', 'anthropic', 'openai-responses']) {
           await expect(page.locator('.protocol-info strong')).toHaveText(
             format === 'anthropic' ? 'Messages' : format === 'openai' ? 'Chat Completions' : 'Responses',
           )
+          await expect(page.locator('.effort-grid input')).toHaveCount(1)
+          await button('自定义…').click()
           await expect(page.locator('.effort-grid input[value=none]')).toHaveCount(format === 'anthropic' ? 0 : 1)
           await button('关闭模型选择').click()
           for (const secret of [host, 'local-only-key', 'private-model', '本机专用入口', 'never-forward-this'])
@@ -1503,13 +1526,13 @@ test('同一本机入口从服务商获取和手动添加模型，两段会话�
           listStatus === 200
             ? {
                 data: [
-                  { id: 'private-fast' },
+                  { id: 'private-fast', reasoning: { supported_efforts: ['medium', 'low', 'low', 'bogus'] } },
                   { id: ' private-fast ' },
                   null,
                   { id: 1 },
                   { id: 'bad\nid' },
                   { id: '' },
-                  { id: 'private-deep' },
+                  { id: 'private-deep', capabilities: { reasoning: { supported: false } } },
                 ],
               }
             : { error: 'provider-internal-detail' },
@@ -1557,17 +1580,9 @@ test('同一本机入口从服务商获取和手动添加模型，两段会话�
       await field('API Key').fill('private-test-key')
       await page.locator('.model-advanced summary').click()
       const effort = field('Model reasoning effort')
-      await expect(effort.locator('option')).toHaveText([
-        'Default',
-        'none',
-        'minimal',
-        'low',
-        'medium',
-        'high',
-        'xhigh',
-        'max',
-      ])
-      await effort.selectOption({ label: 'high' })
+      await expect(effort.locator('option')).toHaveText(['默认', '自定义…'])
+      await effort.selectOption('custom')
+      await effort.selectOption('high')
       expect(requests).toEqual([])
       await button('获取模型').click()
       await expect(field('管理可用模型').locator('option')).toHaveCount(3)
@@ -1582,7 +1597,10 @@ test('同一本机入口从服务商获取和手动添加模型，两段会话�
       const temporary = field('Chat reasoning effort')
       await picker.click()
       await expect(temporary.locator('input:checked')).toHaveValue('')
-      await expect(temporary.locator('label:has(input:checked)')).toHaveText('Default')
+      await expect(temporary.locator('label:has(input:checked)')).toHaveText('默认')
+      expect(
+        await temporary.locator('input').evaluateAll((inputs) => inputs.map((e) => e.getAttribute('value'))),
+      ).toEqual(['', 'low', 'medium'])
       await temporary.locator('input[value=low]').check()
       await button('选用模型').click()
       await send('第一段对话', 1)
@@ -1631,6 +1649,7 @@ test('同一本机入口从服务商获取和手动添加模型，两段会话�
       await field('搜索模型').press('ArrowDown')
       await expect(results.locator('[data-model]')).toBeFocused()
       await page.keyboard.press('Enter')
+      await expect(temporary).toHaveCount(0)
       await button('确认切换').click()
       await expect(page.getByRole('dialog')).toHaveCount(0)
       await expect(picker).toContainText('private-deep')
@@ -1702,7 +1721,14 @@ test('编辑入口时可选择默认模型，发布不含候选，移除只使�
     if (req.url !== '/v1/models' || req.method !== 'GET' || req.headers.authorization !== 'Bearer shared-key')
       return res.writeHead(401).end()
     res.setHeader('Content-Type', 'application/json')
-    res.end(JSON.stringify({ data: [{ id: 'catalog-a' }, { id: 'catalog-b' }] }))
+    res.end(
+      JSON.stringify({
+        data: [
+          { id: 'catalog-a', supported_reasoning_efforts: ['high'], private_note: 'never-publish-me' },
+          { id: 'catalog-b', supported_reasoning_efforts: ['low', 'medium'] },
+        ],
+      }),
+    )
   })
   const host = 'http://127.0.0.1:' + (await listen(gateway))
   try {
@@ -1759,7 +1785,8 @@ test('编辑入口时可选择默认模型，发布不含候选，移除只使�
         await expect(picker).toContainText('catalog-b')
         await picker.click()
         const chatEffort = field('Chat reasoning effort')
-        await expect(chatEffort.locator('label:has(input:checked)')).toHaveText('Default · low')
+        await expect(chatEffort.locator('label:has(input:checked)')).toHaveText('默认 · 低')
+        await expect(chatEffort.locator('input[value=high]')).toHaveCount(0)
         await page.setViewportSize({ width: 320, height: 620 })
         await expect(chatEffort).toBeInViewport()
         await button('关闭模型选择').click()
@@ -1785,6 +1812,8 @@ test('编辑入口时可选择默认模型，发布不含候选，移除只使�
         expect(published).toHaveLength(1)
         expect(published[0]).not.toMatch(/catalog-(manual|original|b)|binding|models/)
         expect(published[0]).toContain('"reasoningEffort":"high"')
+        expect(JSON.parse(published[0]!).profile.reasoning).toEqual({ provider: { levels: ['high'] } })
+        expect(published[0]).not.toContain('never-publish-me')
         await button('返回对话').click()
         await expect(picker).toContainText('catalog-b')
         await page.locator('button.new').click()
@@ -1795,7 +1824,7 @@ test('编辑入口时可选择默认模型，发布不含候选，移除只使�
         await button('选用模型').click()
         await expect(picker).toContainText('catalog-manual')
         await picker.click()
-        await expect(chatEffort.locator('label:has(input:checked)')).toHaveText('Default')
+        await expect(chatEffort.locator('label:has(input:checked)')).toHaveText('默认')
         await button('关闭模型选择').click()
         await bind()
         await openSettings(page, '模型')

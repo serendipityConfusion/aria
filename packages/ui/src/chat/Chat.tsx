@@ -31,6 +31,7 @@ import { HistoryDialog, HistoryActions, organize, type HistoryAction, type Histo
 import {
   displayAttempts,
   displayModel,
+  effortWarning,
   findLocal,
   isLocal,
   localListener,
@@ -40,11 +41,11 @@ import {
 import { QuickMenu } from '../QuickMenu'
 import { serverBinding, useNewChatModel } from '../new-chat-model'
 import { api, sendMessage, assistant, scoped, ApiError, message, session } from '../api'
-import { currentPage, pushPage, returnToChat, type SpacePage } from '../space'
+import { currentPage, currentSpace, pushPage, returnToChat, type SpacePage } from '../space'
 import { useHandoff } from '../handoff/useHandoff'
 import { HandoffDialog } from '../handoff/HandoffDialog'
 import { useTrace } from '../trace/useTrace'
-import { desktop, DeviceWindow } from '../Desktop'
+import { desktop, desktopManagement, DeviceWindow } from '../Desktop'
 import { MemoryOverlays, useMemoryPlugin } from '../plugins/memory'
 import type {
   HandoffEnd,
@@ -64,7 +65,7 @@ import { agentFromUrl, continueConversation, fromUrl, modelPreferences } from '.
 import { codexProfile, retiredGateway } from '../model-preferences'
 import type { PickerControl } from '../ModelPicker'
 import type { Option } from '../model-options'
-import { effortsFor } from '@aria/contracts/reasoning'
+import { reasoningFor, relayEfforts } from '@aria/contracts/reasoning'
 import { ChatSidebar } from './ChatSidebar'
 import { useHistoryFavorites } from './history-favorites'
 import { ChatWelcome } from './ChatWelcome'
@@ -81,7 +82,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }, [])
   const [preview, setPreview] = useState<(AnswerPreview & { id: string }) | null>(null)
   const follow = useRef(true)
-  const [page, setPage] = useState<SpacePage | null>(currentPage)
+  const [{ page, management }, setSpace] = useState(currentSpace)
   const [editing, setEditing] = useState<HistoryAction | null>(null)
   const changes = useRef<BroadcastChannel | null>(null)
   const listVersion = useRef(0)
@@ -192,7 +193,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   const selectAgent = useCallback(
     (key: string, created = false) => {
       history.pushState(null, '', scoped(key ? '?agent=' + encodeURIComponent(key) : location.pathname))
-      setPage(null)
+      setSpace(currentSpace())
       setPendingDirectory(undefined)
       setId('')
       if (!created) {
@@ -223,7 +224,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     ? awaitingHandoff
       ? transfer.incoming?.effort
       : overrides.get(effortKey(id))
-    : effortsFor(conversationModel?.profile ?? info.profile).find((e) => e === preference.choice?.effort)
+    : relayEfforts(conversationModel?.profile ?? info.profile).find((e) => e === preference.choice?.effort)
   function setTemporary(value: ReasoningEffort | undefined, target = id, modelKey = effortKey(target)) {
     const key = modelKey
     setOverrides((current) => {
@@ -368,7 +369,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       }
       if (push) {
         history.pushState(null, '', scoped(next ? '?chat=' + encodeURIComponent(next) : location.pathname))
-        setPage(null)
+        setSpace(currentSpace())
       }
       if (next !== fromUrl() && !push) return
       if (!next) {
@@ -388,7 +389,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   )
   useEffect(() => {
     const listener = () => {
-      setPage(currentPage())
+      setSpace(currentSpace())
       if (fromUrl() !== id || agentFromUrl() !== agentId) select(fromUrl(), false)
     }
     window.addEventListener('popstate', listener)
@@ -396,21 +397,21 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }, [select, id, agentId])
   const sidebarButton = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
-  const openPage = useCallback((next: SpacePage) => {
+  const openPage = useCallback((next: SpacePage, fromManagement = false) => {
     if (!currentPage() && document.activeElement instanceof HTMLElement)
       returnFocus.current =
         (document.activeElement.closest('.quick-menu') &&
           document.querySelector<HTMLElement>('.settings-shortcuts[aria-expanded=true]')) ||
         document.activeElement
     if (remote && next !== 'plugins') next = 'workspace'
-    pushPage(next)
-    setPage(next)
+    pushPage(next, fromManagement && desktopManagement && !remote)
+    setSpace(currentSpace())
     if (innerWidth <= 760) setSide(false)
   }, [])
   useEffect(() => {
     if (!desktop) return
-    const models = () => openPage('models')
-    const workspace = () => openPage(localCore && !remote ? 'model-account' : 'workspace')
+    const models = () => openPage('models', true)
+    const workspace = () => openPage('workspace', true)
     window.addEventListener('aria-open-workspace', workspace)
     window.addEventListener('aria-open-models', models)
     document.documentElement.dataset.management = 'ready'
@@ -421,7 +422,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
   }, [openPage])
   const back = useCallback(() => {
     returnToChat()
-    setPage(currentPage())
+    setSpace(currentSpace())
   }, [])
   useEffect(() => {
     if (!page) return
@@ -835,6 +836,10 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
     }
     const problem = localProblem(item.profile)
     if (problem) throw Error(problem)
+    const selected = effort ?? item.profile.reasoningEffort
+    const warning = effortWarning(reasoningFor(item.profile), selected, item.profile.maxOutputTokens)
+    if (warning) throw Error(warning)
+    return item.profile.reasoningEffort
   }
   const enableFileSetting = async (id: string, onError: (message: string) => void = setError) => {
     if (!panel || sending) return
@@ -975,7 +980,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
         !remote && isLocal(conversationModel?.id) && content !== '/stop' && content !== '/new'
           ? conversationModel?.id
           : null
-      if (local) await validateLocal(local)
+      const localDefault = local ? await validateLocal(local) : undefined
       if (!conversation) {
         const creation = preference.forCreation()
         const grant = directoryDraft?.value?.change
@@ -1029,7 +1034,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       const clientMessageId =
         old?.conversation === conversation && old.text === retryKey ? old.clientMessageId : crypto.randomUUID()
       retry.current = { conversation, clientMessageId, text: retryKey }
-      const reasoningEffort = effort ?? (local ? conversationModel?.reasoningEffort : undefined)
+      const reasoningEffort = effort ?? localDefault
       await sendMessage(
         conversation,
         {
@@ -1197,7 +1202,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           <button
             className="workspace-link"
             title={remote?.origin ?? '账号与服务器'}
-            onClick={() => openPage(remote ? 'workspace' : 'model-account')}
+            onClick={() => openPage('workspace')}
           >
             <Server />
             <span>
@@ -1401,6 +1406,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
           <Settings
             personal={personal}
             page={page}
+            management={management}
             navigate={openPage}
             back={back}
             panel={panel}

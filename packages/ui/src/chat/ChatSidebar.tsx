@@ -23,10 +23,7 @@ import { QuickMenu } from '../QuickMenu'
 import { HistoryActions, type HistoryControls } from './HistoryActions'
 import { Appearance } from '../Appearance'
 import { Brand } from '../Brand'
-
-function localMidnight() {
-  return new Date().setHours(0, 0, 0, 0)
-}
+import { useLocalDay } from '../useLocalDay'
 
 export function ChatSidebar({
   commands,
@@ -75,12 +72,7 @@ export function ChatSidebar({
   useEffect(() => {
     if (side && innerWidth <= 760) collapse.current?.focus({ preventScroll: true })
   }, [side])
-  const [today, setToday] = useState(localMidnight)
-  useEffect(() => {
-    const next = new Date(today).setHours(24)
-    const timer = window.setTimeout(() => setToday(localMidnight()), next - Date.now())
-    return () => window.clearTimeout(timer)
-  }, [today])
+  const today = useLocalDay()
   if (!side) return null
   const yesterday = new Date(today).setHours(-24)
   const period = (updated = 0) => (updated >= today ? '今天' : updated >= yesterday ? '昨天' : '更早')

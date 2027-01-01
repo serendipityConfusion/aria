@@ -1,4 +1,5 @@
-import type { ModelFormat } from '@aria/contracts'
+import type { ModelDraft, ModelFormat, ReasoningCapabilities } from '@aria/contracts'
+import { advertisedReasoning } from '@aria/contracts/reasoning'
 
 export type LocalRequest = { operation: 'chat'; body: Record<string, unknown> } | { operation: 'list' }
 
@@ -15,17 +16,21 @@ function parseGatewayJSON(raw: string) {
   return value
 }
 
-function cleanList(raw: string) {
+type ModelListSource = Pick<ModelDraft, 'format' | 'baseUrl'>
+export type ListedModel = { id: string; provider?: ReasoningCapabilities }
+function cleanList(raw: string, source: ModelListSource) {
   const result = parseGatewayJSON(raw)
   if (!Array.isArray(result?.data) || result.error) throw new ModelResponseError('model-list')
-  const ids = new Set<string>()
+  const ids = new Map<string, ListedModel>()
   for (const item of result.data) {
     const id = modelName(item?.id)
-    if (id) ids.add(id)
+    if (!id || ids.get(id)?.provider) continue
+    const provider = advertisedReasoning(item, source.format, source.baseUrl)
+    ids.set(id, { id, ...(provider && { provider }) })
     if (ids.size > 4096) throw new ModelResponseError('size')
   }
   if (!ids.size) throw new ModelResponseError('model-list')
-  return JSON.stringify([...ids])
+  return JSON.stringify([...ids.values()])
 }
 
 export type LocalFailure =
@@ -174,7 +179,7 @@ export function responseFailure(error: unknown): LocalFailure {
 export async function readModelResponse(
   body: ReadableStream<Uint8Array>,
   stream: boolean,
-  format: ModelFormat | 'models',
+  format: ModelFormat | ModelListSource,
   report: (status: number, data: string, done: boolean, stream: boolean) => void | Promise<void>,
 ) {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader()
@@ -190,9 +195,9 @@ export async function readModelResponse(
       pending += value
     }
     if (total > 4 * 1024 * 1024) throw new ModelResponseError('size')
-    if (format === 'models') {
+    if (typeof format !== 'string') {
       if (!done) continue
-      return await report(200, cleanList(pending), true, false)
+      return await report(200, cleanList(pending, format), true, false)
     }
     if (stream) {
       const events = pending.split(/\r\n\r\n|\n\n|\r\r/)

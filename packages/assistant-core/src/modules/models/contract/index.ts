@@ -102,6 +102,8 @@ export interface ModelPort {
     recipient: string
     profileId: string
     profileRevision: number
+    reasoning?: import('@aria/contracts').ReasoningCapabilities
+    reasoningEffort?: import('@aria/contracts').ReasoningEffort
     contextWindow: number
     maxOutputTokens: number
   }
