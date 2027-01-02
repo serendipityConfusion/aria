@@ -1,4 +1,5 @@
 import { parseCodex } from '@aria/assistant-core/distribution/codex'
+import { checkPackage } from '@aria/assistant-core/distribution/sdk'
 import { runCodexJS } from '@aria/assistant-core/platform/script'
 import { randomBytes, createHash, generateKeyPairSync, sign, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -159,7 +160,7 @@ beforeEach(async () => {
   fileText = defaultText
   hold = false
   pending = null
-  r = await createRuntime(db, demoProvider, '../../plugins', ['clock', 'reports', 'files', 'weather'], {
+  r = await createRuntime(db, demoProvider, '../../plugins', ['clock', 'reports', 'files', 'weather', 'plugin'], {
     installedSkills: () => (skill ? [skill] : []),
     runPluginTool: runCodexJS,
     receiptKey: randomBytes(32),
@@ -1826,6 +1827,62 @@ test('自主浏览被拒绝时不派发，也不把拒绝视为下次授权', as
     expect((await r.audit.search(scope)).at(-1)).toMatchObject({ toolId: 'files.list', event: 'tool.denied' })
   }
   expect(frames.some((f) => f.type === 'read')).toBe(false)
+})
+
+test('插件草稿只在授权目录中按要求保存，确认前不写入，拒绝后不重试', async () => {
+  writable = metadata = scoped = direct = true
+  await pairReady()
+  const scope = await projectScope()
+  const send = async (text: string) => {
+    await r.commands.submit(scope, randomUUID(), text, undefined, 1)
+    await r.idle()
+    return r.queries.snapshot(scope)
+  }
+  const writes = () => frames.filter((frame) => frame.type === 'write')
+  for (const text of [
+    '帮我创建一个提取会议记录的插件',
+    '创建一个自动写入日志的插件',
+    '创建插件，不要保存为 notes.json',
+  ]) {
+    const draft = await send(text)
+    expect(draft.task).toMatchObject({ status: 'completed', skill: { id: 'plugin.create' } })
+  }
+  for (const [request, fileName, choice] of [
+    ['创建一个插件并保存插件包', 'briefnotes.json', 'deny'],
+    ['帮我创建一个提取会议记录的插件，保存为 notes.json', 'notes.json', 'deny'],
+    ['创建一个把结果保存为 log.json 的插件，保存为 notes.json', 'notes.json', 'once'],
+  ] as const) {
+    const pending = await send(request)
+    expect(pending.task).toMatchObject({
+      status: 'waiting_permission',
+      skill: { id: 'plugin.create' },
+      permission: {
+        toolId: 'files.write',
+        relativePath: fileName,
+        onceOnly: true,
+        writePreview: { mode: 'create' },
+      },
+    })
+    const card = pending.task!.permission!
+    const source = card.writePreview!.after
+    expect(await checkPackage(JSON.parse(source), 'desktop')).toMatchObject({ compatible: true })
+    expect(writes()).toHaveLength(0)
+    await r.commands.decide(scope, {
+      requestId: card.requestId,
+      revision: card.revision,
+      actionId: randomUUID(),
+      choice,
+      ...(choice === 'once' && { writeDigest: card.writeDigest! }),
+    })
+    await r.idle()
+    if (choice === 'deny') expect(writes()).toHaveLength(0)
+    else {
+      expect(writes()).toMatchObject([{ relativePath: 'notes.json', write: { mode: 'create', text: source } }])
+      const saved = await r.queries.snapshot(scope)
+      expect(saved.task?.status).toBe('completed')
+      expect(saved.messages.at(-1)?.content).toContain('notes.json')
+    }
+  }
 })
 
 test('自定义步数上限内直接继承目录授权，继续汇总复用回执且不再次写入', async () => {

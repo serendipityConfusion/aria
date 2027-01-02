@@ -51,7 +51,7 @@ export async function createRuntime(
   db: Database,
   provider: Provider,
   plugins: string,
-  enabled = ['writing', 'clock'],
+  enabled = ['writing', 'plugin', 'clock'],
   options: {
     handoff?: import('../modules/agent/internal/agent.js').HandoffContext
     conversationPlugin?: import('../modules/plugins/contract/index.js').ConversationPlugin

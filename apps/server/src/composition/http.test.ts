@@ -129,7 +129,7 @@ test('本机审计查询只读，常规入口拿不到写审计的令牌', async
   expect((await app.inject({ url, method: 'POST', payload: {} })).statusCode).toBe(404)
   const info = (await app.inject({ url: '/api/session' })).json()
   expect(info.settings).toMatchObject({
-    plugins: ['writing', 'clock'],
+    plugins: ['writing', 'plugin', 'clock'],
     destination: 'local',
     compact: { profile: 'demo', proxied: false, triggerRatio: 0.8 },
     tools: [{ id: 'clock.now', bound: true, maxRetries: 3 }],

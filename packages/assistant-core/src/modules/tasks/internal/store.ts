@@ -15,7 +15,7 @@ export type TaskRow = {
   origin_message_seq: number
   mode: TaskMode
   skill: SkillRef | null
-  pending_question: { text: string; fields: string[] } | null
+  pending_question: TaskSnapshot['pendingQuestion']
   outcome: TaskOutcome | null
 }
 

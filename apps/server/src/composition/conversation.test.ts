@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createRuntime } from '@aria/assistant-core'
+import { checkPackage } from '@aria/assistant-core/distribution/sdk'
 import { demoProvider, type Provider } from '@aria/assistant-core/providers'
 import { testDatabase } from '@aria/assistant-core/platform/testing'
 import type { Scope } from '@aria/assistant-core/platform/scope'
@@ -20,6 +21,40 @@ beforeAll(() => runtime.start())
 afterAll(async () => {
   await runtime.stop()
   await db.close()
+})
+
+test('默认创建插件技能可自动匹配或手动指定，演示回复中的源码包可直接校验', async () => {
+  const scope = await create()
+  await send(scope, '帮我创建一个插件，从会议记录中提取决议')
+  const result = await queries.snapshot(scope)
+  expect(result.task).toMatchObject({ status: 'completed', skill: { id: 'plugin.create' } })
+  const source = result.messages.at(-1)?.content.match(/```json\n([\s\S]*?)\n```/)?.[1]
+  const pkg = JSON.parse(source!)
+  for (const target of ['registry', 'desktop'] as const)
+    expect(await checkPackage(pkg, target)).toMatchObject({ compatible: true, references: [] })
+  await send(scope, '/skill plugin.create')
+  await send(scope, '整理成简短清单')
+  expect((await queries.snapshot(scope)).task?.skill?.id).toBe('plugin.create')
+})
+
+test('插件追问支持选择和自由补充，续答后不保留选项，没有目录时仅提供草稿', async () => {
+  const scope = await create()
+  const first = await send(scope, '帮我创建一个插件')
+  expect((await queries.snapshot(scope)).task).toMatchObject({
+    status: 'waiting_input',
+    inputChoices: ['JSON 插件包', '分文件源码'],
+  })
+  await send(scope, '分文件源码')
+  const result = await queries.snapshot(scope)
+  expect(result.task).toMatchObject({ taskId: first.taskId, status: 'completed' })
+  expect(result.task).not.toHaveProperty('inputChoices')
+  expect(result.messages.at(-1)?.content).toContain('```yaml')
+  await send(scope, '创建插件')
+  await send(scope, '提取会议决议，保存为 notes.json')
+  const draft = await queries.snapshot(scope)
+  expect(draft.task?.status).toBe('completed')
+  expect(draft.messages.at(-1)?.content).toContain('尚未写入')
+  expect(draft.events.some((e) => e.type === 'tool.dispatched')).toBe(false)
 })
 
 test('邮件追问，重读快照后补充仍完成相同任务，按游标回放', async () => {

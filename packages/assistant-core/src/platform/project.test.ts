@@ -75,6 +75,17 @@ test('development verbs respect read-only and separate verification restrictions
 })
 
 test.each([
+  '创建一个自动写入日志的插件',
+  '创建一个插件，可以写入日志文件',
+  '创建插件，用于保存为 data.json',
+  '创建一个插件，禁止导出插件包',
+  '帮我做个保存为 report.json 的插件',
+  '创建一个整理会议记录的插件，不要保存',
+  '创建一个插件，用于写入日志和运行测试',
+  '开发一个修复项目测试失败的插件',
+  '创建插件，只预览，不要保存为 notes.json',
+  '创建一个读取 notes.json 的插件',
+  'Build an Aria plugin to run npm test',
   '解释一下 make test 为什么失败',
   '只分析修改文件 app.ts 后的报错，涉及 pnpm test',
   '请列出修复测试失败的方案，等我确认',
@@ -114,6 +125,13 @@ test('continuation respects a narrower instruction and never inherits another ta
 })
 
 test.each([
+  ['创建一个提取会议记录的插件，保存为 notes.json', 'modify', true, false],
+  ['创建一个插件并保存插件包', 'modify', true, false],
+  ['创建插件，直接保存', 'modify', true, false],
+  ['创建插件，写入文件', 'modify', true, false],
+  ['开发一个修复代码的插件，保存插件包', 'modify', true, false],
+  ['创建一个自动写入日志的插件并保存', 'modify', true, false],
+  ['Build an Aria plugin and save it as notes.json', 'modify', true, false],
   ['解释 make test', 'explain', false, false],
   ['只规划如何修复测试失败', 'plan', false, false],
   ['不要修改代码，只运行 make test', 'verify', false, true],
@@ -123,6 +141,16 @@ test.each([
   ['写入前先确认，修改文件 说明.md：新正文', 'modify', true, false],
 ])('separates task intent from authority: %s', (text, mode, write, run) => {
   expect(projectIntent(text)).toEqual({ mode, write, run })
+})
+
+test('指定创建插件后，补充的功能描述不触发文件写入或运行命令', () => {
+  expect(projectConstraints('自动写入日志文件并运行 make test', 'modify', 'plugin.create')).toEqual({
+    mode: 'explain',
+    write: false,
+    run: false,
+  })
+  expect(projectConstraints('保存为 notes.json', 'modify', 'plugin.create').write).toBe(true)
+  expect(projectConstraints('保存为 notes.json', 'verify', 'plugin.create').write).toBe(false)
 })
 
 test.each([

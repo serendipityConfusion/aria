@@ -315,6 +315,8 @@ export function ChatComposer({
       {!page && !upgrade && (!frozen || (running && transfer.status?.status === 'pending')) && !paused && snapshot && (
         <TaskStatus
           snapshot={snapshot}
+          draft={text}
+          setDraft={setText}
           busy={sending || loading || locked}
           local={localCore && !remote}
           locked={!!taskLock}
@@ -534,6 +536,7 @@ export function ChatComposer({
               ['/new', '结束当前任务'],
               ['/compact', '压缩历史'],
               ...(writing ? [['/skill writing.polish', '指定邮件润色']] : []),
+              ...(available('plugin') ? [['/skill plugin.create', '指定创建插件']] : []),
               ...(clock ? [['/skill clock.city', '指定世界时钟']] : []),
               ...(available('files')
                 ? [

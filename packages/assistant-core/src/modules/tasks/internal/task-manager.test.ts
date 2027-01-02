@@ -41,6 +41,17 @@ function on<K extends Exclude<TaskAction['kind'], 'start'>>(t: TaskSnapshot, kin
 }
 
 describe('TaskService', () => {
+  it('追问只接受简短且不同的普通选项，结束任务后移除', async () => {
+    const t = await start()
+    const ask = (options: string[]) => on(t, 'ask', { question: '格式？', fields: [], options })
+    for (const options of [['A', 'A'], ['A', '/stop'], ['A', '$helper'], ['A', 'B\nC']])
+      expect(await ask(options)).toMatchObject({ code: 'INVALID_ACTION' })
+    const options = ['JSON 插件包', '分文件源码']
+    const waiting = ok(await ask(options))
+    expect((await tasks.current(scope))?.pendingQuestion).toEqual({ text: '格式？', fields: [], options })
+    expect(ok(await on(waiting, 'cancel', {})).pendingQuestion).toBeNull()
+  })
+
   it('追问、补充、修正后仍是同一个任务，事实保留来源与历史', async () => {
     let t = await start()
     t = ok(await on(t, 'select_skill', { skill: calendar }))

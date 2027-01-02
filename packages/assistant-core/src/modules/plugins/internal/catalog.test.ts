@@ -1,8 +1,49 @@
 import { expect, test } from 'vitest'
+import { bundledPlugins } from '@aria/contracts/system-plugins'
 import { loadCatalog } from './catalog.js'
 
 const assistant = { userId: 'owner', assistantId: 'main' }
 const catalog = await loadCatalog('../../plugins', assistant, ['writing'])
+
+test('创建插件优先于待创建的能力，停用后不再匹配或允许指定', async () => {
+  const off: string[] = []
+  const c = await loadCatalog(
+    '../../plugins',
+    assistant,
+    bundledPlugins,
+    () => true,
+    ['main'],
+    async () => off,
+  )
+  for (const query of [
+    '创建插件',
+    '帮我做个总结周报的插件',
+    '写一个邮件润色插件',
+    '创建一个插件，帮我安排会议',
+    '把这个流程打包成 Aria 插件',
+  ]) {
+    const result = await c.search({ assistant, query })
+    expect(result).toMatchObject({ ok: true, ambiguous: false })
+    if (result.ok) expect(result.hits[0]?.id).toBe('plugin.create')
+  }
+  for (const query of [
+    '怎么安装插件',
+    '列出我已启用的插件',
+    '创建一个任务',
+    '创建一个提醒我安装插件的日程',
+    '写个介绍如何安装插件的邮件',
+    '总结周报',
+  ]) {
+    const result = await c.search({ assistant, query })
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.hits.map((hit) => hit.id)).not.toContain('plugin.create')
+  }
+  const input = { assistant, skillId: 'plugin.create' }
+  expect(await c.load(input)).toMatchObject({ ok: true, skill: { tools: [] } })
+  off.push('plugin')
+  expect(await c.search({ assistant, query: '创建插件' })).toMatchObject({ hits: [] })
+  expect(await c.load(input)).toEqual({ ok: false, code: 'DISABLED' })
+})
 
 test('检索邮件润色，只有 load 才提供正文，恢复时检查版本', async () => {
   for (const query of ['帮我润色一封邮件', '这封邮件怎么写得委婉些', '润色邮件']) {

@@ -160,7 +160,7 @@ test('独立配置按主机隔离，账号操作不更改本机配置，资源�
     const catalog = await req<CodexResources>('resources', { id })
     expect(catalog.account).toEqual({ type: 'chatgpt', email: 'test@example.org', plan: 'plus' })
     expect(catalog.models.map((m) => m.id)).toEqual(['first', 'second'])
-    expect(catalog.skills.map((s) => s.name)).toEqual(['writing.polish'])
+    expect(catalog.skills.map((s) => s.name)).toEqual(['writing.polish', 'plugin.create'])
     expect(JSON.stringify(catalog)).not.toContain('aria_finish')
     expect(catalog.defaultModel).toBe('custom')
     expect(catalog.defaultEffort).toBe('ultra')

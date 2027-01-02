@@ -483,6 +483,46 @@ dialog.model-picker[open],
   color: var(--accent);
   font-size: var(--fs-sm);
 }
+.task-status:has(.reply-options) > [role='status'] {
+  flex-basis: 160px;
+}
+.reply-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  flex-basis: 100%;
+  min-width: 0;
+  max-height: min(20dvh, 150px);
+  overflow-y: auto;
+  padding-block: 2px;
+}
+.reply-options label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  cursor: pointer;
+  max-width: 100%;
+  min-height: var(--action-size);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: var(--r-m);
+}
+.reply-options input {
+  accent-color: var(--accent);
+  flex: none;
+  margin: 0;
+}
+.reply-options label:hover,
+.reply-options label:focus-within {
+  background: var(--hover);
+}
+.reply-options label:has(:checked) {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
+}
 .step-pause strong {
   display: block;
   font-weight: 600;

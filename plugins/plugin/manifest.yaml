@@ -1,0 +1,13 @@
+schemaVersion: 1
+id: plugin
+version: "1.0.0"
+skills:
+  - id: plugin.create
+    name: 创建插件
+    description: 根据用途和输入输出示例生成 Aria 插件 JSON 源包，附检查方法和试用指令。可按要求保存到会话授权目录，写入前逐次确认。
+    instructions: skills/create.md
+    keywords: [创建插件, 新建插件, 制作插件, 生成插件, 开发插件, 写插件, 做插件, 做成插件, 封装成插件, 打包成插件, create a plugin, build an Aria plugin]
+    examples:
+      - 帮我写个插件
+      - 把这套流程做成 Aria 插件
+      - Create an Aria plugin

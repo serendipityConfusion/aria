@@ -1,3 +1,29 @@
+const pluginCreation =
+  /(?:创建|新建|新增|制作|生成|开发|编写|写|做|做成|封装成|打包成)(?:一?[个款][^，,。！？!?、；;：:\n]{0,40}?|\s*(?:Aria\s*)?)插件(?!的)|\b(?:create|build|write) (?:an? )?(?:new )?(?:aria )?plugin\b/iu
+const savePackage =
+  /^(?:请|帮我|请帮我)?(?:保存|导出)(?:这个|这份|当前|该|生成的|刚才的)?(?:Aria\s*)?插件(?:包|草稿|源码)/iu
+
+export function requestsPluginCreation(query) {
+  return !/^\s*(?:grep|find|count)\s/iu.test(query) && (pluginCreation.test(query) || savePackage.test(query.trim()))
+}
+
+// Separate the requested artifact from the behavior of the plugin being
+// designed. A filename inside the description must not become the save target.
+export function pluginSaveRequest(query) {
+  const output = query.replace(pluginCreation, '')
+  return output
+    .split(/[，,。；;！!\n]|并且?|然后|接着|\band\b/iu)
+    .map((part) => part.trim().replace(/^(?:再|同时|请|帮我|直接|顺便|please )+/iu, ''))
+    .findLast(
+      (part) =>
+        savePackage.test(part) ||
+        /^(?:(?:把|将)(?:它|这个插件|插件包|生成的插件包))?(?:保存为|另存为|保存到|导出为|输出到|写到|写入).{0,80}(?:\.json\b|文件|目录|本地)/iu.test(
+          part,
+        ) ||
+        /^(?:保存|导出)$|^save (?:it |the plugin )?(?:as|to)\b/iu.test(part),
+    )
+}
+
 function asksRun(query, verifyChanges) {
   return (
     verifyChanges ||
@@ -19,7 +45,7 @@ function asksWrite(query) {
   )
 }
 
-export function projectIntent(query, selected = 'auto') {
+export function projectIntent(query, selected = 'auto', skillId) {
   if (selected === 'explain' || selected === 'plan') return { mode: selected, write: false, run: false }
 
   const text = query.normalize('NFKC').replace(/\s+/gu, ' ').trim()
@@ -41,6 +67,10 @@ export function projectIntent(query, selected = 'auto') {
     /(?:禁止|无需|不用|别|不允许|不得|不要|不必)[^,。;!？?]{0,8}(?:修复|重构|实现|优化|改动|修改|改代码|改文件|改项目|写入|动代码|编辑|保存|覆盖|创建|新建|追加|落盘|变更|更改)|不(?:修复|修改|写入|改动)|\b(?:do not|don't|never) (?:fix|implement|refactor|edit|write|modify|save|create|change)\b/iu.test(
       text,
     )
+  if (skillId === 'plugin.create' || requestsPluginCreation(text)) {
+    const write = selected !== 'verify' && !verifyOnly && !noWrite && !!pluginSaveRequest(query)
+    return { mode: write ? 'modify' : 'explain', write, run: false }
+  }
   const noRun =
     /(?:不要|禁止|无需|不用|别|不允许|不必|不得)[^,。;!？?]{0,8}(?:执行|运行|跑|测试|编译|构建|命令|打包|make\b|pnpm\b|npm\b|pytest\b)|不(?:运行|执行|编译|测试|构建|跑)|如何|怎么|\b(?:do not|don't|never) (?:run|execute|build|test)\b/iu.test(
       text,

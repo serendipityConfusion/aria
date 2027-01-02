@@ -324,3 +324,73 @@ test('authorized projects enforce the current user boundary through restart, ret
     await db.close()
   }
 })
+
+test('指定创建插件后，允许修改并继续保留当前任务的文件名，仍需单独确认写入', async () => {
+  const db = await testDatabase()
+  const writable = vi.spyOn(Gateway.prototype, 'supportsFileWrite').mockReturnValue(true)
+  const runtime = await createRuntime(db, demoProvider, '../../plugins', ['files', 'plugin'], {
+    receiptKey: randomBytes(32),
+    localDeviceKey: 'a'.repeat(64),
+    bindings: ['files.search', 'files.read'],
+  })
+  try {
+    await runtime.start()
+    const scope = { ...owner, conversationId: await runtime.commands.create(owner) }
+    await db
+      .sql()
+      .query("UPDATE access_policies SET device_id='mac',name='Mac',root=$1,bound=true", [
+        JSON.stringify({ id: 'root', alias: '插件' }),
+      ])
+    await db.sql().query(
+      `INSERT INTO access_directories(conversation_id,user_id,assistant_id,version,device_id,root_id,directory)
+      VALUES($1,$2,$3,1,'mac','root',$4)`,
+      [scope.conversationId, scope.userId, scope.assistantId, JSON.stringify({ identity: 'id', path: '' })],
+    )
+    const send = async (text: string, modePromptSeq?: number) => {
+      await runtime.commands.submit(
+        scope,
+        randomUUID(),
+        text,
+        undefined,
+        1,
+        undefined,
+        undefined,
+        modePromptSeq ? { projectMode: 'modify', modePromptSeq } : {},
+      )
+      await runtime.idle()
+      return runtime.queries.snapshot(scope)
+    }
+    await send('/skill plugin.create')
+    const pending = await send('提取会议决议，保存为 notes.json')
+    expect(pending.task).toMatchObject({ status: 'waiting_input', skill: { id: 'plugin.create' } })
+    expect(pending.events.findLast((e) => e.type === 'task.waiting_input')?.data).toMatchObject({
+      reason: 'PROJECT_MODE',
+      upgrade: 'modify',
+    })
+    const preview = await send('继续', pending.messages.at(-1)!.seq)
+    expect(preview.task).toMatchObject({
+      taskId: pending.task!.taskId,
+      status: 'waiting_permission',
+      projectMode: 'modify',
+      permission: {
+        toolId: 'files.write',
+        relativePath: 'notes.json',
+        onceOnly: true,
+        writePreview: { mode: 'create' },
+      },
+    })
+    const card = preview.task!.permission!
+    await runtime.commands.decide(scope, {
+      requestId: card.requestId,
+      revision: card.revision,
+      actionId: randomUUID(),
+      choice: 'deny',
+    })
+    await runtime.idle()
+    expect((await runtime.queries.snapshot(scope)).events.some((e) => e.type === 'tool.dispatched')).toBe(false)
+  } finally {
+    writable.mockRestore()
+    await runtime.stop()
+    await db.close()
+  }
+})

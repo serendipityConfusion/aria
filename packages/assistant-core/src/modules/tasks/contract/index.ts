@@ -58,7 +58,7 @@ export type TaskSnapshot = Readonly<{
   facts: Readonly<Record<string, Fact>>
   /** 技能声明为必填、但还没有值的事实 ID。未声明 facts 时恒为空。 */
   missingFacts: readonly string[]
-  pendingQuestion: Readonly<{ text: string; fields: readonly string[] }> | null
+  pendingQuestion: Readonly<{ text: string; fields: readonly string[]; options?: readonly string[] }> | null
   outcome: TaskOutcome | null
 }>
 
@@ -70,7 +70,7 @@ export type TaskAction =
   | (Base & Readonly<{ kind: 'start'; goal: string; messageSeq: number }>)
   | (OnTask & Readonly<{ kind: 'select_skill'; skill: SkillRef | null }>)
   | (OnTask & Readonly<{ kind: 'supply_facts'; facts: readonly FactInput[] }>)
-  | (OnTask & Readonly<{ kind: 'ask'; question: string; fields: readonly string[] }>)
+  | (OnTask & Readonly<{ kind: 'ask'; question: string; fields: readonly string[]; options?: readonly string[] }>)
   | (OnTask & Readonly<{ kind: 'resume' }>)
   | (OnTask & Readonly<{ kind: 'complete'; answerMessageSeq: number }>)
   | (OnTask & Readonly<{ kind: 'fail'; code: string }>)

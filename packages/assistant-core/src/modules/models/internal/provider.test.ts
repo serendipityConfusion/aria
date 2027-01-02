@@ -34,6 +34,50 @@ test('通用问答仅下发两个保留动作，禁止并行调用', async () =>
   expect(bodies[0]).toMatchObject({ model: 'test-model', tool_choice: 'required', parallel_tool_calls: false })
   expect(bodies[0].tools.map((t: any) => t.function.name)).toEqual(['aria_ask', 'aria_finish'])
 })
+test('结构化追问支持选项和旧版纯文本，拒绝命令、重复或超长选项及完成时附带的选项', async () => {
+  let name = 'aria_ask'
+  let options: unknown
+  const provider = openAIProvider('test-key', 'test-model', async () =>
+    Response.json({
+      choices: [
+        {
+          finish_reason: 'tool_calls',
+          message: {
+            tool_calls: [
+              {
+                id: 'ask',
+                type: 'function',
+                function: { name, arguments: JSON.stringify({ text: '格式？', options }) },
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  )
+  const ask = () => provider.request('decision', messages, 512, signal)
+  expect(await ask()).toEqual({ kind: 'ask', text: '格式？' })
+  options = []
+  expect(await ask()).toEqual({ kind: 'ask', text: '格式？' })
+  options = ['JSON 插件包', '分文件源码']
+  expect(await ask()).toEqual({ kind: 'ask', text: '格式？', options })
+  for (options of [
+    null,
+    {},
+    ['甲'],
+    ['甲', '甲'],
+    ['甲', ''],
+    ['甲', 1],
+    ['甲', '/stop'],
+    ['甲', 'A\nB'],
+    ['甲', '乙'.repeat(81)],
+    Array.from('一二三四五六七'),
+  ])
+    await expect(ask()).rejects.toThrow('INVALID_RESPONSE')
+  name = 'aria_finish'
+  options = ['甲', '乙']
+  await expect(ask()).rejects.toThrow('INVALID_RESPONSE')
+})
 test('拒绝未知工具、多动作、截断和纯文本决策', async () => {
   for (const [calls, issue, finish] of [
     [[], 'missing'],

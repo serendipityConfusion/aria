@@ -70,6 +70,13 @@ for (const [format, create] of [
     expect(seen.every((s) => s.isWellFormed() && !s.includes('text'))).toBe(true)
     expect(r).toMatchObject({ kind: 'finish', text: '早上好\n😀"!', usage: { prompt_tokens: 8, completion_tokens: 4 } })
   })
+  test(format + ' 追问先预览问题，完整接收后再显示选项', async () => {
+    const provider = fixture('aria_ask', ['{"text":"选择格式？","options":["JSON', ' 插件包","分文件源码"]}'])
+    const seen: string[] = []
+    const r = await provider.request('decision', msgs, 500, signal, tools, (s) => seen.push(s))
+    expect(seen).toEqual(['选择格式？'])
+    expect(r).toMatchObject({ kind: 'ask', text: '选择格式？', options: ['JSON 插件包', '分文件源码'] })
+  })
   test(format + ' 工具参数不出现在预览，截断时不提交决定', async () => {
     const seen: string[] = []
     const call = await fixture('tool_1', ['{"text":"private"}']).request('decision', msgs, 500, signal, tools, (s) =>

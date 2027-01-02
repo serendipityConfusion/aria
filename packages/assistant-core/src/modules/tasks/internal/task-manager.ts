@@ -1,6 +1,7 @@
 import type { Clock, IdGenerator } from '../../../platform/clock.js'
 import type { Database, Sql } from '../../../platform/db.js'
 import { fingerprint } from '../../../platform/hash.js'
+import { validQuestionOptions } from '../../../platform/question-options.js'
 import type {
   ApplyResult, Scope, TaskAction, TaskErrorCode, TaskManager, TaskSnapshot, TaskStatus,
 } from '../contract/index.js'
@@ -132,10 +133,18 @@ export class TaskService implements TaskManager {
       case 'ask': {
         if (!allowed(['running'])) return fail('INVALID_TRANSITION', row.status)
         if (!text(a.question) || !Array.isArray(a.fields) || a.fields.some(f => typeof f !== 'string')) return fail('INVALID_ACTION', 'question')
+        if (a.options !== undefined && !validQuestionOptions(a.options)) return fail('INVALID_ACTION', 'options')
         const specs = row.skill?.facts
         const unknown = specs ? a.fields.find(f => !specs.some(s => s.id === f)) : undefined
         if (unknown) return fail('INVALID_FACT', `undeclared field ${unknown}`)
-        change = { status: 'waiting_input', pending_question: { text: a.question.trim(), fields: [...a.fields] } }
+        change = {
+          status: 'waiting_input',
+          pending_question: {
+            text: a.question.trim(),
+            fields: [...a.fields],
+            ...(a.options && { options: [...a.options] }),
+          },
+        }
         break
       }
       case 'resume':

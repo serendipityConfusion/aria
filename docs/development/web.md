@@ -28,7 +28,7 @@ pnpm dev
 1. 在 Aria 服务所在机器的项目根目录运行 `pnpm user:set alice`。按提示输入至少 12 个字符的密码，终端不回显。用户名区分大小写，允许字母、数字和 `._-`。重复执行为该账号重设密码，工作区保留。默认写入 `.aria/users.json`，可用 `ARIA_USERS_FILE` 指定绝对路径。文件只含用户 ID、用户名、随机盐和 scrypt 摘要。移除该文件中的账号条目可禁用账号。变更后重启服务。
 2. 服务管理员在 `.env` 配置支持的模型和密钥，例如 `ARIA_DEFAULT_MODEL=openai`、`ARIA_OPENAI_MODEL`、`ARIA_OPENAI_API_KEY`。新会话继承服务器启动默认，账号可在会话中改选服务端已配置的入口。Web 管理员在网页上保存的私人模型、默认覆盖和历史不会自动分享。没有配置时，登录后仍可看历史，发送前须选可用模型。
 3. 服务默认只监听回环地址。在本机测试可填 `http://localhost:3210`。跨机器使用可信 HTTPS 反向代理，仅允许精确路径 `POST /api/workspace/v1/login`、`/api/workspace/v1/request` 和 `/api/workspace/v1/logout`，保留 Authorization 和 X-Aria-Client 请求头，长轮询超时设为至少 35 秒。不要公开本机免登录管理页和设备接口。禁止记录密码、请求正文和认证头。
-4. 在 Mac 侧栏点「设置 → 账号与服务器」，填写网址、用户名和密码。登录后，页面切换到远端账号的对话、助手、插件与模型。远端任务在服务器执行，本机模型、目录、日历和审批不会共享。远端工作区目前支持写作、时钟和管理员启用的天气能力。
+4. 在 Mac 侧栏点「设置 → 账号与服务器」，填写网址、用户名和密码。登录后，页面切换到远端账号的对话、助手、插件与模型。远端任务在服务器执行，本机模型、目录、日历和审批不会共享。远端工作区目前支持写作、[生成插件草稿](../user-guide/plugins.md#在对话中创建插件)、时钟和管理员启用的天气能力。
 5. 在侧栏点击「设置 → 账号与服务器」，选择「退出登录并返回本机」。切换时先保存草稿。远端断网不会改发本机，重开可重连或退出。离线退出时本机删除加密登录信息，远端无法收到撤销请求，原登录最迟 7 天过期。
 
 本机工作区无需账号。未配置账号文件时远端登录入口不启用。远端会话数据在 `ARIA_DATA_DIR/workspaces/` 下按账号独立保存，即使 Web 管理库使用 PostgreSQL，账号工作区仍使用本地 PGlite。请同时备份数据目录和账号文件。
@@ -53,7 +53,7 @@ Mac 应用和自托管 Web（默认 `http://localhost:3210`）分别进入各自
 | `ARIA_ALLOWED_PRIVATE_ORIGINS` | 允许使用的本机或私网网关、代理来源，用逗号分隔。例 `http://127.0.0.1:7890` |
 | `ARIA_DEFAULT_COMPACT_MODEL` | 默认与主入口相同，显式设置后使用对应入口的凭据、代理和预算压缩历史 |
 | `ARIA_COMPACT_TRIGGER_RATIO`、`ARIA_COMPACT_KEEP_RECENT_TURNS`、`ARIA_COMPACT_MAX_SUMMARY_TOKENS` | 默认在输入预算的 80% 触发，优先保留最近 3 轮，摘要上限为 1200 与压缩入口输出预算的较小值 |
-| `ARIA_PLUGINS` | 两位助手启用的插件，默认 `writing,clock,reports,files,calendar`，空字符串全部禁用 |
+| `ARIA_PLUGINS` | 两位助手启用的插件，默认 `writing,plugin,clock,reports,files,calendar`。显式配置时加入 `plugin` 才能使用创建插件技能，空字符串全部禁用 |
 | `ARIA_TOOL_BINDINGS` | 用户允许的工具，默认 `clock.now,reports.read,reports.search,files.search,files.read,calendar.free_busy,calendar.create`，空字符串全部禁用。启用插件和绑定工具分别校验 |
 | `ARIA_TOOL_POLICY` | JSON 读取策略，按字段依次采用工具覆盖、助手默认、用户默认、系统默认 |
 | `ARIA_DATA_DIR` | 数据目录，默认位于项目下的 `.aria`。保存模型配置密钥和设备回执密钥，使用外部 PostgreSQL 也需保留此目录 |
@@ -75,7 +75,7 @@ Mac 应用和自托管 Web（默认 `http://localhost:3210`）分别进入各自
 如需联网查询，把以下两行写入 `.env`，重启后发送“北京天气怎么样？”。仅启用插件且未绑定工具时，服务端会拒绝读取并留下审计记录。
 
 ```dotenv
-ARIA_PLUGINS=writing,clock,reports,files,calendar,weather
+ARIA_PLUGINS=writing,plugin,clock,reports,files,calendar,weather
 ARIA_TOOL_BINDINGS=clock.now,reports.read,reports.search,files.search,files.read,calendar.free_busy,calendar.create,weather.query
 ```
 

@@ -82,7 +82,10 @@ export type ModelInput = SummarizeInput & {
 export type Intent = { kind: 'intent'; keywords: string[]; relation: 'new' | 'continue' | 'cancel' }
 export type ToolProposal = { toolId: string; providerCallId: string; params: Record<string, unknown> }
 export type Proposal = ToolProposal & { kind: 'call'; parallel?: ToolProposal[] }
-export type Decision = { kind: 'ask' | 'finish'; text: string } | Proposal
+export type Decision =
+  | { kind: 'ask'; text: string; options?: string[] }
+  | { kind: 'finish'; text: string }
+  | Proposal
 export type FileSelectionInput = Pick<ModelInput, 'reasoningEffort' | 'ref' | 'signal' | 'taskId' | 'stepId'> & {
   query: string
   directories?: readonly string[]

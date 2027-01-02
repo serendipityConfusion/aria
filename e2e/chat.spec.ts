@@ -617,7 +617,7 @@ test('自定义步数上限，刷新后调整上限继续执行，保留草稿�
     await expect(page.locator('.controls')).toHaveCount(1)
     expect(await page.locator('.controls').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
     await button('继续执行').click()
-    await expect(page.getByText(/上海当地时间为/)).toBeVisible()
+    await expect(page.locator('article').getByText(/上海当地时间为/)).toBeVisible()
     await expect(box).toHaveValue('保留的草稿')
     await expect(page.locator('article .user')).toHaveCount(1)
     await expect(page.locator('article .tool-row')).toHaveCount(1)

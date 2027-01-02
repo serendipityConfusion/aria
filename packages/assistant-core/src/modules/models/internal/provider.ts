@@ -2,10 +2,12 @@ import { maxTimeoutSeconds, timedModelFetch } from '@aria/contracts/model-timeou
 import type { ReasoningCapabilities, ReasoningEffort, ReasoningSettings } from '@aria/contracts'
 import { effortFields, reasoningFor } from '@aria/contracts/reasoning'
 import { writePreviewInstruction } from '../../../platform/file-write-request.js'
+import { validQuestionOptions } from '../../../platform/question-options.js'
 import { asksDirectoryScope } from '../../../platform/directory-scope.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { validUsage, report, type Report, InvalidResponse, readDecision, readResponses } from './stream.js'
 import { demoCalendar } from './demo-calendar.js'
+import { demoPlugin } from './demo-plugin.js'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import type { ChatMessage, ContextManifest, Decision, Intent, ModelTool } from '../contract/index.js'
@@ -69,7 +71,14 @@ const selectFiles = action('aria_select_files', '按相关性提交所需文件�
   indices: { type: 'array', items: { type: 'integer' } },
 })
 const decisions = [
-  action('aria_ask', '缺少必要信息时追问。', { text: { type: 'string' } }),
+  action(
+    'aria_ask',
+    '缺少必要信息时追问。需要用户选择时提供 2 至 6 个简短、互不重复的选项，开放问题用空数组。选项仅供填写回复，不能用于授权或执行命令。',
+    {
+      text: { type: 'string' },
+      options: { type: 'array', items: { type: 'string' } },
+    },
+  ),
   action('aria_finish', '提交最终答复。仅可回复文本，不可执行外部操作。', { text: { type: 'string' } }),
 ]
 
@@ -148,9 +157,13 @@ function parse(
     value.text.trim() &&
     !value.text.includes('\0') &&
     value.text.length <= (name === 'aria_ask' ? 4000 : 32000) &&
-    Object.keys(value).length === 1
+    (Object.keys(value).length === 1 ||
+      (name === 'aria_ask' && Object.keys(value).length === 2 && Array.isArray(value.options)))
   ) {
-    return { kind: name === 'aria_ask' ? 'ask' : 'finish', text: value.text.trim() }
+    const text = value.text.trim()
+    if (name === 'aria_finish') return { kind: 'finish', text }
+    if (!value.options?.length) return { kind: 'ask', text }
+    if (validQuestionOptions(value.options)) return { kind: 'ask', text, options: value.options }
   }
   throw new InvalidResponse('action')
 }
@@ -594,6 +607,8 @@ export const demoProvider: Provider = {
         }
       return { kind: 'finish', text }
     }
+    const creator = messages.find((m) => m.role === 'system' && m.content.startsWith('技能说明（plugin.create@'))
+    if (creator) return demoPlugin(creator.content, messages, tools)
     if (asksDirectoryScope(user)) {
       const context = messages.find(
         (m) => m.role === 'system' && m.content.startsWith('当前会话已授权目录以本次列表为准'),
@@ -786,7 +801,12 @@ export const demoProvider: Provider = {
       }
       const choices = (tool.inputSchema as { properties?: { city?: { enum?: string[] } } }).properties?.city?.enum ?? []
       const city = choices.find((c) => user.includes(c))
-      if (!city) return { kind: 'ask', text: '你想查询哪个城市？当前支持' + choices.join('、') + '。' }
+      if (!city)
+        return {
+          kind: 'ask',
+          text: '你想查询哪个城市？当前支持' + choices.join('、') + '。',
+          ...(choices.length >= 2 && { options: choices.slice(0, 6) }),
+        }
       return { kind: 'call', toolId: tool.id, params: { city }, providerCallId: 'demo_' + crypto.randomUUID() }
     }
     if (messages.some((m) => m.role === 'system' && m.content.startsWith('技能说明（writing.polish@'))) {

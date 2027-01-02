@@ -174,6 +174,7 @@ export type ChatSnapshot = {
     write?: WriteCard
     permission?: PermissionCard
     fileChoices?: FileChoices
+    inputChoices?: readonly string[]
     status:
       | 'running'
       | 'waiting_confirmation'

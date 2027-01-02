@@ -40,6 +40,8 @@ function failureDetail(snapshot: ChatSnapshot) {
 
 export function TaskStatus({
   snapshot,
+  draft,
+  setDraft,
   busy,
   retry,
   stop,
@@ -49,6 +51,8 @@ export function TaskStatus({
   stoppable,
 }: {
   snapshot: ChatSnapshot
+  draft: string
+  setDraft: (text: string) => void
   busy: boolean
   retry: () => void
   stop: () => void
@@ -64,6 +68,11 @@ export function TaskStatus({
   const device = status === 'waiting_device'
   const waiting = status === 'waiting_input' || device
   const canRetry = waiting && task.retryAvailable && !unknown && !permission && !write
+  const options =
+    status === 'waiting_input' && !unknown && !fileChoices && !canRetry && !permission && !write
+      ? task.inputChoices
+      : undefined
+  const selected = options?.find((option) => draft === option || draft.startsWith(option + '\n'))
   let title: string
   let detail = ''
   let link: string | undefined
@@ -101,6 +110,9 @@ export function TaskStatus({
       .filter(Boolean)
       .join(' · ')
     detail = reason
+  } else if (options?.length) {
+    title = '等待选择'
+    detail = '选好后可编辑，也可自填。'
   } else if (waiting) title = '等待补充'
   else if (status === 'running') {
     title = '正在处理'
@@ -152,6 +164,25 @@ export function TaskStatus({
           </>
         )}
       </div>
+      {!!options?.length && (
+        <div className="reply-options" role="radiogroup" aria-label="回复选项">
+          {options.map((option) => (
+            <label key={option}>
+              <input
+                type="radio"
+                name={'reply-' + task.taskId}
+                checked={option === selected}
+                disabled={busy}
+                onChange={() => {
+                  const extra = selected ? draft.slice(selected.length + 1) : draft
+                  setDraft(extra ? option + '\n' + extra : option)
+                }}
+              />
+              {option}
+            </label>
+          ))}
+        </div>
+      )}
     </section>
   )
 }

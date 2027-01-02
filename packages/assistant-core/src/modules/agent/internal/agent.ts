@@ -26,6 +26,7 @@ import {
   projectRequest,
 } from '../../../platform/file-write-request.js'
 import { historyChange } from '@aria/contracts/history'
+import { requestsPluginCreation } from '@aria/contracts/project-intent'
 import type { ReasoningEffort, StepOptions } from '@aria/contracts'
 import { automaticStepLimit, validStepLimit } from '@aria/contracts/steps'
 import { effortIssue, effortsFor } from '@aria/contracts/reasoning'
@@ -604,6 +605,9 @@ export class Agent implements AgentCommands, AgentQueries {
                     : task.status,
               ...(state.permission ? { permission: await this.tools.writePreview(scope, state.permission) } : {}),
               ...(fileChoices ? { fileChoices } : {}),
+              ...(task.status === 'waiting_input' && !state.pending_seq && task.pendingQuestion?.options
+                ? { inputChoices: task.pendingQuestion.options }
+                : {}),
               mode: task.mode,
               skill: task.skill,
             }
@@ -1685,7 +1689,10 @@ export class Agent implements AgentCommands, AgentQueries {
     const selection = await this.access.fileScope(scope)
     const scoped = selection?.state === 'selected'
     const explicit = f.forced?.startsWith('cx_')
-    const direct = results.length || explicit ? undefined : this.tools.directSkill(query, scoped)
+    const direct =
+      results.length || explicit || f.forced === 'plugin.create' || requestsPluginCreation(query)
+        ? undefined
+        : this.tools.directSkill(query, scoped)
     const continuing = scoped && isProjectContinuation(query) && f.task.originMessageSeq < f.seq
     const intent =
       results.length || direct || explicit || continuing
@@ -1805,8 +1812,8 @@ export class Agent implements AgentCommands, AgentQueries {
       run,
       mode,
     } = this.desktopModes || f.projectMode
-      ? projectConstraints(writeRequest, f.projectMode ?? undefined)
-      : projectIntent(writeRequest)
+      ? projectConstraints(writeRequest, f.projectMode ?? undefined, skill?.id)
+      : projectIntent(writeRequest, 'auto', skill?.id)
     if (sessionFiles && conflictingProjectActions(writeRequest)) {
       return this.finish(f, {
         kind: 'ask',
@@ -1814,8 +1821,9 @@ export class Agent implements AgentCommands, AgentQueries {
       })
     }
     const availableFiles = sessionFiles ? await this.tools.sessionFiles(scope, writeRequest) : []
-    if (intentOnly && sessionFiles && selection && !results.length && !f.forced) {
-      const requested = projectIntent(writeRequest)
+    const creatingPlugin = skill?.id === 'plugin.create'
+    if (intentOnly && sessionFiles && selection && !results.length && (!f.forced || creatingPlugin)) {
+      const requested = projectIntent(writeRequest, 'auto', skill?.id)
       const modify = requested.write && availableFiles.some((t) => t.id === 'files.write')
       const verify =
         requested.run &&
@@ -1836,7 +1844,7 @@ export class Agent implements AgentCommands, AgentQueries {
         )
       }
     }
-    const requirePreview = shellWrite || (writeRequested && asksWritePreview(writeRequest))
+    const requirePreview = shellWrite || (writeRequested && (creatingPlugin || asksWritePreview(writeRequest)))
     const scratch = results.findLast((r) => r.toolId.startsWith('shell.'))
     const output = shellWrite && scratch?.toolId === 'shell.scratch' ? JSON.parse(scratch.content) : null
     const exportable =
@@ -1945,7 +1953,7 @@ export class Agent implements AgentCommands, AgentQueries {
           text: reason + '。已暂停后续修改和命令。请先核对结果，需要重新运行时请结束当前任务，再明确发起新的请求。',
         })
       }
-      if (!f.forced) {
+      if (!f.forced && !creatingPlugin) {
         if ((run || development(writeRequest)) && log[0]?.body.kind !== 'plan') extra.push(planTool)
         if (canWrite && !requirePreview) extra.push(patchTool)
         if (run) extra.push(shellTool)
@@ -2583,7 +2591,9 @@ export class Agent implements AgentCommands, AgentQueries {
     const asking = decision.kind === 'ask'
     await this.transition(
       task,
-      asking ? { kind: 'ask', question: decision.text, fields: [] } : { kind: 'complete', answerMessageSeq: msg.seq },
+      asking
+        ? { kind: 'ask', question: decision.text, fields: [], ...(decision.options && { options: decision.options }) }
+        : { kind: 'complete', answerMessageSeq: msg.seq },
     )
     await this.event(scope, 'step.completed', { action: decision.kind }, s.task_id, stepId)
     await this.event(scope, 'message.created', { messageSeq: msg.seq, role: 'assistant' }, s.task_id)

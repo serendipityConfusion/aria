@@ -4,6 +4,7 @@ import { memoryPluginId } from './personal.js'
 // can add a bridge operation or an endpoint to this list.
 export const systemPlugins = [
   { id: 'writing', name: '写作', bundle: true },
+  { id: 'plugin', name: '创建插件', bundle: true },
   { id: 'clock', reuseOrder: 0, name: '时间', bundle: true, bindings: ['clock.now'] },
   { id: 'reports', reuseOrder: 2, name: '报告', bundle: true, bindings: ['reports.read', 'reports.search'] },
   { id: 'files', reuseOrder: 1, name: '文件', bundle: true, bindings: ['files.search', 'files.read'], tab: 'list' },

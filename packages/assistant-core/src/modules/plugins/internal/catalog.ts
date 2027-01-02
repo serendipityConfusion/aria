@@ -1,4 +1,5 @@
 import { requestsShell } from '../../../platform/shell-intent.js'
+import { requestsPluginCreation } from '@aria/contracts/project-intent'
 import { DependencyResolver } from './dependencies.js'
 import { fingerprint } from '../../../platform/hash.js'
 import { registerPlugins } from './registries.js'
@@ -14,6 +15,7 @@ const normalize = (s: string) =>
     .toLowerCase()
     .replace(/[\s\p{P}]+/gu, '')
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' })
+
 function words(s: string) {
   return new Set(
     Array.from(segmenter.segment(s))
@@ -316,6 +318,7 @@ export async function loadCatalog(
       for (const { skill, loaded, required } of candidates.values()) {
         if (!usable(loaded, off, required) || skill.codex?.implicit === false) continue
         let rank = Math.max(...queries.map((q) => score(skill, q)))
+        if (skill.id === 'plugin.create' && requestsPluginCreation(query)) rank = 40
         const implementation = loaded.tools[0]?.implementation
         if (implementation?.kind === 'extension') {
           // The shared service name alone can tie all its tools, especially for long names.

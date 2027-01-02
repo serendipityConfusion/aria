@@ -39,6 +39,10 @@ test('配对 Mac 写入预览可刷新、拒绝，新建追加修改继承目录
   test.skip(!process.env.ARIA_TEST_DESKTOP_BINARY, '需要 Rust 测试客户端')
   await exerciseDevices(page, 'write')
 })
+test('创建插件只在确认后向选定的 Mac 目录写入 JSON 源包', async ({ page }) => {
+  test.skip(!process.env.ARIA_TEST_DESKTOP_BINARY, '需要 Rust 测试客户端')
+  await exerciseDevices(page, 'plugin')
+})
 test('空白 Mac 从会话直接添加目录，授权前不读取，确认后不影响新会话', async ({ page }) => {
   test.skip(!process.env.ARIA_TEST_DESKTOP_BINARY, '需要 Rust 测试客户端')
   await exerciseDevices(page, 'direct')
@@ -59,6 +63,7 @@ async function exerciseDevices(
   page: Page,
   scenario:
     | 'write'
+    | 'plugin'
     | 'multi'
     | 'direct'
     | 'file-switch'
@@ -129,7 +134,7 @@ async function exerciseDevices(
       ).json()
       expect(code).toMatch(/^\d{8}$/)
       const project = join(dir, '临时项目')
-      const emptyDevice = scenario === 'direct' || scenario === 'write' || scenario === 'file-switch'
+      const emptyDevice = ['direct', 'write', 'plugin', 'file-switch'].includes(scenario)
       if (emptyDevice) {
         await mkdir(join(project, '财务'), { recursive: true })
         await writeFile(join(project, '财务', '清单.csv'), '配送,本次交付完成')
@@ -160,7 +165,7 @@ async function exerciseDevices(
           data: { kind: 'confirm', fingerprint: await fingerprint() },
         }),
       ).toBeOK()
-      if (scenario === 'write') {
+      if (scenario === 'write' || scenario === 'plugin') {
         await expect(page.getByText(/在线 · 策略已同步/)).toBeVisible()
         await button('返回对话').click()
         await page.getByRole('button', { name: /^会话读取目录/ }).click()
@@ -168,8 +173,30 @@ async function exerciseDevices(
         await button('财务').click()
         await button('仅授权本会话').click()
         await expect(page.getByRole('button', { name: /^会话读取目录/ })).toContainText('财务')
-        const target = join(project, '财务', '说明.md')
         const approve = button('确认写入')
+        if (scenario === 'plugin') {
+          const file = join(project, '财务', 'notes.json')
+          await send('帮我创建一个插件')
+          const reply = page.getByRole('radiogroup', { name: '回复选项' })
+          await reply.getByRole('radio', { name: '保存为 briefnotes.json' }).check()
+          await expect(box).toHaveValue('保存为 briefnotes.json')
+          await expect(approve).toHaveCount(0)
+          await send('保存为 notes.json')
+          await expect(approve).toBeVisible()
+          await expect(reply).toHaveCount(0)
+          await expect(page.locator('.approval')).toContainText('notes.json')
+          await expect(readFile(file, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+          await approve.click()
+          await expect(page.locator('.answer').last()).toContainText('已保存演示插件包 notes.json')
+          const pkg = JSON.parse(await readFile(file, 'utf8'))
+          expect(pkg.files.map((f: { path: string }) => f.path)).toEqual(['manifest.yaml', 'skills/extract.md'])
+          await expect(readFile(join(project, '财务', 'briefnotes.json'), 'utf8')).rejects.toMatchObject({
+            code: 'ENOENT',
+          })
+          await expect(readFile(join(project, 'notes.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+          return
+        }
+        const target = join(project, '财务', '说明.md')
         await send('写入前先确认，新建文件 说明.md：第一行')
         await expect(approve).toBeVisible()
         await page.reload()
@@ -500,7 +527,7 @@ async function exerciseDevices(
         await button('授权 2 个目录').click()
         await expect(trigger).toContainText('2 个目录')
         await send('count *')
-        await expect(page.getByText(/共有 3 个普通文件/)).toBeVisible()
+        await expect(page.locator('article').getByText(/共有 3 个普通文件/)).toBeVisible()
         await send('读取文件 清单.md')
         await expect(page.getByText(/本组工作已完成/)).toHaveCount(2)
         await expect(page.getByText(/其它组不可见/)).toHaveCount(2)
@@ -752,7 +779,7 @@ async function exerciseDevices(
         await expect(card).toBeInViewport()
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
         await button('确认创建').click()
-        await expect(page.getByText(/已在「系统默认日历」创建「写周报」/)).toBeVisible()
+        await expect(page.locator('article').getByText(/已在「系统默认日历」创建「写周报」/)).toBeVisible()
         await expect(card).not.toBeVisible()
         await page.reload()
         await openTrace('工具')

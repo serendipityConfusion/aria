@@ -31,9 +31,13 @@ export function projectRequest(
 }
 
 // Text can suggest a mode, but only an explicit task choice can grant it.
-export function projectConstraints(query: string, selected: import('@aria/contracts').ProjectMode = 'auto') {
+export function projectConstraints(
+  query: string,
+  selected: import('@aria/contracts').ProjectMode = 'auto',
+  skillId?: string,
+) {
   if (selected === 'auto') return { mode: 'explain', write: false, run: false } as const
-  return projectIntent(query, selected)
+  return projectIntent(query, selected, skillId)
 }
 
 export function requestsFileWrite(query: string) {

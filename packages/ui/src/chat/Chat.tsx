@@ -1101,7 +1101,7 @@ export function Chat({ info, onSession }: { info: SessionInfo; onSession: (s: Se
       return false
     if (!panel) {
       if (!settings?.plugins.includes(id)) return false
-      return id === 'writing' || settings.tools.some((t) => t.id.startsWith(id + '.') && t.bound)
+      return id === 'writing' || id === 'plugin' || settings.tools.some((t) => t.id.startsWith(id + '.') && t.bound)
     }
     const plugin = panel.plugins.find((p) => p.id === id)
     return plugin?.enabled && (!plugin.tools.length || plugin.tools.some((t) => t.enabled))

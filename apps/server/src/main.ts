@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { bundledPlugins } from '@aria/contracts/system-plugins'
 import { fingerprint } from '@aria/assistant-core/platform/hash'
 import { existsSync } from 'node:fs'
 import { once } from 'node:events'
@@ -90,10 +91,10 @@ async function main() {
       createHmac('sha256', modelKey).update('aria:codex-skills').digest(),
     )
     await library.load()
-    const enabled = (process.env.ARIA_PLUGINS ?? 'writing,clock,reports,files,calendar')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
+    const enabled =
+      process.env.ARIA_PLUGINS?.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean) ?? bundledPlugins
     const runtime = await createRuntime(db, provider, resolve(root, 'plugins'), enabled, {
       // Imported skill references also have encrypted receipts without device bindings.
       receiptKey: await loadReceiptKey(directory),
@@ -128,7 +129,7 @@ async function main() {
                     store,
                     primary,
                     resolve(root, 'plugins'),
-                    enabled.filter((id) => ['writing', 'clock', 'weather'].includes(id)),
+                    enabled.filter((id) => ['writing', 'plugin', 'clock', 'weather'].includes(id)),
                     {
                       userId,
                       bindings: bindings.filter((id) => ['clock.now', 'weather.query'].includes(id)),
