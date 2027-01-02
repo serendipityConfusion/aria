@@ -1,4 +1,5 @@
-import type { ModelAttempt } from '@aria/contracts'
+import type { ModelAttempt, ModelTraceDetail } from '@aria/contracts'
+import { ReasoningBuffer } from './trace.js'
 import { minThinkingTokens, thinkingBudget } from '@aria/contracts/reasoning'
 import { APIConnectionError as OpenAIConnectionError, APIConnectionTimeoutError as OpenAITimeout } from 'openai'
 import {
@@ -50,6 +51,12 @@ export const modelMigrations: Migration[] = [
       'ALTER TABLE model_requests ADD COLUMN usage_state text, ADD COLUMN usage_reason text, ADD COLUMN price_snapshot jsonb',
       'CREATE INDEX model_usage ON model_requests(user_id, assistant_id, seq)',
       'CREATE TABLE model_prices(user_id text NOT NULL,assistant_id text NOT NULL,binding text NOT NULL,price jsonb NOT NULL,PRIMARY KEY(user_id,assistant_id,binding))',
+    ],
+  },
+  {
+    id: 'models/004_trace_details',
+    statements: [
+      'CREATE TABLE model_trace_details(request_id text PRIMARY KEY REFERENCES model_requests(id) ON DELETE CASCADE, reasoning_kind text, detail jsonb NOT NULL)',
     ],
   },
 ]
@@ -182,11 +189,22 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
       `SELECT id AS "requestId", started_at AS "startedAt", error_code AS "errorCode", step_id AS "stepId", profile_id AS "profileId", model, status, manifest->>'purpose' AS purpose, attempt, action, destination,
        manifest->>'responseIssue' AS "responseIssue",manifest->>'localBinding' AS "localBinding",manifest->>'reasoningEffort' AS "reasoningEffort",manifest->'messageSeqs' AS "messageSeqs",manifest->'toolVersions' AS "toolVersions",manifest->'resultRefs' AS "resultRefs",
        round(extract(epoch from ended_at-started_at)*1000)::int AS "durationMs",
-       input_tokens AS "inputTokens",output_tokens AS "outputTokens",usage_state AS "usageState",usage_reason AS "usageReason",price_snapshot AS "priceSnapshot"
-       FROM model_requests WHERE user_id=$1 AND assistant_id=$2 AND conversation_id=$3 ORDER BY seq`,
+       input_tokens AS "inputTokens",output_tokens AS "outputTokens",usage_state AS "usageState",usage_reason AS "usageReason",price_snapshot AS "priceSnapshot",
+       manifest->'summaryRevision' AS "summaryRevision", request_id IS NOT NULL AS "hasTrace", reasoning_kind AS "reasoningKind"
+       FROM model_requests LEFT JOIN model_trace_details ON request_id=id
+       WHERE user_id=$1 AND assistant_id=$2 AND conversation_id=$3 ORDER BY seq`,
       [scope.userId, scope.assistantId, scope.conversationId],
     )
     return rows.rows
+  }
+  async detail(scope: Scope, requestId: string) {
+    const result = await this.db.sql().query<{ detail: ModelTraceDetail }>(
+      `SELECT detail FROM model_trace_details JOIN model_requests ON id=request_id
+       WHERE user_id=$1 AND assistant_id=$2 AND conversation_id=$3 AND request_id=$4`,
+      [scope.userId, scope.assistantId, scope.conversationId, requestId],
+    )
+    if (!result.rows[0]) throw Error('NOT_FOUND')
+    return result.rows[0].detail
   }
   private async run(input: ModelInput | SummarizeInput, candidates?: ReadonlySet<number>) {
     this.db.forbidTransaction('Models.run')
@@ -223,6 +241,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
         ],
       )
       let reply
+      const trace = new ReasoningBuffer()
       const measured: Partial<Usage> = {}
       const record: Report = (fields) => {
         Object.assign(measured, fields)
@@ -245,6 +264,7 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
           step?.answerOnly,
           record,
           step?.projectReceipt,
+          trace,
         )
         if (reply.usage) report(record, reply.usage.prompt_tokens, reply.usage.completion_tokens)
         signal.throwIfAborted()
@@ -285,12 +305,18 @@ export class Models implements ModelPort, ModelRequestLog, SummaryModel {
         if (attempt === 1 && (code === 'INVALID_RESPONSE' || code === 'TIMEOUT')) continue
         throw new Error(code)
       }
+      const detail = trace.detail(reply)
       await this.db.sql().query(
-        `UPDATE model_requests SET ended_at=now(),status='succeeded',
-        action=$2,input_tokens=$3,output_tokens=$4,usage_state=$5,usage_reason=$6 WHERE id=$1`,
-        [id, reply.kind, ...usage('no_usage')],
+        `WITH finished AS (
+           UPDATE model_requests SET ended_at=now(),status='succeeded',
+             action=$2,input_tokens=$3,output_tokens=$4,usage_state=$5,usage_reason=$6 WHERE id=$1 RETURNING id
+         ) INSERT INTO model_trace_details(request_id,reasoning_kind,detail)
+           SELECT id,$7::jsonb->'reasoning'->>'kind',$7::jsonb FROM finished WHERE $7::jsonb IS NOT NULL`,
+        [id, reply.kind, ...usage('no_usage'), detail && JSON.stringify(detail)],
       )
-      return reply
+      return reply.kind === 'ask' || reply.kind === 'finish' || reply.kind === 'call'
+        ? { ...reply, requestId: id }
+        : reply
     }
   }
   async selectFiles({

@@ -41,6 +41,12 @@ input.on('line',line=>{
    reply({turn:{id:turnId}})
    setTimeout(()=>{
      notify('turn/started',{turn:{id:turnId}})
+     if(mode==='summary'){
+       notify('item/reasoning/summaryTextDelta',{itemId:'thought',summaryIndex:0,delta:'回执摘要'})
+       notify('item/completed',{item:{id:'thought',type:'reasoning',summary:[],content:['private reasoning']}})
+       notify('item/completed',{item:{id:'answer',type:'agentMessage',text:'检查完成',phase:'final_answer'}})
+       return finish('completed')
+     }
      if(mode.startsWith('network-')){
        const fail={willRetry:true,error:{message:'Reconnecting... 1/5',additionalDetails:'PRIVATE',codexErrorInfo:{responseStreamDisconnected:{httpStatusCode:null}}}}
        notify('error',{...fail,turnId:'stale'})
@@ -187,6 +193,23 @@ test.each([
     expect(session.snapshot().settings?.effort).toBe(preset)
     const turn = (await calls()).find((f) => f.method === 'turn/start')
     expect(turn.params.collaborationMode.settings.reasoning_effort).toBe(preset || null)
+  } finally {
+    await close()
+  }
+})
+test('原生回执记录当时的模型和公开摘要，摘要不计入回复输出段', async () => {
+  const { session, state, until, close } = await setup()
+  try {
+    await session.send('summary', randomUUID(), 0, [])
+    await until(() => state.status === 'completed')
+    const view = session.snapshot()
+    expect(view.entries).toMatchObject([
+      { kind: 'user', turnModel: 'test' },
+      { kind: 'reasoning', text: '回执摘要' },
+      { kind: 'answer', text: '检查完成' },
+    ])
+    expect(view.entries[0]?.timing?.output).toHaveLength(1)
+    expect(JSON.stringify(view)).not.toContain('private reasoning')
   } finally {
     await close()
   }

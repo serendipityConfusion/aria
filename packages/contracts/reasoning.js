@@ -150,5 +150,15 @@ export function effortFields(format, effort, baseUrl, options, maxTokens) {
   if (effort === 'on' || (effort === 'none' && (service === 'OpenRouter' || options?.levels.includes('on'))))
     return { reasoning: { enabled: effort === 'on' } }
   if (format === 'openai' && service !== 'OpenRouter') return { reasoning_effort: effort }
+  // Request the public summary alongside an explicit effort on known OpenAI
+  // Responses models. Custom gateways and an inherited default keep their wire format.
+  if (
+    format === 'openai-responses' &&
+    service === 'OpenAI' &&
+    effort !== 'none' &&
+    options?.levels?.length &&
+    options.source !== 'unknown'
+  )
+    return { reasoning: { effort, summary: 'auto' } }
   return { reasoning: { effort } }
 }

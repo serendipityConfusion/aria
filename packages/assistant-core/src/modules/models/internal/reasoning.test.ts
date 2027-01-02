@@ -209,8 +209,17 @@ test('传输适配器区分默认、关闭与显式档位，拒绝错误档位�
   expect(await call(native, 'max')).toEqual({ ...regular, thinking: { type: 'enabled' }, reasoning_effort: 'max' })
   expect(await call(native, 'medium')).toBeUndefined()
   const responses = responsesProvider('fixture', deep.model, transport, deep.baseUrl)
-  expect(await call(responses, 'none')).toMatchObject({ reasoning: { effort: 'none' } })
-  expect(await call(responses, 'max')).toMatchObject({ reasoning: { effort: 'max' } })
+  expect((await call(responses, 'none'))?.reasoning).toEqual({ effort: 'none' })
+  expect((await call(responses, 'max'))?.reasoning).toEqual({ effort: 'max' })
+  const official = responsesProvider('fixture', 'gpt-5.4', transport)
+  expect((await call(official, 'high'))?.reasoning).toEqual({ effort: 'high', summary: 'auto' })
+  expect((await call(official, 'none'))?.reasoning).toEqual({ effort: 'none' })
+  expect((await call(official))?.reasoning).toBeUndefined()
+  const baseUrl = 'https://api.openai.com/v1'
+  const unknown = reasoningFor({ format: 'openai-responses', model: 'unknown-model', baseUrl })
+  expect(effortFields('openai-responses', 'high', baseUrl, unknown)).toEqual({ reasoning: { effort: 'high' } })
+  const gateway = responsesProvider('fixture', 'gpt-5.4', transport, custom)
+  expect((await call(gateway, 'high'))?.reasoning).toEqual({ effort: 'high' })
   expect(await call(openAIProvider('fixture', deep.model, transport, custom), 'medium')).toMatchObject({
     reasoning_effort: 'medium',
   })

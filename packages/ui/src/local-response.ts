@@ -78,23 +78,74 @@ function clean(raw: string, format: ModelFormat) {
   }
   if (!anthropic) {
     const { choices, usage } = value
-    return JSON.stringify({ choices, usage })
+    // Some compatible providers attach opaque thought signatures to tool
+    // calls. Only the call identity, function and argument fragments are used.
+    const call = (item: Record<string, any>) => {
+      if (!item || typeof item !== 'object') throw new SyntaxError()
+      const { id, index, type, function: fn } = item
+      return { id, index, type, function: fn && { name: fn.name, arguments: fn.arguments } }
+    }
+    const part = (v: Record<string, unknown> | null) => {
+      if (!v || typeof v !== 'object') return v
+      const { content, tool_calls, function_call, refusal, reasoning_content, reasoning } = v
+      if (tool_calls != null && !Array.isArray(tool_calls)) throw new SyntaxError()
+      return {
+        content: typeof content === 'string' ? content : null,
+        tool_calls: tool_calls?.map(call),
+        function_call: function_call ? true : undefined,
+        refusal: refusal ? true : undefined,
+        ...(typeof reasoning_content === 'string' && { reasoning_content }),
+        ...(typeof reasoning === 'string' && { reasoning }),
+      }
+    }
+    return JSON.stringify({
+      choices: choices.map(
+        (choice: Record<string, any>) =>
+          choice && {
+            index: choice.index,
+            finish_reason: choice.finish_reason,
+            message: part(choice.message),
+            delta: part(choice.delta),
+          },
+      ),
+      usage: usage && { prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens },
+    })
   }
   const { type, message, usage, index, delta, content_block, content, stop_reason } = value
+  const counts = (u?: Record<string, unknown>) => u && { input_tokens: u.input_tokens, output_tokens: u.output_tokens }
+  const block = (part?: Record<string, unknown>) => {
+    if (!part) return
+    const { type } = part
+    if (type === 'thinking' || type === 'thinking_delta')
+      return { type, thinking: typeof part.thinking === 'string' ? part.thinking : undefined }
+    if (type === 'tool_use') return { type, id: part.id, name: part.name, input: part.input }
+    if (type === 'input_json_delta') return { type, partial_json: part.partial_json }
+    if (type === 'text' || type === 'text_delta') return { type, text: part.text }
+    return { type, stop_reason: part.stop_reason }
+  }
   return JSON.stringify({
     type,
-    message: message && { usage: message.usage },
-    usage,
+    message: message && { usage: counts(message.usage) },
+    usage: counts(usage),
     index,
-    delta,
-    content_block,
-    content,
+    delta: block(delta),
+    content_block: block(content_block),
+    content: Array.isArray(content) ? content.map(block) : content,
     stop_reason,
   })
 }
-// Discard reasoning, response IDs, echoed input and gateway metadata before relaying.
+// Only explicit display summaries may cross the relay. Drop raw reasoning,
+// encrypted payloads, response IDs, echoed input and gateway metadata.
 function cleanResponses(value: Record<string, any>): string {
   const outputItem = (item: Record<string, any>) => {
+    if (item?.type === 'reasoning' && Array.isArray(item.summary)) {
+      const summary = item.summary.flatMap((part) =>
+        part?.type === 'summary_text' && typeof part.text === 'string'
+          ? [{ type: 'summary_text', text: part.text }]
+          : [],
+      )
+      return summary.length ? { type: 'reasoning', summary } : undefined
+    }
     if (item?.type === 'function_call') {
       const { type, id, call_id, name, arguments: args, status } = item
       if (
@@ -135,6 +186,17 @@ function cleanResponses(value: Record<string, any>): string {
   }
   const { type } = value
   switch (type) {
+    case 'response.reasoning_summary_text.delta':
+    case 'response.reasoning_summary_text.done': {
+      const key = type.endsWith('.delta') ? 'delta' : 'text'
+      if (typeof value[key] !== 'string') return ''
+      return JSON.stringify({
+        type,
+        [key]: value[key],
+        output_index: Number.isSafeInteger(value.output_index) ? value.output_index : 0,
+        summary_index: Number.isSafeInteger(value.summary_index) ? value.summary_index : 0,
+      })
+    }
     case 'response.completed':
       return JSON.stringify({ type, response: output(value.response) })
     case 'response.failed':

@@ -488,6 +488,17 @@ test('OpenAI 兼容入口实时预览，跨会话隔离，停止会中断上游�
         await box.press('Enter')
         await expect(page.locator('.answer:not(.streaming) strong')).toHaveText('正式答复')
         await expect(page.locator('article')).not.toContainText(/隐藏内容|实时正文|内部信息/)
+        await page.getByRole('tab', { name: '调用链路' }).click()
+        const trace = page.getByRole('tabpanel', { name: '调用链路' })
+        await trace.getByRole('button', { name: '思考', exact: true }).click()
+        const thought = trace.locator('.trace-row')
+        await expect(thought).toHaveCount(1)
+        await thought.click()
+        const detail = trace.getByRole('region', { name: '事件详情' })
+        await expect(detail).toContainText('内部信息')
+        await expect(detail).not.toContainText(/隐藏内容|实时正文/)
+        await detail.getByRole('button', { name: '输出', exact: true }).click()
+        await expect(detail).toContainText('正式答复')
         expect(decisions).toBe(2)
       },
       {

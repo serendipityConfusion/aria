@@ -188,6 +188,9 @@
 .trace-view [data-lane='模型'] {
   --lane: var(--accent);
 }
+.trace-view [data-lane='对话'] {
+  --lane: color-mix(in srgb, var(--accent) 45%, var(--text));
+}
 .trace-view [data-lane='工具'] {
   --lane: var(--success);
 }
@@ -423,6 +426,25 @@
   vertical-align: middle;
   color: var(--muted);
 }
+.trace-thought {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+}
+.trace-thought svg {
+  width: 14px;
+}
+.trace-row[data-lane='对话'] .trace-tokens,
+.trace-row[data-lane='对话'] .trace-duration,
+.trace-row[data-kind='native'] .trace-tokens,
+.trace-row[data-kind='native'] .trace-duration,
+.trace-row[data-kind='reasoning'] .trace-tokens,
+.trace-row[data-kind='reasoning'] .trace-duration {
+  display: none;
+}
 .trace-state {
   min-width: 60px;
   max-width: 26%;
@@ -511,6 +533,78 @@
 }
 .trace-inspector p {
   margin-bottom: 6px;
+}
+.trace-interaction {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.trace-interaction h4 {
+  margin: 0;
+}
+.trace-interaction small,
+.trace-interaction summary {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.trace-interaction details[open] > * + * {
+  margin-top: 8px;
+}
+.trace-text {
+  padding: 10px 12px 12px;
+  border-radius: var(--r-m);
+  background: var(--canvas);
+}
+.trace-text[data-kind='reasoning'] {
+  background: var(--tint);
+}
+.trace-text header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.trace-text[data-kind='reasoning'] header {
+  color: var(--accent);
+}
+.trace-text header button {
+  margin-left: auto;
+  padding: 4px 6px;
+  min-height: 26px;
+  color: inherit;
+}
+.trace-text > div {
+  white-space: pre-wrap;
+  user-select: text;
+  line-height: 1.7;
+}
+.trace-view[data-tab='概览'] .trace-text > div {
+  max-height: 13.6em;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.trace-tool-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  color: var(--text);
+  background: var(--canvas);
+  text-align: left;
+}
+.trace-tool-link span {
+  flex: 1;
+  min-width: 0;
+}
+.trace-tool-link svg {
+  flex: none;
+  color: var(--muted);
+}
+.trace-tool-link svg:first-child {
+  color: var(--success);
 }
 .trace-breakdown {
   display: grid;

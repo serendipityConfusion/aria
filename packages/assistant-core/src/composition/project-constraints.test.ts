@@ -129,7 +129,10 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(prompt).toContain('由宿主展示差异')
     expect(mutations()).toEqual(['files.write'])
     await send('/stop')
-    await send('运行 make test', 'project.plan', 'verify')
+    const planned = await send('运行 make test', 'project.plan', 'verify')
+    const planEvent = planned.events.findLast((e) => e.type === 'step.completed' && e.data.toolId === 'project.plan')
+    expect(planEvent?.data).toMatchObject({ count: 1, completed: 0, requestId: expect.any(String) })
+    expect(JSON.stringify(planEvent?.data)).not.toContain('检查')
     expect(offers.at(-2)).toContain('project.plan')
     expect(offers.at(-1)).not.toContain('project.plan')
     expect(mutations()).toEqual(['project.shell'])
@@ -184,9 +187,13 @@ test('authorized projects enforce the current user boundary through restart, ret
     expect(verified.project?.commands).toMatchObject([{ command: 'make test', result: '退出码 1' }])
     expect(verified.project?.changes).toEqual([])
     const commandId = verified.project!.commands[0]!.id
-    expect(verified.events.find((e) => e.data.phase === 'project.shell')?.data).toEqual({
+    const shellEvent = verified.events.find((e) => e.data.phase === 'project.shell')!
+    const model = (await runtime.log.search(scope)).find((r) => r.requestId === shellEvent.data.requestId)
+    expect(model).toMatchObject({ action: 'call', status: 'succeeded', stepId: shellEvent.stepId })
+    expect(shellEvent.data).toEqual({
       phase: 'project.shell',
       commandId,
+      requestId: model!.requestId,
     })
     expect(JSON.stringify(verified.project)).not.toContain('FAIL')
     expect(await runtime.projectReceipt(scope, commandId)).toEqual({ output: '退出码 1\nFAIL' })

@@ -881,7 +881,10 @@ export class Session {
       this.startingTurn = false
       this.turn = turn
       const message = this.state.entries.find((e) => e.kind === 'user' && e.id === this.state.lastMessageId)
-      if (message) message.turnId = turn
+      if (message) {
+        message.turnId = turn
+        if (this.state.model) message.turnModel = this.state.model
+      }
       if (this.action === 'review') this.reviewTurn = p.turn.id
       if (this.state.status === 'stopping') {
         this.interrupt(client)

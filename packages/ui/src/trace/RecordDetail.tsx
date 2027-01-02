@@ -2,6 +2,7 @@ import type { AuditItem, ModelAttempt, TimelineEvent, CodexEntry } from '@aria/c
 import { setupMessage } from '../Devices'
 import { reasons, choices, refusal, StepActivity } from '../Progress'
 import { ToolDetails } from '../ToolDetails'
+import { CommandReceipt } from '../chat/CommandReceipt'
 import type { Transfer } from '../handoff/useHandoff'
 import type { TraceEvent, TraceViewProps } from './types'
 
@@ -147,11 +148,18 @@ type Tab = Parameters<TraceViewProps['renderDetail']>[1]
 
 function CodexDetail({ entry, tab }: { entry: CodexEntry; tab: Tab }) {
   const diff = entry.kind === 'file' || entry.kind === 'diff'
+  const command = entry.kind === 'command'
   return (
     <>
       {tab === '概览' && entry.agent && <p>执行者 · {entry.agent}</p>}
-      {tab === '概览' && entry.kind === 'command' && <code>{entry.title}</code>}
-      {entry.text ? (
+      {tab !== '结果' && command && (
+        <>
+          <h4>执行命令</h4>
+          <pre className="tool-output">{entry.title}</pre>
+        </>
+      )}
+      {tab !== '参数' && command && <h4>命令输出</h4>}
+      {tab === '参数' ? null : entry.text ? (
         <pre className="tool-output">
           {diff
             ? entry.text.split('\n').map((line, i) => (
@@ -250,11 +258,27 @@ export function RecordDetail({
   }
   if (record.command)
     return (
-      <>
-        <code>{record.command.command}</code>
+      <section className="project-receipt">
+        {(tab !== '结果' || inline) && (
+          <>
+            <h4>执行命令</h4>
+            <pre>{record.command.command}</pre>
+          </>
+        )}
+        {tab !== '参数' && (
+          <>
+            <h4>命令输出</h4>
+            {!record.command.result || tab === '概览' || inline ? (
+              <p>{record.command.result ?? record.status}</p>
+            ) : (
+              <CommandReceipt id={id} commandId={record.command.id} expanded trace />
+            )}
+          </>
+        )}
         {record.command.stale && <p>文件已变更，请重新验证。</p>}
-      </>
+      </section>
     )
+  if (kind === 'step' && record.isTool) return <p>{record.summary ?? record.status}</p>
   if (kind === 'step') return <StepActivity events={events} requests={requests} />
   if (kind === 'permission')
     return (

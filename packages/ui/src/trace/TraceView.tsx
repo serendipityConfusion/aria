@@ -1,6 +1,6 @@
 import { costLabel, missing } from '../usage-cost'
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
-import { ArrowLeft, ChevronRight, CircleAlert, CornerDownRight, Search, X } from 'lucide-react'
+import { ArrowLeft, Brain, ChevronRight, CircleAlert, CornerDownRight, Search, X } from 'lucide-react'
 import type { TraceEvent, TraceViewProps } from './types'
 import {
   category,
@@ -16,6 +16,7 @@ import {
 } from './timeline'
 import { turnTitle } from './display'
 import { TimingBar, TimingBreakdown, TurnBreakdown } from './TimingBreakdown'
+import { CodexInteraction, MessageDetail, ModelInteraction, type ModelTab } from './Interaction'
 import './trace-view.css'
 
 function name(event: TraceEvent) {
@@ -149,9 +150,18 @@ function Timeline({
   )
 }
 
-type DetailTab = Parameters<TraceViewProps['renderDetail']>[1]
+type DetailTab = Parameters<TraceViewProps['renderDetail']>[1] | ModelTab
 
-export function TraceView({ active, events, turns, focus, onReturn, renderPending, renderDetail }: TraceViewProps) {
+export function TraceView({
+  conversationId,
+  active,
+  events,
+  turns,
+  focus,
+  onReturn,
+  renderPending,
+  renderDetail,
+}: TraceViewProps) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('全部')
   const [issues, setIssues] = useState(false)
@@ -221,11 +231,11 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
     return rows.length ? [{ ...group, rows }] : []
   })
 
-  function select(event: TraceEvent, via: 'row' | 'detail' = 'row') {
+  function select(event: TraceEvent, via: 'row' | 'detail' = 'row', openTab?: DetailTab) {
     pendingFocus.current = undefined
     setSelection(event.id)
     setReveal(event.id)
-    setTab('概览')
+    setTab(openTab ?? (kind === '思考' && event.model ? '思考' : '概览'))
     setExpanded(new Set(expanded).add(event.turn))
     navigate(via)
   }
@@ -281,11 +291,15 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
   })
   const categories = [
     '全部',
+    '交互',
+    '用户',
+    '模型',
+    '思考',
+    '工具',
+    '回复',
     '任务',
     '步骤',
-    '模型',
     '网络',
-    '工具',
     '文件',
     '授权',
     '进度',
@@ -300,10 +314,15 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
   const models = events.filter((event) => event.kind === 'model').length
   const permissions = events.filter((event) => event.kind === 'permission').length
   const selectedGroup = groups.find((group) => group.key === chosen?.turn)
+  const detailTabs = chosen ? tabs(chosen) : []
   const skipped = events.length - data.spans.length
   const uncovered = timed ? data.width - total : 0
   return (
-    <div className="trace-view" data-detail={!!chosen}>
+    <div
+      className="trace-view"
+      data-detail={!!chosen}
+      data-tab={chosen?.model || chosen?.kind === 'native' ? tab : undefined}
+    >
       <div className="trace-overview">
         <div className="trace-topline">
           <div className="trace-options" role="group" aria-label="时间线布局">
@@ -342,7 +361,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
             <Search />
             <input
               type="search"
-              placeholder="提供方、模型、工具、文件或错误码"
+              placeholder="搜索消息、模型、工具或错误码"
               aria-label="搜索调用链路"
               value={query}
               onChange={(e) => {
@@ -497,6 +516,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
                       data-issue={event.issue}
                       data-state={event.state}
                       data-lane={lane(event)}
+                      data-kind={event.kind}
                       onMouseEnter={() => hover(event.id)}
                       onMouseLeave={() => hover('')}
                       onFocus={() => hover(event.id)}
@@ -508,12 +528,22 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
                         {event.refs?.some((id) => records.get(id)?.turn === event.turn) && <CornerDownRight />}
                         {name(event)}
                       </span>
+                      {event.model?.reasoningKind && (
+                        <span className="trace-thought" title="查看思考记录">
+                          <Brain />
+                          思考
+                        </span>
+                      )}
                       {deltas.has(event.id) && (
                         <span className="trace-delta" title="与关联上游事件的时间差">
                           {deltas.get(event.id)}
                         </span>
                       )}
-                      <span className="trace-state">{event.status}</span>
+                      <span className="trace-state">
+                        {event.state === 'succeeded' && event.model?.action
+                          ? (modelOutcomes[event.model.action] ?? event.status)
+                          : event.status}
+                      </span>
                       {!chosen && (
                         <span className="trace-tokens">
                           {event.model && (
@@ -537,7 +567,7 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
                             </i>
                           </span>
                         )}
-                        {formatDuration(event.duration)}
+                        {event.message ? '' : formatDuration(event.duration)}
                       </small>
                     </button>
                   ))}
@@ -559,15 +589,17 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
                 <X />
               </button>
             </div>
-            <h3>{name(chosen)}</h3>
+            <h3>{chosen.message ? chosen.title : name(chosen)}</h3>
             {renderPending(chosen)}
-            <div className="trace-filters" role="group" aria-label="详情分类">
-              {tabs(chosen).map((label) => (
-                <button key={label} aria-pressed={label === tab} onClick={() => setTab(label)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            {detailTabs.length > 1 && (
+              <div className="trace-filters" role="group" aria-label="详情分类">
+                {detailTabs.map((label) => (
+                  <button key={label} aria-pressed={label === tab} onClick={() => setTab(label)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="trace-inspector">
               {tab === '计时' && <Timing event={chosen} />}
               {chosen.turnTiming && <TurnBreakdown event={chosen} events={selectedGroup?.all ?? []} />}
@@ -590,13 +622,37 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
                   overview={tab === '概览'}
                 />
               )}
-              {chosen.turnTiming || chosen.kind === 'network'
-                ? null
-                : chosen.model
-                  ? tab === '概览' && <ModelDetail request={chosen.model} />
-                  : renderDetail(chosen, tab)}
+              {chosen.kind === 'native' ? (
+                <CodexInteraction
+                  rows={selectedGroup?.all ?? []}
+                  tab={tab === '参数' || tab === '结果' ? '概览' : tab}
+                  select={(event, openTab) => select(event, 'detail', openTab)}
+                />
+              ) : chosen.model ? (
+                <>
+                  <ModelInteraction
+                    row={chosen}
+                    active={active}
+                    conversation={chosen.segment ?? conversationId}
+                    records={records}
+                    tab={tab === '参数' || tab === '结果' ? '概览' : tab}
+                    select={(event, openTab) => select(event, 'detail', openTab)}
+                  />
+                  {tab === '概览' && <ModelDetail request={chosen.model} />}
+                </>
+              ) : chosen.message ? (
+                tab === '概览' && <MessageDetail row={chosen} />
+              ) : !chosen.turnTiming &&
+                chosen.kind !== 'network' &&
+                tab !== '输入' &&
+                tab !== '思考' &&
+                tab !== '输出' ? (
+                renderDetail(chosen, tab)
+              ) : null}
             </div>
-            <Relations chosen={chosen} records={records} select={(event) => select(event, 'detail')} />
+            {(!chosen.model || tab === '概览' || tab === '计时') && (
+              <Relations chosen={chosen} records={records} select={(event) => select(event, 'detail')} />
+            )}
             {chosen.turn && turns.has(chosen.turn) ? (
               <button className="trace-jump" onClick={() => onReturn(chosen)}>
                 <ArrowLeft />
@@ -614,7 +670,10 @@ export function TraceView({ active, events, turns, focus, onReturn, renderPendin
 
 function tabs(event: TraceEvent) {
   const list: DetailTab[] = ['概览']
-  if (event.isTool && !event.entry && event.events?.some((e) => e.type === 'tool.call')) list.push('参数', '结果')
+  if (event.model || event.kind === 'native') list.push('输入', '思考', '输出')
+  else if (event.message) return list
+  else if ((event.kind === 'command' && event.entry) || event.command) list.push('参数', '结果')
+  else if (event.isTool && !event.entry && event.events?.some((e) => e.type === 'tool.call')) list.push('参数', '结果')
   else if (event.entry?.text) list.push('结果')
   if (event.start != null || event.duration != null || event.model || event.isTool || event.kind === 'permission')
     list.push('计时')
@@ -651,6 +710,14 @@ const actionNames: Record<string, string> = {
   ask: '请求补充',
   finish: '生成回复',
   call: '请求调用工具',
+  intent: '识别意图',
+  compact: '生成摘要',
+  selection: '选择文件',
+}
+const modelOutcomes: Record<string, string> = {
+  ask: '追问用户',
+  finish: '生成回复',
+  call: '请求工具',
   intent: '识别意图',
   compact: '生成摘要',
   selection: '选择文件',
@@ -751,7 +818,23 @@ function Relations({
 }) {
   const upstream = chosen.refs ?? []
   const downstream = Array.from(records.values()).filter((event) => event.refs?.includes(chosen.id))
-  if (!upstream.length && !downstream.length) return null
+  const seq = chosen.message?.seq
+  const inputs =
+    seq !== undefined
+      ? Array.from(records.values()).filter((e) => e.segment === chosen.segment && e.model?.messageSeqs?.includes(seq))
+      : []
+  // Codex exposes turn membership, but no individual model request IDs.
+  const sameTurn =
+    (chosen.message || chosen.isTool) && chosen.entry && chosen.turn
+      ? Array.from(records.values()).filter(
+          (e) =>
+            e.turn === chosen.turn &&
+            e.id !== chosen.id &&
+            (e.kind === 'native' || (chosen.message && (e.message || e.isTool))) &&
+            e.entry?.agent === chosen.entry?.agent,
+        )
+      : []
+  if (!upstream.length && !downstream.length && !inputs.length && !sameTurn.length) return null
   function link(event: TraceEvent, relation: string) {
     const delta = upstream.includes(event.id) ? relationTiming(event, chosen) : relationTiming(chosen, event)
     return (
@@ -760,18 +843,31 @@ function Relations({
           {relation !== event.title && relation + ' · '}
           {name(event)}
         </span>
-        <small>{delta?.label ?? '间隔未记录'}</small>
+        <small>
+          {event.message || chosen.message || event.kind === 'native' ? event.status : (delta?.label ?? '间隔未记录')}
+        </small>
         <ChevronRight />
       </button>
     )
   }
   return (
     <div className="trace-relations">
-      <strong>关联事件</strong>
+      <strong>{sameTurn.length ? '同轮交互' : '关联事件'}</strong>
+      {sameTurn.map((event) => link(event, event.title))}
+      {inputs.map((event) => link(event, '引用消息'))}
       {upstream.map((id) => {
         const related = records.get(id)
         return related ? (
-          link(related, related.kind === 'model' ? '发起请求' : related.kind === 'permission' ? '授权' : '上游')
+          link(
+            related,
+            related.kind === 'model'
+              ? chosen.message
+                ? '生成回复'
+                : '发起请求'
+              : related.kind === 'permission'
+                ? '授权'
+                : '上游',
+          )
         ) : (
           <p key={id}>上游记录不可用</p>
         )

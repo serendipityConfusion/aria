@@ -2333,7 +2333,13 @@ export class Agent implements AgentCommands, AgentQueries {
           ids.add(providerCallId)
           return [{ toolId, params, providerCallId }]
         })
-        if (fresh.length) return { kind: 'call' as const, ...fresh[0]!, parallel: fresh.slice(1) }
+        if (fresh.length)
+          return {
+            kind: 'call' as const,
+            ...fresh[0]!,
+            parallel: fresh.slice(1),
+            ...(proposal.requestId && { requestId: proposal.requestId }),
+          }
         if (writes.length) return afterWrite()
         if (projectReceipt && !canWrite) return conclude()
         if (recovered) throw Error('REPEATED_TOOL_CALL')
@@ -2373,6 +2379,20 @@ export class Agent implements AgentCommands, AgentQueries {
       return proposal
     })
     if (decision.kind === 'call') {
+      // A single step can discard a proposal and ask the model again. Bind
+      // executed calls to the accepted request, including each parallel slot.
+      const { requestId } = decision
+      const attributed = (update: ToolUpdate): ToolUpdate => {
+        if (!requestId) return update
+        return {
+          ...update,
+          notices: update.notices.map((notice) =>
+            notice.type === 'tool.call' || notice.type === 'tool.denied'
+              ? { ...notice, data: { ...notice.data, requestId } }
+              : notice,
+          ),
+        }
+      }
       if (
         project &&
         directory &&
@@ -2403,8 +2423,14 @@ export class Agent implements AgentCommands, AgentQueries {
         const { steps, completed, command, relativePath, oldText, newText } = decision.params
         const log = (body: Parameters<ProjectLog['add']>[4]) =>
           project.add(scope.conversationId, selection.version, ctx.taskId, recipient, body)
-        const done = async (s: State) => {
-          await this.event(scope, 'step.completed', { action: 'call' }, ctx.taskId, stepId)
+        const done = async (s: State, progress?: { count: number; completed: number }) => {
+          await this.event(
+            scope,
+            'step.completed',
+            { action: 'call', toolId: decision.toolId, ...(requestId && { requestId }), ...progress },
+            ctx.taskId,
+            stepId,
+          )
           s.step_id = null
         }
         if (decision.toolId === 'files.patch') {
@@ -2440,7 +2466,7 @@ export class Agent implements AgentCommands, AgentQueries {
           return void (await this.checkpoint(f, async (s) => {
             const dependencies = planDependencies(decision.params.dependencies, steps.length)
             await log({ kind: 'plan', steps, completed, ...(dependencies && { dependencies }) })
-            await done(s)
+            await done(s, { count: steps.length, completed })
           }))
         } else {
           if (
@@ -2465,7 +2491,13 @@ export class Agent implements AgentCommands, AgentQueries {
             !(await this.checkpoint(f, async () => {
               if ((await this.access.fileScope(scope))?.version !== selection.version) throw Error('PERMISSION_DENIED')
               id = await log({ kind: 'shell', command })
-              await this.event(scope, 'step.started', { phase: 'project.shell', commandId: id }, ctx.taskId, stepId)
+              await this.event(
+                scope,
+                'step.started',
+                { phase: 'project.shell', commandId: id, ...(requestId && { requestId }) },
+                ctx.taskId,
+                stepId,
+              )
             }))
           )
             return
@@ -2492,7 +2524,7 @@ export class Agent implements AgentCommands, AgentQueries {
               query,
               'session',
             )
-            await this.applyTool(scope, s, update)
+            await this.applyTool(scope, s, attributed(update))
             if (update.final || update.permission) return
             slot++
           }
@@ -2517,7 +2549,7 @@ export class Agent implements AgentCommands, AgentQueries {
             params: decision.params,
             providerCallId: decision.providerCallId,
           })
-          return this.applyTool(scope, s, update)
+          return this.applyTool(scope, s, attributed(update))
         }
         const update = await this.tools.plan(
           {
@@ -2534,7 +2566,7 @@ export class Agent implements AgentCommands, AgentQueries {
         syncWrite = await this.applyFilePlan(
           scope,
           s,
-          update,
+          attributed(update),
           ctx.revision,
           sessionFile && writeRequested && !requirePreview,
         )
@@ -2595,7 +2627,17 @@ export class Agent implements AgentCommands, AgentQueries {
         ? { kind: 'ask', question: decision.text, fields: [], ...(decision.options && { options: decision.options }) }
         : { kind: 'complete', answerMessageSeq: msg.seq },
     )
-    await this.event(scope, 'step.completed', { action: decision.kind }, s.task_id, stepId)
+    await this.event(
+      scope,
+      'step.completed',
+      {
+        action: decision.kind,
+        messageSeq: msg.seq,
+        ...(decision.requestId && { requestId: decision.requestId }),
+      },
+      s.task_id,
+      stepId,
+    )
     await this.event(scope, 'message.created', { messageSeq: msg.seq, role: 'assistant' }, s.task_id)
     await this.event(
       scope,

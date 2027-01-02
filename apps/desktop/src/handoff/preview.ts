@@ -19,6 +19,8 @@ function fragments(entries: readonly CodexEntry[], truncated = false) {
   const restricted = new Set<string>()
   let unknown = truncated
   for (const e of entries) {
+    // Local display summaries add no source material to a handoff.
+    if (e.kind === 'reasoning') continue
     if (
       e.agent ||
       e.personalRefs?.length ||
@@ -31,6 +33,7 @@ function fragments(entries: readonly CodexEntry[], truncated = false) {
     }
   }
   return entries.flatMap((e) => {
+    if (e.kind === 'reasoning') return []
     if (e.turnId && restricted.has(e.turnId)) unknown = true
     if (!e.id || e.agent || seen.has(e.id) || !e.text.trim() || privateText.test(e.text)) return []
     seen.add(e.id)

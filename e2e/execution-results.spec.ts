@@ -384,3 +384,61 @@ test('交接首发等待、未知和失败不能证明成功，已送达仅证�
   expect(warnings(view)).toEqual(['测试缺少对应回执'])
   expect(projectDirect(view).find((row) => row.kind === 'step')).toMatchObject({ state: 'info', status: '未关联回执' })
 })
+
+test('项目命令可从发起模型进入参数和结果，只有打开结果才读取对应回执', async ({ page }) => {
+  const id = 'project-trace'
+  const path = 'conversations/' + id
+  const data = snapshot('检查已结束', [run('cmd', 'test', 'failed')])
+  const view = {
+    ...data,
+    events: data.events.map((e) =>
+      e.type === 'step.started' ? { ...e, data: { ...e.data, requestId: 'accepted' } } : e,
+    ),
+  }
+  const host = await localHost(page, ({ url }) => {
+    if (url === path) return view
+    if (url === path + '/audit') return []
+    if (url === path + '/requests')
+      return ['discarded', 'accepted'].map((requestId) => ({
+        requestId,
+        startedAt: time,
+        profileId: 'fixture',
+        destination: 'local',
+        model: requestId,
+        stepId: 'cmd',
+        status: 'succeeded',
+        action: 'call',
+        attempt: 1,
+        purpose: 'decision',
+        messageSeqs: [1],
+        toolVersions: ['project.shell@1'],
+        resultRefs: [],
+      }))
+    if (url === path + '/commands/cmd/receipt') return { output: '退出码 1\nFAIL · file.test.ts' }
+  })
+  try {
+    await page.goto('http://localhost/?chat=' + id)
+    await page.getByRole('tab', { name: '调用链路' }).click()
+    const panel = page.getByRole('tabpanel', { name: '调用链路' })
+    const detail = panel.getByRole('region', { name: '事件详情' })
+    const rows = panel.locator('.trace-row')
+    const commands = () => host.calls.filter((c) => c.url.startsWith(path + '/commands/'))
+    await panel.getByRole('button', { name: '交互', exact: true }).click()
+    await expect(rows.filter({ hasText: '项目命令' })).toHaveCount(1)
+    await rows.filter({ hasText: 'discarded' }).click()
+    await expect(detail).not.toContainText('调用工具 · project.shell')
+    await rows.filter({ hasText: 'accepted' }).click()
+    await detail.getByRole('button', { name: /调用工具 · project.shell/ }).click()
+    await expect(detail.getByRole('button', { name: '参数', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(detail).toContainText('pnpm test')
+    await expect(detail).toContainText('accepted')
+    await expect(detail).not.toContainText('discarded')
+    expect(commands()).toHaveLength(0)
+    await detail.getByRole('button', { name: '结果', exact: true }).click()
+    await expect(detail).toContainText('FAIL · file.test.ts')
+    await expect(detail.locator('.trace-inspector')).not.toContainText('pnpm test')
+    expect(commands().map((c) => c.url)).toEqual([path + '/commands/cmd/receipt'])
+  } finally {
+    await host.close()
+  }
+})

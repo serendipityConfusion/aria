@@ -34,6 +34,13 @@ test('城市时间经真实只读执行器和二次决策返回，时间线与�
     expect(new Set(log.map((x) => x.requestId)).size).toBe(3)
     expect((await r.log.search(s)).map((x) => x.requestId)).toEqual(log.map((x) => x.requestId))
     expect(log[1]?.stepId).toBe(calls[0]?.stepId)
+    expect(calls[0]?.data.requestId).toBe(log[1]?.requestId)
+    expect(await r.log.detail(s, log[1]!.requestId!)).toEqual({ output: { kind: 'call', tools: ['clock.now'] } })
+    expect(snap.events.findLast((e) => e.type === 'step.completed')?.data).toMatchObject({
+      action: 'finish',
+      requestId: log[2]?.requestId,
+      messageSeq: snap.messages.at(-1)?.seq,
+    })
     expect(log.at(-1)).toMatchObject({
       toolVersions: ['clock.now@1.0.0'],
       resultRefs: [{ callId: calls[0]!.data.callId, attempt: 1 }],

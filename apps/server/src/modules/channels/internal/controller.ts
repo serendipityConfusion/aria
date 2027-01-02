@@ -344,6 +344,11 @@ export class ChatController {
   requests(@Req() req: FastifyRequest, @Param('id') id: string) {
     return this.log.search(this.scope(req, id))
   }
+  @Get('conversations/:id/requests/:requestId')
+  requestDetail(@Req() req: FastifyRequest, @Param('id') id: string, @Param('requestId') requestId: string) {
+    if (!isId(requestId)) throw Error('NOT_FOUND')
+    return this.log.detail(this.scope(req, id), requestId)
+  }
   @Get('conversations/:id/events')
   async events(
     @Req() req: FastifyRequest,

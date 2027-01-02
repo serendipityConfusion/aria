@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./trace-text": "./trace-text.js",
     "./usage-cost": "./usage-cost.js",
     "./project-intent": "./project-intent.js",
     "./hunks": "./hunks.js",

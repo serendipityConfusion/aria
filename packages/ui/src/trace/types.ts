@@ -2,6 +2,10 @@ import type { AuditItem, CodexEntry, ModelAttempt, TimelineEvent } from '@aria/c
 import type { ReactNode } from 'react'
 
 export type TraceKind =
+  | 'user'
+  | 'answer'
+  | 'reasoning'
+  | 'native'
   | 'network'
   | 'model'
   | 'tool'
@@ -46,6 +50,7 @@ export interface TraceEvent {
   code?: string | undefined
   retries?: number | undefined
   model?: ModelAttempt | undefined
+  message?: { text: string; seq?: number; model?: string }
   events?: TimelineEvent[] | undefined
   audit?: AuditItem[] | undefined
   entry?: CodexEntry | undefined
@@ -55,6 +60,7 @@ export interface TraceEvent {
 }
 
 export interface TraceViewProps {
+  conversationId: string
   active: boolean
   events: TraceEvent[]
   turns: Map<string, string> // turn -> title

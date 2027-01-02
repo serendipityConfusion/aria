@@ -81,10 +81,10 @@ export type ModelInput = SummarizeInput & {
 }
 export type Intent = { kind: 'intent'; keywords: string[]; relation: 'new' | 'continue' | 'cancel' }
 export type ToolProposal = { toolId: string; providerCallId: string; params: Record<string, unknown> }
-export type Proposal = ToolProposal & { kind: 'call'; parallel?: ToolProposal[] }
+export type Proposal = ToolProposal & { kind: 'call'; parallel?: ToolProposal[]; requestId?: string }
 export type Decision =
-  | { kind: 'ask'; text: string; options?: string[] }
-  | { kind: 'finish'; text: string }
+  | { kind: 'ask'; text: string; options?: string[]; requestId?: string }
+  | { kind: 'finish'; text: string; requestId?: string }
   | Proposal
 export type FileSelectionInput = Pick<ModelInput, 'reasoningEffort' | 'ref' | 'signal' | 'taskId' | 'stepId'> & {
   query: string
@@ -115,6 +115,7 @@ export interface ModelPort {
 }
 export interface ModelRequestLog {
   search(scope: Omit<ModelRef, 'profileId'>): Promise<readonly ModelAttempt[]>
+  detail(scope: Omit<ModelRef, 'profileId'>, requestId: string): Promise<import('@aria/contracts').ModelTraceDetail>
 }
 
 export const MODEL_PROBE = Symbol('models.probe')

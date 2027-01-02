@@ -21,6 +21,7 @@ test('只带可核实的主线程片段，工具回显、私密原文、附件�
   expect(
     safeText([
       entry('1', 'user', '目标'),
+      entry('summary', 'reasoning', '本机思考摘要'),
       entry('2', 'answer', '条目甲'),
       entry('3', 'user', '仅中文', 'b'),
       entry('4', 'answer', '条目乙', 'b'),

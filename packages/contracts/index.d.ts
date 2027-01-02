@@ -243,7 +243,20 @@ export type UsageRow = Pick<
   | 'priceSnapshot'
 > & { seq: string; conversationId: string }
 export type UsageLedger = { rows: UsageRow[]; prices: { binding: string; price: TokenPrice }[]; more: boolean }
+/** Only the provider's displayable text or summary. Never the encrypted or signed payload. */
+export type TraceReasoning = { kind: 'text' | 'summary' | 'hidden'; text: string; truncated?: boolean }
+/** Read on demand. Chat replies and tool results are linked to their existing records. */
+export type ModelTraceDetail = {
+  reasoning?: TraceReasoning
+  output?:
+    | { kind: 'intent'; relation: 'new' | 'continue' | 'cancel'; keywords: string[] }
+    | { kind: 'selection'; indices: number[] }
+    | { kind: 'call'; tools: string[] }
+}
 export type ModelAttempt = {
+  hasTrace?: boolean
+  reasoningKind?: TraceReasoning['kind'] | null
+  summaryRevision?: number | null
   usageState?: 'reported' | 'partial' | 'unknown' | null
   usageReason?: 'no_usage' | 'incomplete' | 'cancelled' | 'timeout' | 'invalid_response' | 'interrupted' | null
   priceSnapshot?: TokenPrice | null
@@ -686,6 +699,8 @@ export type CodexTurnTiming = {
   output: { first: number; last: number }[]
 }
 export type CodexEntry = {
+  /** Model reported at the beginning of this turn, independent of later settings. */
+  turnModel?: string
   timing?: CodexTurnTiming
   /** Consecutive CLI retry notifications, never raw transport diagnostics. */
   networkRetries?: number
@@ -697,7 +712,18 @@ export type CodexEntry = {
   toolEntryId?: string
   personalRefs?: PersonalRef[]
   id: string
-  kind: 'user' | 'answer' | 'command' | 'file' | 'plan' | 'diff' | 'notice' | 'tool' | 'commentary' | 'approval'
+  kind:
+    | 'user'
+    | 'answer'
+    | 'reasoning'
+    | 'command'
+    | 'file'
+    | 'plan'
+    | 'diff'
+    | 'notice'
+    | 'tool'
+    | 'commentary'
+    | 'approval'
   title: string
   text: string
   status?: string

@@ -25,7 +25,7 @@ const direct = (...events: TimelineEvent[]): ChatSnapshot => ({
   events,
   lastEventSeq: events.length,
   task: null,
-  messages: [1, 3].map((seq) => ({ role: 'user', content: '查看周报', seq, time: time(seq) })),
+  messages: (events.length ? [1, 3] : []).map((seq) => ({ role: 'user', content: '查看周报', seq, time: time(seq) })),
 })
 const call = { callId: 'read', toolId: 'files.read' }
 const start = event(1, 'turn.started', { through: 1 }, 1, '')
@@ -355,8 +355,8 @@ test('Codex 设备派发前被阻止仍可查，不能计入工具步骤', () =>
     ...codex,
     entries: [user, { id: 'aria:blocked', kind: 'tool', title: '浏览目录', text: '插件已停用', status: 'blocked' }],
   })
-  expect(rows).toMatchObject([{ kind: 'tool', issue: true, state: 'denied', isTool: false }])
-  expect(rows[0]?.status).toContain('未派发')
+  expect(rows).toMatchObject([{ kind: 'user' }, { kind: 'tool', issue: true, state: 'denied', isTool: false }])
+  expect(rows[1]?.status).toContain('未派发')
 })
 
 test('日程确认与回执核对分开定位，派发中、等待设备和旧审批不产生入口', () => {
@@ -566,8 +566,8 @@ test('Codex 模型切换按历史名称提取，进入会话不误计为步骤',
       { id: 'switch', kind: 'notice', title: '模型切换', text: '模型已切换 · old → new', startedAtMs: 123 },
     ],
   })
-  expect(trace).toMatchObject([{ kind: 'switch', start: 123, state: 'succeeded', isTool: false }])
-  expect(trace[0]?.subject).toContain('old → new')
+  expect(trace).toMatchObject([{ kind: 'user' }, { kind: 'switch', start: 123, state: 'succeeded', isTool: false }])
+  expect(trace[1]?.subject).toContain('old → new')
 })
 
 test('历史读取只用本次成功回执的文件名和字节数，不从任意工具参数推断', () => {
@@ -681,4 +681,117 @@ test('同一步的并发调用按各自编号显示进度，乱序结果不覆�
     parallelReads([...events, event(5, 'tool.result', { callId: 'a', status: 'failed', code: 'TIMEOUT' })])?.rows[0]
       ?.status,
   ).toBe('失败 · TIMEOUT')
+})
+
+test('直连消息按提交编号关联回复，同一步的重试和未采用的决定不认领用户收到的正文', () => {
+  const response = { ...request, action: 'finish', requestId: 'accepted' }
+  const other = { ...response, requestId: 'unused' }
+  const make = (decision: Record<string, unknown>, attempts: ModelAttempt[]) => {
+    const snapshot = direct(
+      start,
+      event(2, 'step.started', { phase: 'decision' }),
+      event(3, 'step.completed', { action: 'finish', ...decision }),
+      event(4, 'message.created', { role: 'assistant', messageSeq: 2 }, 4, ''),
+    )
+    snapshot.messages = [
+      { seq: 1, time: time(1), role: 'user', content: '第一行\n实际输入' },
+      { seq: 2, time: time(4), role: 'assistant', content: '实际送达' },
+      { seq: 3, time: time(5), role: 'user', content: 'Authorization: Bearer trace-secret' },
+    ]
+    return projectDirect(snapshot, attempts)
+  }
+  const linked = make({ messageSeq: 2, requestId: 'accepted' }, [other, response])
+  expect(linked.filter((e) => e.message)).toMatchObject([
+    { kind: 'user', turn: '1', subject: '第一行', message: { text: '第一行\n实际输入' } },
+    { kind: 'answer', turn: '1', refs: ['model:accepted'], message: { text: '实际送达', model: 'demo' } },
+    { kind: 'user', turn: '3', message: { text: '已隐藏敏感内容' } },
+  ])
+  expect(JSON.stringify(linked)).not.toContain('trace-secret')
+  const parents = (decision: Record<string, unknown>, attempts: ModelAttempt[]) =>
+    make(decision, attempts).find((e) => e.kind === 'answer')?.refs
+  expect(parents({}, [response])).toEqual(['model:accepted'])
+  expect(parents({}, [response, other])).toBeUndefined()
+  expect(parents({ messageSeq: 2 }, [response])).toBeUndefined()
+  expect(parents({ messageSeq: 2, requestId: 'accepted' }, [{ ...response, status: 'failed' }])).toBeUndefined()
+})
+
+test('Codex 区分会话输入、补充、思考摘要与最终回复，历史模型不随当前设置改变', () => {
+  const rows = projectCodex({
+    ...codex,
+    model: 'new',
+    entries: [
+      { ...user, turnModel: 'previous' },
+      { ...user, id: 'supplement', text: '加一项核对' },
+      { id: 'thought', turnId: 'native', kind: 'reasoning', title: '', text: '按时间核对', status: 'completed' },
+      command,
+      { id: 'done', turnId: 'native', kind: 'answer', title: '', text: '核对完成', status: 'completed' },
+    ],
+  })
+  expect(rows.map((r) => r.turn)).toEqual(['u', 'u', 'u', 'u', 'u', 'u'])
+  expect(rows.filter((r) => r.kind === 'native')).toMatchObject([{ subject: 'previous', isTool: false }])
+  expect(rows.filter((r) => r.message)).toMatchObject([
+    { kind: 'user', title: '用户输入' },
+    { kind: 'user', title: '补充输入' },
+    { kind: 'reasoning', message: { model: 'previous', text: '按时间核对' } },
+    { kind: 'answer', message: { model: 'previous', text: '核对完成' } },
+  ])
+  expect(rows.filter((r) => r.isTool)).toHaveLength(1)
+})
+
+test('并行工具按采纳的模型请求关联，丢弃的提议和缺失的编号都不连线', () => {
+  const snapshot = direct(
+    start,
+    event(2, 'step.started', { phase: 'decision' }),
+    event(3, 'tool.call', { ...call, requestId: 'second' }),
+    event(4, 'tool.call', { ...call, callId: 'other', requestId: 'second' }),
+    event(5, 'tool.call', { ...call, callId: 'unknown', requestId: 'missing' }),
+    event(6, 'tool.call', { ...call, callId: 'legacy' }),
+  )
+  const projected = projectDirect(snapshot, [
+    { ...request, requestId: 'first' },
+    { ...request, requestId: 'second' },
+  ])
+  expect(projected.filter((row) => row.isTool).map((r) => r.refs)).toEqual([['model:second'], ['model:second'], [], []])
+})
+
+test('计划只展示当时的完成数，未生效的替换和非零退出码不会误报成功', () => {
+  const plan = event(2, 'step.completed', {
+    action: 'call',
+    toolId: 'project.plan',
+    requestId: 'plan',
+    count: 4,
+    completed: 2,
+    steps: ['private'],
+  })
+  const patch = event(3, 'step.completed', { action: 'call', toolId: 'files.patch', requestId: 'patch' }, 3, 'second')
+  const tool = { toolId: 'shell.exec', callId: 'run' }
+  const rows = projectDirect(
+    direct(
+      start,
+      plan,
+      patch,
+      event(4, 'tool.call', tool, 4, 'third'),
+      event(5, 'tool.result', { ...tool, status: 'succeeded', exitCode: 1 }, 5, 'third'),
+    ),
+    [
+      { ...request, requestId: 'plan' },
+      { ...request, requestId: 'patch', stepId: 'second' },
+    ],
+  )
+  expect(rows.find((r) => r.toolId === 'project.plan')).toMatchObject({
+    isTool: true,
+    refs: ['model:plan'],
+    summary: '已完成 2 / 4 步',
+  })
+  expect(rows.find((r) => r.toolId === 'files.patch')).toMatchObject({
+    issue: true,
+    state: 'failed',
+    refs: ['model:patch'],
+  })
+  expect(rows.find((r) => r.toolId === 'shell.exec')).toMatchObject({
+    issue: true,
+    state: 'failed',
+    status: '退出码 1',
+  })
+  expect(JSON.stringify(rows)).not.toContain('private')
 })

@@ -1,6 +1,6 @@
 import type { AuditItem, ChatSnapshot, ModelAttempt, TimelineEvent } from '@aria/contracts'
 import { withHandoffs } from './handoff.js'
-import { display } from './display.js'
+import { display, turnTitle } from './display.js'
 import { withoutAutomaticSkips } from '../compaction.js'
 import { projectCall, knownTool } from './project-call.js'
 import type { TraceEvent, TraceState } from './types.js'
@@ -126,7 +126,11 @@ function publicEvent(event: TimelineEvent): TimelineEvent {
   const data: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(event.data)) {
     if (
-      (displayFields.has(key) || (key === 'summary' && knownTool(String(event.data.toolId)))) &&
+      (displayFields.has(key) ||
+        (key === 'requestId' && ['step.completed', 'tool.call', 'tool.denied'].includes(event.type)) ||
+        (key === 'completed' && event.data.toolId === 'project.plan' && typeof value === 'number') ||
+        (key === 'exitCode' && event.type === 'tool.result' && typeof value === 'number') ||
+        (key === 'summary' && knownTool(String(event.data.toolId)))) &&
       ['string', 'number', 'boolean'].includes(typeof value)
     )
       data[key] = typeof value === 'string' ? display(value) : value
@@ -234,23 +238,45 @@ export function projectDirect(
   }
   // A completed agent step only says that the command returned, not that it passed.
   const project = snapshot.project
-  const byStep = new Map<string, string | undefined>()
-  for (const { type, stepId, data } of snapshot.events) {
-    if (type === 'step.started' && stepId && data.phase === 'project.shell')
-      byStep.set(stepId, typeof data.commandId === 'string' ? data.commandId : undefined)
+  const byStep = new Map<string, TimelineEvent>()
+  for (const e of snapshot.events) {
+    if (e.type === 'step.started' && e.stepId && e.data.phase === 'project.shell') byStep.set(e.stepId, e)
   }
+  const projectRequests = new Map<TraceEvent, string>()
   const commands = [project?.lastCheck, project?.failedCheck, ...(project?.commands ?? [])]
   for (const [id, group] of steps) {
     if (!id) continue
     const row = stepRecord(id, stepTurns.get(id) ?? '', group)
-    const commandId = byStep.get(id)
-    if (byStep.has(id)) {
-      const cmd = commandId ? commands.find((c) => c?.id === commandId) : undefined
+    const shell = byStep.get(id)
+    const done = group.findLast((e) => e.type === 'step.completed' && e.data.action === 'call')
+    const origin = shell ?? done
+    if (shell) {
+      const cmd = commands.find((c) => c && c.id === shell.data.commandId)
       row.title = '项目命令'
+      row.toolId = 'project.shell'
       row.state = !cmd ? 'info' : cmd.state === 'stopped' ? 'interrupted' : cmd.state
-      row.status = !cmd ? '未关联回执' : (cmd.result ?? '等待回执') + (cmd.stale ? ' · 变更前' : '')
+      row.status = !cmd ? '未关联回执' : display(cmd.result ?? '等待回执') + (cmd.stale ? ' · 变更前' : '')
       row.issue = !['succeeded', 'pending'].includes(row.state)
-      if (cmd) row.command = { ...cmd, command: display(cmd.command) }
+      if (cmd)
+        row.command = { ...cmd, command: display(cmd.command), ...(cmd.result && { result: display(cmd.result) }) }
+    } else if (done?.data.toolId === 'project.plan') {
+      row.title = '项目计划'
+      row.toolId = 'project.plan'
+      row.status = '已保存计划'
+      row.summary = '已完成 ' + done.data.completed + ' / ' + done.data.count + ' 步'
+    } else if (done?.data.toolId === 'files.patch') {
+      // A successful patch is converted to files.write and has its own receipt.
+      row.title = '替换文件内容'
+      row.toolId = 'files.patch'
+      row.state = 'failed'
+      row.issue = true
+      row.status = '替换未生效'
+    }
+    if (row.toolId && origin) {
+      row.isTool = true
+      row.subject = row.toolId
+      row.start = started(origin.time)
+      if (typeof origin.data.requestId === 'string') projectRequests.set(row, origin.data.requestId)
     }
     rows.push(row)
   }
@@ -294,6 +320,66 @@ export function projectDirect(
     models.set(key, row)
   }
   rows.push(...models.values())
+  for (const [step, requestId] of projectRequests) {
+    const parent = models.get(requestId)
+    if (
+      parent?.state === 'succeeded' &&
+      parent.model?.action === 'call' &&
+      parent.model.stepId === step.events?.[0]?.stepId
+    )
+      step.refs = [parent.id]
+  }
+  // A host can finish without a model, and the same step can call a model
+  // several times. Link only committed messages, never a transient preview.
+  const answers = Map.groupBy(
+    [...models.values()].filter(
+      (row) => row.state === 'succeeded' && ['ask', 'finish'].includes(row.model!.action ?? ''),
+    ),
+    (row) => row.model!.stepId,
+  )
+  const deliveries = new Map<number, TimelineEvent>()
+  for (const [index, e] of events.entries()) {
+    if (e.type !== 'step.completed' || !e.stepId || !['ask', 'finish'].includes(String(e.data.action))) continue
+    const next = events[index + 1]
+    // Older hosts committed step.completed and message.created consecutively.
+    const seq =
+      e.data.messageSeq ??
+      (next?.type === 'message.created' && next.taskId === e.taskId && next.data.role === 'assistant'
+        ? next.data.messageSeq
+        : undefined)
+    if (typeof seq === 'number') deliveries.set(seq, e)
+  }
+  let latestUser = ''
+  for (const message of snapshot.messages) {
+    const user = message.role === 'user'
+    if (user) latestUser = String(message.seq)
+    const step = user ? undefined : deliveries.get(message.seq)
+    const turn = (step && turns.get(step.seq)) || latestUser
+    const text = display(message.content)
+    const row = record(user ? 'user' : 'answer', message.seq, turn, [], user ? '用户输入' : '助手回复', [
+      'succeeded',
+      user ? '已发送' : '已回复',
+    ])
+    row.start = started(message.time)
+    row.message = { text, seq: message.seq }
+    row.subject = turnTitle(text)
+    if (step?.stepId) {
+      const candidates = answers
+        .get(step.stepId)
+        ?.filter(
+          (r) =>
+            r.model?.action === step.data.action &&
+            (step.data.requestId === undefined
+              ? step.data.messageSeq === undefined
+              : r.model?.requestId === step.data.requestId),
+        )
+      if (candidates?.length === 1) {
+        row.refs = [candidates[0]!.id]
+        row.message.model = candidates[0]!.model!.model
+      }
+    }
+    rows.push(row)
+  }
   const initiators = Map.groupBy(
     [...models.values()].filter((e) => e.model?.action === 'call' && e.state === 'succeeded'),
     (e) => e.model!.stepId,
@@ -302,8 +388,13 @@ export function projectDirect(
     const group = calls.get(callId) ?? []
     const history = auditGroups.get(callId) ?? []
     const first = group[0]
-    const stepId = group.find((e) => e.type === 'tool.call')?.stepId
-    const parents = stepId ? initiators.get(stepId) : undefined
+    const origin =
+      group.find((e) => e.type === 'tool.call') ?? group.find((e) => e.type === 'tool.denied' && e.data.requestId)
+    const stepId = origin?.stepId
+    const requestId = origin?.data.requestId
+    const parents = stepId
+      ? initiators.get(stepId)?.filter((row) => requestId === undefined || row.model?.requestId === requestId)
+      : undefined
     const turn = first ? turns.get(first.seq) : undefined
     const permission = snapshot.task?.permission
     const receipt = receipts.get(callId)
@@ -326,6 +417,7 @@ export function projectDirect(
     }
     rows.push(...projected)
   }
-  rows.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity))
+  const rank = (e: TraceEvent) => (e.kind === 'user' ? -1 : e.kind === 'answer' ? 1 : 0)
+  rows.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity) || rank(a) - rank(b))
   return withHandoffs(rows, snapshot.handoffs, 'direct', conversationId)
 }

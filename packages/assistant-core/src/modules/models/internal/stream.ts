@@ -1,6 +1,7 @@
 import { Stream } from '@anthropic-ai/sdk/core/streaming'
 import type Anthropic from '@anthropic-ai/sdk'
 import type OpenAI from 'openai'
+import type { ReasoningBuffer } from './trace.js'
 
 export type Usage = { prompt_tokens: number; completion_tokens: number }
 export type Report = (usage: Partial<Usage>) => void
@@ -15,7 +16,7 @@ export function validUsage(input: unknown, output: unknown): Usage | undefined {
   return valid(input) && valid(output) ? { prompt_tokens: input, completion_tokens: output } : undefined
 }
 type Preview = (text: string) => void
-// Only fixed categories may enter the trace. Never log response text or arguments.
+// Only fixed categories may enter failure records. Never log response text or arguments.
 export class InvalidResponse extends Error {
   constructor(
     readonly issue: 'stream' | 'truncated' | 'multiple' | 'missing' | 'arguments' | 'action' | 'format' | 'filtered',
@@ -77,6 +78,7 @@ export async function readDecision(
   signal: AbortSignal,
   acceptText = false,
   record?: Report,
+  trace?: ReasoningBuffer,
 ) {
   let content = ''
   let hasCall = false
@@ -117,6 +119,7 @@ export async function readDecision(
       if (!chunk.choices.length && chunk.usage) continue
       const choice = chunk.choices[0]
       if (finished || chunk.choices.length !== 1 || !choice || choice.index !== 0) invalid()
+      trace?.chat(choice.delta)
       if (acceptText && choice.delta?.content != null) {
         if (typeof choice.delta.content !== 'string' || content.length + choice.delta.content.length > 32000)
           invalid('format')
@@ -158,6 +161,10 @@ export async function readDecision(
       }
     } else {
       const chunk = value as Anthropic.RawMessageStreamEvent
+      if (chunk.type === 'content_block_start' && chunk.content_block.type === 'thinking')
+        trace?.add(chunk.content_block.thinking, true)
+      if (chunk.type === 'content_block_delta' && chunk.delta.type === 'thinking_delta')
+        trace?.add(chunk.delta.thinking)
       if (chunk.type === 'message_start') {
         input = chunk.message.usage?.input_tokens
         report(record, input, undefined)
@@ -211,6 +218,7 @@ export async function readResponses(
   signal: AbortSignal,
   preview?: Preview,
   record?: Report,
+  trace?: ReasoningBuffer,
 ): Promise<OpenAI.Responses.Response> {
   if (!response.body) invalid()
   const bounded = new Response(response.body.pipeThrough(new TransformStream(), { signal }))
@@ -234,6 +242,12 @@ export async function readResponses(
       report(record, chunk.response?.usage?.input_tokens, chunk.response?.usage?.output_tokens)
     }
     switch (chunk.type) {
+      case 'response.reasoning_summary_text.delta':
+        trace?.summaryDelta(chunk.delta, chunk.output_index, chunk.summary_index)
+        break
+      case 'response.reasoning_summary_text.done':
+        trace?.summaryDelta(chunk.text, chunk.output_index, chunk.summary_index, true)
+        break
       case 'error':
       case 'response.failed':
         throw Error('UNAVAILABLE')

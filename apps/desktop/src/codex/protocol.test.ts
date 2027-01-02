@@ -78,3 +78,41 @@ test('仅有单项耗时的回执不补造开始时间，重复回执保留已�
   projectEvent(view, 'item/completed', { turnId: 't', item })
   expect(view.entries[0]?.durationMs).toBe(123)
 })
+
+test('轨迹只保存公开思考摘要，合并分片和最终回执，不读取原始内容、签名或加密块', () => {
+  const view: Transcript = { entries: [], truncated: false }
+  const delta = (itemId: string, delta: string, summaryIndex = 0) =>
+    projectEvent(view, 'item/reasoning/summaryTextDelta', { turnId: 't', itemId, delta, summaryIndex })
+  const finish = (id: string, summary: string[]) =>
+    projectEvent(view, 'item/completed', {
+      turnId: 't',
+      item: {
+        type: 'reasoning',
+        id,
+        summary,
+        content: ['private'],
+        rawContent: ['private'],
+        encryptedContent: 'private',
+      },
+    })
+  projectEvent(view, 'item/reasoning/textDelta', { turnId: 't', itemId: 'secret', delta: 'private' })
+  finish('secret', [])
+  delta('a', '未定稿')
+  delta('b', '片')
+  delta('b', '段')
+  delta('b', '第二段', 1)
+  expect(view.entries).toHaveLength(0)
+  finish('a', ['公开摘要', '后半段'])
+  finish('a', ['公开摘要', '后半段'])
+  finish('b', [])
+  delta('a', '晚到内容')
+  delta('c', 'API_')
+  delta('c', 'KEY=private')
+  finish('c', [])
+  expect(view.entries).toMatchObject([
+    { kind: 'reasoning', text: '公开摘要\n\n后半段', turnId: 't' },
+    { kind: 'reasoning', text: '片段\n\n第二段' },
+    { kind: 'reasoning', text: '已隐藏敏感内容' },
+  ])
+  expect(JSON.stringify(view)).not.toContain('private')
+})

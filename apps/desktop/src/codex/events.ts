@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import type { CodexApproval, CodexEntry } from '@aria/contracts'
+import { publicReasoning, traceTextLimit } from '@aria/contracts/trace-text'
 import type { Frame, RpcId } from './rpc.js'
 
 export type Transcript = { entries: CodexEntry[]; truncated: boolean }
 type Params = Frame['params']
+// Keep partial summaries out of snapshots. A final summary wins over deltas.
+// The CLI's raw reasoning and encrypted content are never read.
+type SummaryParts = Map<string, { index: number; text: string }>
+const summaries = new WeakMap<Transcript, SummaryParts>()
 const limit = 64000
 export function clip(text: string) {
   return text.length > limit ? text.slice(0, 31000) + '\n… 已省略部分内容 …\n' + text.slice(-31000) : text
@@ -65,6 +70,17 @@ export function projectEvent(view: Transcript, method: string, p: Params, agent?
     if (agent) entry.agent = agent
     put(view, entry)
   }
+  if (method === 'item/reasoning/summaryTextDelta') {
+    if (typeof p.delta !== 'string' || !p.delta || prev?.status === 'completed') return false
+    const pending: SummaryParts = summaries.get(view) ?? new Map()
+    if (!pending.has(id) && pending.size >= 32) pending.delete(pending.keys().next().value!)
+    const part = pending.get(id)
+    const index = Number.isSafeInteger(p.summaryIndex) ? p.summaryIndex : 0
+    const prefix = part ? part.text + (part.index === index ? '' : '\n\n') : ''
+    pending.set(id, { index, text: (prefix + p.delta).slice(0, traceTextLimit + 512) })
+    summaries.set(view, pending)
+    return false
+  }
   if (method === 'hook/started' || method === 'hook/completed') {
     const run = p.run
     add({
@@ -110,6 +126,17 @@ export function projectEvent(view: Transcript, method: string, p: Params, agent?
   } else if (method === 'item/started' || method === 'item/completed') {
     const status = item.status ?? (method === 'item/started' ? 'inProgress' : 'completed')
     switch (item.type) {
+      case 'reasoning': {
+        if (method !== 'item/completed') return false
+        const parts = Array.isArray(item.summary) ? item.summary.filter((s: unknown) => typeof s === 'string') : []
+        const pending = summaries.get(view)
+        const summary = publicReasoning(parts.join('\n\n').trim() || pending?.get(id)?.text || '', 'summary')
+        pending?.delete(id)
+        if (!summary) return false
+        const text = summary.text + (summary.truncated ? '\n… 已截断' : '')
+        add({ id, kind: 'reasoning', title: '思考摘要', text, status })
+        break
+      }
       case 'plan':
         add({ id, kind: 'plan', title: '建议方案', text: item.text || prev?.text || '', status })
         break

@@ -1,5 +1,5 @@
 import { withHandoffs } from './handoff.js'
-import { approvalTitle, display } from './display.js'
+import { approvalTitle, display, turnTitle } from './display.js'
 import type { CodexEntry, CodexSnapshot } from '@aria/contracts'
 import { blockedPermission, inChat } from './codex-chat.js'
 import type { TraceEvent, TraceKind, TraceState } from './types.js'
@@ -40,6 +40,8 @@ function status(e: CodexEntry, snapshot: CodexSnapshot): Outcome {
 
 function category(e: CodexEntry): TraceKind {
   if (e.networkRetries) return 'network'
+  if (e.kind === 'user' || e.kind === 'answer' || e.kind === 'reasoning') return e.kind
+  if (e.kind === 'plan' && e.title === '建议方案') return 'answer'
   if (e.kind === 'approval') return 'permission'
   if (e.kind === 'command' || e.kind === 'file') return e.kind
   if (e.kind === 'diff') return 'file'
@@ -107,6 +109,7 @@ function projection(entry: CodexEntry, turn: string, snapshot: CodexSnapshot): T
 
 export function projectCodex(snapshot: CodexSnapshot): TraceEvent[] {
   const users = new Map<string, string>()
+  const models = new Map<string, string>()
   const rows = new Map<string, TraceEvent>()
   const approvals = new Map<string, Set<string>>()
   let current = ''
@@ -114,7 +117,34 @@ export function projectCodex(snapshot: CodexSnapshot): TraceEvent[] {
     if (!e.agent && e.kind === 'user') {
       if (e.turnId && !users.has(e.turnId)) users.set(e.turnId, e.id)
       current = e.turnId ? users.get(e.turnId)! : e.id
+      if (e.turnModel) models.set(current, display(e.turnModel))
       const t = e.timing
+      const input = projection(e, current, snapshot)
+      input.title = current === e.id ? '用户输入' : '补充输入'
+      input.subject = turnTitle(input.entry!.text)
+      input.message = { text: input.entry!.text, ...(e.turnModel && { model: display(e.turnModel) }) }
+      if (!e.status) {
+        input.state = 'succeeded'
+        input.status = '已发送'
+      }
+      if (t && Number.isSafeInteger(t.submitted) && t.submitted >= 0) input.start = t.submitted
+      rows.set(e.id, input)
+      // Native Codex reports the model at turn start, not an individual
+      // request log. Keep the turn separate from per-request counts and time.
+      if (e.turnModel && current === e.id && e.turnId) {
+        const key = 'model:' + e.id
+        rows.set(key, {
+          id: 'codex:' + key,
+          turn: current,
+          kind: 'native',
+          title: 'Codex 回合',
+          subject: display(e.turnModel),
+          state: 'info',
+          status: '本轮交互',
+          isTool: false,
+          issue: false,
+        })
+      }
       if (t && Number.isSafeInteger(t.submitted) && t.submitted >= 0 && Array.isArray(t.output)) {
         const live =
           !t.outcome && snapshot.runId === e.id && ['starting', 'running', 'stopping'].includes(snapshot.status)
@@ -146,11 +176,17 @@ export function projectCodex(snapshot: CodexSnapshot): TraceEvent[] {
       }
       return
     }
-    if (inChat(e) && category(e) !== 'switch') return
+    if (inChat(e) && category(e) !== 'switch' && category(e) !== 'answer') return
     // Unattributed entries at the beginning of a truncated snapshot must not
     // be attached to the next user message. Legacy entries retain list order.
     const turn = e.turnId && !e.agent ? (users.get(e.turnId) ?? '') : current
     const row = projection(e, turn, snapshot)
+    if (row.kind === 'answer' || row.kind === 'reasoning') {
+      const model = !e.agent && models.get(turn)
+      row.title = row.kind === 'reasoning' ? '思考摘要' : e.kind === 'plan' ? '建议方案' : '助手回复'
+      row.message = { text: row.entry!.text, ...(model && { model }) }
+      row.subject = turnTitle(row.message.text)
+    }
     const old = rows.get(e.id)
     if (
       old &&

@@ -85,6 +85,9 @@ function matches(event: TraceEvent, query: string) {
     event.subject,
     event.status,
     event.toolId,
+    event.message?.text,
+    event.message?.model,
+    event.model?.reasoningKind && '思考',
     event.code,
     event.model?.model,
     event.model?.destination,
@@ -97,6 +100,8 @@ function matches(event: TraceEvent, query: string) {
 }
 
 export function lane(event: TraceEvent) {
+  if (event.kind === 'user' || event.kind === 'answer') return '对话'
+  if (event.kind === 'reasoning' || event.kind === 'native') return '模型'
   if (event.kind === 'network') return '网络'
   if (event.kind === 'model') return '模型'
   if (event.kind === 'permission') return '授权'
@@ -104,7 +109,12 @@ export function lane(event: TraceEvent) {
 }
 
 export function category(event: TraceEvent) {
+  if (event.kind === 'step' && event.isTool) return '工具'
   return {
+    user: '用户',
+    answer: '回复',
+    reasoning: '思考',
+    native: '模型',
     network: '网络',
     model: '模型',
     permission: '授权',
@@ -126,7 +136,7 @@ export function chart(events: TraceEvent[], timed: boolean) {
   const end = spans.reduce((max, span) => Math.max(max, span.end), start)
   const width = end - start
   const percent = (position: number) => ((position - start) / (width || 1)) * 100 + '%'
-  const lanes = ['模型', '网络', '工具', '授权', '其他'].filter((name) =>
+  const lanes = ['对话', '模型', '网络', '工具', '授权', '其他'].filter((name) =>
     spans.some(({ event }) => lane(event) === name),
   )
   const boundaries = new Map<string, number>()
@@ -137,7 +147,16 @@ export function chart(events: TraceEvent[], timed: boolean) {
 export function accepts(event: TraceEvent, categoryName: string) {
   return (
     categoryName === '全部' ||
+    (categoryName === '交互' &&
+      (!!event.message ||
+        !!event.model ||
+        event.kind === 'native' ||
+        event.isTool ||
+        event.kind === 'permission' ||
+        event.entry?.kind === 'commentary')) ||
+    (categoryName === '思考' && !!event.model?.reasoningKind) ||
     category(event) === categoryName ||
+    (categoryName === '步骤' && event.kind === 'step') ||
     (categoryName === '工具' && event.isTool) ||
     (categoryName === '授权' && !!event.entry && blockedPermission(event.entry))
   )

@@ -66,7 +66,7 @@ export function workspaceCommand(input: WorkspaceRequest) {
     return
   const [parent, id, path, arg, ...extra] = url.split('/')
   if (parent !== 'conversations' || !isId(id) || id.startsWith('codex:') || extra.length) return invalid()
-  if (method === 'GET' && path === 'tools' && isId(arg)) return
+  if (method === 'GET' && (path === 'tools' || path === 'requests') && isId(arg)) return
   if (
     arg !== undefined ||
     ![
@@ -142,6 +142,7 @@ export async function runWorkspace(
   if (!isId(conversationId)) return invalid()
   const scope = { ...principal, conversationId }
   if (path === 'tools' && isId(arg)) return queries.toolCall(scope, arg)
+  if (path === 'requests' && isId(arg)) return runtime.log.detail(scope, arg)
   switch (method + ' ' + (path ?? '')) {
     case 'GET ':
       return queries.snapshot(scope)

@@ -569,6 +569,7 @@ export async function createRuntime(
     deliver: routes.clients.deliver.bind(routes.clients),
   }
   const log: ModelRequestLog = {
+    detail: (scope, requestId) => models.detail(scope, requestId),
     async search(scope) {
       const rows = await models.search(scope)
       const legacy = rows.filter((r) => !r.localBinding && r.model === '本机模型' && r.destination === '本机直连')

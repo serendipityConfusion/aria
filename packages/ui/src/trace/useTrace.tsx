@@ -31,6 +31,19 @@ type Source = {
   | { engine: 'codex'; snapshot: CodexSnapshot | undefined; selectPending: (id: string) => void }
 )
 
+function destinationSelector(item: TraceEvent | PendingItem) {
+  if (item.kind === 'pending') return '[data-pending="' + CSS.escape(item.id) + '"]'
+  const message =
+    item.message && !item.entry?.agent && (item.kind === 'user' || item.kind === 'answer')
+      ? (item.message.seq ?? item.entry?.id)
+      : undefined
+  if (message !== undefined) {
+    const key = (item.segment ? item.segment + ':' : '') + message
+    return '[data-find="' + CSS.escape(key) + '"]'
+  }
+  return item.isTool ? '[data-event="' + CSS.escape(item.id) + '"]' : '[data-turn="' + CSS.escape(item.turn) + '"]'
+}
+
 function useAudit(ids: string[], active: boolean, last?: number) {
   const [loaded, setLoaded] = useState<{ ids: string[]; rows: Map<string, AuditItem[]>; error?: string }>()
   const [retry, setRetry] = useState(0)
@@ -135,7 +148,7 @@ export function useTrace(source: Source) {
       [...previousEvents, ...currentEvents].map((row) =>
         liveInterval(row) && row.start != null && !row.segment
           ? { ...row, duration: Math.max(0, now - row.start) }
-          : row.kind === 'step' && row.events?.length && !row.events.some((e) => e.data.phase === 'project.shell')
+          : row.kind === 'step' && row.events?.length && !row.isTool
             ? { ...row, title: stepInfo(row.events).title, subject: '' }
             : row,
       ),
@@ -162,20 +175,21 @@ export function useTrace(source: Source) {
   )
   const turns = useMemo(() => {
     const names = new Map<string, string>()
-    for (const { id: segment, view } of segments) {
-      if ('entries' in view) {
-        for (const e of view.entries) if (e.kind === 'user' && !e.agent) names.set(segment + ':' + e.id, e.text)
-      } else for (const m of view.messages) if (m.role === 'user') names.set(segment + ':' + m.seq, m.content)
-    }
-    if (direct) for (const m of direct.messages) if (m.role === 'user') names.set(String(m.seq), m.content)
-    if (codex) {
+    function codexTurns(view: CodexSnapshot, prefix = '') {
       const seen = new Set<string>()
-      for (const e of codex.entries)
+      for (const e of view.entries)
         if (!e.agent && e.kind === 'user' && (!e.turnId || !seen.has(e.turnId))) {
-          names.set(e.id, e.text)
+          names.set(prefix + e.id, e.text)
           if (e.turnId) seen.add(e.turnId)
         }
     }
+    for (const { id: segment, view } of segments) {
+      if ('entries' in view) {
+        codexTurns(view, segment + ':')
+      } else for (const m of view.messages) if (m.role === 'user') names.set(segment + ':' + m.seq, m.content)
+    }
+    if (direct) for (const m of direct.messages) if (m.role === 'user') names.set(String(m.seq), m.content)
+    if (codex) codexTurns(codex)
     return names
   }, [direct, codex, segments])
 
@@ -213,7 +227,8 @@ export function useTrace(source: Source) {
   function jump(item: TraceEvent | PendingItem) {
     if (source.engine === 'codex' && item.kind === 'pending') source.selectPending(item.id)
     if (item.kind !== 'pending' && item.turn) {
-      const slot = chat.current?.querySelector('.history-slot[data-turn="' + CSS.escape(item.turn) + '"]')
+      const target = item.isTool ? '[data-turn="' + CSS.escape(item.turn) + '"]' : destinationSelector(item)
+      const slot = chat.current?.querySelector('.history-slot' + target)
       if (slot) flushSync(() => revealRow(slot))
     }
     target.current = { conversation: id, item }
@@ -226,11 +241,7 @@ export function useTrace(source: Source) {
     if (destination.conversation !== id) return
     const { item } = destination
     const card = item.kind === 'pending'
-    const selector = card
-      ? '[data-pending="' + CSS.escape(item.id) + '"]'
-      : item.isTool
-        ? '[data-event="' + CSS.escape(item.id) + '"]'
-        : '[data-turn="' + CSS.escape(item.turn) + '"]'
+    const selector = destinationSelector(item)
     const node = chat.current?.querySelector<HTMLElement>(selector)
     if (!node || node.closest('[hidden]')) {
       setMissing(card ? '这项待处理事项已更新，请查看最新对话。' : '原记录已不可用，无法定位。')
@@ -335,6 +346,7 @@ export function useTrace(source: Source) {
         ? !error && <p role="status">正在加载调用链路…</p>
         : (active || visited === id) && (
             <TraceView
+              conversationId={id}
               key={id}
               active={active}
               events={events}

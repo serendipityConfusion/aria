@@ -1,4 +1,4 @@
-import { Output } from './Output'
+import { CommandReceipt } from './CommandReceipt'
 import { ScratchReview } from './ScratchReview'
 import { useState } from 'react'
 import type { FileWritePreview, ProjectCommand, ProjectStatus } from '@aria/contracts'
@@ -40,26 +40,6 @@ function Receipt({
   stale: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [output, setOutput] = useState<string>()
-  const [failed, setFailed] = useState(false)
-  const [loading, setLoading] = useState(false)
-  async function toggle() {
-    setExpanded(!expanded)
-    if (expanded || output !== undefined || loading) return
-    await read()
-  }
-  async function read() {
-    setLoading(true)
-    setFailed(false)
-    try {
-      const receipt = await api<{ output: string }>(`conversations/${id}/commands/${item.id}/receipt`, {})
-      setOutput(receipt.output)
-    } catch {
-      setFailed(true)
-    } finally {
-      setLoading(false)
-    }
-  }
   return (
     <section className="project-receipt">
       <div>
@@ -77,22 +57,12 @@ function Receipt({
           </button>
         )}
         {item.id && item.result && (
-          <button aria-expanded={expanded} onClick={() => void toggle()}>
+          <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             {expanded ? '收起回执' : '查看回执'}
           </button>
         )}
       </div>
-      {expanded &&
-        (failed ? (
-          <p role="alert">
-            无法读取回执，请检查当前任务和目录授权。
-            <button type="button" onClick={() => void read()}>
-              重新读取回执
-            </button>
-          </p>
-        ) : (
-          <Output text={output ?? '正在读取回执…'} />
-        ))}
+      <CommandReceipt id={id} commandId={item.id} expanded={expanded} />
     </section>
   )
 }
